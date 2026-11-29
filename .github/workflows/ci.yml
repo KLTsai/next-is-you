@@ -28,6 +28,8 @@ jobs:
       - run: uv sync --group dev --locked
       - run: uv run ruff format --check src tests scripts
       - run: uv run ruff check src tests scripts
+      # CODING_STANDARDS.md rules 1 and 4: no private names, no test-module imports.
+      - run: uv run python scripts/check_test_hygiene.py
       # Workflow lint. promote.yml runs only when the captain promotes, so no
       # pull request run exercises its bash and expressions; actionlint checks
       # them here. It runs shellcheck on run: scripts with the runner's

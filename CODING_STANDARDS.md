@@ -19,6 +19,7 @@ A test observes behaviour through what the module under test exposes: its return
 - Why: a test that reads a private attribute or queries storage directly passes as long as the internals look right, and breaks on a refactor that keeps behaviour intact.
 - Scope: `tests/`, `frontend/test/`.
 - Kind: hard.
+- Check: `scripts/check_test_hygiene.py` (run by `npm run lint`) fails on a private name taken from another module; its allowlist holds the violations that predate it.
 - History: tests read `gate._hospital_reader`, `repository._store` and `gate._save_ledger`, and patch `delivery_state._read_*` functions.
 
 ### 2. Write expected values as literals the reader can check by hand
@@ -47,6 +48,7 @@ Each system edge has one fake, defined in a shared test helper module (such as `
 - Why: copies drift apart, so two tests of the same behaviour can disagree about what D1 does.
 - Scope: `tests/`.
 - Kind: judgement.
+- Check: `scripts/check_test_hygiene.py` fails when a test imports from a `test_*` module, so a shared helper has to live in a helper module.
 - History: an in-memory D1 stand-in was redefined in about ten test modules until #276 gathered it into `tests/local_d1.py`.
 
 ## Modules

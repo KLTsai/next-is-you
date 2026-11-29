@@ -6,7 +6,7 @@
   "scripts": {
     "build": "vite build",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "lint": "uv run ruff format --check src tests scripts && uv run ruff check src tests scripts && npm run lint:workflows",
+    "lint": "uv run ruff format --check src tests scripts && uv run ruff check src tests scripts && uv run python scripts/check_test_hygiene.py && npm run lint:workflows",
     "lint:workflows": "actionlint",
     "test": "uv run pytest -q -m \"not browser\" && npm run test:ui",
     "test:all": "uv run pytest -q",

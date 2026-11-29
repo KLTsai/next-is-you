@@ -1,16 +1,23 @@
-"""One invocation stays within D1's Free plan query limit at household sizes.
+"""One invocation stays within a self-imposed D1 query budget at household sizes.
 
-Fixture/mock evidence. The D1 double counts the way the D1 limits page says:
-each query is one, and one `db.batch()` call is one whatever it holds. It
-refuses every query after the 50th of an invocation. Whether Cloudflare counts
-and refuses exactly this way has not been checked on a live Free plan account.
+Fixture/mock evidence. The 50-query budget is this repository's own regression
+guard, not Cloudflare's Free plan limit. A live Free plan account measured 1,000
+D1 queries per invocation, for the JS Worker, the Python Worker, and separately
+for each Durable Object invocation (#278,
+`research/d1-free-plan-query-limit-2026-11-28.md`). The budget stays well under
+that so a change that adds queries per tick shows up here long before the
+platform could refuse one. Raise it only on purpose, not to follow Cloudflare.
+
+The D1 double counts the way the D1 limits page says: each query is one, and
+one `db.batch()` call is one whatever it holds. It refuses every query after
+the budget within an invocation.
 
 Each call to the send gate under `CountingD1.invoke` stands for one Durable
 Object invocation, an alarm or an RPC, with its own count. The gate runs as a
 live environment does, with only its reader and LINE replaced, so no query of
 the local rehearsal's own controls is counted.
 
-Larger households than the ones here still pass the limit in one tick (#278).
+Larger households than the ones here still fit the budget in one tick (#278).
 """
 
 from __future__ import annotations
@@ -30,8 +37,8 @@ from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.send_gate import SystemSendGate
 from send_gate_support import LocalContext, LocalDurableStorage
 
-# D1 limits, "Queries per Worker invocation", Workers Free.
-FREE_PLAN_QUERIES = 50
+# Self-imposed regression budget. The measured Workers Free limit is 1,000 (#278).
+QUERY_BUDGET_PER_INVOCATION = 50
 
 DAY = date(2026, 9, 27)
 NOW = datetime(2026, 9, 27, 13, 0, tzinfo=timezone.utc)
@@ -83,7 +90,7 @@ class CountingD1(LocalD1):
         if count is None:
             return
         count.queries += 1
-        if count.queries > FREE_PLAN_QUERIES:
+        if count.queries > QUERY_BUDGET_PER_INVOCATION:
             raise TooManyQueries("Too many API requests by single Worker invocation")
 
     @contextlib.contextmanager

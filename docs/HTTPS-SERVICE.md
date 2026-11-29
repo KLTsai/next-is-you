@@ -62,6 +62,7 @@ Zero added spend is required. As checked against official documentation on
 | --- | --- |
 | Worker | 100,000 requests/day; 10 ms CPU per HTTP request and Cron invocation; 128 MB memory; 64 MiB bundle; five Cron triggers per account |
 | D1 | 5 million rows read/day; 100,000 rows written/day; 5 GB account storage; 500 MB per database |
+| Per invocation | 1,000 D1 queries (measured on a Free account, [#278](https://github.com/KLTsai/next-is-you/issues/278); each Durable Object invocation has its own, and `db.batch()` counts as one; source: [`research/d1-free-plan-query-limit-2026-11-28.md`](../research/d1-free-plan-query-limit-2026-11-28.md)); 50 external subrequests (NTUH and LINE fetches; source: Workers limits); 10 ms CPU (source: Workers limits) |
 | SQLite DO | 100,000 requests/day; 13,000 GB-s duration/day; 5 million rows read/day; 100,000 rows written/day; 5 GB account storage |
 
 Sources: [Workers limits](https://developers.cloudflare.com/workers/platform/limits/),

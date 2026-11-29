@@ -16,7 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
-from typing import Any, Mapping
+from typing import Any, Mapping, Protocol
 
 from next_is_you.access import Actor
 
@@ -25,6 +25,14 @@ from next_is_you.access import Actor
 _HOLD_KEY = "recovery_hold"
 _REASON_KEY = "recovery_hold_reason"
 _RECONCILED_AT_KEY = "reconciled_at"
+
+
+class DurableStorage(Protocol):
+    """The slice of the send gate's Durable Object storage this module uses."""
+
+    async def get(self, key: str) -> Any: ...
+
+    async def put(self, key: str, value: Any) -> None: ...
 
 
 class SendInterruptionReason(StrEnum):
@@ -48,12 +56,14 @@ def committed_live(env: Any) -> bool:
     deploy writes the committed value (#237). Only the exact string "true" is
     live; anything else, a missing value included, is not.
     """
-    return _field(env, "NIY_LIVE", "") == "true"
+    return env_field(env, "NIY_LIVE", "") == "true"
 
 
 def local_test_mode(env: Any) -> bool:
-    value = _field(env, "NIY006_LOCAL_TEST_MODE", "")
-    return str(_field(env, "NIY_ENVIRONMENT", "")) == "local-test" and str(value) == "1"
+    value = env_field(env, "NIY006_LOCAL_TEST_MODE", "")
+    return (
+        str(env_field(env, "NIY_ENVIRONMENT", "")) == "local-test" and str(value) == "1"
+    )
 
 
 def may_change_send_interruption(actor: Actor) -> bool:
@@ -65,7 +75,7 @@ def may_change_send_interruption(actor: Actor) -> bool:
 
 
 class PausedService:
-    def __init__(self, storage: Any, env: Any) -> None:
+    def __init__(self, storage: DurableStorage, env: Any) -> None:
         self._storage = storage
         self._env = env
 
@@ -114,7 +124,8 @@ class PausedService:
         return True
 
 
-def _field(value: Any, key: str, default: Any = None) -> Any:
+def env_field(value: Any, key: str, default: Any = None) -> Any:
+    """One setting of the Worker env, whether it is a mapping or an object."""
     if isinstance(value, Mapping):
         return value.get(key, default)
     return getattr(value, key, default) if value is not None else default

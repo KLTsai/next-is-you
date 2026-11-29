@@ -53,6 +53,7 @@ from next_is_you.local_test_runtime import (
 from next_is_you.ntuh_reader import WorkersFetcher
 from next_is_you.paused_service import (
     PausedService,
+    env_field,
     SendInterruptionReason,
 )
 from next_is_you.refusal_catalog import RefusalCode
@@ -747,7 +748,7 @@ class SystemSendGate(_DurableObjectBase):
 
     async def restore_test_state(self) -> bool:
         self._require_test_mode()
-        store = CloudflareD1Store(_field(self.env, "DB"))
+        store = CloudflareD1Store(env_field(self.env, "DB"))
         await store.execute(Statement("DELETE FROM outbound_events"))
         return True
 
@@ -839,7 +840,7 @@ class SystemSendGate(_DurableObjectBase):
         raise AssertionError("unreachable")
 
     def _repository(self) -> VisitRepository:
-        binding = _field(self.env, "DB")
+        binding = env_field(self.env, "DB")
         if binding is None:
             raise RuntimeError("D1 binding is unavailable")
         return VisitRepository(CloudflareD1Store(binding))
@@ -847,7 +848,7 @@ class SystemSendGate(_DurableObjectBase):
     def _step_repository(self) -> VisitRepository:
         """The repository a gate step writes through once it holds the gate lock."""
         return VisitRepository(
-            _GateStepStore(_field(self.env, "DB"), self._save_ledger)
+            _GateStepStore(env_field(self.env, "DB"), self._save_ledger)
         )
 
     def hospital_reader(self) -> HospitalReader | None:
@@ -874,7 +875,7 @@ class SystemSendGate(_DurableObjectBase):
         if self.hospital_reader_override is not None:
             return self.hospital_reader_override
         if self._paused().local_test:
-            if str(_field(self.env, "NTUH_READER_ENABLED", "")) != "1":
+            if str(env_field(self.env, "NTUH_READER_ENABLED", "")) != "1":
                 return LocalTestHospitalReader(self.ctx.storage)
         elif not self._paused().live:
             return None
@@ -957,7 +958,7 @@ class SystemSendGate(_DurableObjectBase):
         """
         if self._paused().local_test:
             transport = LocalTestLineTransport(
-                database=_field(self.env, "DB"),
+                database=env_field(self.env, "DB"),
                 storage=self.ctx.storage,
                 started=self._test_request_started,
                 release=self._test_request_release,
@@ -965,10 +966,10 @@ class SystemSendGate(_DurableObjectBase):
             return LinePushClient("local-test-only-token", transport), None
         if not self._paused().live:
             return None, "not_live"
-        token = str(_field(self.env, "LINE_CHANNEL_ACCESS_TOKEN", "") or "").strip()
+        token = str(env_field(self.env, "LINE_CHANNEL_ACCESS_TOKEN", "") or "").strip()
         if not token:
             return None, "line_token_missing"
-        expected = str(_field(self.env, "LINE_BOT_BASIC_ID", "") or "").strip()
+        expected = str(env_field(self.env, "LINE_BOT_BASIC_ID", "") or "").strip()
         if not expected:
             return None, "line_account_not_committed"
         fingerprint = hashlib.sha256(token.encode()).hexdigest()
@@ -1047,7 +1048,7 @@ class SystemSendGate(_DurableObjectBase):
         self._require_test_mode()
         timestamp = _datetime(now).isoformat().replace("+00:00", "Z")
         subject = "U" + hashlib.sha256(recipient_id.encode()).hexdigest()[:32]
-        store = CloudflareD1Store(_field(self.env, "DB"))
+        store = CloudflareD1Store(env_field(self.env, "DB"))
         await store.execute(
             Statement(
                 """INSERT OR IGNORE INTO recipients (
@@ -1071,7 +1072,7 @@ class SystemSendGate(_DurableObjectBase):
         timestamp = _datetime(now)
         if not await self._check_ledger():
             return False
-        store = CloudflareD1Store(_field(self.env, "DB"))
+        store = CloudflareD1Store(env_field(self.env, "DB"))
         await store.execute(
             Statement(
                 """INSERT OR IGNORE INTO recipients (
@@ -1108,7 +1109,7 @@ class SystemSendGate(_DurableObjectBase):
 
     async def test_snapshot(self) -> dict[str, Any]:
         self._require_test_mode()
-        store = CloudflareD1Store(_field(self.env, "DB"))
+        store = CloudflareD1Store(env_field(self.env, "DB"))
         events = await store.fetch_all(
             Statement(
                 """SELECT id, visit_id, recipient_id, event_kind, retry_key,
@@ -1192,12 +1193,6 @@ def _current_number_only_error(
     if observation.status == "unavailable":
         return RefusalCode.HOSPITAL_PAGE_UNREACHABLE
     return _START_ERRORS.get(observation.status, RefusalCode.OBSERVATION_UNAVAILABLE)
-
-
-def _field(value: Any, key: str, default: Any = None) -> Any:
-    if isinstance(value, Mapping):
-        return value.get(key, default)
-    return getattr(value, key, default) if value is not None else default
 
 
 def _epoch_ms(value: datetime) -> int:

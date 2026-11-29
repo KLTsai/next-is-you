@@ -26,7 +26,7 @@ from next_is_you.persistence import CloudflareD1Store
 from next_is_you.storage import Statement
 
 
-def progress_fields(progress: Mapping[str, Any]) -> dict[str, Any]:
+def scripted_progress_fields(progress: Mapping[str, Any]) -> dict[str, Any]:
     """The synthetic observation's progress fields; raises on one it cannot hold."""
     unknown = set(progress) - {
         "highest_called_number",
@@ -85,7 +85,7 @@ class LocalTestHospitalReader:
             observed_at=now.isoformat(),
             current_number=current_number,
             trustworthy_current=(await self._storage.get("test_trustworthy")) is True,
-            **progress_fields(
+            **scripted_progress_fields(
                 json.loads(await self._storage.get("test_progress") or "{}")
             ),
         )

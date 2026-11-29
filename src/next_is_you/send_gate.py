@@ -48,7 +48,7 @@ from next_is_you.hospital_registry import (
 from next_is_you.local_test_runtime import (
     LocalTestHospitalReader,
     LocalTestLineTransport,
-    progress_fields,
+    scripted_progress_fields,
 )
 from next_is_you.ntuh_reader import WorkersFetcher
 from next_is_you.refusal_catalog import RefusalCode
@@ -997,7 +997,7 @@ class SystemSendGate(_DurableObjectBase):
         """
         self._require_test_mode()
         try:
-            progress_fields(progress or {})
+            scripted_progress_fields(progress or {})
         except (AttributeError, KeyError, TypeError, ValueError):
             return False
         await self.ctx.storage.put("test_progress", json.dumps(progress or {}))

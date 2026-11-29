@@ -12,7 +12,8 @@ from send_gate_support import LocalContext, LocalDurableStorage
 from local_d1 import LocalD1
 from next_is_you import local_test_runtime, send_gate
 from next_is_you.persistence import CloudflareD1Store, Statement, VisitRepository
-from next_is_you.send_gate import SystemSendGate, local_test_mode
+from next_is_you.paused_service import local_test_mode
+from next_is_you.send_gate import SystemSendGate
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL_TEST_CONFIG = "wrangler.niy006.test.jsonc"

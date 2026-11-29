@@ -1,0 +1,234 @@
+"""The paused service module owns whether this environment may send right now (#259)."""
+
+import json
+from datetime import datetime, timezone
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from local_d1 import LocalD1
+from next_is_you.access import Actor, ActorKind
+from next_is_you.auth import SESSION_COOKIE_NAME, SessionClaims, issue_session
+from next_is_you.persistence import CloudflareD1Store, VisitRepository
+from next_is_you.paused_service import (
+    PausedService,
+    SendInterruption,
+    SendInterruptionReason,
+    may_change_send_interruption,
+)
+from send_gate_support import LocalDurableStorage, make_gate, seed, tick
+from worker import LineLoginSettings, create_app
+
+LOCAL = {"NIY006_LOCAL_TEST_MODE": "1", "NIY_ENVIRONMENT": "local-test"}
+NOW = datetime(2026, 9, 27, 13, 0, tzinfo=timezone.utc)
+
+
+def service(storage=None, env=LOCAL) -> tuple[PausedService, LocalDurableStorage]:
+    storage = storage or LocalDurableStorage()
+    return PausedService(storage, env), storage
+
+
+@pytest.mark.asyncio
+async def test_a_fresh_environment_has_no_send_interruption():
+    paused, _ = service()
+    assert await paused.send_interruption() is None
+    assert await paused.may_send() is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reason",
+    [
+        SendInterruptionReason.LEDGER_MISMATCH,
+        SendInterruptionReason.LEDGER_CHANGED_DURING_SEND,
+    ],
+)
+async def test_entering_with_a_reason_records_that_reason(reason):
+    paused, _ = service()
+    await paused.interrupt_send(reason)
+    assert await paused.send_interruption() == SendInterruption(reason.value)
+    assert await paused.may_send() is False
+
+
+@pytest.mark.asyncio
+async def test_entering_without_a_reason_records_none_and_keeps_an_earlier_one():
+    paused, _ = service()
+    await paused.interrupt_send()
+    assert await paused.send_interruption() == SendInterruption("")
+    await paused.resume_send(NOW)
+    await paused.interrupt_send(SendInterruptionReason.LEDGER_MISMATCH)
+    await paused.interrupt_send()
+    assert await paused.send_interruption() == SendInterruption("d1_ledger_mismatch")
+
+
+@pytest.mark.asyncio
+async def test_resume_ends_the_interruption_and_clears_its_reason():
+    paused, _ = service()
+    await paused.interrupt_send(SendInterruptionReason.LEDGER_MISMATCH)
+    assert await paused.resume_send(NOW) is True
+    assert await paused.send_interruption() is None
+    assert await paused.may_send() is True
+    await paused.interrupt_send()
+    assert await paused.send_interruption() == SendInterruption("")
+
+
+@pytest.mark.asyncio
+async def test_resume_with_nothing_to_end_is_refused_and_writes_nothing():
+    paused, storage = service()
+    assert await paused.resume_send(NOW) is False
+    assert storage.values == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("environment", [None, "production", "staging"])
+async def test_resume_outside_the_local_test_environment_is_refused_and_writes_nothing(
+    environment,
+):
+    env = {"NIY006_LOCAL_TEST_MODE": "1"}
+    if environment:
+        env["NIY_ENVIRONMENT"] = environment
+    paused, storage = service(env=env)
+    await paused.interrupt_send(SendInterruptionReason.LEDGER_MISMATCH)
+    before = dict(storage.values)
+    assert await paused.resume_send(NOW) is False
+    assert storage.values == before
+    assert await paused.send_interruption() == SendInterruption("d1_ledger_mismatch")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        (
+            {"recovery_hold": True, "recovery_hold_reason": "d1_ledger_mismatch"},
+            SendInterruption("d1_ledger_mismatch"),
+        ),
+        (
+            {
+                "recovery_hold": True,
+                "recovery_hold_reason": "d1_ledger_changed_during_send",
+            },
+            SendInterruption("d1_ledger_changed_during_send"),
+        ),
+        ({"recovery_hold": True}, SendInterruption("")),
+        ({"recovery_hold": True, "recovery_hold_reason": ""}, SendInterruption("")),
+        ({"recovery_hold": False, "recovery_hold_reason": ""}, None),
+        ({}, None),
+    ],
+)
+async def test_an_interruption_stored_before_this_change_reads_the_same(
+    stored, expected
+):
+    paused, _ = service(LocalDurableStorage(dict(stored)))
+    assert await paused.send_interruption() == expected
+    assert await paused.may_send() is (expected is None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("env", "live"),
+    [
+        ({"NIY_LIVE": "true"}, True),
+        ({"NIY_LIVE": "1"}, False),
+        ({"NIY_LIVE": ""}, False),
+        ({}, False),
+        (LOCAL, False),
+    ],
+)
+async def test_an_environment_is_live_only_by_its_committed_config(env, live):
+    paused, _ = service(env=env)
+    assert paused.live is live
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("env", "can_send"),
+    [
+        ({"NIY_LIVE": "true"}, True),
+        (LOCAL, True),
+        ({}, False),
+        ({"NIY006_LOCAL_TEST_MODE": "1", "NIY_ENVIRONMENT": "production"}, False),
+    ],
+)
+async def test_only_a_live_or_local_test_environment_may_send(env, can_send):
+    paused, _ = service(env=env)
+    assert await paused.may_send() is can_send
+    # Not being able to send is not an interruption.
+    assert await paused.send_interruption() is None
+
+
+@pytest.mark.parametrize(
+    ("kind", "allowed"),
+    [
+        (ActorKind.ORGANIZER, True),
+        (ActorKind.CAPTAIN, True),
+        (ActorKind.RECIPIENT, False),
+    ],
+)
+def test_an_organizer_may_enter_or_end_a_send_interruption(kind, allowed):
+    claims = SessionClaims("subject", kind.value, "csrf", 0)
+    assert may_change_send_interruption(Actor(kind, claims)) is allowed
+
+
+@pytest.mark.asyncio
+async def test_with_an_interruption_entered_the_tick_sends_nothing_until_it_is_resumed():
+    database = LocalD1()
+    gate = make_gate(database)
+    await seed(gate)
+    await gate.set_test_observation(82)
+    paused = PausedService(gate.ctx.storage, gate.env)
+    await paused.interrupt_send(SendInterruptionReason.LEDGER_MISMATCH)
+
+    assert (await tick(gate))["held"] is True
+    assert (await gate.test_snapshot())["line_requests"] == []
+    assert await gate.sending_interrupted() is True
+
+    assert await paused.resume_send(NOW) is True
+    assert await gate.sending_interrupted() is False
+    assert (await tick(gate, "2026-09-27T13:01:00Z"))["held"] is False
+    assert len((await gate.test_snapshot())["line_requests"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_routes_report_and_end_an_interruption_entered_through_the_module():
+    database = LocalD1()
+    gate = make_gate(database)
+    await seed(gate)
+    await PausedService(gate.ctx.storage, gate.env).interrupt_send(
+        SendInterruptionReason.LEDGER_CHANGED_DURING_SEND
+    )
+    settings = LineLoginSettings(
+        "fixture-id",
+        "fixture-secret",
+        "https://family.example/auth/line/callback",
+        "fixture-session-signing-secret-at-least-32-bytes",
+        frozenset({"organizer"}),
+    )
+    app = create_app(
+        settings=settings,
+        send_gate=gate,
+        visit_repository=VisitRepository(CloudflareD1Store(database)),
+        clock=lambda: 1000,
+    )
+    session = issue_session("organizer", "organizer", settings.session_secret, now=1000)
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="https://family.example"
+    ) as client:
+        client.cookies.set(SESSION_COOKIE_NAME, session.value)
+        headers = {"x-csrf-token": session.csrf_token}
+        listed = await client.get("/api/organizer/visits")
+        assert json.loads(listed.content)["sending_interrupted"] is True
+        resumed = await client.post(
+            "/api/organizer/scheduler/resume",
+            json={"reconciled": True},
+            headers=headers,
+        )
+        assert resumed.status_code == 204
+        listed = await client.get("/api/organizer/visits")
+        assert json.loads(listed.content)["sending_interrupted"] is False
+        held = await client.post(
+            "/api/organizer/scheduler/recovery-hold", headers=headers
+        )
+        assert held.status_code == 204
+        listed = await client.get("/api/organizer/visits")
+        assert json.loads(listed.content)["sending_interrupted"] is True

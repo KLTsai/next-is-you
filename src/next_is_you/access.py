@@ -1,0 +1,140 @@
+"""Who is asking, and may they do this (the access module).
+
+One place turns a request's session into an actor (recipient, organizer or
+captain) and answers whether that actor may take an action, with a refusal
+code when not. Routes ask here and never compare a role string themselves, so
+a later rule (captain-only interruption, a new organizer sign-in) changes
+this module only.
+
+The captain is an organizer who is also named by a per-environment secret
+holding the captain's LINE ID. With no secret set, no one is the captain.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+
+from next_is_you.auth import AuthError, SessionClaims, require_csrf, verify_session
+from next_is_you.identity import IdentityRepository
+
+# Role strings inside a signed session. Only this module reads them back;
+# the login callback writes them through `session_role`.
+_ORGANIZER_ROLE = "organizer"
+_RECIPIENT_ROLE = "recipient"
+
+
+class ActorKind(StrEnum):
+    RECIPIENT = "recipient"
+    ORGANIZER = "organizer"
+    CAPTAIN = "captain"
+
+
+class Action(StrEnum):
+    """What a route lets an actor do. Add a member when a rule needs its own."""
+
+    ORGANIZE = "organize"
+    ACT_AS_RECIPIENT = "act_as_recipient"
+
+
+class Refusal(StrEnum):
+    LOGIN_NOT_CONFIGURED = "login_not_configured"
+    SIGNED_OUT = "signed_out"
+    NOT_ALLOWED = "not_allowed"
+    CSRF_REJECTED = "csrf_rejected"
+    IDENTITY_UNAVAILABLE = "identity_unavailable"
+    NOT_AN_ACTIVE_RECIPIENT = "not_an_active_recipient"
+
+
+@dataclass(frozen=True, slots=True)
+class AccessConfig:
+    session_secret: str
+    organizer_subjects: frozenset[str]
+    captain_subject: str = ""
+    login_ready: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class Actor:
+    kind: ActorKind
+    claims: SessionClaims
+
+    @property
+    def subject(self) -> str:
+        return self.claims.subject
+
+    @property
+    def is_organizer(self) -> bool:
+        return self.kind in (ActorKind.ORGANIZER, ActorKind.CAPTAIN)
+
+
+@dataclass(frozen=True, slots=True)
+class Decision:
+    actor: Actor | None
+    refusal: Refusal | None
+
+    @property
+    def allowed(self) -> bool:
+        return self.refusal is None
+
+
+def session_role(kind: ActorKind) -> str:
+    """The role string a new session carries for an actor kind."""
+    return _RECIPIENT_ROLE if kind is ActorKind.RECIPIENT else _ORGANIZER_ROLE
+
+
+def resolve_actor(claims: SessionClaims, config: AccessConfig) -> Actor | None:
+    """The actor a verified session stands for, or None when it stands for no one.
+
+    An organizer session counts only while its subject is still on the
+    organizer list. The captain is an organizer, never instead of one.
+    """
+    if claims.role == _RECIPIENT_ROLE:
+        return Actor(ActorKind.RECIPIENT, claims)
+    if claims.role == _ORGANIZER_ROLE and claims.subject in config.organizer_subjects:
+        is_captain = bool(config.captain_subject) and (
+            claims.subject == config.captain_subject
+        )
+        return Actor(ActorKind.CAPTAIN if is_captain else ActorKind.ORGANIZER, claims)
+    return None
+
+
+def _may(actor: Actor, action: Action) -> bool:
+    if action is Action.ORGANIZE:
+        return actor.is_organizer
+    return actor.kind is ActorKind.RECIPIENT
+
+
+async def authorize(
+    action: Action,
+    *,
+    config: AccessConfig,
+    session_cookie: str,
+    csrf_header: str | None,
+    now: int,
+    csrf: bool,
+    identity: IdentityRepository | None = None,
+    allow_pending: bool = False,
+) -> Decision:
+    if not config.login_ready:
+        return Decision(None, Refusal.LOGIN_NOT_CONFIGURED)
+    try:
+        claims = verify_session(session_cookie, config.session_secret, now=now)
+    except AuthError:
+        return Decision(None, Refusal.SIGNED_OUT)
+    actor = resolve_actor(claims, config)
+    if actor is None or not _may(actor, action):
+        return Decision(None, Refusal.NOT_ALLOWED)
+    if csrf:
+        try:
+            require_csrf(claims, csrf_header)
+        except AuthError:
+            return Decision(None, Refusal.CSRF_REJECTED)
+    if action is Action.ACT_AS_RECIPIENT:
+        if identity is None:
+            return Decision(None, Refusal.IDENTITY_UNAVAILABLE)
+        active = await identity.recipient_is_active(claims.subject)
+        pending = allow_pending and await identity.recipient_is_pending(claims.subject)
+        if not active and not pending:
+            return Decision(None, Refusal.NOT_AN_ACTIVE_RECIPIENT)
+    return Decision(actor, None)

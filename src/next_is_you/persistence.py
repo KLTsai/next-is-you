@@ -5,11 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from typing import Any, Mapping, Sequence
 
 from next_is_you import visit_lifecycle
-from next_is_you.auth import SESSION_TTL_SECONDS
+from next_is_you.recipient_lifecycle import RecipientLifecycle, may_receive
 from next_is_you.refusal_catalog import SOURCE_READ_REASONS, SOURCE_READ_STATUSES
 from next_is_you.reminder_decision import (
     NEAR,
@@ -92,12 +92,6 @@ OUTSIDE_SEND_RECORD = "outside_send_record"
 SEND_RESULT = "send_result"
 
 
-# A pending invitee (signed in from an invitation, 確認加入 not yet pressed) can
-# only press it while the sign-in from that invitation lasts, so the row is
-# erased once that sign-in has lapsed (#134).
-PENDING_INVITEE_LIMIT = timedelta(seconds=SESSION_TTL_SECONDS)
-
-
 class VisitRepository:
     """Owns the stored visits, not the external send-serialization gate.
 
@@ -107,6 +101,7 @@ class VisitRepository:
     def __init__(self, store: SqlStore) -> None:
         self._store = store
         self.lifecycle = visit_lifecycle.VisitLifecycle(store)
+        self.recipients = RecipientLifecycle(store)
 
     async def get_visit(self, visit_id: str) -> Mapping[str, Any] | None:
         rows = await self._store.fetch_all(
@@ -117,8 +112,7 @@ class VisitRepository:
     async def eligible_recipients(self) -> list[Mapping[str, Any]]:
         return await self._store.fetch_all(
             Statement(
-                """SELECT id, display_name FROM recipients WHERE active = 1
-                AND consented_at IS NOT NULL AND friendship_checked_at IS NOT NULL
+                f"""SELECT id, display_name FROM recipients WHERE {may_receive()}
                 ORDER BY display_name, id"""
             )
         )
@@ -232,8 +226,7 @@ class VisitRepository:
         placeholders = ",".join("?" for _ in wanted)
         eligible = await self._store.fetch_all(
             Statement(
-                f"""SELECT id FROM recipients WHERE id IN ({placeholders}) AND active = 1
-                AND consented_at IS NOT NULL AND friendship_checked_at IS NOT NULL""",
+                f"""SELECT id FROM recipients WHERE id IN ({placeholders}) AND {may_receive()}""",
                 tuple(wanted),
                 "validate_draft_recipients",
             )
@@ -352,13 +345,11 @@ class VisitRepository:
         """Return active visit and eligible recipient pairs for one serialized tick."""
         return await self._store.fetch_all(
             Statement(
-                """SELECT v.*, r.id AS recipient_id, r.line_subject
+                f"""SELECT v.*, r.id AS recipient_id, r.line_subject
                 FROM visits AS v
                 JOIN visit_recipients AS vr ON vr.visit_id = v.id
                 JOIN recipients AS r ON r.id = vr.recipient_id
-                WHERE v.state = 'active' AND r.active = 1
-                    AND r.consented_at IS NOT NULL
-                    AND r.friendship_checked_at IS NOT NULL
+                WHERE v.state = 'active' AND {may_receive("r")}
                 ORDER BY v.id, r.id"""
             )
         )
@@ -397,14 +388,13 @@ class VisitRepository:
     async def retryable_events(self, visit_id: str) -> list[Mapping[str, Any]]:
         return await self._store.fetch_all(
             Statement(
-                """SELECT e.*, r.line_subject
+                f"""SELECT e.*, r.line_subject
                 FROM outbound_events AS e
                 JOIN recipients AS r ON r.id = e.recipient_id
                 JOIN visit_recipients AS vr
                     ON vr.visit_id = e.visit_id AND vr.recipient_id = e.recipient_id
                 WHERE e.visit_id = ? AND e.outcome IN ('pending', 'unknown')
-                    AND r.active = 1 AND r.consented_at IS NOT NULL
-                    AND r.friendship_checked_at IS NOT NULL
+                    AND {may_receive("r")}
                 ORDER BY e.created_at, e.id""",
                 (visit_id,),
             )
@@ -413,16 +403,14 @@ class VisitRepository:
     async def retryable_event(self, event_id: str) -> Mapping[str, Any] | None:
         rows = await self._store.fetch_all(
             Statement(
-                """SELECT e.*, r.line_subject, v.visit_date, v.state AS visit_state
+                f"""SELECT e.*, r.line_subject, v.visit_date, v.state AS visit_state
                 FROM outbound_events AS e
                 JOIN recipients AS r ON r.id = e.recipient_id
                 JOIN visit_recipients AS vr
                     ON vr.visit_id = e.visit_id AND vr.recipient_id = e.recipient_id
                 JOIN visits AS v ON v.id = e.visit_id
                 WHERE e.id = ? AND e.outcome IN ('pending', 'unknown')
-                    AND v.state = 'active' AND r.active = 1
-                    AND r.consented_at IS NOT NULL
-                    AND r.friendship_checked_at IS NOT NULL""",
+                    AND v.state = 'active' AND {may_receive("r")}""",
                 (event_id,),
             )
         )
@@ -492,9 +480,7 @@ class VisitRepository:
                         JOIN visit_recipients AS vr ON vr.visit_id = v.id
                         JOIN recipients AS r ON r.id = vr.recipient_id
                         WHERE v.id = ? AND v.state = 'active'
-                            AND r.id = ? AND r.active = 1
-                            AND r.consented_at IS NOT NULL
-                            AND r.friendship_checked_at IS NOT NULL
+                            AND r.id = ? AND {may_receive("r")}
                     ) AND (? OR ({_REMINDER_COUNT}) < ?)
                     ON CONFLICT DO NOTHING""",
                     (
@@ -563,7 +549,7 @@ class VisitRepository:
     async def begin_event_attempt(self, event_id: str, now: datetime) -> int | None:
         changes = await self._store.execute(
             Statement(
-                """UPDATE outbound_events SET outcome = 'in_flight',
+                f"""UPDATE outbound_events SET outcome = 'in_flight',
                     request_started_at = ?, first_request_at = COALESCE(first_request_at, ?),
                     attempt_count = attempt_count + 1, settled_at = NULL, error_code = NULL
                 WHERE id = ? AND outcome IN ('pending', 'unknown')
@@ -573,7 +559,7 @@ class VisitRepository:
                         JOIN recipients AS r ON r.id = vr.recipient_id
                         WHERE v.id = outbound_events.visit_id AND v.state = 'active'
                             AND vr.recipient_id = outbound_events.recipient_id
-                            AND r.active = 1 AND r.consented_at IS NOT NULL
+                            AND {may_receive("r")}
                     )""",
                 (iso_utc(now), iso_utc(now), event_id),
             )
@@ -719,9 +705,9 @@ class VisitRepository:
         friendship_checked_at: datetime | None = None,
     ) -> bool:
         friendship_clause = (
-            "r.friendship_checked_at = ?"
+            "AND r.friendship_checked_at = ?"
             if friendship_checked_at is not None
-            else "r.friendship_checked_at IS NOT NULL"
+            else ""
         )
         values: tuple[Any, ...] = (
             (
@@ -739,8 +725,8 @@ class VisitRepository:
                 f"""INSERT INTO visit_recipients (visit_id, recipient_id, selected_at)
                 SELECT ?, r.id, ? FROM recipients AS r
                 JOIN visits AS v ON v.id = ?
-                WHERE r.id = ? AND r.active = 1 AND r.consented_at IS NOT NULL
-                    AND {friendship_clause}
+                WHERE r.id = ? AND {may_receive("r")}
+                    {friendship_clause}
                     AND v.state = 'draft' AND v.roster_frozen = 0""",
                 values,
             )
@@ -834,44 +820,4 @@ class VisitRepository:
                 )
             )
             == 1
-        )
-
-    async def withdraw_recipient(self, recipient_id: str) -> bool:
-        changes = await self._store.execute(
-            Statement(
-                "UPDATE recipients SET active = 0 WHERE id = ? AND active = 1",
-                (recipient_id,),
-            )
-        )
-        await self.erase_settled_withdrawals()
-        return changes == 1
-
-    async def erase_settled_withdrawals(self) -> int:
-        """Withdrawn recipients, once no send to them is in flight.
-
-        Only a withdrawn row has `consented_at`: an invitee still on the consent
-        page is inactive too, but has not opted in, and is kept (#134).
-        """
-        return await self._store.execute(
-            Statement(
-                """DELETE FROM recipients
-                WHERE active = 0 AND consented_at IS NOT NULL AND NOT EXISTS (
-                    SELECT 1 FROM outbound_events
-                    WHERE recipient_id = recipients.id AND outcome = 'in_flight'
-                )"""
-            )
-        )
-
-    async def erase_lapsed_pending_invitees(self, now: datetime) -> int:
-        """Pending invitees whose sign-in lapsed before they pressed 確認加入.
-
-        A pending invitee has never been selected for a visit or sent anything,
-        so nothing else waits on the row.
-        """
-        return await self._store.execute(
-            Statement(
-                """DELETE FROM recipients
-                WHERE active = 0 AND consented_at IS NULL AND created_at <= ?""",
-                (iso_utc(now - PENDING_INVITEE_LIMIT),),
-            )
         )

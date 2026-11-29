@@ -70,7 +70,7 @@ sequenceDiagram
 
 ## Consequences
 
-- No write outside the gate may change a column the digest covers. Checked on 2026-11-25: opt-in, invitation acceptance and draft edits stay out of the digest, so none can trigger a false interruption. `identity.set_friendship` writes a covered column and has no callers; wiring it up outside the gate would cause false interruptions.
+- No write outside the gate may change a column the digest covers. Checked on 2026-11-25: opt-in, invitation acceptance and draft edits stay out of the digest, so none can trigger a false interruption. `recipients.confirm_friendship` (in `recipient_lifecycle.py`) writes a covered column and has no production callers; wiring it up outside the gate would cause false interruptions.
 - The check also runs in an environment that is not live, so a restore on Production interrupts it too.
 - Every interruption must record its reason, since #160's paused-service panel shows it. As of 2026-11-25 the manual and unrecorded-result causes record none; #142's follow-up tickets fix this.
 - Today only one captain and one running visit exist (#172), so Stop on the visit card is the phone-side answer to a single wrong visit. Revisit a phone-side interrupt when #140 allows several organizers.

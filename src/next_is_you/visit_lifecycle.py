@@ -15,6 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
+from next_is_you.recipient_lifecycle import may_receive
 from next_is_you.storage import TAIPEI, SqlStore, Statement, iso_utc
 
 DRAFT = "draft"
@@ -121,15 +122,12 @@ class VisitLifecycle:
                 AND EXISTS (
                     SELECT 1 FROM visit_recipients AS vr
                     JOIN recipients AS r ON r.id = vr.recipient_id
-                    WHERE vr.visit_id = visits.id AND r.active = 1
-                        AND r.consented_at IS NOT NULL
-                        AND r.friendship_checked_at IS NOT NULL
+                    WHERE vr.visit_id = visits.id AND {may_receive("r")}
                 )
                 AND NOT EXISTS (
                     SELECT 1 FROM visit_recipients AS vr
                     JOIN recipients AS r ON r.id = vr.recipient_id
-                    WHERE vr.visit_id = visits.id AND (r.active != 1
-                        OR r.consented_at IS NULL OR r.friendship_checked_at IS NULL)
+                    WHERE vr.visit_id = visits.id AND NOT ({may_receive("r")})
                 )""",
                 (iso_utc(now), visit_id),
             )

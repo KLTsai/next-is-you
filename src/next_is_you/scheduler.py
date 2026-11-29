@@ -97,9 +97,9 @@ class OutboxScheduler:
         return LifecycleCounts(
             stops_finalized=await self._visits.lifecycle.finalize_stops(now),
             visits_expired=await self._visits.lifecycle.end_day_over_visits(now),
-            withdrawals_erased=await self._visits.erase_settled_withdrawals(),
+            withdrawals_erased=await self._visits.recipients.erase_settled_withdrawals(),
             pending_invitees_erased=(
-                await self._visits.erase_lapsed_pending_invitees(now)
+                await self._visits.recipients.erase_lapsed_pending_invitees(now)
             ),
             drafts_deleted=await self._visits.lifecycle.delete_expired_drafts(now),
             visits_deleted=await self._visits.lifecycle.delete_expired_visits(now),

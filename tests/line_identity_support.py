@@ -40,7 +40,7 @@ class FakeSendGate:
         return await self.visits.add_recipient(visit_id, recipient_id, now)
 
     async def withdraw_recipient(self, recipient_id: str, _now: str) -> bool:
-        return await self.visits.withdraw_recipient(recipient_id)
+        return await self.visits.recipients.withdraw(recipient_id)
 
     async def hold_for_reconciliation(self) -> bool:
         self.held = True

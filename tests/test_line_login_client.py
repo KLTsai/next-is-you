@@ -1,23 +1,14 @@
 import asyncio
-import json
 from urllib.parse import parse_qs
 
 import pytest
 
+from line_http_support import FakeResponse
 from next_is_you.line_login import (
     LineLoginError,
     VerifiedLineIdentity,
     WorkersLineOAuthClient,
 )
-
-
-class FakeResponse:
-    def __init__(self, payload, *, ok=True):
-        self.ok = ok
-        self.payload = payload
-
-    async def text(self):
-        return json.dumps(self.payload)
 
 
 def test_line_client_exchanges_code_then_verifies_id_token_and_nonce():

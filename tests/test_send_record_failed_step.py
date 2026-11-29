@@ -244,11 +244,9 @@ async def test_tick_fails_after_ending_a_visit_whose_day_is_over() -> None:
 
 
 @pytest.mark.asyncio
-async def test_tick_fails_after_erasing_a_withdrawn_recipient() -> None:
+async def test_tick_fails_after_erasing_settled_withdrawals() -> None:
     database, gate = await running()
-    database.fail_at(ERASE_WITHDRAWN)
-    with pytest.raises(StatementFailed):
-        await gate.withdraw_recipient("r1", NOW)
+    assert await gate.withdraw_recipient("r1", NOW)
 
     await failing_tick(database, gate, ERASE_PENDING, LATER)
 
@@ -534,7 +532,10 @@ async def test_a_refused_stop_that_recovered_an_interrupted_send(
 
 
 @pytest.mark.asyncio
-async def test_withdrawal_fails_after_deactivating_the_recipient() -> None:
+async def test_withdrawal_that_fails_at_the_erase_leaves_the_recipient_untouched() -> (
+    None
+):
+    """The deactivation and the erase are one batch, so a failure writes neither."""
     database, gate = await running()
 
     await failing_request(
@@ -544,8 +545,12 @@ async def test_withdrawal_fails_after_deactivating_the_recipient() -> None:
         "/api/organizer/recipients/r1/withdraw",
     )
 
+    assert (
+        database.connection.execute("SELECT active FROM recipients").fetchall()[0][0]
+        == 1
+    )
     await assert_not_interrupted(gate)
-    assert await sent(gate) == []
+    assert len(await sent(gate)) == 1
 
 
 @pytest.mark.asyncio

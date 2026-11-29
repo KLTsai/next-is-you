@@ -181,7 +181,7 @@ def test_server_side_roles_and_selection_require_active_enrollment_and_consent()
         invitation = await identity_repo.create_invitation(
             "line-organizer", "Family", datetime.fromtimestamp(900, timezone.utc)
         )
-        await identity_repo.accept_invitation(
+        await identity_repo.lifecycle.accept_invitation(
             token_hash=invite_hash(invitation.token),
             line_subject="line-recipient",
             now=datetime.fromtimestamp(900, timezone.utc),
@@ -358,13 +358,13 @@ def test_withdrawal_revokes_recipient_session_authority():
         invitation = await identity_repo.create_invitation(
             "line-organizer", "Family", datetime.fromtimestamp(900, timezone.utc)
         )
-        await identity_repo.accept_invitation(
+        await identity_repo.lifecycle.accept_invitation(
             token_hash=invite_hash(invitation.token),
             line_subject="line-recipient",
             now=datetime.fromtimestamp(900, timezone.utc),
             friendship_checked_at=datetime.fromtimestamp(900, timezone.utc),
         )
-        await identity_repo.opt_in(
+        await identity_repo.lifecycle.opt_in(
             "line-recipient", datetime.fromtimestamp(1_000, timezone.utc)
         )
 
@@ -395,13 +395,13 @@ def test_organizer_can_withdraw_recipient_from_roster_and_block_future_sends():
         invitation = await identity_repo.create_invitation(
             "line-organizer", "Family", datetime.fromtimestamp(900, timezone.utc)
         )
-        await identity_repo.accept_invitation(
+        await identity_repo.lifecycle.accept_invitation(
             token_hash=invite_hash(invitation.token),
             line_subject="line-recipient",
             now=datetime.fromtimestamp(900, timezone.utc),
             friendship_checked_at=datetime.fromtimestamp(900, timezone.utc),
         )
-        await identity_repo.opt_in(
+        await identity_repo.lifecycle.opt_in(
             "line-recipient", datetime.fromtimestamp(1_000, timezone.utc)
         )
         recipient_id = await identity_repo.recipient_id("line-recipient")

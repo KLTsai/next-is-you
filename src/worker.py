@@ -286,7 +286,7 @@ def create_app(
                 _clear_login_cookie(response)
                 return response
             enrolled_at = _now(request)
-            accepted = await repository.accept_invitation(
+            accepted = await repository.lifecycle.accept_invitation(
                 token_hash=transaction.invitation_hash,
                 line_subject=identity.subject,
                 now=enrolled_at,
@@ -663,7 +663,7 @@ def create_app(
             return JSONResponse(
                 {"detail": "Recipient controls are unavailable"}, status_code=503
             )
-        if not await repository.opt_in(actor.subject, _now(request)):
+        if not await repository.lifecycle.opt_in(actor.subject, _now(request)):
             return JSONResponse(
                 {"detail": "Recipient consent is already set or unavailable"},
                 status_code=409,

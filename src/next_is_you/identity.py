@@ -5,8 +5,9 @@ from __future__ import annotations
 import hashlib
 import secrets
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
+from next_is_you.recipient_lifecycle import RecipientLifecycle, may_receive
 from next_is_you.storage import SqlStore, Statement, iso_utc
 
 
@@ -26,6 +27,7 @@ def hash_invitation(token: str) -> str:
 class IdentityRepository:
     def __init__(self, store: SqlStore) -> None:
         self._store = store
+        self.lifecycle = RecipientLifecycle(store)
 
     async def create_invitation(
         self, organizer: str, member_label: str, now: datetime
@@ -55,92 +57,10 @@ class IdentityRepository:
         )
         return bool(rows)
 
-    async def accept_invitation(
-        self,
-        *,
-        token_hash: str,
-        line_subject: str,
-        now: datetime,
-        friendship_checked_at: datetime,
-    ) -> bool:
-        """Consume an invitation once and create a pending, non-opted-in identity.
-
-        Someone still pending from an earlier invitation takes the new one: their
-        row gets the new label and a fresh start, so an organizer is never
-        blocked from inviting them again (#134). A recipient who has opted in,
-        or a withdrawal not yet erased, still refuses the invitation.
-        """
-        iso_utc(now)  # Reject naive timestamps before issuing a one-time transition.
-        consumed_at = (
-            (
-                now.astimezone(timezone.utc)
-                + timedelta(microseconds=secrets.randbelow(1_000_000))
-            )
-            .isoformat(timespec="microseconds")
-            .replace("+00:00", "Z")
-        )
-        recipient_id = secrets.token_urlsafe(18)
-        token_digest = token_hash
-        changes = await self._store.batch(
-            (
-                Statement(
-                    """UPDATE invitations SET used_at = ? WHERE token_hash = ?
-                    AND used_at IS NULL AND expires_at > ?
-                    AND NOT EXISTS (
-                        SELECT 1 FROM recipients WHERE line_subject = ?
-                        AND NOT (active = 0 AND consented_at IS NULL)
-                    )""",
-                    (consumed_at, token_digest, iso_utc(now), line_subject),
-                ),
-                Statement(
-                    """INSERT INTO recipients (
-                        id, line_subject, display_name, consented_at,
-                        friendship_checked_at, active, created_at
-                    ) SELECT ?, ?, member_label, NULL, ?, 0, ? FROM invitations
-                    WHERE token_hash = ? AND used_at = ?
-                    ON CONFLICT (line_subject) DO UPDATE SET
-                        display_name = excluded.display_name,
-                        friendship_checked_at = excluded.friendship_checked_at,
-                        created_at = excluded.created_at
-                    WHERE recipients.active = 0 AND recipients.consented_at IS NULL""",
-                    (
-                        recipient_id,
-                        line_subject,
-                        iso_utc(friendship_checked_at),
-                        iso_utc(now),
-                        token_digest,
-                        consumed_at,
-                    ),
-                ),
-            )
-        )
-        return changes == [1, 1]
-
-    async def set_friendship(
-        self, line_subject: str, checked_at: datetime, is_friend: bool
-    ) -> bool:
-        rows = await self._store.execute(
-            Statement(
-                "UPDATE recipients SET friendship_checked_at = ? WHERE line_subject = ?",
-                (iso_utc(checked_at) if is_friend else None, line_subject),
-            )
-        )
-        return rows == 1 and is_friend
-
-    async def opt_in(self, line_subject: str, now: datetime) -> bool:
-        changed = await self._store.execute(
-            Statement(
-                """UPDATE recipients SET active = 1, consented_at = ?
-                WHERE line_subject = ? AND active = 0 AND friendship_checked_at IS NOT NULL""",
-                (iso_utc(now), line_subject),
-            )
-        )
-        return changed == 1
-
     async def recipient_is_active(self, line_subject: str) -> bool:
         rows = await self._store.fetch_all(
             Statement(
-                "SELECT 1 FROM recipients WHERE line_subject = ? AND active = 1 AND consented_at IS NOT NULL AND friendship_checked_at IS NOT NULL",
+                f"SELECT 1 FROM recipients WHERE line_subject = ? AND {may_receive()}",
                 (line_subject,),
             )
         )
@@ -179,7 +99,7 @@ class IdentityRepository:
     async def recipient_subject(self, recipient_id: str) -> str | None:
         rows = await self._store.fetch_all(
             Statement(
-                "SELECT line_subject FROM recipients WHERE id = ? AND active = 1 AND consented_at IS NOT NULL AND friendship_checked_at IS NOT NULL",
+                f"SELECT line_subject FROM recipients WHERE id = ? AND {may_receive()}",
                 (recipient_id,),
             )
         )

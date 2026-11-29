@@ -42,12 +42,12 @@ Replace D1, the Durable Object storage, LINE, hospital HTTP, the clock and rando
 
 ### 4. One shared fake per edge
 
-Each system edge has one fake, defined in a shared test helper module (such as `tests/conftest.py` or `tests/ntuh_reads.py`) and used everywhere. Extend that fake when a test needs more of it.
+Each system edge has one fake, defined in a shared test helper module (such as `tests/local_d1.py` or `tests/conftest.py`) and used everywhere. Extend that fake when a test needs more of it.
 
 - Why: copies drift apart, so two tests of the same behaviour can disagree about what D1 does.
 - Scope: `tests/`.
 - Kind: judgement.
-- History: an in-memory D1 stand-in that runs the real migrations is redefined in about ten test modules.
+- History: an in-memory D1 stand-in was redefined in about ten test modules until #276 gathered it into `tests/local_d1.py`.
 
 ## Modules
 
@@ -84,4 +84,4 @@ When new behaviour has an interface of its own, put it in a new module rather th
 - Why: a long file costs every later reader, agent or human, the whole file to find one seam.
 - Scope: `src/`, `scripts/`, `frontend/src/`.
 - Kind: judgement.
-- History: `ntuh_reader.py` (about 1,750 lines), `send_gate.py`, `worker.py` and `persistence.py` each pass 1,100 lines.
+- History: `ntuh_reader.py` (about 1,750 lines), `send_gate.py` and `worker.py` each pass 1,200 lines.

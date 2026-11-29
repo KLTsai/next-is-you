@@ -477,7 +477,6 @@ class SystemSendGate(_DurableObjectBase):
                 visit_id,
                 current_number=observation.current_number,
                 observed_at=observed_at,
-                consecutive_unusable_reads=0,
             )
             await repository.set_source_read(
                 visit_id,

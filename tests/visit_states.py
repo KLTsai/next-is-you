@@ -11,6 +11,7 @@ from datetime import date, datetime, timezone
 from typing import Sequence
 
 from next_is_you.persistence import SqlStore, Statement, VisitRepository
+from next_is_you.reminder_decision import Reminder, ReminderDecision
 from next_is_you.visit_lifecycle import visit_cutoff
 
 VISIT_DAY = date(2026, 9, 27)
@@ -55,6 +56,44 @@ async def add_draft(
         assert await repository.add_recipient(visit_id, recipient_id, now)
 
 
+async def store_reminder(
+    repository: VisitRepository,
+    kind: str,
+    *,
+    visit_id: str = "v1",
+    recipient_id: str = "r1",
+    skipped: bool = False,
+    now: datetime = SEEDED_AT,
+) -> int:
+    """Commit one reminder of `kind` the way a tick does. Returns how many stuck."""
+    state = await repository.reminder_state(visit_id)
+    return await repository.commit_reminders(
+        visit_id,
+        ReminderDecision(
+            (Reminder(recipient_id, kind, "synthetic", skipped=skipped),),
+            state.memory,
+        ),
+        observed_at=now,
+        now=now,
+    )
+
+
+async def sendable_event_id(
+    repository: VisitRepository,
+    kind: str,
+    *,
+    visit_id: str = "v1",
+    recipient_id: str = "r1",
+) -> str:
+    """The id of the reminder of `kind` that is waiting to be sent."""
+    (event,) = [
+        event
+        for event in await repository.retryable_events(visit_id)
+        if event["event_kind"] == kind and event["recipient_id"] == recipient_id
+    ]
+    return str(event["id"])
+
+
 async def send_in_flight(
     repository: VisitRepository,
     visit_id: str = "v1",
@@ -63,15 +102,15 @@ async def send_in_flight(
     now: datetime = SEEDED_AT,
 ) -> str:
     """A reminder of a running visit whose LINE request has not settled."""
-    event_id = f"{visit_id}-{recipient_id}-in-flight"
-    assert "created" == await repository.create_reminder(
-        event_id=event_id,
+    assert 1 == await store_reminder(
+        repository,
+        "unavailable",
         visit_id=visit_id,
         recipient_id=recipient_id,
-        event_kind="unavailable",
-        retry_key=f"retry-{event_id}",
-        payload_json="{}",
         now=now,
+    )
+    event_id = await sendable_event_id(
+        repository, "unavailable", visit_id=visit_id, recipient_id=recipient_id
     )
     assert await repository.begin_event_attempt(event_id, now) == 1
     return event_id

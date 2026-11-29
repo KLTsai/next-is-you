@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from dataclasses import fields
 from datetime import date, datetime, timezone
 from urllib.parse import parse_qs, urlparse
@@ -8,58 +7,19 @@ from urllib.parse import parse_qs, urlparse
 from httpx import ASGITransport, AsyncClient
 
 from local_d1 import LocalStore
-from next_is_you.auth import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME, issue_session
 from next_is_you.identity import IdentityRepository
 from next_is_you.line_login import VerifiedLineIdentity
-from next_is_you.line_messaging import FriendshipResult
 from next_is_you.persistence import VisitRepository
 from worker import create_app
-
-
-SECRET = "local-test-secret-with-at-least-32-bytes"
-
-
-class FakeOAuth:
-    async def verify_login(self, **_kwargs):
-        return VerifiedLineIdentity("line-recipient", "transient-user-token")
-
-
-class FakeFriendship:
-    def __init__(self, result: bool | None = True) -> None:
-        self.result = result
-        self.tokens: list[str] = []
-
-    async def check_friendship(self, user_access_token: str) -> FriendshipResult:
-        self.tokens.append(user_access_token)
-        return FriendshipResult(self.result)
-
-
-class FakeSendGate:
-    def __init__(self, visits: VisitRepository) -> None:
-        self.visits = visits
-        self.held = False
-
-    async def add_visit_recipient(
-        self, visit_id: str, recipient_id: str, now: datetime
-    ) -> bool:
-        return await self.visits.add_recipient(visit_id, recipient_id, now)
-
-    async def withdraw_recipient(self, recipient_id: str, _now: str) -> bool:
-        return await self.visits.withdraw_recipient(recipient_id)
-
-    async def hold_for_reconciliation(self) -> bool:
-        self.held = True
-        return True
-
-    async def resume_after_reconciliation(self, reconciled: bool) -> bool:
-        if not reconciled or not self.held:
-            return False
-        self.held = False
-        return True
-
-
-def run(coroutine):
-    return asyncio.run(coroutine)
+from line_identity_support import (
+    FakeFriendship,
+    FakeOAuth,
+    FakeSendGate,
+    SECRET,
+    csrf,
+    run,
+    set_session,
+)
 
 
 def make_app(store: LocalStore, friendship: FakeFriendship):
@@ -79,20 +39,6 @@ def make_app(store: LocalStore, friendship: FakeFriendship):
         send_gate=FakeSendGate(visit_repository),
         clock=lambda: 1_000,
     )
-
-
-def set_session(client: AsyncClient, subject: str, role: str, now: int = 1_000) -> None:
-    session = issue_session(subject, role, SECRET, now=now)
-    client.cookies.set(
-        SESSION_COOKIE_NAME, session.value, domain="family.example", path="/"
-    )
-    client.cookies.set(
-        CSRF_COOKIE_NAME, session.csrf_token, domain="family.example", path="/"
-    )
-
-
-def csrf(client: AsyncClient) -> dict[str, str]:
-    return {"x-csrf-token": client.cookies[CSRF_COOKIE_NAME]}
 
 
 def test_invitation_enrollment_checks_friendship_then_requires_explicit_consent():

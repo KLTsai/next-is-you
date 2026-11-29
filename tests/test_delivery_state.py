@@ -6,7 +6,6 @@ is checked against the real repository instead.
 
 from __future__ import annotations
 
-import importlib.util
 import io
 import json
 import os
@@ -19,13 +18,9 @@ from pathlib import Path
 
 import pytest
 
+from delivery_state_module import delivery_state
+
 ROOT = Path(__file__).resolve().parents[1]
-_spec = importlib.util.spec_from_file_location(
-    "delivery_state", ROOT / "scripts" / "delivery_state.py"
-)
-delivery_state = importlib.util.module_from_spec(_spec)
-sys.modules["delivery_state"] = delivery_state
-_spec.loader.exec_module(delivery_state)
 
 SNAPSHOTS = json.loads(
     (ROOT / "tests" / "fixtures" / "delivery_snapshots.json").read_text()

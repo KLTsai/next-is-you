@@ -21,7 +21,7 @@ from start_refusal_cases import (
     StartRefusalCase,
     seed_draft,
 )
-from test_local_acceptance_hospital_fallbacks import Journey, run_in_browser
+from browser_journey import Journey, run_in_browser
 
 # These journeys serve the built UI from dist/ through create_app.
 pytestmark = pytest.mark.usefixtures("built_ui")

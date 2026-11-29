@@ -17,7 +17,8 @@ from next_is_you.auth import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME, issue_sessio
 from next_is_you.identity import IdentityRepository
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.send_gate import SystemSendGate
-from test_scheduler_outbox import LocalD1, make_gate, seed
+from local_d1 import LocalD1
+from send_gate_support import make_gate, seed
 from worker import create_app
 
 SECRET = "stop-routes-test-secret-with-at-least-32-bytes"

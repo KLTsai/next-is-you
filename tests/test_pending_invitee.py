@@ -17,8 +17,8 @@ from next_is_you.identity import IdentityRepository
 from next_is_you.line_login import VerifiedLineIdentity
 from next_is_you.persistence import VisitRepository, iso_utc
 from next_is_you.send_gate import SystemSendGate
-from test_line_identity_routes import SECRET, FakeFriendship, csrf, set_session
-from test_local_acceptance import LocalContext
+from line_identity_support import FakeFriendship, SECRET, csrf, set_session
+from send_gate_support import LocalContext
 from worker import create_app
 
 ORGANIZER = "line-organizer"

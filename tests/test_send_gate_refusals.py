@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import pytest
 
-from test_scheduler_outbox import LocalD1, make_gate, seed
+from local_d1 import LocalD1
+from send_gate_support import make_gate, seed
 
 NOW = "2026-09-27T13:00:00Z"
 

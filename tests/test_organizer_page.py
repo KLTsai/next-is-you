@@ -32,7 +32,7 @@ from organizer_page import (
     visit_day,
 )
 from screens import SCREENS
-from test_rehearsal import rehearsal
+from rehearsal_support import rehearsal
 from worktree_bootstrap import require_frontend_toolchain
 
 REQUEST_FAILED_TEXT = "操作未完成，請重新載入後再試。"

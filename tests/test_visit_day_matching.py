@@ -8,49 +8,33 @@ stores (`03/醫師/角膜`, the room without 診 and the schedule's 診別).
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from ntuh_reads import ListRead, card, listing, of_doctor, plus, with_rows
-from test_ntuh_reader import (
+from ntuh_reads import card, listing, of_doctor, plus, with_rows
+from ntuh_reader_support import (
     DAY,
+    FakeSource,
     PAGE,
     SCHEDULE_FIXTURE,
-    SCHEDULE_FIRST_VISIT,
-    FakeSource,
     counts,
     gate_with_visit,
     page_with,
     seed_ntuh_at,
     taipei,
 )
+from visit_day_support import (
+    SwitchableSource,
+    VISIT_DAY,
+    at,
+    started_three_days_ahead,
+    tick_every_minute,
+)
 
 # This module serves NTUH reader values (#205).
 pytestmark = pytest.mark.usefixtures("serve_reader_values")
 
 SCHEDULE_FORM = "11/合成醫師丙/角膜"
-TAIPEI = timezone(timedelta(hours=8))
-
-
-class SwitchableSource(FakeSource):
-    """A source whose light table changes between reads, whatever the read count."""
-
-    def __init__(self, page: ListRead, **kwargs) -> None:
-        super().__init__(page, **kwargs)
-        self._page = page
-
-    @property
-    def page(self) -> ListRead:
-        return self._page
-
-    @page.setter
-    def page(self, page: ListRead) -> None:
-        self._page = self.script[0] = page
-
-
-def at(day, hour: int, minute: int = 0) -> datetime:
-    return datetime(day.year, day.month, day.day, hour, minute, tzinfo=TAIPEI)
 
 
 @pytest.mark.asyncio
@@ -92,32 +76,6 @@ async def test_the_visit_runs_once_numbers_appear_after_an_early_start() -> None
     assert counts(database, "v")[:2] == ("usable", "none")
 
 
-# The day-3 Start and the visit-day tick below use the schedule fixture's first
-# clinic: a schedule-picked `03/合成醫師甲/角膜` in the morning. The hospital shows
-# that clinic on the visit day as the card `03 診 / 合成醫師甲 / 普通門診`, the shape
-# captured on 2026-11-20.
-MORNING_CLINIC = "03/合成醫師甲/角膜"
-VISIT_DAY = SCHEDULE_FIRST_VISIT
-
-
-async def started_three_days_ahead(source, *, patient: int = 14):
-    database, gate = await gate_with_visit(source)
-    await seed_ntuh_at(
-        database,
-        gate,
-        "v",
-        VISIT_DAY,
-        clinic_code=MORNING_CLINIC,
-        session="morning",
-        patient=patient,
-    )
-    started = await gate.start_visit(
-        "v", at(VISIT_DAY - timedelta(days=3), 14).isoformat()
-    )
-    assert started == {"state": "active"}
-    return database, gate
-
-
 @pytest.mark.asyncio
 async def test_a_visit_started_three_days_ahead_reaches_a_near_reminder() -> None:
     source = SwitchableSource(
@@ -146,16 +104,6 @@ async def test_a_doctor_absent_on_the_day_needs_attention_with_the_reason() -> N
 
     assert tick["events_created"] == 0
     assert counts(database, "v")[:2] == ("unavailable", "card_not_found")
-
-
-async def tick_every_minute(gate, start: datetime, end: datetime) -> int:
-    """Run the one-minute cron from start to end inclusive; return events made."""
-    created = 0
-    now = start
-    while now <= end:
-        created += (await gate.scheduled_tick(now.isoformat()))["events_created"]
-        now += timedelta(minutes=1)
-    return created
 
 
 @pytest.mark.asyncio

@@ -28,7 +28,6 @@ from next_is_you.domain import (
 )
 from next_is_you.hospital_registry import forget_other_days
 from next_is_you.ntuh_reader import STATE_KEY, FetchedPage
-from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from ntuh_reads import (
     DetailRead,
     card,
@@ -37,11 +36,10 @@ from ntuh_reads import (
     progress,
     with_rows,
 )
-from test_ntuh_reader import (
+from ntuh_reader_support import (
     CHECK_IN_ORDER_CLINIC,
     DAY,
     PAGE,
-    LocalDurableStorage,
     TwoPageSource,
     counts,
     gate_with_visit,
@@ -51,14 +49,16 @@ from test_ntuh_reader import (
     seed_ntuh_at,
     taipei,
 )
-from test_visit_day_matching import (
-    SCHEDULE_FIXTURE,
-    VISIT_DAY,
+from send_gate_support import LocalDurableStorage
+from ntuh_reader_support import SCHEDULE_FIXTURE
+from visit_day_support import (
     SwitchableSource,
+    VISIT_DAY,
     at,
     started_three_days_ahead,
     tick_every_minute,
 )
+from ntuh_detail_support import BLANK_LIST, kinds, running_visit, tick
 
 # This module serves NTUH reader values (#205).
 pytestmark = pytest.mark.usefixtures("serve_reader_values")
@@ -68,7 +68,6 @@ SERVICE_ID = "8000011"
 
 
 NO_CARD = with_rows(PAGE, of_doctor("合成醫師丙"), doctor="其他醫師")
-BLANK_LIST = page_with("")
 UNUSABLE_PAGES = [
     pytest.param(FetchedPage(404, ""), id="not-found"),
     pytest.param(FetchedPage(410, ""), id="gone"),
@@ -77,23 +76,6 @@ UNUSABLE_PAGES = [
     pytest.param(progress(room="合成科 99診", current=26, highest=30), id="room"),
     pytest.param(progress(room="合成科 111診", current=26, highest=30), id="111"),
 ]
-
-
-async def running_visit(source, *, patient: int = 28, session: str = "afternoon"):
-    """A visit on the fixture clinic that is already running on its day."""
-    database, gate = await gate_with_visit(source)
-    await seed_ntuh_at(database, gate, "v", DAY, session=session, patient=patient)
-    repository = VisitRepository(CloudflareD1Store(database))
-    assert await repository.lifecycle.start("v", taipei(0, 1))
-    return database, gate
-
-
-async def tick(gate, hour: int, minute: int) -> dict:
-    return await gate.scheduled_tick(taipei(hour, minute).isoformat())
-
-
-async def kinds(gate) -> list[str]:
-    return [event["event_kind"] for event in (await gate.test_snapshot())["events"]]
 
 
 def stored_number(database):

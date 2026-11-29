@@ -32,7 +32,8 @@ from next_is_you.domain import (
 from next_is_you.identity import IdentityRepository
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.send_gate import SystemSendGate
-from test_scheduler_outbox import LocalD1, LocalDurableStorage, make_gate, seed
+from local_d1 import LocalD1
+from send_gate_support import LocalDurableStorage, make_gate, seed
 from worker import create_app
 
 SECRET = "failed-step-test-secret-with-at-least-32-bytes"

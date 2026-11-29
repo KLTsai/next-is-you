@@ -9,11 +9,11 @@ from httpx import ASGITransport, AsyncClient
 from local_d1 import LocalStore
 from next_is_you.identity import IdentityRepository
 from next_is_you.persistence import VisitRepository
-from test_line_identity_routes import (
-    SECRET,
+from line_identity_support import (
     FakeFriendship,
     FakeOAuth,
     FakeSendGate,
+    SECRET,
     csrf,
     run,
     set_session,

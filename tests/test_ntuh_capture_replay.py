@@ -12,7 +12,6 @@ Nothing here reaches the hospital.
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
 import re
 from urllib.parse import parse_qsl
 
@@ -24,22 +23,11 @@ from next_is_you.ntuh_reader import ListRow, parse_light_table, parse_request_to
 from next_is_you.ntuh_detail import (
     ExpectedCall,
     NumberStatus,
-    ProgressObservation,
-    parse_detail_page,
 )
 
 from ntuh_reads import card, listing, served
-from test_ntuh_reader import TwoPageSource, reader
-
-CAPTURES = Path(__file__).parent / "fixtures" / "hospitals" / "ntuh_captures"
-
-# The status words of the page's 所有燈號狀態 list, as a person reads them.
-_STATES = {
-    "未報到": "not_checked_in",
-    "初診": "first_visit",
-    "已報到": "checked_in",
-    "看診中": "in_consultation",
-}
+from ntuh_reader_support import TwoPageSource, reader
+from ntuh_captures import CAPTURES, capture, cards, detail, numbers_as_shown
 
 
 _NAMED_CAPTURE = re.compile(
@@ -82,36 +70,6 @@ def test_the_scan_rejects_a_token_value_other_than_the_placeholder() -> None:
     # Cookie or session text anywhere in a page is still caught.
     cookie = selector.replace("</html>", "Set-Cookie: a=b</html>")
     assert _REQUEST_TEXT.search(cookie.replace(_PLACEHOLDER_TOKEN_FIELD, ""))
-
-
-def capture(name: str) -> str:
-    return (CAPTURES / name).read_text(encoding="utf-8")
-
-
-def numbers_as_shown(listing: str) -> tuple[NumberStatus, ...]:
-    """The 所有燈號狀態 list written the way the page shows it.
-
-    It maps the page's visible words, while the parser reads the tag classes, so
-    the two disagree when the parser misreads a tag.
-
-    "2 未報到 14 報到10" is number 2 not checked in and number 14 checked in as the
-    tenth to check in.
-    """
-    words = listing.split()
-    statuses = []
-    for number, status in zip(words[::2], words[1::2], strict=True):
-        if status.startswith("報到"):
-            statuses.append(NumberStatus(int(number), "checked_in", int(status[2:])))
-        else:
-            statuses.append(NumberStatus(int(number), _STATES[status]))
-    return tuple(statuses)
-
-
-def detail(name: str) -> ProgressObservation:
-    status, observation = parse_detail_page(capture(name))
-    assert status == "ok"
-    assert observation is not None
-    return observation
 
 
 def test_orthopedics_number_order_page_2026_11_23() -> None:
@@ -254,12 +212,6 @@ def test_blank_clinic_page_has_no_light_and_no_numbers_2026_11_20() -> None:
     assert page.highest_called is None
     assert page.expected == ()
     assert page.numbers == ()
-
-
-def cards(name: str) -> list[ListRow]:
-    status, rows = parse_light_table(capture(name))
-    assert status == "ok"
-    return rows
 
 
 def test_orthopedics_morning_list_2026_11_23() -> None:

@@ -19,10 +19,10 @@ from next_is_you.domain import (
     MatchQuery,
 )
 from ntuh_reads import schedule
-from test_ntuh_reader import (
+from ntuh_reader_support import (
+    FakeSource,
     SCHEDULE_FIRST_VISIT,
     SCHEDULE_FIXTURE,
-    FakeSource,
     reader,
 )
 

@@ -16,9 +16,9 @@ from local_d1 import MIGRATIONS, LocalD1
 from next_is_you.alerts import REMINDER_CAP, REMINDER_KINDS
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.scheduler import OutboxScheduler
-from test_scheduler_outbox import (
-    accept_database_edits,
+from send_gate_support import (
     RecordingLine,
+    accept_database_edits,
     make_gate,
     seed,
     tick,

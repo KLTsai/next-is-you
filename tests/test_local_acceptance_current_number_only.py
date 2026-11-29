@@ -22,12 +22,12 @@ from next_is_you.identity import IdentityRepository
 from next_is_you.persistence import VisitRepository
 from next_is_you.send_gate import SystemSendGate
 from synthetic_hospital import SYNTHETIC_ID, SYNTHETIC_NAME, synthetic_entry
-from test_local_acceptance import (
+from send_gate_support import LocalContext
+from local_acceptance_support import (
+    LocalTestBindingApp,
     NOW,
     NOW_TEXT,
     SECRET,
-    LocalContext,
-    LocalTestBindingApp,
 )
 from worker import create_app
 

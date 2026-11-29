@@ -8,23 +8,14 @@ or production. No request leaves the local test server.
 
 from __future__ import annotations
 
-import json
-import threading
-import time
+from collections.abc import Iterator
 from datetime import date, timedelta
-from typing import Any, Iterator
 
 import pytest
-import uvicorn
-from playwright.sync_api import Page, expect, sync_playwright
+from playwright.sync_api import Page, expect
 
-from local_d1 import LocalD1, LocalStore
-from local_worker import loopback_listener
 from next_is_you import hospital_registry
 from next_is_you.domain import ClinicRoster
-from next_is_you.identity import IdentityRepository
-from next_is_you.persistence import VisitRepository
-from next_is_you.send_gate import SystemSendGate
 from synthetic_hospital import (
     FULL_SCHEDULE_ID,
     FULL_SCHEDULE_NAME,
@@ -33,171 +24,15 @@ from synthetic_hospital import (
     full_schedule_entry,
     unsupported_entry,
 )
-from test_local_acceptance import (
-    NOW,
-    NOW_TEXT,
-    SECRET,
-    LocalContext,
-    LocalTestBindingApp,
-)
-from worker import create_app
+from browser_journey import Journey, run_in_browser
 
 # These journeys serve the built UI from dist/ through create_app.
 pytestmark = pytest.mark.usefixtures("built_ui")
 
 
-class RegistryReaderBindingApp(LocalTestBindingApp):
-    """Local test binding that also routes reads through the hospital registry."""
-
-    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
-        if scope["path"].startswith(("/__niy006_test/", "/api/", "/auth/")):
-            scope = {
-                **scope,
-                "env": {
-                    "NIY006_LOCAL_TEST_MODE": "1",
-                    "NIY_ENVIRONMENT": "local-test",
-                    "NTUH_READER_ENABLED": "1",
-                },
-            }
-            await self.app(scope, receive, send)
-            return
-        await self.app(scope, receive, send)
-
-
-class Journey:
-    def __init__(self) -> None:
-        self.database = LocalStore()
-        self.requested: list[str] = []
-        self.database.connection.execute(
-            """INSERT INTO recipients (
-                id, line_subject, display_name, consented_at,
-                friendship_checked_at, active, created_at
-            ) VALUES ('selected-family', 'U00000000000000000000000000000001',
-                'Selected family', ?, ?, 1, ?)""",
-            (NOW_TEXT, NOW_TEXT, NOW_TEXT),
-        )
-        # A test changes these before the server starts.
-        self.now = NOW
-        self.gate = SystemSendGate(
-            LocalContext(),
-            {
-                "DB": self.database.database,
-                "NIY006_LOCAL_TEST_MODE": "1",
-                "NIY_ENVIRONMENT": "local-test",
-                "NTUH_READER_ENABLED": "1",
-            },
-        )
-
-    def app(self) -> Any:
-        self.web = create_app(
-            settings={
-                "session_secret": SECRET,
-                "organizer_subjects": {"niy006-synthetic-organizer"},
-            },
-            identity_repository=IdentityRepository(self.database),
-            visit_repository=VisitRepository(self.database),
-            send_gate=self.gate,
-            clock=lambda: self.now.timestamp(),
-        )
-        return RegistryReaderBindingApp(self.web)
-
-    def unbind_gate(self) -> None:
-        """The Worker serves on with no send gate binding."""
-        self.web.state.send_gate = None
-
-    def visits(self) -> list[tuple[Any, ...]]:
-        rows = self.database.connection.execute(
-            "SELECT hospital, visit_date, clinic_code, state FROM visits"
-        ).fetchall()
-        return [tuple(row) for row in rows]
-
-    def stored_visit(self, visit_id: str) -> dict[str, Any]:
-        """The visit's row and recipients, without what its last read recorded."""
-        row = self.database.connection.execute(
-            "SELECT * FROM visits WHERE id = ?", (visit_id,)
-        ).fetchone()
-        recipients = self.database.connection.execute(
-            """SELECT recipient_id FROM visit_recipients
-            WHERE visit_id = ? ORDER BY recipient_id""",
-            (visit_id,),
-        ).fetchall()
-        stored = {
-            column: row[column]
-            for column in row.keys()
-            if not column.startswith("latest_source_read_")
-        }
-        return stored | {"recipients": [item[0] for item in recipients]}
-
-    def deactivate_recipient(self) -> None:
-        """The recipient can no longer receive reminders."""
-        self.database.connection.execute(
-            "UPDATE recipients SET active = 0 WHERE id = 'selected-family'"
-        )
-
-    def diverge_send_record(self) -> None:
-        """The gate's send record no longer matches the database."""
-        self.gate.ctx.storage.values["scheduler_ledger_digest"] = "another dataset"
-
-    def hide_visits_from_gate(self) -> None:
-        """The gate reads a database without the visits the page lists."""
-        self.gate.env["DB"] = LocalD1()
-
-    async def line_requests(self) -> list[dict[str, Any]]:
-        """What the local-test fake LINE sender was asked to send."""
-        return json.loads(await self.gate.ctx.storage.get("test_line_requests") or "[]")
-
-    def outbound_events(self) -> int:
-        return self.database.connection.execute(
-            "SELECT COUNT(*) FROM outbound_events"
-        ).fetchone()[0]
-
-
 @pytest.fixture
 def journey() -> Iterator[Journey]:
     yield Journey()
-
-
-def run_in_browser(journey: Journey, steps: Any, screen: dict) -> None:
-    with loopback_listener() as (listener, origin):
-        server = uvicorn.Server(
-            uvicorn.Config(journey.app(), log_level="error", lifespan="off")
-        )
-        thread = threading.Thread(
-            target=server.run, kwargs={"sockets": [listener]}, daemon=True
-        )
-        thread.start()
-        deadline = time.monotonic() + 10
-        while not server.started and thread.is_alive() and time.monotonic() < deadline:
-            time.sleep(0.01)
-        assert server.started, "local HTTP test server did not start"
-
-        try:
-            with sync_playwright() as playwright:
-                browser = playwright.chromium.launch()
-                context = browser.new_context(**screen)
-                context.route(
-                    "**/*",
-                    lambda route: (
-                        route.continue_()
-                        if route.request.url.startswith(origin)
-                        else route.abort()
-                    ),
-                )
-                page = context.new_page()
-                page.on(
-                    "request", lambda request: journey.requested.append(request.url)
-                )
-                page.goto(origin, wait_until="networkidle")
-                page.get_by_role("button", name="本機合成測試登入").click()
-                page.locator("#visit-form").wait_for()
-                steps(page)
-                browser.close()
-        finally:
-            server.should_exit = True
-            thread.join(timeout=10)
-            assert not thread.is_alive(), "local HTTP test server did not stop"
-
-    assert all(url.startswith(origin) for url in journey.requested)
 
 
 def test_unsupported_hospital_cannot_be_selected_or_saved(

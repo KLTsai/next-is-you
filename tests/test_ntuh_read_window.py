@@ -14,8 +14,8 @@ import pytest
 from next_is_you.domain import ReadSkipped
 from next_is_you.ntuh_reader import FetchedPage
 from ntuh_reads import listing, progress
-from test_ntuh_detail_reading import BLANK_LIST, kinds, running_visit, tick
-from test_ntuh_reader import (
+from ntuh_detail_support import BLANK_LIST, kinds, running_visit, tick
+from ntuh_reader_support import (
     DAY,
     PAGE,
     TwoPageSource,
@@ -26,7 +26,7 @@ from test_ntuh_reader import (
     seed_ntuh_at,
     taipei,
 )
-from test_visit_day_matching import tick_every_minute
+from visit_day_support import tick_every_minute
 
 # This module serves NTUH reader values (#205).
 pytestmark = pytest.mark.usefixtures("serve_reader_values")

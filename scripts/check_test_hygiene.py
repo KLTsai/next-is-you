@@ -160,8 +160,8 @@ def check(tests_dir: Path, allowlist: Path, root: Path) -> list[str]:
             else:
                 why = (
                     f"uses the private name {name}; assert through the public interface"
-                rule = "rule 1"
                 )
+                rule = "rule 1"
             errors.append(f"{rel}:{line}: {why} ({STANDARDS} {rule})")
     for key in sorted(allowed - seen):
         errors.append(

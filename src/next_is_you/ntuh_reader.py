@@ -42,6 +42,7 @@ from html.parser import HTMLParser
 from typing import Any, Awaitable, Callable, Mapping, Protocol
 from urllib.parse import parse_qs, urlencode, urlparse
 
+from next_is_you.clinic_memory import ClinicMemory, PageFacts
 from next_is_you.domain import (
     ClinicOption,
     ExpectedCall,
@@ -1003,7 +1004,7 @@ class NtuhProgressReader:
             states[blocked_key] = {"blocked": True}
             await self._save(states, scope.visit_date)
             return ReadFailed("unavailable", "access_denied")
-        if entry.get("ended"):
+        if ClinicMemory(entry).ended:
             return ReadSkipped("clinic_ended")
         if states.get(blocked_key, {}).get("blocked"):
             return ReadFailed("unavailable", "access_denied")
@@ -1073,7 +1074,7 @@ class NtuhProgressReader:
         if not rows:
             # Once the clinic has called, its card going away is how this source
             # ends a clinic. Before that, a card that is not listed is a finding.
-            if entry.get("called"):
+            if ClinicMemory(entry).called:
                 return self._blank_list_read(entry, fetched=fetched)
             # Before the session's published start the finding is recorded but
             # is not an unusable read, so nobody is messaged for it.
@@ -1105,22 +1106,23 @@ class NtuhProgressReader:
     ) -> QueueObservation | ReadSkipped | ReadFailed:
         """What the list card says: its number, or that it shows none."""
         text = card.current.strip()
+        memory = ClinicMemory(entry)
         progress = QueueObservation(
             scope=scope,
             observed_at=read_at.isoformat(),
             current_number=None,
             substitute_doctor=substitute,
             check_in_order=bool(card.check_in_order),
-            called_in_session=bool(entry.get("called")),
+            called_in_session=memory.called,
         )
         if card.check_in_order:
             return ReadSkipped(
-                "check_in_order" if entry.get("called") else "clinic_not_started",
+                "check_in_order" if memory.called else "clinic_not_started",
                 substitute_doctor=substitute,
                 progress=progress,
             )
         if not text:
-            if entry.get("called"):
+            if memory.called:
                 return self._blank_list_read(entry, fetched=fetched)
             # A clinic that has never shown a number today has not started, and
             # that is not a failed read.
@@ -1132,7 +1134,7 @@ class NtuhProgressReader:
             return ReadFailed("invalid", "invalid_data")
         if fetched:
             # A called number opens the watch and clears any run of blank reads.
-            entry["called"] = True
+            memory.mark_called()
             entry["card_number"] = number
             entry["blanks"] = 0
             entry["due_at"] = (now + MIN_READ_INTERVAL).isoformat()
@@ -1157,9 +1159,10 @@ class NtuhProgressReader:
         """
         blanks = int(entry.get("blanks", 0)) + (1 if fetched else 0)
         entry["blanks"] = blanks
+        memory = ClinicMemory(entry)
         if blanks >= END_BLANK_READS:
-            entry["ended"] = True
-        if entry.get("ended"):
+            memory.end()
+        if memory.ended:
             return ReadSkipped("clinic_ended")
         return ReadFailed("unavailable", "empty_result")
 
@@ -1230,7 +1233,7 @@ class NtuhProgressReader:
 
     @staticmethod
     def _list_is_due(entry: dict[str, Any], now: datetime) -> bool:
-        if entry.get("called"):
+        if ClinicMemory(entry).called:
             return False
         due = _parse(entry.get("list_due_at"))
         return due is None or now >= due
@@ -1258,13 +1261,8 @@ class NtuhProgressReader:
             entry["substitute"] = bool(listed.get("substitute"))
         if service_id and service_id != entry.get("page_id"):
             # What was learnt from one page says nothing about another.
-            for fact in (
-                "baseline",
-                "card_number",
-                "top_called",
-                "light_rechecked",
-                "went_blank",
-            ):
+            ClinicMemory(entry).forget_page()
+            for fact in ("baseline", "card_number", "light_rechecked"):
                 entry.pop(fact, None)
         if service_id:
             entry["service_id"] = entry["page_id"] = service_id
@@ -1322,13 +1320,15 @@ class NtuhProgressReader:
         """
         page = _progress_from_json(detail)
         signature = _signature(page)
-        if fetched and not entry.get("called"):
+        memory = ClinicMemory(entry)
+        proves_call = False
+        if fetched and not memory.called:
             baseline = entry.setdefault("baseline", signature)
             if any(
                 value is not None and value != frozen
                 for value, frozen in zip(signature, baseline)
             ):
-                entry["called"] = True
+                proves_call = True
             elif (
                 page.current_light is not None
                 and not page.check_in_order
@@ -1338,12 +1338,15 @@ class NtuhProgressReader:
                 # session's own, says whether the clinic called it.
                 entry["light_rechecked"] = True
                 entry["list_due_at"] = read_at.isoformat()
-        called = bool(entry.get("called"))
-        previous_top = int(entry.get("top_called") or 0)
-        frozen_top = (entry.get("baseline") or _NO_BASELINE)[1]
-        if fetched and called and page.highest_called not in (None, frozen_top):
+        if fetched:
             # A highest called left from before the session is not this session's.
-            entry["top_called"] = max(page.highest_called, previous_top)
+            memory.observe(
+                _page_facts(page),
+                read_at,
+                proves_call=proves_call,
+                carried_over=(entry.get("baseline") or _NO_BASELINE)[1],
+            )
+        called = memory.called
         substitute = bool(entry.get("substitute"))
         progress = QueueObservation(
             scope=scope,
@@ -1377,7 +1380,7 @@ class NtuhProgressReader:
             return ReadSkipped(
                 "check_in_order", substitute_doctor=substitute, progress=progress
             )
-        if page.highest_called is not None and page.highest_called < previous_top:
+        if page.highest_called is not None and memory.is_below_top(page.highest_called):
             # The highest called only grows within a session, so a lower one is a
             # later block starting its own numbers on the same page.
             return self._unobserved(
@@ -1387,11 +1390,11 @@ class NtuhProgressReader:
             # Pages go blank for good when a clinic ends; the blank is not a
             # failed read and sends nothing (#138 owns the end of a visit).
             if fetched:
-                entry["went_blank"] = True
+                memory.went_blank()
             return ReadSkipped(
                 "blank_after_call", substitute_doctor=substitute, progress=progress
             )
-        if fetched and entry.pop("went_blank", False):
+        if fetched and memory.calling_resumed():
             # Calling resumed, so the blank was a pause, which no one has observed.
             self._record_unobserved(entry, scope, "midday_blank")
         # This validates the read and requested scope, not the physical room light.
@@ -1421,10 +1424,8 @@ class NtuhProgressReader:
         entry: dict[str, Any], scope: ClinicScope, situation: str
     ) -> None:
         """Log it once per clinic and day, with nothing that names a patient."""
-        recorded = entry.setdefault("unobserved", [])
-        if situation in recorded:
+        if not ClinicMemory(entry).record_unobserved(situation):
             return
-        recorded.append(situation)
         print(
             json.dumps(
                 {
@@ -1511,7 +1512,7 @@ class NtuhProgressReader:
             # as soon as a number appears.
             interval = (
                 MIN_READ_INTERVAL
-                if entry.get("called") or entry.get("service_id")
+                if ClinicMemory(entry).called or entry.get("service_id")
                 else PRE_ACTIVE_READ_INTERVAL
             )
             entry["due_at"] = (now + interval).isoformat()
@@ -1585,7 +1586,11 @@ def _same_room(page_room: str, room: str) -> bool:
 
 def _signature(page: ProgressObservation) -> list[int | None]:
     """The values that move when a clinic calls, in `_NO_BASELINE` order."""
-    return [page.current_light, page.highest_called, page.check_in_position]
+    return _page_facts(page).key()
+
+
+def _page_facts(page: ProgressObservation) -> PageFacts:
+    return PageFacts(page.current_light, page.highest_called, page.check_in_position)
 
 
 def _progress_to_json(progress: ProgressObservation) -> dict[str, Any]:

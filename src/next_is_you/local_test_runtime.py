@@ -12,6 +12,7 @@ import json
 from dataclasses import replace
 from typing import Any, Mapping, get_args
 
+from next_is_you.clinic_memory import waiting_reason
 from next_is_you.domain import (
     CallKind,
     ClinicRoster,
@@ -91,12 +92,8 @@ class LocalTestHospitalReader:
         )
         # The same outcomes a hospital's reader gives for these two facts, so the
         # local rehearsal cannot evaluate a number a reader would never report.
-        waiting = (
-            "clinic_not_started"
-            if observation.called_in_session is False
-            else "check_in_order"
-            if observation.check_in_order
-            else None
+        waiting = waiting_reason(
+            observation.called_in_session, observation.check_in_order
         )
         if waiting is not None:
             return ReadSkipped(

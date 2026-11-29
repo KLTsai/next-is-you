@@ -364,81 +364,174 @@ def green_gates():
     return [check_run(name, run_id=i + 10) for i, name in enumerate(GATES)]
 
 
-def fake_checks(monkeypatch, runs):
-    monkeypatch.setattr(
-        delivery_state, "_gh_pages", lambda fact, endpoint: [{"check_runs": runs}]
-    )
-    return delivery_state._read_checks("checks", "abc")
+MAIN = "9" * 40
 
 
-def test_checks_ignore_the_promote_workflows_own_run(monkeypatch):
+class FakeGitHub:
+    """The `gh` and `git` commands the reading layer runs, answering from facts.
+
+    This is the system edge of delivery_state.py: everything above it runs for
+    real. Every fact has a quiet default (green main, nothing deployed, no tags,
+    no release), so a test sets only the facts it is about.
+    """
+
+    def __init__(self):
+        self.main_sha = MAIN
+        self.check_pages = [{"check_runs": green_gates()}]
+        self.deployments = {"staging": [], "prod": []}
+        self.statuses_read = []
+        self.promote_runs = []  # newest created first, each a list of jobs
+        self.tags = {}
+        self.release_pages = [[]]
+        self.release_prs = []
+        self.gap = {"status": "ahead", "files": [{"filename": "a.py"}]}
+        self.on_main = True
+        self.variable = (1, "", "gh: Not Found (HTTP 404)")
+        # Substring of a command line -> what it prints, or what it says on stderr
+        # while failing. They answer before any recorded fact does.
+        self.raw = {}
+        self.failing = {}
+
+    def deploy(self, environment, *shas):
+        """Successful deployments to an environment, newest first."""
+        for sha in shas:
+            self.deployments[environment].append(
+                {"id": 1 + sum(map(len, self.deployments.values())), "sha": sha}
+            )
+
+    def run(self, args, **kwargs):
+        """Stands in for subprocess.run."""
+        command = " ".join(args)
+        for key, stderr in self.failing.items():
+            if key in command:
+                return subprocess.CompletedProcess(args, 1, "", stderr)
+        for key, stdout in self.raw.items():
+            if key in command:
+                return subprocess.CompletedProcess(args, 0, stdout, "")
+        if args[:2] == ["gh", "api"] and "/actions/variables/" in command:
+            code, stdout, stderr = self.variable
+            return subprocess.CompletedProcess(args, code, stdout, stderr)
+        return subprocess.CompletedProcess(args, 0, self.answer(args), "")
+
+    def answer(self, args):
+        if args[:3] == ["gh", "pr", "list"]:
+            return json.dumps(self.release_prs)
+        if args[:2] == ["git", "ls-remote"]:
+            return "".join(
+                f"{sha}\trefs/tags/{tag}\n" for tag, sha in self.tags.items()
+            )
+        if args[:2] == ["git", "log"]:
+            return ""  # no config was ever committed live
+        assert args[:2] == ["gh", "api"], f"unexpected command {args}"
+        paginated = "--paginate" in args
+        endpoint = args[-1]
+        # gh without --paginate returns the first page only.
+        if "/check-runs" in endpoint:
+            return json.dumps(self.check_pages if paginated else self.check_pages[0])
+        if endpoint.endswith("/releases?per_page=100"):
+            return json.dumps(
+                self.release_pages if paginated else self.release_pages[0]
+            )
+        if endpoint.endswith("/commits/main"):
+            return json.dumps({"sha": self.main_sha})
+        if "/compare/" in endpoint:
+            if "per_page=1" in endpoint:
+                return json.dumps({"status": "ahead" if self.on_main else "diverged"})
+            return json.dumps(self.gap)
+        if "/deployments?environment=" in endpoint:
+            environment = endpoint.split("environment=")[1].split("&")[0]
+            return json.dumps(self.deployments[environment])
+        if endpoint.endswith("/statuses"):
+            self.statuses_read.append(
+                int(endpoint.split("/deployments/")[1].split("/")[0])
+            )
+            return json.dumps([{"state": "success"}])
+        if "workflows/promote.yml/runs" in endpoint:
+            ids = range(len(self.promote_runs), 0, -1)
+            return json.dumps({"workflow_runs": [{"id": i} for i in ids]})
+        if endpoint.endswith("/jobs"):
+            run_id = int(endpoint.split("/runs/")[1].split("/")[0])
+            return json.dumps(
+                {"jobs": self.promote_runs[len(self.promote_runs) - run_id]}
+            )
+        raise AssertionError(f"unexpected endpoint {endpoint}")
+
+
+@pytest.fixture
+def github(monkeypatch):
+    fake = FakeGitHub()
+    monkeypatch.setattr(subprocess, "run", fake.run)
+    monkeypatch.delenv("STAGING_DEPLOY_PAUSED", raising=False)
+    return fake
+
+
+def main_checks(github, runs):
+    github.check_pages = [{"check_runs": runs}]
+    main = delivery_state.read_snapshot().main
+    return main.checks, main.failed
+
+
+def test_checks_ignore_the_promote_workflows_own_run(github):
     runs = [*green_gates(), check_run("Promote guard", "in_progress", None, 99)]
-    assert fake_checks(monkeypatch, runs) == ("success", ())
+    assert main_checks(github, runs) == ("success", ())
 
 
-def test_checks_ignore_a_cancelled_staging_deploy(monkeypatch):
+def test_checks_ignore_a_cancelled_staging_deploy(github):
     runs = [*green_gates(), check_run("Deploy staging", conclusion="cancelled")]
-    assert fake_checks(monkeypatch, runs) == ("success", ())
+    assert main_checks(github, runs) == ("success", ())
 
 
-def test_checks_ignore_release_please_and_summary(monkeypatch):
+def test_checks_ignore_release_please_and_summary(github):
     runs = [
         *green_gates(),
         check_run("Release Please", conclusion="failure"),
         check_run("Summary", conclusion="failure"),
     ]
-    assert fake_checks(monkeypatch, runs) == ("success", ())
+    assert main_checks(github, runs) == ("success", ())
 
 
-def test_a_failed_gate_is_named(monkeypatch):
+def test_a_failed_gate_is_named(github):
     runs = green_gates()
     runs[1] = check_run("Type check", conclusion="failure", run_id=11)
-    assert fake_checks(monkeypatch, runs) == ("failure", ("Type check",))
+    assert main_checks(github, runs) == ("failure", ("Type check",))
 
 
 @pytest.mark.parametrize(
     "conclusion",
     ["skipped", "neutral", "stale", "startup_failure", "cancelled", "timed_out"],
 )
-def test_a_gate_that_finished_without_succeeding_is_not_green(monkeypatch, conclusion):
+def test_a_gate_that_finished_without_succeeding_is_not_green(github, conclusion):
     # Green means every gate succeeded, not that none of them is known to fail.
     # The gate is named with how it ended, so the captain is not sent looking
     # for a red job that is not there.
     runs = green_gates()
     runs[4] = check_run("Migration check", conclusion=conclusion, run_id=14)
-    assert fake_checks(monkeypatch, runs) == (
+    assert main_checks(github, runs) == (
         "failure",
         (f"Migration check: {conclusion}",),
     )
 
 
-def test_checks_are_read_across_every_page(monkeypatch):
+def test_checks_are_read_across_every_page(github):
     gates = green_gates()
-    pages = [{"check_runs": gates[:6]}, {"check_runs": gates[6:]}]
-    seen = []
-
-    def fake_run(fact, args):
-        seen.append(args)
-        return json.dumps(pages)
-
-    monkeypatch.setattr(delivery_state, "_run", fake_run)
-    assert delivery_state._read_checks("checks", "abc") == ("success", ())
-    assert "--paginate" in seen[0]
+    github.check_pages = [{"check_runs": gates[:6]}, {"check_runs": gates[6:]}]
+    main = delivery_state.read_snapshot().main
+    assert (main.checks, main.failed) == ("success", ())
 
 
-def test_a_missing_or_unfinished_gate_is_pending(monkeypatch):
-    assert fake_checks(monkeypatch, green_gates()[:-1]) == ("pending", ())
+def test_a_missing_or_unfinished_gate_is_pending(github):
+    assert main_checks(github, green_gates()[:-1]) == ("pending", ())
     runs = green_gates()
     runs[0] = check_run("Formatting and lint", "in_progress", None, 10)
-    assert fake_checks(monkeypatch, runs) == ("pending", ())
+    assert main_checks(github, runs) == ("pending", ())
 
 
-def test_a_rerun_gate_counts_by_its_latest_run(monkeypatch):
+def test_a_rerun_gate_counts_by_its_latest_run(github):
     runs = [
         *green_gates(),
         check_run("Build", conclusion="failure", run_id=1),
     ]
-    assert fake_checks(monkeypatch, runs) == ("success", ())
+    assert main_checks(github, runs) == ("success", ())
 
 
 # The pause variable. ci.yml skips Deploy staging on
@@ -459,9 +552,11 @@ def test_a_rerun_gate_counts_by_its_latest_run(monkeypatch):
         ("true\n", False),
     ],
 )
-def test_only_the_value_true_pauses_as_in_the_workflow(monkeypatch, value, paused):
+def test_only_the_value_true_pauses_as_in_the_workflow(
+    github, monkeypatch, value, paused
+):
     monkeypatch.setenv("STAGING_DEPLOY_PAUSED", value)
-    assert delivery_state._read_paused() is paused
+    assert delivery_state.read_snapshot().staging_paused is paused
 
 
 # A value that is set but neither pauses nor says "do not pause" is most likely
@@ -482,38 +577,24 @@ def test_only_the_value_true_pauses_as_in_the_workflow(monkeypatch, value, pause
     ],
 )
 def test_a_set_value_that_is_neither_true_nor_false_is_ignored(
-    monkeypatch, value, ignored
+    github, monkeypatch, value, ignored
 ):
     monkeypatch.setenv("STAGING_DEPLOY_PAUSED", value)
-    read = delivery_state._read_pause_value()
-    assert delivery_state.ignored_pause_value(read) == ignored
+    assert delivery_state.read_snapshot().ignored_pause_value == ignored
 
 
-def fake_variable_reply(monkeypatch, *, returncode, stdout="", stderr=""):
-    monkeypatch.delenv("STAGING_DEPLOY_PAUSED", raising=False)
-    monkeypatch.setattr(
-        delivery_state.subprocess,
-        "run",
-        lambda *args, **kwargs: delivery_state.subprocess.CompletedProcess(
-            args, returncode, stdout=stdout, stderr=stderr
-        ),
-    )
+def test_the_repository_variable_is_read_with_the_value_it_holds(github):
+    github.variable = (0, '{"name": "STAGING_DEPLOY_PAUSED", "value": "true "}', "")
+    snapshot = delivery_state.read_snapshot()
+    assert snapshot.ignored_pause_value == "true "
+    assert snapshot.staging_paused is False
 
 
-def test_the_repository_variable_is_read_with_the_value_it_holds(monkeypatch):
-    fake_variable_reply(
-        monkeypatch,
-        returncode=0,
-        stdout='{"name": "STAGING_DEPLOY_PAUSED", "value": "true "}',
-    )
-    assert delivery_state._read_pause_value() == "true "
-    assert delivery_state._read_paused() is False
-
-
-def test_an_absent_repository_variable_holds_no_value(monkeypatch):
-    fake_variable_reply(monkeypatch, returncode=1, stderr="gh: Not Found (HTTP 404)")
-    assert delivery_state._read_pause_value() == ""
-    assert delivery_state._read_paused() is False
+def test_an_absent_repository_variable_holds_no_value(github):
+    github.variable = (1, "", "gh: Not Found (HTTP 404)")
+    snapshot = delivery_state.read_snapshot()
+    assert snapshot.ignored_pause_value is None
+    assert snapshot.staging_paused is False
 
 
 def run_pause_warning(tmp_path, value: str | None) -> tuple[int, str, str]:
@@ -591,41 +672,26 @@ def test_production_is_the_promoted_version_after_a_rollback():
     assert "tagged" not in out
 
 
-def test_latest_deployment_sha_is_read_for_the_environment(monkeypatch):
-    seen = []
-
-    def fake(fact, endpoint):
-        seen.append(endpoint)
-        if "/statuses" in endpoint:
-            return [{"state": "success"}]
-        return [{"id": 1, "sha": "aaa"}]
-
-    monkeypatch.setattr(delivery_state, "_gh_json", fake)
-    assert delivery_state._latest_deployment_sha("production", "prod") == "aaa"
-    assert "environment=prod&" in seen[0]
+def test_each_environment_reads_its_own_latest_deployment(github):
+    github.deploy("staging", "aaa")
+    github.deploy("prod", "ppp")
+    snapshot = delivery_state.read_snapshot()
+    assert snapshot.staging_sha == "aaa"
+    assert snapshot.production_sha == "ppp"
 
 
-def test_staging_deployment_stops_at_the_first_success(monkeypatch):
-    calls = []
-
-    def fake(fact, endpoint):
-        calls.append(endpoint)
-        if "/statuses" in endpoint:
-            return [{"state": "success"}]
-        return [{"id": 1, "sha": "aaa"}, {"id": 2, "sha": "bbb"}]
-
-    monkeypatch.setattr(delivery_state, "_gh_json", fake)
-    assert delivery_state._read_staging_sha() == "aaa"
-    assert len(calls) == 2
+def test_staging_deployment_stops_at_the_first_success(github):
+    github.deploy("staging", "aaa", "bbb")
+    assert delivery_state.read_snapshot().staging_sha == "aaa"
+    assert len(github.statuses_read) == 1
 
 
-def test_releases_are_read_across_every_page(monkeypatch):
-    pages = [
+def test_releases_are_read_across_every_page(github):
+    github.release_pages = [
         [{"tag_name": "v0.1.0", "draft": False}],
         [{"tag_name": "v0.2.0", "draft": False}],
     ]
-    monkeypatch.setattr(delivery_state, "_run", lambda fact, args: json.dumps(pages))
-    assert delivery_state._read_releases() == frozenset({"v0.1.0", "v0.2.0"})
+    assert delivery_state.read_snapshot().releases == frozenset({"v0.1.0", "v0.2.0"})
 
 
 @pytest.mark.parametrize(
@@ -640,15 +706,10 @@ def test_releases_are_read_across_every_page(monkeypatch):
         ([{"filename": "a.md", "previous_filename": "old.md"}], True),
     ],
 )
-def test_staging_gap_docs_only_reads_both_sides_of_a_rename(
-    monkeypatch, files, expected
-):
-    monkeypatch.setattr(
-        delivery_state,
-        "_gh_json",
-        lambda fact, endpoint: {"status": "ahead", "files": files},
-    )
-    assert delivery_state._read_staging_gap_docs_only("s", "m") is expected
+def test_staging_gap_docs_only_reads_both_sides_of_a_rename(github, files, expected):
+    github.deploy("staging", "s" * 40)
+    github.gap = {"status": "ahead", "files": files}
+    assert delivery_state.read_snapshot().staging_gap_docs_only is expected
 
 
 # Production after Promote. The deployment record GitHub keeps for the prod
@@ -692,55 +753,49 @@ def refused_run():
     ]
 
 
-def fake_production(monkeypatch, *, runs, deployment_sha=None):
+def fake_production(github, *, runs, deployment_sha=None):
     """runs: newest created first, each a list of jobs."""
-
-    def fake_gh(fact, endpoint):
-        if "workflows/promote.yml/runs" in endpoint:
-            return {"workflow_runs": [{"id": i} for i in range(len(runs), 0, -1)]}
-        if endpoint.endswith("/jobs"):
-            run_id = int(endpoint.split("/runs/")[1].split("/")[0])
-            return {"jobs": runs[len(runs) - run_id]}
-        if "deployments?environment=prod" in endpoint:
-            return [{"id": 1, "sha": deployment_sha}] if deployment_sha else []
-        if endpoint.endswith("/deployments/1/statuses"):
-            return [{"state": "success"}]
-        raise AssertionError(f"unexpected endpoint {endpoint}")
-
-    monkeypatch.setattr(delivery_state, "_gh_json", fake_gh)
+    github.tags = TAGS
+    github.promote_runs = runs
+    if deployment_sha:
+        github.deploy("prod", deployment_sha)
 
 
-def test_production_is_the_version_the_last_promote_deployed(monkeypatch):
+def production_sha():
+    return delivery_state.read_snapshot().production_sha
+
+
+def test_production_is_the_version_the_last_promote_deployed(github):
     # v0.2.3 was promoted, then v0.2.2 as a rollback. Both runs were dispatched
     # from main, so the deployment record says v0.2.3.
     fake_production(
-        monkeypatch,
+        github,
         runs=[
             [deploy_job("v0.2.2", "2026-11-16T06:32:00Z")],
             [deploy_job("v0.2.3", "2026-11-16T06:20:00Z")],
         ],
         deployment_sha=V023,
     )
-    assert delivery_state._read_production_sha(TAGS) == V022
+    assert production_sha() == V022
 
 
-def test_a_promote_that_deployed_then_failed_a_later_step_still_counts(monkeypatch):
+def test_a_promote_that_deployed_then_failed_a_later_step_still_counts(github):
     # The Worker deployed, then publishing the Release failed: production runs
     # v0.2.2 even though the run concluded as failed.
     fake_production(
-        monkeypatch,
+        github,
         runs=[
             [deploy_job("v0.2.2", "2026-11-16T06:32:00Z", later="failure")],
             [deploy_job("v0.2.3", "2026-11-16T06:20:00Z")],
         ],
         deployment_sha=V023,
     )
-    assert delivery_state._read_production_sha(TAGS) == V022
+    assert production_sha() == V022
 
 
-def test_a_failed_deploy_step_is_not_a_deployment(monkeypatch):
+def test_a_failed_deploy_step_is_not_a_deployment(github):
     fake_production(
-        monkeypatch,
+        github,
         runs=[
             [
                 deploy_job(
@@ -750,58 +805,58 @@ def test_a_failed_deploy_step_is_not_a_deployment(monkeypatch):
             [deploy_job("v0.2.3", "2026-11-16T06:20:00Z")],
         ],
     )
-    assert delivery_state._read_production_sha(TAGS) == V023
+    assert production_sha() == V023
 
 
-def test_a_refused_promote_is_not_a_deployment(monkeypatch):
+def test_a_refused_promote_is_not_a_deployment(github):
     fake_production(
-        monkeypatch,
+        github,
         runs=[refused_run(), [deploy_job("v0.2.3", "2026-11-16T06:20:00Z")]],
     )
-    assert delivery_state._read_production_sha(TAGS) == V023
+    assert production_sha() == V023
 
 
-def test_a_rerun_of_an_older_run_is_judged_by_when_it_deployed(monkeypatch):
+def test_a_rerun_of_an_older_run_is_judged_by_when_it_deployed(github):
     # The v0.2.3 run was created last but re-run before the v0.2.2 run
     # finished deploying, so v0.2.2 is what deployed last.
     fake_production(
-        monkeypatch,
+        github,
         runs=[
             [deploy_job("v0.2.3", "2026-11-16T06:20:00Z")],
             [deploy_job("v0.2.2", "2026-11-16T06:32:00Z")],
         ],
     )
-    assert delivery_state._read_production_sha(TAGS) == V022
+    assert production_sha() == V022
 
 
-def test_a_deploy_job_that_cannot_be_read_is_named_not_guessed(monkeypatch):
+def test_a_deploy_job_that_cannot_be_read_is_named_not_guessed(github):
     # Someone renamed the job: the Worker deployed but the version is unknown.
     fake_production(
-        monkeypatch,
+        github,
         runs=[[deploy_job("v0.2.2", "2026-11-16T06:32:00Z", name="Ship it")]],
         deployment_sha=V023,
     )
     with pytest.raises(delivery_state.FactUnreadable) as error:
-        delivery_state._read_production_sha(TAGS)
+        delivery_state.read_snapshot()
     assert error.value.fact == "production version"
 
 
-def test_a_deployed_version_with_no_tag_is_named_not_guessed(monkeypatch):
+def test_a_deployed_version_with_no_tag_is_named_not_guessed(github):
     fake_production(
-        monkeypatch,
+        github,
         runs=[[deploy_job("v9.9.9", "2026-11-16T06:32:00Z")]],
         deployment_sha=V023,
     )
     with pytest.raises(delivery_state.FactUnreadable) as error:
-        delivery_state._read_production_sha(TAGS)
+        delivery_state.read_snapshot()
     assert error.value.fact == "production version"
 
 
-def test_production_falls_back_to_the_deployment_when_no_promote_deployed(monkeypatch):
-    fake_production(monkeypatch, runs=[], deployment_sha=V022)
-    assert delivery_state._read_production_sha(TAGS) == V022
-    fake_production(monkeypatch, runs=[refused_run()], deployment_sha=V022)
-    assert delivery_state._read_production_sha(TAGS) == V022
+def test_production_falls_back_to_the_deployment_when_no_promote_deployed(github):
+    fake_production(github, runs=[], deployment_sha=V022)
+    assert production_sha() == V022
+    github.promote_runs = [refused_run()]
+    assert production_sha() == V022
 
 
 def test_the_workflow_job_name_is_what_the_module_parses():
@@ -820,69 +875,75 @@ def test_the_workflow_job_name_is_what_the_module_parses():
 # GitHub answering in a shape the reader does not expect (an error object, a
 # renamed field) is a fact that cannot be read. It is named like any other,
 # never a traceback: a traceback exits 1, which Promote reads as "refused".
-UNEXPECTED_SHAPES = {
-    "main commit": (lambda: delivery_state._read_main(), "{}"),
-    "checks": (
-        lambda: delivery_state._read_checks("checks", "abc"),
+def read_status():
+    return delivery_state.read_snapshot()
+
+
+def read_guard():
+    return delivery_state.read_guard_snapshot("v0.3.0")
+
+
+V030 = "3" * 40
+
+# (fact, what reads it, part of the command that answers, what it answers)
+UNEXPECTED_SHAPES = [
+    ("main commit", read_status, "commits/main", "{}"),
+    (
+        "main commit checks",
+        read_status,
+        f"commits/{MAIN}/check-runs",
         '[{"message": "Not Found"}]',
     ),
-    "checks listing": (
-        lambda: delivery_state._read_checks("checks listing", "abc"),
-        "{}",
+    ("main commit checks", read_status, f"commits/{MAIN}/check-runs", "{}"),
+    (
+        "version commit checks",
+        read_guard,
+        f"commits/{V030}/check-runs",
+        '[{"message": "Not Found"}]',
     ),
-    "version commit checks": (lambda: delivery_state._read_commit_facts("abc"), "{}"),
-    "staging deployment": (lambda: delivery_state._read_staging_sha(), "[{}]"),
-    "production version": (lambda: delivery_state._read_production_sha({}), "{}"),
-    "version tags": (lambda: delivery_state._read_tags(), "no tab on this line\n"),
-    "published releases": (lambda: delivery_state._read_releases(), "[[{}]]"),
-    "release PR": (lambda: delivery_state._read_release_pr(), "[{}]"),
-}
+    ("version commit", read_guard, f"compare/{V030}...main", "{}"),
+    ("staging deployment", read_status, "deployments?environment=staging", "[{}]"),
+    ("production version", read_status, "promote.yml/runs", "{}"),
+    ("version tags", read_status, "ls-remote", "no tab on this line\n"),
+    ("published releases", read_status, "/releases", "[[{}]]"),
+    ("release PR", read_status, "pr list", "[{}]"),
+]
 
 
-@pytest.mark.parametrize("fact", sorted(UNEXPECTED_SHAPES))
-def test_a_response_in_an_unexpected_shape_names_the_fact(monkeypatch, fact):
-    read, response = UNEXPECTED_SHAPES[fact]
-    monkeypatch.setattr(delivery_state, "_run", lambda fact, args: response)
+@pytest.mark.parametrize(
+    ("fact", "read", "command", "response"),
+    UNEXPECTED_SHAPES,
+    ids=[f"{fact}: {response[:12]!r}" for fact, _, _, response in UNEXPECTED_SHAPES],
+)
+def test_a_response_in_an_unexpected_shape_names_the_fact(
+    github, fact, read, command, response
+):
+    github.tags = {"v0.3.0": V030}
+    github.raw[command] = response
     with pytest.raises(delivery_state.FactUnreadable) as error:
         read()
     assert error.value.fact == fact
     assert error.value.detail.startswith("unexpected response: ")
 
 
-def test_a_version_commit_compared_in_an_unexpected_shape_names_the_fact(monkeypatch):
-    def fake_run(fact, args):
-        return '[{"check_runs": []}]' if "check-runs" in args[-1] else "{}"
-
-    monkeypatch.setattr(delivery_state, "_run", fake_run)
-    with pytest.raises(delivery_state.FactUnreadable) as error:
-        delivery_state._read_commit_facts("abc")
-    assert error.value.fact == "version commit"
-
-
 @pytest.mark.parametrize("compare", [{}, {"status": "ahead", "files": [{}]}, []])
-def test_an_unclear_staging_gap_is_not_documentation_only(monkeypatch, compare):
+def test_an_unclear_staging_gap_is_not_documentation_only(github, compare):
     # Whether the gap is documentation only is a note on the report, so an
     # unclear answer says "differs from main" rather than stopping the report.
-    monkeypatch.setattr(delivery_state, "_gh_json", lambda fact, endpoint: compare)
-    assert delivery_state._read_staging_gap_docs_only("s", "m") is False
+    github.deploy("staging", "s" * 40)
+    github.gap = compare
+    assert delivery_state.read_snapshot().staging_gap_docs_only is False
 
 
-def test_an_unparseable_pause_variable_names_the_fact(monkeypatch):
-    monkeypatch.delenv("STAGING_DEPLOY_PAUSED", raising=False)
-    monkeypatch.setattr(
-        delivery_state.subprocess,
-        "run",
-        lambda *args, **kwargs: delivery_state.subprocess.CompletedProcess(
-            args, 0, stdout="<html>", stderr=""
-        ),
-    )
+def test_an_unparseable_pause_variable_names_the_fact(github):
+    github.variable = (0, "<html>", "")
     with pytest.raises(delivery_state.FactUnreadable) as error:
-        delivery_state._read_paused()
+        delivery_state.read_snapshot()
     assert error.value.fact == "pause variable STAGING_DEPLOY_PAUSED"
 
 
-def test_an_unexpected_shape_stops_the_guard_as_unknown_not_refused(monkeypatch):
-    monkeypatch.setattr(delivery_state, "_run", lambda fact, args: "{}")
+def test_an_unexpected_shape_stops_the_guard_as_unknown_not_refused(github):
+    github.raw[""] = "{}"
     out, err = io.StringIO(), io.StringIO()
     code = delivery_state.run_guard(
         delivery_state.read_guard_snapshot, "v0.3.0", out, err
@@ -895,8 +956,8 @@ def test_an_unexpected_shape_stops_the_guard_as_unknown_not_refused(monkeypatch)
     )
 
 
-def test_an_unexpected_shape_stops_status_without_a_report(monkeypatch):
-    monkeypatch.setattr(delivery_state, "_run", lambda fact, args: "{}")
+def test_an_unexpected_shape_stops_status_without_a_report(github):
+    github.raw[""] = "{}"
     out, err = io.StringIO(), io.StringIO()
     code = delivery_state.run_status(delivery_state.read_snapshot, out, err)
     assert code == 1
@@ -906,10 +967,10 @@ def test_an_unexpected_shape_stops_status_without_a_report(monkeypatch):
     )
 
 
-def test_an_unexpected_head_of_main_stops_staging_order(monkeypatch):
+def test_an_unexpected_head_of_main_stops_staging_order(github, monkeypatch):
     monkeypatch.setenv("AFTER", NEW)
     monkeypatch.setenv("RUN_ATTEMPT", "1")
-    monkeypatch.setattr(delivery_state, "_run", lambda fact, args: "{}")
+    github.raw["commits/main"] = "{}"
     out, err = io.StringIO(), io.StringIO()
     assert delivery_state.run_staging_order(out, err) == 1
     assert "head of main" in err.getvalue()
@@ -1108,34 +1169,27 @@ def test_a_rerun_of_an_older_run_deploys_that_commit():
     assert "re-run" in reason
 
 
-def run_staging_order(monkeypatch, *, sha, attempt, head):
+def run_staging_order(github, monkeypatch, *, sha, attempt, head):
     monkeypatch.setenv("AFTER", sha)
     monkeypatch.setenv("RUN_ATTEMPT", str(attempt))
-    monkeypatch.setattr(
-        delivery_state,
-        "_gh_json",
-        lambda fact, endpoint: {"sha": head},
-    )
+    github.main_sha = head
     out, err = io.StringIO(), io.StringIO()
     code = delivery_state.run_staging_order(out, err)
     return code, out.getvalue(), err.getvalue()
 
 
-def test_the_command_prints_the_job_output_and_the_reason(monkeypatch):
-    code, out, _ = run_staging_order(monkeypatch, sha=OLD, attempt=1, head=NEW)
+def test_the_command_prints_the_job_output_and_the_reason(github, monkeypatch):
+    code, out, _ = run_staging_order(github, monkeypatch, sha=OLD, attempt=1, head=NEW)
     assert code == 0
     assert out.splitlines()[0] == "deploy=false"
-    code, out, _ = run_staging_order(monkeypatch, sha=NEW, attempt=1, head=NEW)
+    code, out, _ = run_staging_order(github, monkeypatch, sha=NEW, attempt=1, head=NEW)
     assert out.splitlines()[0] == "deploy=true"
 
 
-def test_an_unreadable_head_of_main_names_the_fact_and_fails(monkeypatch):
-    def broken(fact, endpoint):
-        raise delivery_state.FactUnreadable("head of main", "gh exited 1")
-
+def test_an_unreadable_head_of_main_names_the_fact_and_fails(github, monkeypatch):
     monkeypatch.setenv("AFTER", NEW)
     monkeypatch.setenv("RUN_ATTEMPT", "1")
-    monkeypatch.setattr(delivery_state, "_gh_json", broken)
+    github.failing["commits/main"] = "gh exited 1"
     out, err = io.StringIO(), io.StringIO()
     assert delivery_state.run_staging_order(out, err) == 1
     assert "head of main" in err.getvalue()

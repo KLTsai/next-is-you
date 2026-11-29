@@ -64,6 +64,11 @@ class LocalD1:
         """
         self._interleavings.append((sql_fragment, other_request))
 
+    @property
+    def pending_interleavings(self) -> int:
+        """How many `run_after` hooks have not fired yet."""
+        return len(self._interleavings)
+
     async def interleave(self, sql: str) -> None:
         for entry in list(self._interleavings):
             fragment, other_request = entry

@@ -60,7 +60,7 @@ async def test_opt_in_landing_right_after_the_withdraw_update_cannot_undo_it() -
         )
 
     assert withdrawn.status_code == 204
-    assert len(database._interleavings) == 1  # one batch: nothing could land inside
+    assert database.pending_interleavings == 1  # one batch: nothing could land inside
     assert await IdentityRepository(store).recipient_id(_subject("r1")) is None
     assert await VisitRepository(store).selected_recipient_ids("v1") == set()
     await tick(gate)
@@ -113,7 +113,7 @@ async def test_opt_in_landing_between_statements_cannot_revive_a_withdrawn_recip
 
     assert landed == [409]
     assert outer.status_code == 409
-    assert not database._interleavings
+    assert database.pending_interleavings == 0
     row = database.connection.execute(
         "SELECT active, consented_at FROM recipients WHERE id = 'r1'"
     ).fetchone()

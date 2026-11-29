@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
@@ -625,6 +626,28 @@ def test_rehearsal_ui_retains_drafts_and_deduplicates_after_process_restart(
             browser.close()
 
 
+# The correct response reaches Fetch.requestPaused only after the worker
+# answers. Injected latency longer than a fixed short wait keeps a wait that
+# gives up early from passing on a fast machine (#262).
+SLOW_RESPONSE_MS = 6000
+# Bounds a hang, not the expected wait: the loop leaves as soon as the response
+# is paused. 30 s is Playwright's own default action timeout.
+PAUSED_RESPONSE_DEADLINE_S = 30
+
+
+def set_network_latency(cdp, latency_ms: int) -> None:
+    cdp.send("Network.enable")
+    cdp.send(
+        "Network.emulateNetworkConditions",
+        {
+            "offline": False,
+            "latency": latency_ms,
+            "downloadThroughput": -1,
+            "uploadThroughput": -1,
+        },
+    )
+
+
 def test_rehearsal_promotes_started_drafts_and_returns_corrected_reminders_to_drafts(
     tmp_path,
     screen,
@@ -780,11 +803,14 @@ def test_rehearsal_promotes_started_drafts_and_returns_corrected_reminders_to_dr
                     },
                 )
                 try:
+                    set_network_latency(cdp, SLOW_RESPONSE_MS)
                     page.get_by_role("button", name="儲存修正並回到草稿").click()
-                    for _ in range(50):
-                        if paused_responses:
-                            break
+                    # The response is the condition. A loaded machine or a slow
+                    # reply delays it, so the deadline only bounds a hang.
+                    deadline = time.monotonic() + PAUSED_RESPONSE_DEADLINE_S
+                    while not paused_responses and time.monotonic() < deadline:
                         page.wait_for_timeout(100)
+                    set_network_latency(cdp, 0)
                     assert len(paused_responses) == 1, paused_responses
                     assert paused_responses[0]["responseStatusCode"] == 200
                     pending_submit = page.locator("#visit-form button[type=submit]")
@@ -815,6 +841,7 @@ def test_rehearsal_promotes_started_drafts_and_returns_corrected_reminders_to_dr
                         {"requestId": paused_responses[0]["requestId"]},
                     )
                 finally:
+                    set_network_latency(cdp, 0)
                     for paused in paused_responses:
                         try:
                             cdp.send(

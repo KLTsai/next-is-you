@@ -33,8 +33,8 @@ class ReadVerdict:
     """`status` and `reason` are None for a skipped read that records nothing."""
 
     usable: bool
-    status: str | None
-    reason: str | None
+    status: SourceReadStatus | None
+    reason: SourceReadReason | None
 
 
 def reads_current_number(
@@ -60,7 +60,7 @@ def judge_read(
 ) -> ReadVerdict:
     """Judge one read result of the clinic `expected` at the time `now`."""
     if read is None:
-        return _unusable("unavailable", "no_observation")
+        return _unusable(SourceReadStatus.UNAVAILABLE, SourceReadReason.NO_OBSERVATION)
     if isinstance(read, ReadFailed):
         return _unusable(read.status, read.reason)
     if isinstance(read, ReadSkipped):
@@ -92,7 +92,7 @@ def _observation(
         if observation.substitute_doctor
         else SourceReadReason.NONE
     )
-    return ReadVerdict(True, SourceReadStatus.USABLE.value, reason.value)
+    return ReadVerdict(True, SourceReadStatus.USABLE, reason)
 
 
 def _skipped(skipped: ReadSkipped) -> ReadVerdict:
@@ -104,23 +104,26 @@ def _skipped(skipped: ReadSkipped) -> ReadVerdict:
     `clinic_ended` have none left. Any other reason (`not_due`) records
     nothing and leaves the stored status untouched.
     """
+    unavailable = SourceReadStatus.UNAVAILABLE
     if skipped.reason == "card_not_listed":
-        return _unusable("unavailable", "card_not_found")
+        return _unusable(unavailable, SourceReadReason.CARD_NOT_FOUND)
     if skipped.reason in (
         "clinic_not_started",
         "check_in_order",
         "unobserved_situation",
     ):
         if skipped.substitute_doctor:
-            return _unusable("unavailable", "substitute_doctor")
-        return _unusable("unavailable", "no_observation")
+            return _unusable(unavailable, SourceReadReason.SUBSTITUTE_DOCTOR)
+        return _unusable(unavailable, SourceReadReason.NO_OBSERVATION)
     if skipped.reason in ("blank_after_call", "clinic_ended"):
-        return _unusable("unavailable", "empty_result")
+        return _unusable(unavailable, SourceReadReason.EMPTY_RESULT)
     return ReadVerdict(False, None, None)
 
 
-def _unusable(status: str, reason: str) -> ReadVerdict:
-    return ReadVerdict(False, str(status), str(reason))
+def _unusable(
+    status: SourceReadStatus | str, reason: SourceReadReason | str
+) -> ReadVerdict:
+    return ReadVerdict(False, SourceReadStatus(status), SourceReadReason(reason))
 
 
 def _is_number(value: object) -> bool:

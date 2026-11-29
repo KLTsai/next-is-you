@@ -57,7 +57,11 @@ from next_is_you.paused_service import (
     env_field,
     SendInterruptionReason,
 )
-from next_is_you.refusal_catalog import RefusalCode
+from next_is_you.refusal_catalog import (
+    RefusalCode,
+    SourceReadReason,
+    SourceReadStatus,
+)
 from next_is_you.read_verdict import judge_read
 from next_is_you.reminder_decision import after_start_read
 from next_is_you.scheduler import LifecycleCounts, OutboxScheduler, TickPlan
@@ -420,8 +424,8 @@ class SystemSendGate(_DurableObjectBase):
             verdict = judge_read(observation, scope, timestamp)
             # A skipped read that records nothing still refuses Start as an
             # unavailable read.
-            status = verdict.status or "unavailable"
-            reason = verdict.reason or "no_observation"
+            status = verdict.status or SourceReadStatus.UNAVAILABLE
+            reason = verdict.reason or SourceReadReason.NO_OBSERVATION
             if (
                 clinic_identified
                 and isinstance(observation, ReadSkipped)
@@ -438,7 +442,7 @@ class SystemSendGate(_DurableObjectBase):
                 return {"state": "active"}
             if not verdict.usable:
                 await repository.set_source_read(visit_id, status, reason)
-                if reason == "ambiguous_match":
+                if reason is SourceReadReason.AMBIGUOUS_MATCH:
                     return {"error": RefusalCode.CLINIC_AMBIGUOUS}
                 if current_number_only and isinstance(
                     observation, (ReadSkipped, ReadFailed)
@@ -462,8 +466,10 @@ class SystemSendGate(_DurableObjectBase):
             )
             await repository.set_source_read(
                 visit_id,
-                "usable",
-                "substitute_doctor" if substitute_doctor else verdict.reason or "none",
+                SourceReadStatus.USABLE,
+                SourceReadReason.SUBSTITUTE_DOCTOR
+                if substitute_doctor
+                else verdict.reason or SourceReadReason.NONE,
             )
             await self._save_ledger()
             return {"state": "active"}

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from send_gate_support import LocalContext, LocalDurableStorage
 from local_d1 import LocalD1
 from next_is_you import local_test_runtime, send_gate
 from next_is_you.persistence import CloudflareD1Store, Statement, VisitRepository
@@ -27,35 +28,12 @@ def _vars(name: str) -> dict:
     return json.loads((ROOT / name).read_text(encoding="utf-8"))["vars"]
 
 
-class _Storage:
-    def __init__(self) -> None:
-        self.values: dict[str, object] = {}
-        self.alarm: int | None = None
-
-    async def get(self, key: str):
-        return self.values.get(key)
-
-    async def put(self, key: str, value: object) -> None:
-        self.values[key] = value
-
-    async def getAlarm(self) -> int | None:
-        return self.alarm
-
-    async def setAlarm(self, scheduled_time: int) -> None:
-        self.alarm = scheduled_time
-
-
-class _Context:
-    def __init__(self) -> None:
-        self.storage = _Storage()
-
-
 async def _gate_with_a_scripted_draft(
     env_vars: dict,
-) -> tuple[SystemSendGate, VisitRepository, _Storage]:
+) -> tuple[SystemSendGate, VisitRepository, LocalDurableStorage]:
     """A gate whose storage already holds what the doubles read, plus a draft to Start."""
     database = LocalD1()
-    context = _Context()
+    context = LocalContext()
     context.storage.values.update(
         {"test_current_number": 70, "test_trustworthy": True, "test_progress": "{}"}
     )
@@ -132,7 +110,7 @@ async def test_a_deployed_configuration_cannot_select_the_doubles(
     assert not local_test_mode(deployed)
 
     # The controls that script the doubles refuse to run outside local test mode.
-    gate = SystemSendGate(_Context(), {"DB": LocalD1(), **deployed})
+    gate = SystemSendGate(LocalContext(), {"DB": LocalD1(), **deployed})
     with pytest.raises(RuntimeError):
         await gate.set_test_line_mode("accepted")
     with pytest.raises(RuntimeError):
@@ -169,7 +147,7 @@ TICK_TIME = "2026-09-27T13:00:00Z"
 
 async def _due_reminder_gate(
     env_vars: dict,
-) -> tuple[SystemSendGate, _Storage, LocalD1]:
+) -> tuple[SystemSendGate, LocalDurableStorage, LocalD1]:
     """A running visit with a due reminder, and a gate built from `env_vars`.
 
     The visit is seeded and observed through a gate under the local test
@@ -178,7 +156,7 @@ async def _due_reminder_gate(
     stands between a due reminder and its LINE sender.
     """
     database = LocalD1()
-    context = _Context()
+    context = LocalContext()
     seeding = SystemSendGate(context, {"DB": database, **_vars(LOCAL_TEST_CONFIG)})
     assert await seeding.seed_test_visit("v1", "r1", "2026-09-27", 85, TICK_TIME)
     assert await seeding.set_test_observation(82)

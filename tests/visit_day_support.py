@@ -40,8 +40,6 @@ def at(day, hour: int, minute: int = 0) -> datetime:
 # that clinic on the visit day as the card `03 診 / 合成醫師甲 / 普通門診`, the shape
 # captured on 2026-11-20.
 MORNING_CLINIC = "03/合成醫師甲/角膜"
-
-
 VISIT_DAY = SCHEDULE_FIRST_VISIT
 
 

@@ -7,8 +7,6 @@ from typing import Any
 
 
 SECRET = "local-acceptance-secret-with-more-than-32-bytes"
-
-
 NOW = datetime(2026, 9, 27, 13, 1, tzinfo=timezone.utc)
 
 

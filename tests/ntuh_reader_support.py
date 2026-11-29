@@ -5,8 +5,8 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from urllib.parse import parse_qsl
+from ntuh_captures import CAPTURES
 from local_d1 import LocalD1
 from next_is_you.domain import (
     ClinicScope,
@@ -32,12 +32,6 @@ from ntuh_reads import (
 )
 from send_gate_support import LocalContext, LocalDurableStorage
 from next_is_you.send_gate import SystemSendGate
-
-
-FIXTURES = Path(__file__).parent / "fixtures" / "hospitals"
-
-
-CAPTURES = FIXTURES / "ntuh_captures"
 
 
 # A morning-or-afternoon list of an invented ophthalmology department, as the
@@ -77,14 +71,10 @@ SCHEDULE_FIXTURE = schedule(
 
 
 DAY = datetime(2026, 10, 22).date()
-
-
 SCHEDULE_FIRST_VISIT = datetime(2026, 11, 10).date()
 
 
 SCHEDULE_SECOND_VISIT = datetime(2026, 11, 11).date()
-
-
 CLINIC = "11診/合成醫師丙/醫師約診"
 
 

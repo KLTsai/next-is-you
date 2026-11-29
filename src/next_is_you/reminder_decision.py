@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Iterable, Mapping, Sequence
 
 from next_is_you.domain import ClinicScope, QueueObservation
+from next_is_you.read_verdict import reads_current_number
 
 NEAR = "near"
 UNAVAILABLE = "unavailable"
@@ -171,7 +172,7 @@ def decide_reminders(
         raise ValueError("unusable_reads cannot be negative")
     stored = state.stored
 
-    usable = observation is not None and observation.is_comparable_to(expected_scope)
+    usable = reads_current_number(observation, expected_scope)
     if not usable:
         failures = memory.unusable_reads + 1
         next_memory = ReminderMemory(memory.last_observed_number, failures)

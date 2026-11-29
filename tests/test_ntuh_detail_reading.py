@@ -18,6 +18,7 @@ from datetime import timedelta
 import pytest
 
 import next_is_you.ntuh_reader as ntuh_reader
+from next_is_you.read_verdict import reads_current_number
 from next_is_you.domain import (
     ClinicSession,
     ExpectedCall,
@@ -261,7 +262,7 @@ async def test_an_expected_call_without_a_type_is_carried_with_an_unknown_kind()
 
     assert isinstance(observation, QueueObservation)
     assert observation.expected == (ExpectedCall(27, None),)
-    assert observation.is_comparable_to(scope())
+    assert reads_current_number(observation, scope())
 
 
 @pytest.mark.asyncio
@@ -336,7 +337,7 @@ async def test_a_pending_read_delivers_the_facts_but_never_a_comparable_number()
         NumberStatus(28, "not_checked_in"),
         NumberStatus(29, "first_visit"),
     )
-    assert pending.progress.is_comparable_to(scope()) is False
+    assert reads_current_number(pending.progress, scope()) is False
 
 
 @pytest.mark.asyncio
@@ -521,7 +522,7 @@ async def test_a_blank_carries_the_numbers_and_a_resumed_clinic_is_recorded():
     assert blank == ReadSkipped("blank_after_call")
     assert blank.progress.called_in_session is True
     assert blank.progress.numbers == (NumberStatus(31, "checked_in"),)
-    assert blank.progress.is_comparable_to(scope()) is False
+    assert reads_current_number(blank.progress, scope()) is False
 
     def recorded():
         (entry,) = json.loads(state.values[STATE_KEY]).values()
@@ -1076,7 +1077,7 @@ async def test_the_hook_reports_a_waiting_clinic_the_way_a_reader_does(
         result = await gate.hospital_reader().observe(scope(), taipei(15, 0))
         assert result == ReadSkipped(reason)
         assert result.progress.numbers == (NumberStatus(28, "not_checked_in"),)
-        assert result.progress.is_comparable_to(scope()) is False
+        assert reads_current_number(result.progress, scope()) is False
 
 
 @pytest.mark.asyncio

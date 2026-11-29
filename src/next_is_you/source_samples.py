@@ -21,6 +21,7 @@ import json
 from typing import Any, Mapping, Sequence
 
 from next_is_you.page_markers import page_status
+from next_is_you.read_verdict import FRESH_MAX_AGE
 from next_is_you.domain import (
     ClinicScope,
     ClinicSession,
@@ -49,7 +50,6 @@ class ParseResult:
     reason: str
 
 
-DEFAULT_MAX_AGE = timedelta(minutes=2)
 _SESSIONS = {
     "上午": ClinicSession.MORNING,
     "下午": ClinicSession.AFTERNOON,
@@ -80,7 +80,7 @@ def parse_shin_kong_rows(
     *,
     observed_at: str,
     source_updated_at: str | None = None,
-    max_age: timedelta = DEFAULT_MAX_AGE,
+    max_age: timedelta = FRESH_MAX_AGE,
 ) -> ParseResult:
     """Parse synthetic Shin Kong rows while requiring all visit identity fields."""
     if not _valid_scope(expected, "shin-kong-taipei"):
@@ -142,7 +142,7 @@ def parse_shin_kong_payload(
     expected: ClinicScope,
     *,
     observed_at: str,
-    max_age: timedelta = DEFAULT_MAX_AGE,
+    max_age: timedelta = FRESH_MAX_AGE,
 ) -> ParseResult:
     """Decode a fixture payload; this function performs no network access."""
     try:

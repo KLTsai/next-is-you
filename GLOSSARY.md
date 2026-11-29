@@ -110,6 +110,10 @@ _Avoid_: Setup problem, hard failure, invalid visit
 A problem the system cannot be sure of, such as the hospital's site being unreadable, the clinic missing from the day's list, or a substitute doctor. The visit keeps running and needs attention. Shown to users as 無法確認的問題.
 _Avoid_: Source problem, soft failure, transient error
 
+**Read verdict**:
+The answer to "is this one read of the hospital's page usable for following the clinic, and if not, why", given the read, the visit's clinic and the time. A read is usable when it is no more than 2 minutes old, is for the visit's clinic, and shows a trusted positive current number. Start, the scheduled progress read and the reminders all ask the same verdict. It says how one read went, never whether the visit needs attention. Stored on the visit as a source-read status and reason.
+_Avoid_: Read status check, freshness check
+
 **Clinic to be chosen**:
 A draft whose clinic has not been picked yet because the hospital's list could not be read or the day is not yet on the clinic schedule. It cannot be started until the organizer picks the clinic. Shown to users as 待選門診.
 _Avoid_: Manual entry, incomplete draft, pending clinic

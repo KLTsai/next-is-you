@@ -73,6 +73,9 @@ except ModuleNotFoundError as error:
 ACTIVE_ALARM_DELAY = timedelta(minutes=1)
 IDLE_ALARM_DELAY = timedelta(minutes=5)
 
+# ADR 0007, #272: reads of the digest after a gate write, the first one included.
+_OWN_WRITE_DIGEST_READS = 3
+
 
 class SystemSendGate(_DurableObjectBase):
     """One SQLite-backed Durable Object serializes every send and close action."""
@@ -819,8 +822,23 @@ class SystemSendGate(_DurableObjectBase):
         await self.ctx.storage.put("inflight_stop_visit_id", "")
 
     async def _save_ledger(self) -> None:
-        digest = await self._repository().scheduler_ledger_digest()
+        digest = await self._read_digest_after_own_write()
         await self.ctx.storage.put("scheduler_ledger_digest", digest)
+
+    async def _read_digest_after_own_write(self) -> str:
+        """Reads the digest, retrying at once so one D1 error is not an interruption.
+
+        The gate reads it after every write on every tick, so one transient error
+        would otherwise interrupt sending (ADR 0007, #272). The retries are
+        immediate and few, so a failing read cannot hold the gate lock for long.
+        """
+        for attempt in range(_OWN_WRITE_DIGEST_READS):
+            try:
+                return await self._repository().scheduler_ledger_digest()
+            except Exception:
+                if attempt == _OWN_WRITE_DIGEST_READS - 1:
+                    raise
+        raise AssertionError("unreachable")
 
     def _repository(self) -> VisitRepository:
         binding = _field(self.env, "DB")

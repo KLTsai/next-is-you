@@ -69,6 +69,7 @@ CHECK_REMOVED_EVENTS = "AND recipient_id = ? AND outcome = 'in_flight'"
 STORE_READ = "UPDATE visits SET near_last_current_number = ?"
 STORE_VERDICT = "UPDATE visits SET latest_source_read_status"
 CORRECT_CLINIC = "UPDATE visits SET hospital = ?"
+DIGEST_READ = "FROM visits WHERE state != 'draft' ORDER BY id"
 
 
 class StatementFailed(RuntimeError):
@@ -85,9 +86,16 @@ class HookedD1(LocalD1):
     def __init__(self) -> None:
         super().__init__()
         self.hooks: dict[str, Callable[[], None]] = {}
+        self.digest_failures = 0
+        self.digest_attempts = 0
 
     def prepare(self, sql: str):
         flat = " ".join(sql.split())
+        if DIGEST_READ in flat:
+            self.digest_attempts += 1
+            if self.digest_failures:
+                self.digest_failures -= 1
+                raise StatementFailed(DIGEST_READ)
         for fragment in [item for item in self.hooks if item in flat]:
             self.hooks.pop(fragment)()
         return super().prepare(sql)
@@ -101,6 +109,10 @@ class HookedD1(LocalD1):
             raise StatementFailed(fragment)
 
         self.at(fragment, fail)
+
+    def fail_digest_reads(self, count: int) -> None:
+        """Fails the next `count` reads of the send record's digest."""
+        self.digest_failures = count
 
     def sql(self, statement: str, *values: Any) -> None:
         """A write made outside the gate."""
@@ -393,6 +405,40 @@ async def test_tick_fails_clearing_a_request_after_its_result_is_checked() -> No
     await assert_not_interrupted(gate)
     keys = await sent(gate)
     assert len(keys) == 2 and keys[0] != keys[1]
+
+
+# The digest read that follows an own write is retried (#272).
+
+
+@pytest.mark.asyncio
+async def test_a_digest_read_that_fails_once_after_an_own_write_is_retried() -> None:
+    database, gate = await running()
+    database.at(EVENT_KINDS, lambda: database.fail_digest_reads(1))
+
+    await gate.scheduled_tick(NOW)
+
+    assert database.digest_failures == 0, "the digest read was never failed"
+    await assert_not_interrupted(gate)
+    assert len(await sent(gate)) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_digest_read_that_keeps_failing_leaves_the_digest_unsaved() -> None:
+    database, gate = await running()
+    database.at(EVENT_KINDS, lambda: database.fail_digest_reads(1000))
+
+    with pytest.raises(StatementFailed):
+        await gate.scheduled_tick(NOW)
+
+    # Immediate and bounded: a few failed reads, so the gate lock is not held long.
+    failed_reads = 1000 - database.digest_failures
+    assert failed_reads == 3
+    database.fail_digest_reads(0)
+
+    result = await gate.scheduled_tick(LATER)
+
+    assert result["reason"] == "d1_ledger_mismatch"
+    assert await gate.sending_interrupted() is True
 
 
 # Organizer actions, through the API routes.

@@ -83,6 +83,11 @@ def session_role(kind: ActorKind) -> str:
     return _RECIPIENT_ROLE if kind is ActorKind.RECIPIENT else _ORGANIZER_ROLE
 
 
+def may_sign_in_as_organizer(subject: str, config: AccessConfig) -> bool:
+    """Whether a LINE subject may start an organizer session (the captain too)."""
+    return subject in config.organizer_subjects
+
+
 def resolve_actor(claims: SessionClaims, config: AccessConfig) -> Actor | None:
     """The actor a verified session stands for, or None when it stands for no one.
 

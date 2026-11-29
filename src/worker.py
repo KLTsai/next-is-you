@@ -20,6 +20,7 @@ from next_is_you.access import (
     ActorKind,
     Refusal,
     authorize,
+    may_sign_in_as_organizer,
     session_role,
 )
 from next_is_you.auth import (
@@ -298,7 +299,9 @@ def create_app(
             role = session_role(ActorKind.RECIPIENT)
             destination = "/recipient/consent"
         else:
-            if identity.subject not in config.organizer_subjects:
+            if not may_sign_in_as_organizer(
+                identity.subject, _access_config(request, config)
+            ):
                 response = login_error_page(NOT_MANAGER)
                 _clear_login_cookie(response)
                 return response
@@ -819,7 +822,7 @@ def create_app(
             settings = _login_settings(request)
             session = issue_session(
                 "niy006-synthetic-organizer",
-                "organizer",
+                session_role(ActorKind.ORGANIZER),
                 settings.session_secret,
                 now=int(request.app.state.clock()),
             )
@@ -846,7 +849,10 @@ def create_app(
             settings = _login_settings(request)
             now = int(request.app.state.clock())
             session = issue_session(
-                subject, "recipient", settings.session_secret, now=now
+                subject,
+                session_role(ActorKind.RECIPIENT),
+                settings.session_secret,
+                now=now,
             )
             response = JSONResponse({"issued": True})
             response.set_cookie(
@@ -1164,13 +1170,7 @@ async def _authorized(
     allow_pending: bool = False,
 ):
     """Ask the access module; return (actor, None) or (None, refusal response)."""
-    config = _login_settings(request)
-    access_config = AccessConfig(
-        session_secret=config.session_secret,
-        organizer_subjects=config.organizer_subjects,
-        captain_subject=config.captain_subject,
-        login_ready=local_test_mode(request.scope.get("env")) or config.ready,
-    )
+    access_config = _access_config(request, _login_settings(request))
     decision = await authorize(
         action,
         config=access_config,
@@ -1186,6 +1186,15 @@ async def _authorized(
     if decision.refusal is None:
         return decision.actor, None
     return None, _refusal_response(decision.refusal)
+
+
+def _access_config(request: Request, config: LineLoginSettings) -> AccessConfig:
+    return AccessConfig(
+        session_secret=config.session_secret,
+        organizer_subjects=config.organizer_subjects,
+        captain_subject=config.captain_subject,
+        login_ready=local_test_mode(request.scope.get("env")) or config.ready,
+    )
 
 
 def _refusal_response(refusal: Refusal) -> Response:

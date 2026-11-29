@@ -92,9 +92,7 @@ START_TIME = "2026-09-27T13:00:00+00:00"
 
 
 @pytest.mark.asyncio
-async def test_the_local_test_configuration_reads_and_sends_through_the_doubles() -> (
-    None
-):
+async def test_the_local_test_configuration_reads_through_the_doubles() -> None:
     gate, repository, _ = await _gate_with_a_scripted_draft(_vars(LOCAL_TEST_CONFIG))
 
     assert await gate.start_visit("draft", START_TIME) == {"state": "active"}
@@ -103,19 +101,17 @@ async def test_the_local_test_configuration_reads_and_sends_through_the_doubles(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("config", DEPLOYED_CONFIGS)
-async def test_a_deployed_configuration_neither_reads_nor_sends_through_the_doubles(
+async def test_a_deployed_configuration_does_not_read_through_the_doubles(
     config: str,
 ) -> None:
     # Storage holds exactly what the doubles would read and the draft is ready,
     # so only the configuration stands between Start and the stub observation.
-    gate, repository, storage = await _gate_with_a_scripted_draft(_vars(config))
+    gate, repository, _ = await _gate_with_a_scripted_draft(_vars(config))
 
     result = await gate.start_visit("draft", START_TIME)
     assert "error" in result
     assert (await repository.get_visit("draft"))["state"] == "draft"
 
-    await gate.scheduled_tick(START_TIME)
-    assert "test_line_requests" not in storage.values
     assert await gate.list_clinics("ntuh-main", "MED", "2026-09-27", START_TIME) == {
         "available": False,
         "reason": "no_observation",

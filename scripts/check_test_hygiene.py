@@ -110,7 +110,10 @@ def violations_in(source: str) -> list[tuple[int, str, str]]:
                 test_module(node.lineno, node.module)
             for alias in node.names:
                 private(node.lineno, alias.name)
-                if alias.name.startswith("test_"):
+                # `from tests import test_x` names a module; `from helpers import
+                # test_helper` names a function and is not a test-module import.
+                package = (node.module or "").rsplit(".", 1)[-1]
+                if alias.name.startswith("test_") and package in {"", "tests"}:
                     found.append((node.lineno, alias.name, "test-import"))
         elif isinstance(node, ast.Import):
             for alias in node.names:
@@ -153,11 +156,13 @@ def check(tests_dir: Path, allowlist: Path, root: Path) -> list[str]:
                 continue
             if kind == "test-import":
                 why = f"imports from the test module {name}; move the shared helper to a helper module"
+                rule = "rule 4"
             else:
                 why = (
                     f"uses the private name {name}; assert through the public interface"
+                rule = "rule 1"
                 )
-            errors.append(f"{rel}:{line}: {why} ({STANDARDS} rules 1 and 4)")
+            errors.append(f"{rel}:{line}: {why} ({STANDARDS} {rule})")
     for key in sorted(allowed - seen):
         errors.append(
             f"{allowlist.name}: stale entry {key} matches no violation; delete the line"

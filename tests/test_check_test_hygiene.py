@@ -63,6 +63,9 @@ def test_a_private_name_from_another_module_fails(tmp_path, source, name):
         "from tests.test_ntuh_reader import reader\n",
         "import test_ntuh_reader\n",
         "from tests import test_ntuh_reader\n",
+        "import tests.test_ntuh_reader as reader_tests\n",
+        "from . import test_ntuh_reader\n",
+        "from .test_ntuh_reader import reader\n",
     ],
 )
 def test_importing_another_test_module_fails(tmp_path, source):
@@ -72,6 +75,18 @@ def test_importing_another_test_module_fails(tmp_path, source):
     assert "tests/test_sample.py" in errors[0]
     assert "test_ntuh_reader" in errors[0]
     assert "CODING_STANDARDS.md" in errors[0]
+
+
+def test_a_function_named_test_in_a_helper_module_is_not_a_test_module(tmp_path):
+    assert run(tmp_path, "from local_d1 import test_database\n") == []
+
+
+def test_each_violation_cites_its_own_rule(tmp_path):
+    private = run(tmp_path, "from m import _x\n")
+    imported = run(tmp_path, "from test_a import b\n")
+
+    assert private[0].endswith("(CODING_STANDARDS.md rule 1)")
+    assert imported[0].endswith("(CODING_STANDARDS.md rule 4)")
 
 
 def test_dunder_names_and_a_helper_module_import_pass(tmp_path):

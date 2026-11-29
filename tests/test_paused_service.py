@@ -1,6 +1,8 @@
 """The paused service module owns whether this environment may send right now (#259)."""
 
 import json
+import re
+from pathlib import Path
 from datetime import datetime, timezone
 
 import pytest
@@ -232,3 +234,13 @@ async def test_the_routes_report_and_end_an_interruption_entered_through_the_mod
         assert held.status_code == 204
         listed = await client.get("/api/organizer/visits")
         assert json.loads(listed.content)["sending_interrupted"] is True
+
+
+def test_only_the_paused_service_names_the_interruption_storage_keys():
+    source = Path(__file__).parent.parent / "src"
+    named = {
+        path.name
+        for path in source.rglob("*.py")
+        if re.search(r"storage\.(get|put)\(\s*\"recovery_hold", path.read_text())
+    }
+    assert named == set()

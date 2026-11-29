@@ -73,6 +73,10 @@ class PausedService:
     def live(self) -> bool:
         return committed_live(self._env)
 
+    @property
+    def local_test(self) -> bool:
+        return local_test_mode(self._env)
+
     async def send_interruption(self) -> SendInterruption | None:
         """The interruption in force, or None. Not being live is not one."""
         if (await self._storage.get(_HOLD_KEY)) is not True:
@@ -86,7 +90,7 @@ class PausedService:
         rehearsal can send, and never during an interruption; a token or a
         resume request cannot make an environment live.
         """
-        can_send = local_test_mode(self._env) or self.live
+        can_send = self.local_test or self.live
         return can_send and await self.send_interruption() is None
 
     async def interrupt_send(
@@ -98,7 +102,7 @@ class PausedService:
             await self._storage.put(_REASON_KEY, reason.value)
 
     async def can_resume_send(self) -> bool:
-        return local_test_mode(self._env) and await self.send_interruption() is not None
+        return self.local_test and await self.send_interruption() is not None
 
     async def resume_send(self, now: datetime) -> bool:
         """End the interruption. Refused, and nothing written, when it cannot end."""

@@ -54,8 +54,6 @@ from next_is_you.ntuh_reader import WorkersFetcher
 from next_is_you.paused_service import (
     PausedService,
     SendInterruptionReason,
-    committed_live,
-    local_test_mode,
 )
 from next_is_you.refusal_catalog import RefusalCode
 from next_is_you.reminder_decision import after_start_read
@@ -875,10 +873,10 @@ class SystemSendGate(_DurableObjectBase):
         """
         if self.hospital_reader_override is not None:
             return self.hospital_reader_override
-        if local_test_mode(self.env):
+        if self._paused().local_test:
             if str(_field(self.env, "NTUH_READER_ENABLED", "")) != "1":
                 return LocalTestHospitalReader(self.ctx.storage)
-        elif not committed_live(self.env):
+        elif not self._paused().live:
             return None
         return RegistryHospitalReader(
             ReaderDeps(storage=self.ctx.storage, fetch=self.ntuh_fetcher)
@@ -957,7 +955,7 @@ class SystemSendGate(_DurableObjectBase):
         the committed one on every call. An unreadable answer is not kept and
         is asked again on the next tick.
         """
-        if local_test_mode(self.env):
+        if self._paused().local_test:
             transport = LocalTestLineTransport(
                 database=_field(self.env, "DB"),
                 storage=self.ctx.storage,
@@ -965,7 +963,7 @@ class SystemSendGate(_DurableObjectBase):
                 release=self._test_request_release,
             )
             return LinePushClient("local-test-only-token", transport), None
-        if not committed_live(self.env):
+        if not self._paused().live:
             return None, "not_live"
         token = str(_field(self.env, "LINE_CHANNEL_ACCESS_TOKEN", "") or "").strip()
         if not token:
@@ -1130,7 +1128,7 @@ class SystemSendGate(_DurableObjectBase):
         }
 
     def _require_test_mode(self) -> None:
-        if not local_test_mode(self.env):
+        if not self._paused().local_test:
             raise RuntimeError("local scheduler test controls are disabled")
 
 

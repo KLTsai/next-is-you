@@ -1,0 +1,148 @@
+"""Clinic memory: what today's pages have shown about one clinic (GLOSSARY.md).
+
+It is hospital-independent. A reader reports what one page proves; this module
+keeps what several reads of the same clinic say together: whether the clinic has
+called in this session, its highest called so far, whether anything new changed,
+the longest stretch with no change, and whether the clinic ended. Facts about one
+patient are reminder memory and never live here.
+
+The memory keeps itself in the dict it is given, which the reader stores for the
+day. What a reader learns from its own source, such as the baseline that
+recognises a page frozen from an earlier session, stays in the reader and reaches
+this module as `proves_call` and `carried_over`.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+
+
+@dataclass(frozen=True, slots=True)
+class PageFacts:
+    """The page facts whose movement is a new change.
+
+    This is the one place that decides what counts as a change.
+    """
+
+    light: int | None = None
+    highest_called: int | None = None
+    check_in_position: int | None = None
+
+    def key(self) -> list[int | None]:
+        return [self.light, self.highest_called, self.check_in_position]
+
+
+@dataclass(frozen=True, slots=True)
+class Observed:
+    changed: bool
+
+
+def waiting_reason(called: bool | None, check_in_order: bool) -> str | None:
+    """Why a read that has no current number is a wait, or None when it is not."""
+    if called is False:
+        return "clinic_not_started"
+    if check_in_order:
+        return "check_in_order"
+    return None
+
+
+class ClinicMemory:
+    def __init__(self, entry: dict[str, Any] | None = None) -> None:
+        self._entry: dict[str, Any] = {} if entry is None else entry
+
+    @property
+    def called(self) -> bool:
+        return bool(self._entry.get("called"))
+
+    @property
+    def top_called(self) -> int:
+        return int(self._entry.get("top_called") or 0)
+
+    @property
+    def ended(self) -> bool:
+        return bool(self._entry.get("ended"))
+
+    @property
+    def longest_no_change(self) -> timedelta:
+        """The longest stretch with no change, the one still running included."""
+        longest = float(self._entry.get("longest_no_change") or 0)
+        since, seen = (
+            _time(self._entry.get("changed_at")),
+            _time(self._entry.get("seen_at")),
+        )
+        if since is not None and seen is not None:
+            longest = max(longest, (seen - since).total_seconds())
+        return timedelta(seconds=longest)
+
+    def is_below_top(self, highest_called: int) -> bool:
+        return highest_called < self.top_called
+
+    def mark_called(self) -> None:
+        self._entry["called"] = True
+
+    def end(self) -> None:
+        self._entry["ended"] = True
+
+    def observe(
+        self,
+        page: PageFacts,
+        at: datetime,
+        *,
+        proves_call: bool = False,
+        carried_over: int | None = None,
+    ) -> Observed:
+        """Take in one fetched page of this clinic.
+
+        `proves_call` is the reader's word that the page shows a call of this
+        session. `carried_over` is a highest called the reader knows was left
+        from an earlier session, which is not this session's.
+        """
+        if proves_call:
+            self.mark_called()
+        if (
+            self.called
+            and page.highest_called is not None
+            and page.highest_called != carried_over
+        ):
+            self._entry["top_called"] = max(page.highest_called, self.top_called)
+        return Observed(changed=self._note_change(page, at))
+
+    def _note_change(self, page: PageFacts, at: datetime) -> bool:
+        changed = page.key() != self._entry.get("facts")
+        if changed:
+            since = _time(self._entry.get("changed_at"))
+            if since is not None:
+                stretch = (at - since).total_seconds()
+                longest = float(self._entry.get("longest_no_change") or 0)
+                self._entry["longest_no_change"] = max(longest, stretch)
+            self._entry["facts"] = page.key()
+            self._entry["changed_at"] = at.isoformat()
+        self._entry["seen_at"] = at.isoformat()
+        return changed
+
+    def went_blank(self) -> None:
+        """The light of a clinic that has called went blank."""
+        self._entry["went_blank"] = True
+
+    def calling_resumed(self) -> bool:
+        """True once after a blank light shows a number again: the blank was a pause."""
+        return bool(self._entry.pop("went_blank", False))
+
+    def record_unobserved(self, situation: str) -> bool:
+        """True the first time this situation is seen at this clinic today."""
+        recorded = self._entry.setdefault("unobserved", [])
+        if situation in recorded:
+            return False
+        recorded.append(situation)
+        return True
+
+    def forget_page(self) -> None:
+        """What was learnt from one page says nothing about another."""
+        for fact in ("top_called", "went_blank", "facts", "changed_at", "seen_at"):
+            self._entry.pop(fact, None)
+
+
+def _time(value: Any) -> datetime | None:
+    return datetime.fromisoformat(value) if isinstance(value, str) else None

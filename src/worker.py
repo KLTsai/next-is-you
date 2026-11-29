@@ -14,6 +14,16 @@ from urllib.parse import urlencode, urlsplit
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
+from next_is_you.access import (
+    AccessConfig,
+    Action,
+    ActorKind,
+    Refusal,
+    authenticate_session,
+    authorize,
+    may_sign_in_as_organizer,
+    session_role,
+)
 from next_is_you.auth import (
     AuthError,
     CSRF_COOKIE_NAME,
@@ -23,10 +33,8 @@ from next_is_you.auth import (
     issue_login_transaction,
     issue_session,
     login_transaction_cookie_options,
-    require_csrf,
     session_cookie_options,
     verify_login_transaction,
-    verify_session,
 )
 from next_is_you.identity import IdentityRepository, hash_invitation
 from next_is_you.domain import ClinicSession, SourceCapability
@@ -78,6 +86,7 @@ class LineLoginSettings:
     redirect_uri: str
     session_secret: str
     organizer_subjects: frozenset[str]
+    captain_subject: str = ""
 
     @classmethod
     def from_mapping(cls, values: Mapping[str, Any]) -> "LineLoginSettings":
@@ -110,6 +119,7 @@ class LineLoginSettings:
             ),
             session_secret=text_setting("session_secret", "SESSION_SIGNING_SECRET"),
             organizer_subjects=subjects,
+            captain_subject=text_setting("captain_subject", "CAPTAIN_LINE_ID").strip(),
         )
 
     @property
@@ -285,15 +295,17 @@ def create_app(
                 _clear_login_cookie(response)
                 return response
             subject = identity.subject
-            role = "recipient"
+            role = session_role(ActorKind.RECIPIENT)
             destination = "/recipient/consent"
         else:
-            if identity.subject not in config.organizer_subjects:
+            if not may_sign_in_as_organizer(
+                identity.subject, _access_config(request, config)
+            ):
                 response = login_error_page(NOT_MANAGER)
                 _clear_login_cookie(response)
                 return response
             subject = identity.subject
-            role = "organizer"
+            role = session_role(ActorKind.ORGANIZER)
             destination = "/"
 
         try:
@@ -318,15 +330,13 @@ def create_app(
 
     @app.post("/auth/logout", status_code=204)
     async def logout(request: Request) -> Response:
-        config = _login_settings(request)
-        try:
-            claims = verify_session(
-                request.cookies.get(SESSION_COOKIE_NAME, ""),
-                config.session_secret,
-                now=int(request.app.state.clock()),
-            )
-            require_csrf(claims, request.headers.get("x-csrf-token"))
-        except AuthError:
+        claims = authenticate_session(
+            session_secret=_login_settings(request).session_secret,
+            session_cookie=request.cookies.get(SESSION_COOKIE_NAME, ""),
+            csrf_header=request.headers.get("x-csrf-token"),
+            now=int(request.app.state.clock()),
+        )
+        if claims is None:
             return Response(status_code=403)
         response = Response(status_code=204)
         _clear_session_cookies(response)
@@ -334,7 +344,7 @@ def create_app(
 
     @app.post("/api/organizer/invitations")
     async def create_recipient_invitation(request: Request) -> Response:
-        claims, denied = await _authorized(request, "organizer", csrf=True)
+        actor, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
         if denied:
             return denied
         repository = _identity_repository(request)
@@ -357,7 +367,7 @@ def create_app(
                 status_code=422,
             )
         invitation = await repository.create_invitation(
-            claims.subject, member_label.strip(), _now(request)
+            actor.subject, member_label.strip(), _now(request)
         )
         parsed_redirect = urlsplit(_login_settings(request).redirect_uri)
         origin = f"{parsed_redirect.scheme}://{parsed_redirect.netloc}"
@@ -371,7 +381,7 @@ def create_app(
 
     @app.get("/api/organizer/recipients")
     async def organizer_recipients(request: Request) -> Response:
-        _, denied = await _authorized(request, "organizer", csrf=False)
+        _, denied = await _authorized(request, Action.ORGANIZE, csrf=False)
         if denied:
             return denied
         repository = _visit_repository(request)
@@ -384,7 +394,7 @@ def create_app(
     async def organizer_withdraw_recipient(
         recipient_id: str, request: Request
     ) -> Response:
-        _, denied = await _authorized(request, "organizer", csrf=True)
+        _, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
         if denied:
             return denied
         gate = _send_gate(request)
@@ -399,7 +409,7 @@ def create_app(
 
     @app.get("/api/organizer/visits")
     async def organizer_visits(request: Request) -> Response:
-        _, denied = await _authorized(request, "organizer", csrf=False)
+        _, denied = await _authorized(request, Action.ORGANIZE, csrf=False)
         if denied:
             return denied
         repository = _visit_repository(request)
@@ -458,7 +468,7 @@ def create_app(
 
     @app.get("/api/organizer/hospitals")
     async def organizer_hospitals(request: Request) -> Response:
-        _, denied = await _authorized(request, "organizer", csrf=False)
+        _, denied = await _authorized(request, Action.ORGANIZE, csrf=False)
         if denied:
             return denied
         return JSONResponse(
@@ -482,7 +492,7 @@ def create_app(
 
     @app.get("/api/organizer/hospitals/{hospital}/clinics")
     async def organizer_hospital_clinics(hospital: str, request: Request) -> Response:
-        _, denied = await _authorized(request, "organizer", csrf=False)
+        _, denied = await _authorized(request, Action.ORGANIZE, csrf=False)
         if denied:
             return denied
         department = request.query_params.get("department")
@@ -504,7 +514,7 @@ def create_app(
 
     @app.post("/api/organizer/visits", status_code=201)
     async def create_organizer_visit(request: Request) -> Response:
-        _, denied = await _authorized(request, "organizer", csrf=True)
+        _, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
         if denied:
             return denied
         parsed = _draft_input(await _organizer_body(request))
@@ -526,7 +536,7 @@ def create_app(
 
     @app.patch("/api/organizer/visits/{visit_id}")
     async def update_organizer_visit(visit_id: str, request: Request) -> Response:
-        _, denied = await _authorized(request, "organizer", csrf=True)
+        _, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
         if denied:
             return denied
         parsed = _draft_input(await _organizer_body(request))
@@ -555,7 +565,7 @@ def create_app(
 
     @app.get("/api/organizer/visits/{visit_id}/correction")
     async def organizer_visit_correction(visit_id: str, request: Request) -> Response:
-        _, denied = await _authorized(request, "organizer", csrf=True)
+        _, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
         if denied:
             return denied
         repository = _visit_repository(request)
@@ -570,7 +580,7 @@ def create_app(
 
     @app.post("/api/organizer/visits/{visit_id}/start")
     async def start_organizer_visit(visit_id: str, request: Request) -> Response:
-        _, denied = await _authorized(request, "organizer", csrf=True)
+        _, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
         if denied:
             return denied
         gate = _send_gate(request)
@@ -601,7 +611,7 @@ def create_app(
 
     @app.post("/api/organizer/visits/{visit_id}/stop")
     async def stop_organizer_visit(visit_id: str, request: Request) -> Response:
-        _, denied = await _authorized(request, "organizer", csrf=True)
+        _, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
         if denied:
             return denied
         gate = _send_gate(request)
@@ -612,7 +622,7 @@ def create_app(
 
     @app.post("/api/organizer/visits/{visit_id}/correct")
     async def correct_organizer_visit(visit_id: str, request: Request) -> Response:
-        _, denied = await _authorized(request, "organizer", csrf=True)
+        _, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
         if denied:
             return denied
         parsed = _draft_input(await _organizer_body(request))
@@ -641,8 +651,8 @@ def create_app(
 
     @app.post("/api/recipient/opt-in")
     async def opt_in_recipient(request: Request) -> Response:
-        claims, denied = await _authorized(
-            request, "recipient", csrf=True, allow_pending=True
+        actor, denied = await _authorized(
+            request, Action.ACT_AS_RECIPIENT, csrf=True, allow_pending=True
         )
         if denied:
             return denied
@@ -651,7 +661,7 @@ def create_app(
             return JSONResponse(
                 {"detail": "Recipient controls are unavailable"}, status_code=503
             )
-        if not await repository.opt_in(claims.subject, _now(request)):
+        if not await repository.opt_in(actor.subject, _now(request)):
             return JSONResponse(
                 {"detail": "Recipient consent is already set or unavailable"},
                 status_code=409,
@@ -660,7 +670,7 @@ def create_app(
 
     @app.post("/api/recipient/withdraw")
     async def withdraw_recipient(request: Request) -> Response:
-        claims, denied = await _authorized(request, "recipient", csrf=True)
+        actor, denied = await _authorized(request, Action.ACT_AS_RECIPIENT, csrf=True)
         if denied:
             return denied
         identity = _identity_repository(request)
@@ -669,7 +679,7 @@ def create_app(
             return JSONResponse(
                 {"detail": "Recipient controls are unavailable"}, status_code=503
             )
-        recipient_id = await identity.recipient_id(claims.subject, active=True)
+        recipient_id = await identity.recipient_id(actor.subject, active=True)
         if recipient_id is None:
             return Response(status_code=204)
         gate = _send_gate(request)
@@ -684,7 +694,7 @@ def create_app(
     async def select_recipient(
         visit_id: str, recipient_id: str, request: Request
     ) -> Response:
-        _, denied = await _authorized(request, "organizer", csrf=True)
+        _, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
         if denied:
             return denied
         identity = _identity_repository(request)
@@ -709,7 +719,7 @@ def create_app(
 
     @app.post("/api/visits/{visit_id}/stop")
     async def stop_visit(visit_id: str, request: Request) -> Response:
-        _, denied = await _authorized(request, "organizer", csrf=True)
+        _, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
         if denied:
             return denied
         gate = _send_gate(request)
@@ -724,7 +734,7 @@ def create_app(
     async def remove_visit_recipient(
         visit_id: str, recipient_id: str, request: Request
     ) -> Response:
-        _, denied = await _authorized(request, "organizer", csrf=True)
+        _, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
         if denied:
             return denied
         gate = _send_gate(request)
@@ -743,7 +753,7 @@ def create_app(
 
     @app.get("/api/organizer/scheduler/status")
     async def scheduler_status(request: Request) -> Response:
-        _, denied = await _authorized(request, "organizer", csrf=False)
+        _, denied = await _authorized(request, Action.ORGANIZE, csrf=False)
         if denied:
             return denied
         gate = _send_gate(request)
@@ -753,7 +763,7 @@ def create_app(
 
     @app.post("/api/organizer/scheduler/recovery-hold", status_code=204)
     async def hold_scheduler_for_reconciliation(request: Request) -> Response:
-        _, denied = await _authorized(request, "organizer", csrf=True)
+        _, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
         if denied:
             return denied
         gate = _send_gate(request)
@@ -766,7 +776,7 @@ def create_app(
 
     @app.post("/api/organizer/scheduler/resume", status_code=204)
     async def resume_scheduler_after_reconciliation(request: Request) -> Response:
-        _, denied = await _authorized(request, "organizer", csrf=True)
+        _, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
         if denied:
             return denied
         try:
@@ -809,7 +819,7 @@ def create_app(
             settings = _login_settings(request)
             session = issue_session(
                 "niy006-synthetic-organizer",
-                "organizer",
+                session_role(ActorKind.ORGANIZER),
                 settings.session_secret,
                 now=int(request.app.state.clock()),
             )
@@ -836,7 +846,10 @@ def create_app(
             settings = _login_settings(request)
             now = int(request.app.state.clock())
             session = issue_session(
-                subject, "recipient", settings.session_secret, now=now
+                subject,
+                session_role(ActorKind.RECIPIENT),
+                settings.session_secret,
+                now=now,
             )
             response = JSONResponse({"issued": True})
             response.set_cookie(
@@ -961,6 +974,7 @@ def _login_settings(request: Request) -> LineLoginSettings:
             "LINE_LOGIN_REDIRECT_URI",
             "SESSION_SIGNING_SECRET",
             "ORGANIZER_LINE_SUBJECTS",
+            "CAPTAIN_LINE_ID",
         )
     }
     if test_mode and not values["SESSION_SIGNING_SECRET"]:
@@ -1147,45 +1161,49 @@ def _friendship_client(request: Request) -> LineFriendshipClient | None:
 
 async def _authorized(
     request: Request,
-    role: str,
+    action: Action,
     *,
     csrf: bool,
     allow_pending: bool = False,
 ):
-    config = _login_settings(request)
-    if not local_test_mode(request.scope.get("env")) and not config.ready:
-        return None, JSONResponse(
-            {"detail": "LINE Login is not configured"}, status_code=503
+    """Ask the access module; return (actor, None) or (None, refusal response)."""
+    access_config = _access_config(request, _login_settings(request))
+    decision = await authorize(
+        action,
+        config=access_config,
+        session_cookie=request.cookies.get(SESSION_COOKIE_NAME, ""),
+        csrf_header=request.headers.get("x-csrf-token"),
+        now=int(request.app.state.clock()),
+        csrf=csrf,
+        identity=(
+            _identity_repository(request) if action is Action.ACT_AS_RECIPIENT else None
+        ),
+        allow_pending=allow_pending,
+    )
+    if decision.refusal is None:
+        return decision.actor, None
+    return None, _refusal_response(decision.refusal)
+
+
+def _access_config(request: Request, config: LineLoginSettings) -> AccessConfig:
+    return AccessConfig(
+        session_secret=config.session_secret,
+        organizer_subjects=config.organizer_subjects,
+        captain_subject=config.captain_subject,
+        login_ready=local_test_mode(request.scope.get("env")) or config.ready,
+    )
+
+
+def _refusal_response(refusal: Refusal) -> Response:
+    if refusal is Refusal.LOGIN_NOT_CONFIGURED:
+        return JSONResponse({"detail": "LINE Login is not configured"}, status_code=503)
+    if refusal is Refusal.SIGNED_OUT:
+        return Response(status_code=401)
+    if refusal is Refusal.IDENTITY_UNAVAILABLE:
+        return JSONResponse(
+            {"detail": "Recipient identity is unavailable"}, status_code=503
         )
-    try:
-        claims = verify_session(
-            request.cookies.get(SESSION_COOKIE_NAME, ""),
-            config.session_secret,
-            now=int(request.app.state.clock()),
-        )
-    except AuthError:
-        return None, Response(status_code=401)
-    if claims.role != role:
-        return None, Response(status_code=403)
-    if csrf:
-        try:
-            require_csrf(claims, request.headers.get("x-csrf-token"))
-        except AuthError:
-            return None, Response(status_code=403)
-    if role == "organizer":
-        if claims.subject not in config.organizer_subjects:
-            return None, Response(status_code=403)
-    else:
-        identity = _identity_repository(request)
-        if identity is None:
-            return None, JSONResponse(
-                {"detail": "Recipient identity is unavailable"}, status_code=503
-            )
-        active = await identity.recipient_is_active(claims.subject)
-        pending = allow_pending and await identity.recipient_is_pending(claims.subject)
-        if not active and not pending:
-            return None, Response(status_code=403)
-    return claims, None
+    return Response(status_code=403)
 
 
 def _clear_login_cookie(response: Response) -> None:

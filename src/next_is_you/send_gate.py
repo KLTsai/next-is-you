@@ -34,6 +34,7 @@ from next_is_you.domain import (
     MatchKind,
     MatchQuery,
     ReadFailed,
+    QueueObservation,
     ReadSkipped,
     RosterQuery,
     SourceCapability,
@@ -57,6 +58,7 @@ from next_is_you.paused_service import (
     SendInterruptionReason,
 )
 from next_is_you.refusal_catalog import RefusalCode
+from next_is_you.read_verdict import judge_read
 from next_is_you.reminder_decision import after_start_read
 from next_is_you.scheduler import LifecycleCounts, OutboxScheduler, TickPlan
 from next_is_you.persistence import OUTSIDE_SEND_RECORD, SEND_RESULT
@@ -415,6 +417,11 @@ class SystemSendGate(_DurableObjectBase):
                 await repository.set_source_read(visit_id, "invalid", "invalid_data")
                 return {"error": RefusalCode.OBSERVATION_INVALID}
             observation = await reader.observe_for_start(scope, timestamp)
+            verdict = judge_read(observation, scope, timestamp)
+            # A skipped read that records nothing still refuses Start as an
+            # unavailable read.
+            status = verdict.status or "unavailable"
+            reason = verdict.reason or "no_observation"
             if (
                 clinic_identified
                 and isinstance(observation, ReadSkipped)
@@ -426,56 +433,22 @@ class SystemSendGate(_DurableObjectBase):
                 # and is recorded by the reader, so it does not refuse Start either.
                 if not await repository.lifecycle.start(visit_id, timestamp):
                     return {"error": RefusalCode.INELIGIBLE_RECIPIENTS}
-                await repository.set_source_read(
-                    visit_id,
-                    *(observation.source_read or ("unavailable", "no_observation")),
-                )
+                await repository.set_source_read(visit_id, status, reason)
                 await self._save_ledger()
                 return {"state": "active"}
-            if isinstance(observation, (ReadSkipped, ReadFailed)):
-                status, reason = (
-                    (observation.status, observation.reason)
-                    if isinstance(observation, ReadFailed)
-                    else observation.source_read or ("unavailable", "no_observation")
-                )
+            if not verdict.usable:
                 await repository.set_source_read(visit_id, status, reason)
                 if reason == "ambiguous_match":
                     return {"error": RefusalCode.CLINIC_AMBIGUOUS}
-                if current_number_only:
+                if current_number_only and isinstance(
+                    observation, (ReadSkipped, ReadFailed)
+                ):
                     return {"error": _current_number_only_error(observation)}
-                return {"error": _START_ERRORS[status]}
-            if observation is None:
-                await repository.set_source_read(
-                    visit_id, "unavailable", "no_observation"
-                )
-                if current_number_only:
+                if current_number_only and observation is None:
                     return {"error": RefusalCode.HOSPITAL_PAGE_UNREACHABLE}
-                return {"error": RefusalCode.OBSERVATION_UNAVAILABLE}
-            try:
-                observed_at = _datetime(observation.observed_at)
-            except (AttributeError, TypeError, ValueError):
-                await repository.set_source_read(visit_id, "invalid", "invalid_data")
-                return {"error": RefusalCode.OBSERVATION_INVALID}
-            if observed_at > timestamp or timestamp - observed_at > timedelta(
-                minutes=2
-            ):
-                await repository.set_source_read(visit_id, "stale", "stale_sample")
-                return {"error": RefusalCode.OBSERVATION_STALE}
-            if observation.scope != scope:
-                await repository.set_source_read(
-                    visit_id, "scope_mismatch", "scope_mismatch"
-                )
-                return {"error": RefusalCode.OBSERVATION_SCOPE_MISMATCH}
-            if (
-                not observation.trustworthy_current
-                or isinstance(observation.current_number, bool)
-                or not isinstance(observation.current_number, int)
-                or observation.current_number < 1
-            ):
-                await repository.set_source_read(
-                    visit_id, "untrusted", "untrusted_source"
-                )
-                return {"error": RefusalCode.OBSERVATION_UNTRUSTED}
+                return {"error": _START_ERRORS[status]}
+            assert isinstance(observation, QueueObservation)
+            observed_at = _datetime(observation.observed_at)
             if not await repository.lifecycle.start(visit_id, timestamp):
                 return {"error": RefusalCode.INELIGIBLE_RECIPIENTS}
             await repository.commit_reminders(
@@ -490,9 +463,7 @@ class SystemSendGate(_DurableObjectBase):
             await repository.set_source_read(
                 visit_id,
                 "usable",
-                "substitute_doctor"
-                if observation.substitute_doctor or substitute_doctor
-                else "none",
+                "substitute_doctor" if substitute_doctor else verdict.reason or "none",
             )
             await self._save_ledger()
             return {"state": "active"}

@@ -150,12 +150,6 @@ class QueueObservation:
     # None when the source cannot tell.
     called_in_session: bool | None = None
 
-    def is_comparable_to(self, expected: ClinicScope) -> bool:
-        """Require exact clinic identity and an adapter-validated current value."""
-        if self.scope != expected or not self.trustworthy_current:
-            return False
-        return self.current_number is not None and self.current_number > 0
-
 
 @dataclass(frozen=True, slots=True)
 class ReadSkipped:
@@ -177,22 +171,6 @@ class ReadSkipped:
     # feed the current-number rules (`trustworthy_current` is false); rules that
     # use other progress facts read them from here.
     progress: QueueObservation | None = field(default=None, compare=False)
-
-    @property
-    def source_read(self) -> tuple[str, str] | None:
-        if self.reason == "card_not_listed":
-            return "unavailable", "card_not_found"
-        if self.reason in (
-            "clinic_not_started",
-            "check_in_order",
-            "unobserved_situation",
-        ):
-            if self.substitute_doctor:
-                return "unavailable", "substitute_doctor"
-            return "unavailable", "no_observation"
-        if self.reason in ("blank_after_call", "clinic_ended"):
-            return "unavailable", "empty_result"
-        return None
 
 
 @dataclass(frozen=True, slots=True)

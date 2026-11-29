@@ -1,0 +1,134 @@
+"""Whether one read is usable for following the clinic, and if not, why.
+
+One read result (an observation, a skipped read, a failed read or nothing),
+the visit's clinic scope and the time give a verdict: usable or not, with the
+status and reason the visit stores. The verdict says how one read went, never
+whether a visit needs attention.
+
+Start, the scheduled progress read and the reminder decision ask this module.
+It owns the freshness rule, the scope and trust checks, the current-number
+check and the mapping of reads that are not failures.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from next_is_you.domain import (
+    ClinicScope,
+    QueueObservation,
+    ReadFailed,
+    ReadSkipped,
+)
+from next_is_you.refusal_catalog import SourceReadReason, SourceReadStatus
+
+# A read observed longer ago than this, or in the future, is stale. The sample
+# parsers and the reader's cache-reuse window import it from here.
+FRESH_MAX_AGE = timedelta(minutes=2)
+
+
+@dataclass(frozen=True, slots=True)
+class ReadVerdict:
+    """`status` and `reason` are None for a skipped read that records nothing."""
+
+    usable: bool
+    status: str | None
+    reason: str | None
+
+
+def reads_current_number(
+    observation: QueueObservation | None, expected: ClinicScope
+) -> bool:
+    """Whether the observation's current number can be compared, at any age.
+
+    The scope must be the expected one and the source's current number trusted
+    and a positive whole number.
+    """
+    return (
+        observation is not None
+        and observation.scope == expected
+        and observation.trustworthy_current
+        and _is_number(observation.current_number)
+    )
+
+
+def judge_read(
+    read: QueueObservation | ReadSkipped | ReadFailed | None,
+    expected: ClinicScope,
+    now: datetime,
+) -> ReadVerdict:
+    """Judge one read result of the clinic `expected` at the time `now`."""
+    if read is None:
+        return _unusable("unavailable", "no_observation")
+    if isinstance(read, ReadFailed):
+        return _unusable(read.status, read.reason)
+    if isinstance(read, ReadSkipped):
+        return _skipped(read)
+    return _observation(read, expected, now)
+
+
+def _observation(
+    observation: QueueObservation, expected: ClinicScope, now: datetime
+) -> ReadVerdict:
+    try:
+        observed_at = _aware(observation.observed_at)
+    except (AttributeError, TypeError, ValueError):
+        return _unusable(SourceReadStatus.INVALID, SourceReadReason.INVALID_DATA)
+    if observed_at > now or now - observed_at > FRESH_MAX_AGE:
+        return _unusable(SourceReadStatus.STALE, SourceReadReason.STALE_SAMPLE)
+    if observation.scope != expected:
+        return _unusable(
+            SourceReadStatus.SCOPE_MISMATCH, SourceReadReason.SCOPE_MISMATCH
+        )
+    if not observation.trustworthy_current:
+        return _unusable(SourceReadStatus.UNTRUSTED, SourceReadReason.UNTRUSTED_SOURCE)
+    if not _is_number(observation.current_number):
+        return _unusable(SourceReadStatus.INVALID, SourceReadReason.INVALID_DATA)
+    # The visit keeps running; the reason tells the organizer who is seeing
+    # patients so they can decide.
+    reason = (
+        SourceReadReason.SUBSTITUTE_DOCTOR
+        if observation.substitute_doctor
+        else SourceReadReason.NONE
+    )
+    return ReadVerdict(True, SourceReadStatus.USABLE.value, reason.value)
+
+
+def _skipped(skipped: ReadSkipped) -> ReadVerdict:
+    """A reader outcome that is not a failure: the clinic's own day, or not due.
+
+    `card_not_listed` is a card the hospital has not listed before the
+    session's published start. `clinic_not_started`, `check_in_order` and
+    `unobserved_situation` have no number yet; `blank_after_call` and
+    `clinic_ended` have none left. Any other reason (`not_due`) records
+    nothing and leaves the stored status untouched.
+    """
+    if skipped.reason == "card_not_listed":
+        return _unusable("unavailable", "card_not_found")
+    if skipped.reason in (
+        "clinic_not_started",
+        "check_in_order",
+        "unobserved_situation",
+    ):
+        if skipped.substitute_doctor:
+            return _unusable("unavailable", "substitute_doctor")
+        return _unusable("unavailable", "no_observation")
+    if skipped.reason in ("blank_after_call", "clinic_ended"):
+        return _unusable("unavailable", "empty_result")
+    return ReadVerdict(False, None, None)
+
+
+def _unusable(status: str, reason: str) -> ReadVerdict:
+    return ReadVerdict(False, str(status), str(reason))
+
+
+def _is_number(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+def _aware(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        raise ValueError("observation times must be timezone-aware")
+    return parsed

@@ -66,6 +66,7 @@ from next_is_you.ntuh_detail import (
     parse_detail_page,
 )
 from next_is_you.page_markers import page_status
+from next_is_you.read_verdict import FRESH_MAX_AGE
 from next_is_you.storage import TAIPEI
 
 # Both hosts serve the same application; this one is what the owner opens and
@@ -126,8 +127,6 @@ LIST_RECHECK_INTERVAL = timedelta(minutes=30)
 END_BLANK_READS = 2
 # Duplicate reads of the same clinic in one tick reuse the same result.
 SAME_READ_WINDOW = timedelta(seconds=30)
-# Matches the scheduler and Start freshness bound.
-FRESH_MAX_AGE = timedelta(minutes=2)
 RETRY_BACKOFF = (timedelta(minutes=1), timedelta(minutes=2), timedelta(minutes=4))
 RETRY_AFTER_CAP = timedelta(minutes=10)
 REQUEST_TIMEOUT_SECONDS = 10

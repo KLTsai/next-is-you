@@ -32,7 +32,7 @@ import {
   degradeNotice as scheduleDegradeNotice,
   unpublishedDayNotice,
 } from "./schedule-window.js";
-import { startRefusalMessage as scheduleStartRefusalMessage, visitErrorMessage } from "./refusal-texts.js";
+import { SOURCE_READ_TEXTS, startRefusalMessage as scheduleStartRefusalMessage, visitErrorMessage } from "./refusal-texts.js";
 
 const app = document.querySelector<HTMLElement>("#app");
 const serviceStatus = document.querySelector<HTMLSpanElement>("#service-status");
@@ -43,21 +43,6 @@ const sessionNames: Record<OrganizerVisit["session"], string> = {
 };
 // One sentence for the Stop confirmation and the stopped card.
 const ORGANIZER_STOPPED_TEXT = "已停止追蹤，不會再發新的 LINE 通知。";
-const sourceReasons: Record<string, string> = {
-  none: "來源資料已核對",
-  no_observation: "尚無院方觀察",
-  timeout: "院方來源逾時",
-  stale_sample: "來源資料已過期",
-  untrusted_source: "來源可信度尚未確認",
-  scope_mismatch: "來源診次與所選診次不相符",
-  empty_result: "來源沒有可用資料",
-  schema_drift: "來源格式無法辨識",
-  access_denied: "來源拒絕讀取",
-  ambiguous_match: "有多個門診符合，系統不猜，不會發 LINE 通知。請重新選擇門診",
-  invalid_data: "來源資料無效",
-  card_not_found: "今天院方名單上找不到此診，系統會繼續找。請向診間確認",
-  substitute_doctor: "今天由其他醫師代診，追蹤照常。請確認是否仍要前往",
-};
 
 let recipients: Recipient[] = [];
 let visits: OrganizerVisit[] = [];
@@ -498,7 +483,7 @@ function visitCard(item: OrganizerVisit): string {
     : "沒有選取通知對象";
   const notification = item.notification;
   const sourceStatus = item.source_read?.status ?? "unavailable";
-  const sourceReason = sourceReasons[item.source_read?.reason] ?? "來源狀態尚未提供";
+  const sourceReason = SOURCE_READ_TEXTS[item.source_read?.reason] ?? "來源狀態尚未提供";
   const patientNumberRow = typeof item.patient_number === "number"
     ? `<div><dt>看診號碼</dt><dd>${escapeHtml(String(item.patient_number))}</dd></div>`
     : "";

@@ -27,6 +27,24 @@ function unpublishedDayText({ hospitalName, scheduleEnd, releaseTime, visitDate 
   return unpublishedDayNotice({ hospitalName, scheduleEnd, releaseTime, visitDate });
 }
 
+// The text for each source-read reason, keyed by the backend's one reason list
+// (`SourceReadReason` in the same catalog); the same test fails on drift.
+export const SOURCE_READ_TEXTS = Object.freeze({
+  none: "來源資料已核對",
+  no_observation: "尚無院方觀察",
+  timeout: "院方來源逾時",
+  stale_sample: "來源資料已過期",
+  untrusted_source: "來源可信度尚未確認",
+  scope_mismatch: "來源診次與所選診次不相符",
+  empty_result: "來源沒有可用資料",
+  schema_drift: "來源格式無法辨識",
+  access_denied: "來源拒絕讀取",
+  ambiguous_match: "有多個門診符合，系統不猜，不會發 LINE 通知。請重新選擇門診",
+  invalid_data: "來源資料無效",
+  card_not_found: "今天院方名單上找不到此診，系統會繼續找。請向診間確認",
+  substitute_doctor: "今天由其他醫師代診，追蹤照常。請確認是否仍要前往",
+});
+
 export const REFUSAL_TEXTS = Object.freeze({
   service_unavailable: { text: "目前無法使用提醒服務。", action: "retry_later" },
   visit_not_found: { text: "找不到這筆追蹤，請重新載入。", action: "reload" },

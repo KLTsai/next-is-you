@@ -2,8 +2,9 @@
 
 Start refusals map a wire code to the HTTP status the organizer API answers
 with. Attention reasons are the codes a visit carries while it needs the
-organizer's attention; none exist yet (#144 adds them). The frontend keeps one
-text map keyed by the same codes, and `tests/test_refusal_catalog.py` fails
+organizer's attention; none exist yet (#144 adds them). Source-read reasons are
+a third family: why the latest read of a visit was or was not usable. The
+frontend keeps one text map keyed by the same codes, and `tests/test_refusal_catalog.py` fails
 when the two drift apart.
 """
 
@@ -64,3 +65,41 @@ START_REFUSAL_CODES = MappingProxyType(
 )
 
 ATTENTION_REASONS: frozenset[str] = frozenset()
+
+
+class SourceReadStatus(StrEnum):
+    """How the latest read of a visit went, as stored on the visit."""
+
+    USABLE = "usable"
+    UNAVAILABLE = "unavailable"
+    STALE = "stale"
+    UNTRUSTED = "untrusted"
+    SCOPE_MISMATCH = "scope_mismatch"
+    INVALID = "invalid"
+
+
+class SourceReadReason(StrEnum):
+    """Why the latest read of a visit has its status.
+
+    The one list: `set_source_read` validates against it, `check_migrations.py`
+    compares it with the visits table's CHECK, and the frontend text map and
+    `organizer-api.d.ts` must name the same values.
+    """
+
+    NONE = "none"
+    NO_OBSERVATION = "no_observation"
+    TIMEOUT = "timeout"
+    STALE_SAMPLE = "stale_sample"
+    UNTRUSTED_SOURCE = "untrusted_source"
+    SCOPE_MISMATCH = "scope_mismatch"
+    EMPTY_RESULT = "empty_result"
+    SCHEMA_DRIFT = "schema_drift"
+    ACCESS_DENIED = "access_denied"
+    AMBIGUOUS_MATCH = "ambiguous_match"
+    INVALID_DATA = "invalid_data"
+    CARD_NOT_FOUND = "card_not_found"
+    SUBSTITUTE_DOCTOR = "substitute_doctor"
+
+
+SOURCE_READ_STATUSES: frozenset[str] = frozenset(m.value for m in SourceReadStatus)
+SOURCE_READ_REASONS: frozenset[str] = frozenset(m.value for m in SourceReadReason)

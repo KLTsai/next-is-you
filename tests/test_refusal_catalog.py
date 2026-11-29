@@ -12,6 +12,7 @@ the journey case list only, no network.
 """
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -21,6 +22,7 @@ import pytest
 from next_is_you.refusal_catalog import (
     ATTENTION_REASONS,
     START_REFUSAL_CODES,
+    SOURCE_READ_REASONS,
     RefusalCode,
 )
 from start_refusal_cases import START_REFUSAL_CASES
@@ -94,3 +96,37 @@ def test_every_start_refusal_has_exactly_one_browser_journey_case():
         f"codes without a case: {sorted(set(START_REFUSAL_CODES) - set(cases))}; "
         f"cases without a code: {sorted(set(cases) - set(START_REFUSAL_CODES))}"
     )
+
+
+def frontend_source_read_text_codes() -> set[str]:
+    node = shutil.which("node")
+    assert node, "node is required to read the frontend text map"
+    script = (
+        "import { SOURCE_READ_TEXTS } from './frontend/src/refusal-texts.js';"
+        "console.log(JSON.stringify(Object.keys(SOURCE_READ_TEXTS)));"
+    )
+    result = subprocess.run(
+        [node, "--input-type=module", "-e", script],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return set(json.loads(result.stdout))
+
+
+def test_every_source_read_reason_has_a_frontend_text_and_no_text_is_extra():
+    texts = frontend_source_read_text_codes()
+    assert SOURCE_READ_REASONS - texts == set(), "reasons without a frontend text"
+    assert texts - SOURCE_READ_REASONS == set(), "frontend texts without a reason"
+
+
+def test_the_api_type_lists_exactly_the_source_read_reasons():
+    declaration = (ROOT / "frontend/src/organizer-api.d.ts").read_text()
+    match = re.search(r"export type SourceReadReason =([^;]*);", declaration)
+    assert match, "organizer-api.d.ts has no SourceReadReason type"
+    assert set(re.findall(r'"([a-z_]+)"', match.group(1))) == SOURCE_READ_REASONS
+
+
+def test_source_read_reasons_are_not_start_refusals_or_attention_reasons():
+    assert not SOURCE_READ_REASONS & (set(START_REFUSAL_CODES) | set(ATTENTION_REASONS))

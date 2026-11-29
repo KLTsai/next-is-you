@@ -18,6 +18,7 @@ from urllib.parse import parse_qsl
 import pytest
 
 from local_d1 import LocalD1
+from next_is_you.read_verdict import judge_read, reads_current_number
 from next_is_you.domain import (
     ClinicMatch,
     ClinicRoster,
@@ -163,7 +164,7 @@ async def test_exact_match_returns_fresh_usable_observation_stamped_with_fetch_t
     assert isinstance(observation, QueueObservation)
     assert observation.current_number == 25
     assert observation.trustworthy_current
-    assert observation.is_comparable_to(scope())
+    assert reads_current_number(observation, scope())
     assert observation.observed_at == taipei(15, 0).isoformat()
     assert observation.source_updated_at is None
 
@@ -1277,7 +1278,8 @@ async def test_a_substitute_card_that_has_not_called_yet_is_still_marked() -> No
         scope(SCHEDULE_FORM_CLINIC), taipei(13, 0)
     )
     assert result == ReadSkipped("clinic_not_started", substitute_doctor=True)
-    assert result.source_read == ("unavailable", "substitute_doctor")
+    verdict = judge_read(result, scope(SCHEDULE_FORM_CLINIC), taipei(13, 0))
+    assert (verdict.status, verdict.reason) == ("unavailable", "substitute_doctor")
 
 
 @pytest.mark.asyncio

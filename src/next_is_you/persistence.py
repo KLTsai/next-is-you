@@ -10,6 +10,7 @@ from typing import Any, Mapping, Sequence
 
 from next_is_you import visit_lifecycle
 from next_is_you.auth import SESSION_TTL_SECONDS
+from next_is_you.refusal_catalog import SOURCE_READ_REASONS, SOURCE_READ_STATUSES
 from next_is_you.reminder_decision import (
     NEAR,
     REMINDER_CAP,
@@ -160,30 +161,7 @@ class VisitRepository:
         )
 
     async def set_source_read(self, visit_id: str, status: str, reason: str) -> bool:
-        statuses = {
-            "usable",
-            "unavailable",
-            "stale",
-            "untrusted",
-            "scope_mismatch",
-            "invalid",
-        }
-        reasons = {
-            "none",
-            "no_observation",
-            "timeout",
-            "stale_sample",
-            "untrusted_source",
-            "scope_mismatch",
-            "empty_result",
-            "schema_drift",
-            "access_denied",
-            "ambiguous_match",
-            "invalid_data",
-            "card_not_found",
-            "substitute_doctor",
-        }
-        if status not in statuses or reason not in reasons:
+        if status not in SOURCE_READ_STATUSES or reason not in SOURCE_READ_REASONS:
             raise ValueError("invalid source-read metadata")
         return (
             await self._store.execute(

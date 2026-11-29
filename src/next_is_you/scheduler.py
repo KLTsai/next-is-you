@@ -18,6 +18,7 @@ from next_is_you.domain import (
 )
 from next_is_you.line_messaging import LinePushResult
 from next_is_you.persistence import VisitRepository
+from next_is_you.read_verdict import judge_read
 from next_is_you.reminder_decision import after_page_understood, decide_reminders
 from next_is_you.storage import TAIPEI
 from next_is_you.visit_lifecycle import visit_cutoff
@@ -149,11 +150,12 @@ class OutboxScheduler:
                 observation = None
                 source_status, source_reason = "invalid", "invalid_data"
             else:
+                verdict = judge_read(observation, scope, sample_time)
                 if isinstance(observation, ReadSkipped):
                     # Not a failed read, and no number to evaluate.
-                    if observation.source_read is not None:
+                    if verdict.status is not None and verdict.reason is not None:
                         await self._visits.set_source_read(
-                            visit_id, *observation.source_read
+                            visit_id, verdict.status, verdict.reason
                         )
                     if observation.progress is not None:
                         # A page was read and understood, so it ends a run of
@@ -171,14 +173,10 @@ class OutboxScheduler:
                             for event in await self._visits.retryable_events(visit_id)
                         )
                     continue
+                assert verdict.status is not None and verdict.reason is not None
+                source_status, source_reason = verdict.status, verdict.reason
                 if isinstance(observation, ReadFailed):
-                    source_status = observation.status
-                    source_reason = observation.reason
                     observation = None
-                else:
-                    source_status, source_reason = _source_read_status(
-                        observation, scope, sample_time
-                    )
             await self._visits.set_source_read(visit_id, source_status, source_reason)
             recipients = tuple(str(row["recipient_id"]) for row in selected_rows)
             decision = decide_reminders(
@@ -417,34 +415,3 @@ def _parse_time(value: str) -> datetime:
     if parsed.tzinfo is None:
         raise ValueError("stored timestamps must be timezone-aware")
     return parsed
-
-
-def _source_read_status(
-    observation, expected: ClinicScope, now: datetime
-) -> tuple[str, str]:
-    if observation is None:
-        return "unavailable", "no_observation"
-    try:
-        observed_at = _parse_time(observation.observed_at)
-        scope = observation.scope
-        trustworthy = observation.trustworthy_current
-        current_number = observation.current_number
-    except (AttributeError, TypeError, ValueError):
-        return "invalid", "invalid_data"
-    if observed_at > now or now - observed_at > timedelta(minutes=2):
-        return "stale", "stale_sample"
-    if scope != expected:
-        return "scope_mismatch", "scope_mismatch"
-    if not trustworthy:
-        return "untrusted", "untrusted_source"
-    if (
-        isinstance(current_number, bool)
-        or not isinstance(current_number, int)
-        or current_number < 1
-    ):
-        return "invalid", "invalid_data"
-    if getattr(observation, "substitute_doctor", False):
-        # The visit keeps running; the reason tells the organizer who is seeing
-        # patients so they can decide.
-        return "usable", "substitute_doctor"
-    return "usable", "none"

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from next_is_you.read_verdict import reads_current_number
 from next_is_you.domain import ClinicScope, ClinicSession
 from next_is_you.source_samples import (
     ParseStatus,
@@ -45,7 +46,7 @@ def test_shin_kong_fixture_keeps_current_next_and_each_call_type_separate(
     assert result.observation.next_number == 79
     assert result.observation.next_call_type == "examination"
     assert result.observation.trustworthy_current is False
-    assert not result.observation.is_comparable_to(shin_kong_scope)
+    assert not reads_current_number(result.observation, shin_kong_scope)
 
 
 @pytest.mark.parametrize(

@@ -11,6 +11,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 # The reminder kinds are defined once, in the reminder decision module.
 sys.path.insert(0, str(ROOT / "src"))
+from next_is_you.refusal_catalog import (  # noqa: E402
+    SOURCE_READ_REASONS,
+    SOURCE_READ_STATUSES,
+)
 from next_is_you.reminder_decision import REMINDER_KINDS  # noqa: E402
 
 MIGRATION_NAME = re.compile(r"^(\d{4})_[a-z0-9_]+\.sql$")
@@ -111,9 +115,35 @@ def main(migrations_dir: Path = ROOT / "migrations") -> None:
         <= visit_columns
     ):
         raise SystemExit("expected migration columns are missing from visits")
+    _check_source_read_vocabulary(connection)
     _check_near_reminder_rules(connection)
     _check_hospital_ids_are_open(connection)
     print(f"Applied {len(migrations)} migrations; SQLite schema checks passed.")
+
+
+def _check_source_read_vocabulary(connection: sqlite3.Connection) -> None:
+    """The visits table's CHECKs must list exactly the backend's statuses and reasons.
+
+    The table's definition after every migration is the latest one that
+    defines the columns, so a migration that rebuilds `visits` is held to the
+    one list in `refusal_catalog`.
+    """
+    row = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'visits'"
+    ).fetchone()
+    definition = row[0] if row else ""
+    for column, expected in (
+        ("latest_source_read_status", SOURCE_READ_STATUSES),
+        ("latest_source_read_reason", SOURCE_READ_REASONS),
+    ):
+        match = re.search(rf"CHECK\s*\(\s*{column}\s+IN\s*\(([^)]*)\)", definition)
+        allowed = set(re.findall(r"'([^']*)'", match.group(1))) if match else set()
+        if allowed != expected:
+            raise SystemExit(
+                f"visits.{column} CHECK differs from refusal_catalog: "
+                f"missing {sorted(expected - allowed)}, "
+                f"unknown {sorted(allowed - expected)}"
+            )
 
 
 def _check_risk_header(name: str, text: str) -> None:

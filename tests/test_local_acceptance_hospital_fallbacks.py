@@ -24,7 +24,7 @@ from synthetic_hospital import (
     full_schedule_entry,
     unsupported_entry,
 )
-from browser_journey import Journey, run_in_browser
+from browser_journey_support import Journey, run_in_browser
 
 # These journeys serve the built UI from dist/ through create_app.
 pytestmark = pytest.mark.usefixtures("built_ui")

@@ -18,7 +18,7 @@ async def running_visit(source, *, patient: int = 28, session: str = "afternoon"
     return database, gate
 
 
-async def tick(gate, hour: int, minute: int) -> dict:
+async def tick_at(gate, hour: int, minute: int) -> dict:
     return await gate.scheduled_tick(taipei(hour, minute).isoformat())
 
 

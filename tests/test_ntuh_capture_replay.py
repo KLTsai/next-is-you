@@ -27,7 +27,7 @@ from next_is_you.ntuh_detail import (
 
 from ntuh_reads import card, listing, served
 from ntuh_reader_support import TwoPageSource, reader
-from ntuh_captures import CAPTURES, capture, cards, detail, numbers_as_shown
+from ntuh_captures_support import CAPTURES, capture, cards, detail, numbers_as_shown
 
 
 _NAMED_CAPTURE = re.compile(

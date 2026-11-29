@@ -20,7 +20,7 @@ import pytest
 import yaml
 
 from next_is_you.send_gate import committed_live
-from workflow_steps import argv, runs
+from workflow_steps_support import argv, runs
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIGS = sorted(ROOT.glob("wrangler*.jsonc"))

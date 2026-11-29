@@ -6,7 +6,7 @@ import asyncio
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qsl
-from ntuh_captures import CAPTURES
+from ntuh_captures_support import CAPTURES
 from local_d1 import LocalD1
 from next_is_you.domain import (
     ClinicScope,

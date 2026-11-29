@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from delivery_state_module import delivery_state
+from delivery_state_support import delivery_state
 
 ROOT = Path(__file__).resolve().parents[1]
 

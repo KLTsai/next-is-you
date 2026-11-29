@@ -73,6 +73,9 @@ except ModuleNotFoundError as error:
 ACTIVE_ALARM_DELAY = timedelta(minutes=1)
 IDLE_ALARM_DELAY = timedelta(minutes=5)
 
+# ADR 0007, #272: reads of the digest after a gate write, the first one included.
+_OWN_WRITE_DIGEST_READS = 3
+
 
 class SystemSendGate(_DurableObjectBase):
     """One SQLite-backed Durable Object serializes every send and close action."""
@@ -829,12 +832,13 @@ class SystemSendGate(_DurableObjectBase):
         would otherwise interrupt sending (ADR 0007, #272). The retries are
         immediate and few, so a failing read cannot hold the gate lock for long.
         """
-        for _ in range(_OWN_WRITE_DIGEST_RETRIES):
+        for attempt in range(_OWN_WRITE_DIGEST_READS):
             try:
                 return await self._repository().scheduler_ledger_digest()
             except Exception:
-                continue
-        return await self._repository().scheduler_ledger_digest()
+                if attempt == _OWN_WRITE_DIGEST_READS - 1:
+                    raise
+        raise AssertionError("unreachable")
 
     def _repository(self) -> VisitRepository:
         binding = _field(self.env, "DB")
@@ -1128,9 +1132,6 @@ class SystemSendGate(_DurableObjectBase):
     def _require_test_mode(self) -> None:
         if not local_test_mode(self.env):
             raise RuntimeError("local scheduler test controls are disabled")
-
-
-_OWN_WRITE_DIGEST_RETRIES = 2
 
 
 class _GateStepStore(CloudflareD1Store):

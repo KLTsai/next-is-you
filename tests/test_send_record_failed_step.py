@@ -448,7 +448,7 @@ async def test_a_digest_read_that_keeps_failing_leaves_the_digest_unsaved() -> N
 
     # Immediate and bounded: a few failed reads, so the gate lock is not held long.
     failed_reads = 1000 - database.digest_failures
-    assert 2 <= failed_reads <= 5
+    assert failed_reads == 3
     database.fail_digest_reads(0)
 
     result = await gate.scheduled_tick(LATER)

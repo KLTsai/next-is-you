@@ -41,6 +41,7 @@ The former local tickets are [inactive historical records](../docs/archive/ticke
 - [Cutting CI wall time for the backend and browser test job](ci-test-wall-time-2026-11-23.md) (2026-11-23): what the browser tests share on one machine, and how matrix sharding, pytest-xdist, cheaper fixtures, caching and affected-test selection compare. It recommends 4 pytest-split shards behind one job that keeps the gate name.
 - [CI/CD main branch policy and versioning before production](CI-CD-main-policy-and-versioning.md) (2026-11-15): whether every change must go through a pull request, what GitHub can enforce for this repository, and how Release Please versions should be managed between the release PR merge and production.
 - [firstmate and Matt Pocock's skills workflow](firstmate-and-matt-skills-workflow.md) (2026-11-18): whether firstmate can implement work defined with `grilling`, `to-spec` and `to-tickets`, and where the two workflows conflict. The captain chose Option A: all phases run in this repository's own session, firstmate for exploration only.
+- [Writing a coding standards document for an AI review agent](coding-standards-doc-practices-2026-11-29.md) (2026-11-29): how long a reviewer-facing standards file should be, how to write each rule, what to leave to linters, how to avoid conflicts with ADRs and `AGENTS.md`, and whether a review agent should fix or only report. Supporting evidence for `CODING_STANDARDS.md`.
 
 ## Local-only supporting material
 

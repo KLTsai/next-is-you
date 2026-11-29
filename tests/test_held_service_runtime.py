@@ -21,6 +21,12 @@ CONFIG = ROOT / "wrangler.production.example.jsonc"
 SECRET = "fixture-session-signing-secret-at-least-32-bytes"
 
 
+# The service under test serves a throwaway self-signed certificate.
+_UNVERIFIED = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+_UNVERIFIED.check_hostname = False
+_UNVERIFIED.verify_mode = ssl.CERT_NONE
+
+
 def request(origin, path, *, session=None, body=None, method="GET"):
     headers = {}
     if session is not None:
@@ -40,9 +46,7 @@ def request(origin, path, *, session=None, body=None, method="GET"):
         method=method,
     )
     try:
-        with urlopen(
-            req, context=ssl._create_unverified_context(), timeout=10
-        ) as response:
+        with urlopen(req, context=_UNVERIFIED, timeout=10) as response:
             return response.status, response.read()
     except HTTPError as error:
         return error.code, error.read()

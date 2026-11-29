@@ -135,7 +135,7 @@ class SystemSendGate(_DurableObjectBase):
                     **_held_result(await self._delete_expired_drafts(tick_time)),
                     "reason": "d1_ledger_mismatch",
                 }
-            clock = (
+            clock = self.clock or (
                 (lambda: tick_time)
                 if fixed_clock
                 else lambda: datetime.now(timezone.utc)
@@ -762,7 +762,7 @@ class SystemSendGate(_DurableObjectBase):
             "live": committed_live(self.env),
             "recovery_hold": recovery_hold,
             "hospital_reader_available": line is not None
-            and self._hospital_reader() is not None,
+            and self.hospital_reader() is not None,
             # Why LINE messages cannot be sent, or None when they can.
             "line_unavailable_reason": unavailable,
         }
@@ -843,21 +843,23 @@ class SystemSendGate(_DurableObjectBase):
         cannot activate a visit that would never get a reminder.
         """
         line, _ = await self._line_sender()
-        return self._hospital_reader() if line is not None else None
+        return self.hospital_reader() if line is not None else None
 
-    def _hospital_reader(self) -> HospitalReader | None:
+    def hospital_reader(self) -> HospitalReader | None:
         """No hospital reader unless the environment is live (#237).
 
         The synthetic local rehearsal reads its scripted stub, or the real
         reader when `NTUH_READER_ENABLED` asks for it.
         """
+        if self.hospital_reader_override is not None:
+            return self.hospital_reader_override
         if local_test_mode(self.env):
             if str(_field(self.env, "NTUH_READER_ENABLED", "")) != "1":
                 return _TestHospitalReader(self.ctx.storage)
         elif not committed_live(self.env):
             return None
         return RegistryHospitalReader(
-            ReaderDeps(storage=self.ctx.storage, fetch=self._ntuh_fetcher)
+            ReaderDeps(storage=self.ctx.storage, fetch=self.ntuh_fetcher)
         )
 
     async def list_clinics(
@@ -911,10 +913,17 @@ class SystemSendGate(_DurableObjectBase):
             result["release_time"] = roster.release_time.isoformat()
         return result
 
-    _ntuh_fetcher = WorkersFetcher()
-    # Replaced by fixtures; None sends through the Workers fetch API.
-    _line_transport: LinePushTransport | None = None
-    _line_bot_info: LineBotInfoClient = WorkersLineBotInfoClient()
+    # The system edges. Fixtures replace them on an instance; the defaults reach
+    # the real hospital and LINE (None sends through the Workers fetch API).
+    ntuh_fetcher = WorkersFetcher()
+    line_transport: LinePushTransport | None = None
+    line_bot_info: LineBotInfoClient = WorkersLineBotInfoClient()
+    # A fixture that reads through its own reader sets this; None builds the
+    # environment's own reader.
+    hospital_reader_override: HospitalReader | None = None
+    # A fixture sets the clock the scheduler reads during a tick; None reads the
+    # tick's own time.
+    clock: Callable[[], datetime] | None = None
 
     async def _line_sender(self) -> tuple[LinePushClient | None, str | None]:
         """The LINE client this environment may send with, or why there is none.
@@ -943,7 +952,7 @@ class SystemSendGate(_DurableObjectBase):
         if checked.get("token_sha256") == fingerprint:
             basic_id = checked.get("basic_id")
         else:
-            basic_id = await self._line_bot_info.basic_id(token)
+            basic_id = await self.line_bot_info.basic_id(token)
             if basic_id is not None:
                 await self.ctx.storage.put(
                     "line_account_check",
@@ -953,12 +962,12 @@ class SystemSendGate(_DurableObjectBase):
             return None, "line_account_unverified"
         if basic_id != expected:
             return None, "line_token_other_account"
-        return LinePushClient(token, self._line_transport), None
+        return LinePushClient(token, self.line_transport), None
 
     def _scheduler(self, clock, line: LinePushClient | None) -> OutboxScheduler:
         return OutboxScheduler(
             self._step_repository(),
-            self._hospital_reader(),
+            self.hospital_reader(),
             line,
             clock,
         )

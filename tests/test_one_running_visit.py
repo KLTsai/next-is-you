@@ -18,7 +18,7 @@ from test_ntuh_reader import (
     SCHEDULE_FIXTURE,
     SCHEDULE_SECOND_VISIT,
     FakeSource,
-    _preflight_now,
+    preflight_now,
     counts,
     gate_with_visit,
     seed_ntuh_at,
@@ -76,7 +76,7 @@ async def test_start_is_refused_while_another_visit_is_running(running_state):
     await _run(database, running_state)
     before = counts(database, "draft")
 
-    result = await gate.start_visit("draft", _preflight_now().isoformat())
+    result = await gate.start_visit("draft", preflight_now().isoformat())
 
     assert result == REFUSED
     assert _state(database, "draft") == "draft"
@@ -90,7 +90,7 @@ async def test_start_is_refused_when_the_running_visit_is_dated_another_day():
     _, database, gate = await _two_visits(running_day=SCHEDULE_SECOND_VISIT)
     await _run(database)
 
-    result = await gate.start_visit("draft", _preflight_now().isoformat())
+    result = await gate.start_visit("draft", preflight_now().isoformat())
 
     assert result == REFUSED
     assert _state(database, "draft") == "draft"
@@ -100,7 +100,7 @@ async def test_start_is_refused_when_the_running_visit_is_dated_another_day():
 async def test_start_succeeds_after_the_running_visit_is_stopped():
     _, database, gate = await _two_visits()
     await _run(database)
-    now = _preflight_now().isoformat()
+    now = preflight_now().isoformat()
     assert await gate.start_visit("draft", now) == REFUSED
 
     assert await gate.stop_visit("running", now) == "stopped"
@@ -113,7 +113,7 @@ async def test_start_succeeds_after_the_running_visit_is_stopped():
 @pytest.mark.asyncio
 async def test_two_starts_at_the_same_moment_leave_one_active_visit():
     _, database, gate = await _two_visits()
-    now = _preflight_now().isoformat()
+    now = preflight_now().isoformat()
 
     results = await asyncio.gather(
         gate.start_visit("draft", now), gate.start_visit("running", now)

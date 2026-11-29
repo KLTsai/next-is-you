@@ -315,7 +315,7 @@ def _ntuh_roster_fixture():
 
     import test_ntuh_reader as t
 
-    now = t._schedule_sim_now()
+    now = t.schedule_sim_now()
     queries = [
         RosterQuery("ntuh-main", "OPH", t.SCHEDULE_FIRST_VISIT),
         RosterQuery("ntuh-main", "OPH", now.date()),

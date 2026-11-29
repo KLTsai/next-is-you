@@ -32,7 +32,7 @@ async def visit_in(
 ) -> tuple[LocalStore, VisitRepository]:
     store = LocalStore()
     repository = VisitRepository(store)
-    await add_draft(repository, recipient_ids=recipient_ids)
+    await add_draft(store, recipient_ids=recipient_ids)
     await move_draft_to(repository, state)
     return store, repository
 

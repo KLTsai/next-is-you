@@ -17,6 +17,7 @@ from next_is_you.alerts import REMINDER_CAP, REMINDER_KINDS
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.scheduler import OutboxScheduler
 from test_scheduler_outbox import (
+    accept_database_edits,
     RecordingLine,
     make_gate,
     seed,
@@ -207,7 +208,7 @@ async def test_a_capped_unavailable_message_does_not_fail_the_tick_for_others():
     for kind in REMINDER_KINDS:
         assert await create(repository, kind) == "created"
     database.connection.execute("UPDATE outbound_events SET outcome = 'accepted'")
-    await gate._save_ledger()
+    await accept_database_edits(gate)
     await gate.set_test_observation(None, False)
     results = [await tick(gate, f"2026-09-27T13:0{minute}:00Z") for minute in range(3)]
     assert set(outcomes(database, "r2")) == {"unavailable"}
@@ -223,7 +224,7 @@ async def test_the_tick_plan_names_the_recipient_the_cap_blocked():
         await create(repository, kind)
     await gate.set_test_observation(None, False)
     scheduler = OutboxScheduler(
-        repository, gate._hospital_reader(), RecordingLine("accepted"), lambda: NOW
+        repository, gate.hospital_reader(), RecordingLine("accepted"), lambda: NOW
     )
     plans = [await scheduler.prepare_tick(NOW) for _ in range(3)]
     assert [plan.cap_reached for plan in plans] == [(), (), (("v1", "r1"),)]

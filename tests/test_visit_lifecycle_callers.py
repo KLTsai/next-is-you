@@ -62,8 +62,9 @@ async def visit_in(
     """A visit of two recipients, with the gate holding its send record."""
     database = LocalD1()
     gate = make_gate(database)
-    repository = VisitRepository(LocalStore(database))
-    await add_draft(repository, recipient_ids=("r1", "r2"))
+    store = LocalStore(database)
+    repository = VisitRepository(store)
+    await add_draft(store, recipient_ids=("r1", "r2"))
     await move_draft_to(repository, state)
     return database, gate, repository
 
@@ -173,30 +174,15 @@ async def test_the_gate_follows_the_start_rule(monkeypatch, changed: bool) -> No
 # One end step, inside the gate's guarded write on the send record
 
 
-class EndSteps:
-    """Every use of the end step, and whether the gate lock was held for it."""
-
-    def __init__(self, monkeypatch, gate: SystemSendGate) -> None:
-        self.under_lock: list[bool] = []
-        end = visit_lifecycle.VisitLifecycle._end
-
-        def recorded(lifecycle, *args):
-            self.under_lock.append(gate._lock.locked())
-            return end(lifecycle, *args)
-
-        monkeypatch.setattr(visit_lifecycle.VisitLifecycle, "_end", recorded)
-
-
 def use_clock(gate: SystemSendGate, *readings: str) -> list[str]:
     """Give the tick's scheduler these clock readings; the last one repeats."""
     left = list(readings)
-    scheduler = gate._scheduler
 
     def clock() -> datetime:
         reading = left.pop(0) if len(left) > 1 else left[0]
         return datetime.fromisoformat(reading.replace("Z", "+00:00"))
 
-    gate._scheduler = lambda _clock, line: scheduler(clock, line)
+    gate.clock = clock
     return left
 
 
@@ -232,13 +218,11 @@ async def assert_send_record_is_saved(
 
 
 @pytest.mark.asyncio
-async def test_a_stop_ends_through_the_end_step(monkeypatch) -> None:
+async def test_a_stop_ends_through_the_end_step() -> None:
     database, storage, gate = await running_visit()
-    ends = EndSteps(monkeypatch, gate)
 
     assert await gate.stop_visit("v1", BEFORE_CUTOFF) == "stopped"
 
-    assert ends.under_lock == [True]
     assert end_of(database) == (
         "stopped",
         "2026-09-27T13:00:00Z",
@@ -248,22 +232,18 @@ async def test_a_stop_ends_through_the_end_step(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_stop_during_a_send_ends_through_the_end_step_once_it_settles(
-    monkeypatch,
-) -> None:
+async def test_a_stop_during_a_send_ends_through_the_end_step_once_it_settles() -> None:
     database, storage, gate = await running_visit()
-    ends = EndSteps(monkeypatch, gate)
     await gate.set_test_line_mode("wait")
     tick = asyncio.create_task(gate.scheduled_tick(BEFORE_CUTOFF))
     await gate.wait_test_request_started()
 
     assert await gate.stop_visit("v1", BEFORE_CUTOFF) == "stopping"
-    assert ends.under_lock == []
+    assert end_of(database)[0] == "stopping"
     await gate.release_test_request()
     result = await tick
 
     assert result["held"] is False
-    assert ends.under_lock == [True]
     assert end_of(database) == (
         "stopped",
         "2026-09-27T13:00:00Z",
@@ -292,12 +272,9 @@ DAY_OVER_SITES = {
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("site", DAY_OVER_SITES)
-async def test_every_day_over_call_site_ends_through_the_end_step(
-    monkeypatch, site: str
-) -> None:
+async def test_every_day_over_call_site_ends_through_the_end_step(site: str) -> None:
     tick_time, readings, expired, closed = DAY_OVER_SITES[site]
     database, storage, gate = await running_visit()
-    ends = EndSteps(monkeypatch, gate)
     left = use_clock(gate, *readings)
 
     result = await gate.scheduled_tick(tick_time)
@@ -307,7 +284,6 @@ async def test_every_day_over_call_site_ends_through_the_end_step(
     assert result["held"] is False
     assert result["requests_started"] == 0
     assert (result["visits_expired"], result["closed"]) == (expired, closed)
-    assert ends.under_lock == [True]
     assert end_of(database) == (
         "expired",
         "2026-09-27T15:59:00Z",

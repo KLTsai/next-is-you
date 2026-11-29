@@ -80,9 +80,9 @@ async def live_gate(**overrides: Any):
     gate = SystemSendGate(
         LocalContext(LocalDurableStorage()), staging_env(database, **overrides)
     )
-    gate._ntuh_fetcher = source
-    gate._line_transport = line
-    gate._line_bot_info = bot_info
+    gate.ntuh_fetcher = source
+    gate.line_transport = line
+    gate.line_bot_info = bot_info
     await active_visit(database, gate)
     return gate, source, line, bot_info
 
@@ -193,9 +193,9 @@ async def live_draft(**overrides: Any):
     gate = SystemSendGate(
         LocalContext(LocalDurableStorage()), staging_env(database, **overrides)
     )
-    gate._ntuh_fetcher = source
-    gate._line_transport = RecordingLineTransport()
-    gate._line_bot_info = FakeBotInfo(TOKENS)
+    gate.ntuh_fetcher = source
+    gate.line_transport = RecordingLineTransport()
+    gate.line_bot_info = FakeBotInfo(TOKENS)
     await seed_ntuh(database, gate, "d1")
     return gate, source
 

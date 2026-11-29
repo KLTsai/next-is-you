@@ -17,8 +17,8 @@ from test_ntuh_reader import (
     SCHEDULE_FIRST_VISIT,
     SCHEDULE_FIXTURE,
     FakeSource,
-    _PREFLIGHT_SIM_SOURCE_DATE,
-    _preflight_now,
+    PREFLIGHT_SIM_SOURCE_DATE,
+    preflight_now,
     counts,
     gate_with_visit,
     seed_ntuh_at,
@@ -85,13 +85,13 @@ async def test_start_reports_each_clinic_match_outcome(outcome: str) -> None:
     visit_day = (
         SCHEDULE_FIRST_VISIT
         if days_ahead is None
-        else _PREFLIGHT_SIM_SOURCE_DATE + timedelta(days=days_ahead)
+        else PREFLIGHT_SIM_SOURCE_DATE + timedelta(days=days_ahead)
     )
     await seed_ntuh_at(
         database, gate, "v", visit_day, clinic_code=code, session="morning"
     )
 
-    result = await gate.start_visit("v", _preflight_now().isoformat())
+    result = await gate.start_visit("v", preflight_now().isoformat())
 
     assert result == expected
     if outcome == "not_yet_published":
@@ -124,7 +124,7 @@ async def test_start_says_not_scheduled_when_the_hospital_cancelled_every_clinic
         session="morning",
     )
 
-    result = await gate.start_visit("v", _preflight_now().isoformat())
+    result = await gate.start_visit("v", preflight_now().isoformat())
 
     assert result == {"error": "doctor_not_scheduled"}
     assert counts(database, "v")[:2] == ("scope_mismatch", "scope_mismatch")
@@ -149,7 +149,7 @@ async def test_start_refuses_an_unparseable_clinic_code_without_asking_the_hospi
         session="morning",
     )
 
-    result = await gate.start_visit("v", _preflight_now().isoformat())
+    result = await gate.start_visit("v", preflight_now().isoformat())
 
     assert result == {"error": "observation_invalid"}
     assert source.urls == []

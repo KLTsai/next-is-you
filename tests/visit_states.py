@@ -10,17 +10,17 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from typing import Sequence
 
-from next_is_you.persistence import Statement, VisitRepository
+from next_is_you.persistence import SqlStore, Statement, VisitRepository
 from next_is_you.visit_lifecycle import visit_cutoff
 
 VISIT_DAY = date(2026, 9, 27)
 SEEDED_AT = datetime(2026, 9, 27, 0, 0, tzinfo=timezone.utc)
 
 
-async def add_recipient_account(repository: VisitRepository, recipient_id: str) -> None:
+async def add_recipient_account(store: SqlStore, recipient_id: str) -> None:
     """A synthetic recipient who has accepted and can be chosen for a visit."""
     seeded = SEEDED_AT.isoformat()
-    await repository._store.execute(
+    await store.execute(
         Statement(
             """INSERT OR IGNORE INTO recipients (id, line_subject, display_name,
             consented_at, friendship_checked_at, active, created_at)
@@ -31,13 +31,15 @@ async def add_recipient_account(repository: VisitRepository, recipient_id: str) 
 
 
 async def add_draft(
-    repository: VisitRepository,
+    store: SqlStore,
     visit_id: str = "v1",
     *,
     recipient_ids: Sequence[str] = ("r1",),
     visit_day: date = VISIT_DAY,
     now: datetime = SEEDED_AT,
 ) -> None:
+    """A draft of `recipient_ids`, created through the repository over `store`."""
+    repository = VisitRepository(store)
     await repository.create_draft(
         visit_id=visit_id,
         hospital="ntuh-main",
@@ -49,7 +51,7 @@ async def add_draft(
         now=now,
     )
     for recipient_id in recipient_ids:
-        await add_recipient_account(repository, recipient_id)
+        await add_recipient_account(store, recipient_id)
         assert await repository.add_recipient(visit_id, recipient_id, now)
 
 

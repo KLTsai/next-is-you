@@ -9,12 +9,38 @@ from typing import Any
 
 import pytest
 
-from local_d1 import LocalD1, Prepared
+from local_d1 import LocalD1, LocalStore, Prepared
 from next_is_you.line_messaging import LinePushResult
 from next_is_you.persistence import CloudflareD1Store, Statement, VisitRepository
 from next_is_you.scheduler import OutboxScheduler
 from next_is_you.send_gate import SystemSendGate
 from visit_states import send_in_flight
+
+
+class _PausedRead(Prepared):
+    """A statement that holds the draft update after it has read who is eligible."""
+
+    def bind(self, *values: Any) -> _PausedRead:
+        return _PausedRead(self.database, self.sql, values)
+
+    async def all(self) -> dict[str, Any]:
+        result = await super().all()
+        if self.sql.lstrip().startswith("SELECT id FROM recipients WHERE id IN"):
+            self.database.eligible_read.set()
+            await self.database.continue_update.wait()
+        return result
+
+
+class PausingD1(LocalD1):
+    """The local database, pausing a draft update once it has checked its recipients."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.eligible_read = asyncio.Event()
+        self.continue_update = asyncio.Event()
+
+    def prepare(self, sql: str) -> _PausedRead:
+        return _PausedRead(self, sql)
 
 
 class LocalDurableStorage:
@@ -52,6 +78,12 @@ def make_gate(
         "NIY_ENVIRONMENT": "local-test",
     }
     return SystemSendGate(ctx, env)
+
+
+async def accept_database_edits(gate: SystemSendGate) -> None:
+    """Reconcile the gate with rows a test wrote straight into D1, as an operator does."""
+    assert await gate.hold_for_reconciliation()
+    assert await gate.resume_after_reconciliation(True)
 
 
 async def seed(
@@ -285,8 +317,8 @@ async def test_each_recipient_is_capped_independently() -> None:
             ) VALUES (?, 'v1', 'r1', 'near', ?, '{}', 'accepted', '2026-09-27T12:00:00Z')""",
             (f"r1-near-{index}", f"r1-key-{index}"),
         )
-    # Re-align the gate's stored ledger digest with the out-of-band seed rows.
-    await gate._save_ledger()
+    # Reconcile the gate with the out-of-band seed rows.
+    await accept_database_edits(gate)
 
     assert (await observe_tick(gate, 83, "2026-09-27T13:01:00Z"))["events_created"] == 1
     assert near_count_for(database, "r1") == 20
@@ -609,9 +641,10 @@ async def test_visit_recipient_removal_cannot_block_the_only_recipient() -> None
 
 @pytest.mark.asyncio
 async def test_removal_waits_for_draft_update_and_wins_roster_ordering() -> None:
-    database = LocalD1()
+    database = PausingD1()
     gate = make_gate(database)
-    repository = gate._repository()
+    store = LocalStore(database)
+    repository = VisitRepository(store)
     timestamp = datetime.fromisoformat("2026-09-27T13:00:00+00:00")
     await repository.create_draft(
         visit_id="draft-v1",
@@ -623,37 +656,25 @@ async def test_removal_waits_for_draft_update_and_wins_roster_ordering() -> None
         patient_number=85,
         now=timestamp,
     )
-    await repository._store.execute(
-        Statement(
-            """INSERT INTO recipients (id, line_subject, display_name, consented_at,
-            friendship_checked_at, active, created_at) VALUES
-            ('r1', 'line-r1', 'Family A', ?, ?, 1, ?)""",
-            (timestamp.isoformat(), timestamp.isoformat(), timestamp.isoformat()),
+    for recipient_id, name in (("r1", "Family A"), ("r2", "Family B")):
+        await store.execute(
+            Statement(
+                """INSERT INTO recipients (id, line_subject, display_name, consented_at,
+                friendship_checked_at, active, created_at) VALUES
+                (?, ?, ?, ?, ?, 1, ?)""",
+                (
+                    recipient_id,
+                    f"line-{recipient_id}",
+                    name,
+                    timestamp.isoformat(),
+                    timestamp.isoformat(),
+                    timestamp.isoformat(),
+                ),
+            )
         )
-    )
-    assert await repository.add_recipient("draft-v1", "r1", timestamp)
-    await repository._store.execute(
-        Statement(
-            """INSERT INTO recipients (id, line_subject, display_name, consented_at,
-            friendship_checked_at, active, created_at) VALUES
-            ('r2', 'line-r2', 'Family B', ?, ?, 1, ?)""",
-            (timestamp.isoformat(), timestamp.isoformat(), timestamp.isoformat()),
-        )
-    )
-    assert await repository.add_recipient("draft-v1", "r2", timestamp)
-    gate._repository = lambda: repository
-    eligible_read = asyncio.Event()
-    continue_update = asyncio.Event()
-    original_fetch = repository._store.fetch_all
-
-    async def pause_after_eligibility(statement: Statement):
-        rows = await original_fetch(statement)
-        if statement.operation == "validate_draft_recipients":
-            eligible_read.set()
-            await continue_update.wait()
-        return rows
-
-    repository._store.fetch_all = pause_after_eligibility
+        assert await repository.add_recipient("draft-v1", recipient_id, timestamp)
+    eligible_read = database.eligible_read
+    continue_update = database.continue_update
     updating = asyncio.create_task(
         gate.update_draft(
             "draft-v1",

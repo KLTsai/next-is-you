@@ -179,7 +179,8 @@ def test_an_unreadable_commit_stops_the_check_without_a_verdict(history):
 def test_the_guard_snapshot_marks_a_version_before_production_went_live(
     history, monkeypatch
 ):
-    floor = delivery_state.read_live_floor("production", delivery_state._read_tags)
+    tags = {name: history[name] for name in ("v0.1.0", "v0.2.0", "v0.3.0")}
+    floor = delivery_state.read_live_floor("production", lambda: tags)
     assert floor == delivery_state.LiveFloor(
         "production", history["production live"], "v0.3.0"
     )

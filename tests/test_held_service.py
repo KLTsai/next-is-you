@@ -11,6 +11,7 @@ from next_is_you.auth import SESSION_COOKIE_NAME, issue_session
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.send_gate import SystemSendGate
 from test_scheduler_outbox import (
+    accept_database_edits,
     LocalContext,
     LocalDurableStorage,
     make_gate,
@@ -89,7 +90,7 @@ async def test_production_missing_reader_cannot_start_existing_draft():
     assert await repository.lifecycle.stop("v1", now) == "stopped"
     assert await repository.lifecycle.reopen_for_correction("v1")
     # Refresh the fixture ledger after reshaping the draft.
-    await rehearsal._save_ledger()
+    await accept_database_edits(rehearsal)
     gate = SystemSendGate(
         LocalContext(storage), {"DB": database, "NIY_ENVIRONMENT": "production"}
     )

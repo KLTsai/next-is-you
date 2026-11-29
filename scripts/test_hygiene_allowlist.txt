@@ -31,7 +31,6 @@ tests/test_organizer_page.py::test_rehearsal
 tests/test_pending_invitee.py::test_line_identity_routes
 tests/test_pending_invitee.py::test_local_acceptance
 tests/test_reminder_kinds.py::test_scheduler_outbox
-tests/test_scheduler_outbox.py::_TestHospitalReader
 tests/test_send_gate_refusals.py::test_scheduler_outbox
 tests/test_send_record_failed_step.py::test_scheduler_outbox
 tests/test_start_match_outcomes.py::test_ntuh_reader

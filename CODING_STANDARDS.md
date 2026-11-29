@@ -68,7 +68,7 @@ Production modules hold production code. A double that the local test runtime mu
 - Why: a double inside a production module ships with every deploy and blurs which path runs live.
 - Scope: `src/`.
 - Kind: judgement.
-- History: `_TestHospitalReader` and `_TestLineTransport` sit inside `src/next_is_you/send_gate.py`.
+- History: `_TestHospitalReader` and `_TestLineTransport` sat inside `src/next_is_you/send_gate.py` until #301 moved them to `src/next_is_you/local_test_runtime.py`.
 
 ### 7. Remove a concept everywhere at once
 

@@ -898,14 +898,13 @@ async def test_retry_window_rechecked_after_durable_pre_request_work() -> None:
 
 
 @pytest.mark.asyncio
-async def test_start_gate_requires_fresh_exact_trusted_observation_and_freezes_roster(
-    monkeypatch,
-) -> None:
+async def test_start_gate_requires_fresh_exact_trusted_observation_and_freezes_roster() -> (
+    None
+):
     from next_is_you.domain import (
         ClinicScope,
         QueueObservation,
     )
-    import next_is_you.send_gate as send_gate
 
     database = LocalD1()
     gate = make_gate(database)
@@ -959,9 +958,7 @@ async def test_start_gate_requires_fresh_exact_trusted_observation_and_freezes_r
         async def observe_for_start(self, expected, now):
             return await self.observe(expected, now)
 
-    monkeypatch.setattr(
-        send_gate, "_TestHospitalReader", lambda _storage: MismatchedReader()
-    )
+    gate.hospital_reader_override = MismatchedReader()
     await repository.create_draft(
         visit_id="draft-mismatch",
         hospital="ntuh-main",
@@ -990,9 +987,7 @@ async def test_start_gate_requires_fresh_exact_trusted_observation_and_freezes_r
         async def observe_for_start(self, expected, now):
             return await self.observe(expected, now)
 
-    monkeypatch.setattr(
-        send_gate, "_TestHospitalReader", lambda _storage: StaleReader()
-    )
+    gate.hospital_reader_override = StaleReader()
     await repository.create_draft(
         visit_id="draft-stale",
         hospital="ntuh-main",

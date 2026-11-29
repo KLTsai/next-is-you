@@ -4,8 +4,7 @@ import asyncio
 import json
 import threading
 import time
-from datetime import date, datetime, timedelta, timezone
-from typing import Any
+from datetime import date, timedelta
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -19,53 +18,16 @@ from next_is_you.identity import IdentityRepository
 from next_is_you.persistence import VisitRepository
 from next_is_you.send_gate import SystemSendGate
 from worker import create_app
+from send_gate_support import LocalContext
+from local_acceptance_support import (
+    LocalTestBindingApp,
+    NOW,
+    NOW_TEXT,
+    SECRET,
+)
 
 # These journeys serve the built UI from dist/ through create_app.
 pytestmark = pytest.mark.usefixtures("built_ui")
-
-
-SECRET = "local-acceptance-secret-with-more-than-32-bytes"
-NOW = datetime(2026, 9, 27, 13, 1, tzinfo=timezone.utc)
-NOW_TEXT = "2026-09-27T13:01:00Z"
-
-
-class LocalStorage:
-    def __init__(self) -> None:
-        self.values: dict[str, Any] = {}
-
-    async def get(self, key: str) -> Any:
-        return self.values.get(key)
-
-    async def put(self, key: str, value: Any) -> None:
-        self.values[key] = value
-
-    async def getAlarm(self) -> int | None:
-        return self.alarm
-
-    async def setAlarm(self, scheduled_time: int) -> None:
-        self.alarm = scheduled_time
-
-    alarm: int | None = None
-
-
-class LocalContext:
-    def __init__(self) -> None:
-        self.storage = LocalStorage()
-
-
-class LocalTestBindingApp:
-    """Enable only the explicit test binding for this in-process HTTP app."""
-
-    def __init__(self, app: Any) -> None:
-        self.app = app
-
-    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
-        if scope["path"].startswith(("/__niy006_test/", "/api/", "/auth/")):
-            scope = {
-                **scope,
-                "env": {"NIY006_LOCAL_TEST_MODE": "1", "NIY_ENVIRONMENT": "local-test"},
-            }
-        await self.app(scope, receive, send)
 
 
 def test_local_http_acceptance_journey() -> None:

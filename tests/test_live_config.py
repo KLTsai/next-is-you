@@ -14,13 +14,13 @@ from __future__ import annotations
 
 import json
 import re
-import shlex
 from pathlib import Path
 
 import pytest
 import yaml
 
 from next_is_you.send_gate import committed_live
+from workflow_steps_support import argv, runs
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIGS = sorted(ROOT.glob("wrangler*.jsonc"))
@@ -74,10 +74,6 @@ def test_only_the_committed_value_is_live() -> None:
 WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
 
 
-def job_steps(workflow: Path, job: str) -> list[dict]:
-    return yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"][job]["steps"]
-
-
 def all_steps() -> list[tuple[str, dict]]:
     steps = []
     for workflow in WORKFLOWS:
@@ -87,20 +83,6 @@ def all_steps() -> list[tuple[str, dict]]:
                 (f"{workflow.name} {name}", step) for step in job.get("steps", [])
             ]
     return steps
-
-
-def argv(step: dict) -> list[str]:
-    """The shell words of a step's run script, comments left out."""
-    return shlex.split(str(step.get("run", "")), comments=True)
-
-
-def runs(step: dict, *words: str) -> bool:
-    """Whether the step's run script has these words in a row."""
-    tokens = argv(step)
-    return any(
-        tokens[start : start + len(words)] == list(words)
-        for start in range(len(tokens))
-    )
 
 
 def test_no_workflow_sets_live_as_a_secret() -> None:

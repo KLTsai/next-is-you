@@ -3,7 +3,7 @@ from datetime import date, datetime, timezone
 import pytest
 
 from next_is_you import hospital_registry
-from test_scheduler_outbox import LocalDurableStorage
+from send_gate_support import LocalDurableStorage
 from next_is_you.domain import (
     ClinicMatch,
     ClinicOption,
@@ -313,7 +313,7 @@ def contract_hospitals() -> list:
 
 def _ntuh_roster_fixture():
 
-    import test_ntuh_reader as t
+    import ntuh_reader_support as t
 
     now = t.schedule_sim_now()
     queries = [

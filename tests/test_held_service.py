@@ -10,10 +10,10 @@ from local_d1 import LocalD1
 from next_is_you.auth import SESSION_COOKIE_NAME, issue_session
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.send_gate import SystemSendGate
-from test_scheduler_outbox import (
-    accept_database_edits,
+from send_gate_support import (
     LocalContext,
     LocalDurableStorage,
+    accept_database_edits,
     make_gate,
     seed,
 )

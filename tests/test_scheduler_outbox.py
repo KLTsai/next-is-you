@@ -10,11 +10,19 @@ from typing import Any
 import pytest
 
 from local_d1 import LocalD1, LocalStore, Prepared
-from next_is_you.line_messaging import LinePushResult
 from next_is_you.persistence import CloudflareD1Store, Statement, VisitRepository
 from next_is_you.scheduler import OutboxScheduler
 from next_is_you.send_gate import SystemSendGate
 from visit_states import send_in_flight
+from send_gate_support import (
+    LocalContext,
+    LocalDurableStorage,
+    RecordingLine,
+    accept_database_edits,
+    make_gate,
+    seed,
+    tick,
+)
 
 
 class _PausedRead(Prepared):
@@ -43,73 +51,12 @@ class PausingD1(LocalD1):
         return _PausedRead(self, sql)
 
 
-class LocalDurableStorage:
-    def __init__(self, state: dict[str, Any] | None = None) -> None:
-        self.values = state if state is not None else {}
-
-    async def get(self, key: str) -> Any:
-        return self.values.get(key)
-
-    async def put(self, key: str, value: Any) -> None:
-        self.values[key] = value
-
-    async def getAlarm(self) -> int | None:
-        return self.alarm
-
-    async def setAlarm(self, scheduled_time: int) -> None:
-        self.alarm = scheduled_time
-
-    alarm: int | None = None
-
-
-class LocalContext:
-    def __init__(self, storage: LocalDurableStorage) -> None:
-        self.storage = storage
-
-
-def make_gate(
-    database: LocalD1,
-    storage: LocalDurableStorage | None = None,
-) -> SystemSendGate:
-    ctx = LocalContext(storage or LocalDurableStorage())
-    env = {
-        "DB": database,
-        "NIY006_LOCAL_TEST_MODE": "1",
-        "NIY_ENVIRONMENT": "local-test",
-    }
-    return SystemSendGate(ctx, env)
-
-
-async def accept_database_edits(gate: SystemSendGate) -> None:
-    """Reconcile the gate with rows a test wrote straight into D1, as an operator does."""
-    assert await gate.hold_for_reconciliation()
-    assert await gate.resume_after_reconciliation(True)
-
-
-async def seed(
-    gate: SystemSendGate,
-    *,
-    visit_id: str = "v1",
-    recipient_id: str = "r1",
-    visit_day: str = "2026-09-27",
-    patient_number: int = 85,
-    now: str = "2026-09-27T13:00:00Z",
-) -> None:
-    assert await gate.seed_test_visit(
-        visit_id, recipient_id, visit_day, patient_number, now
-    )
-
-
 def event(database: LocalD1, visit_id: str = "v1") -> dict[str, Any]:
     row = database.connection.execute(
         "SELECT * FROM outbound_events WHERE visit_id = ?", (visit_id,)
     ).fetchone()
     assert row is not None
     return dict(row)
-
-
-async def tick(gate: SystemSendGate, when: str = "2026-09-27T13:00:00Z"):
-    return await gate.scheduled_tick(when)
 
 
 def near_rows(database: LocalD1, visit_id: str = "v1") -> list[dict[str, Any]]:
@@ -808,16 +755,6 @@ async def test_draft_deletes_exactly_forty_eight_hours_after_taipei_cutoff() -> 
         ).fetchone()[0]
         == 0
     )
-
-
-class RecordingLine:
-    def __init__(self, outcome: str) -> None:
-        self.outcome = outcome
-        self.requests: list[tuple[str, str, str]] = []
-
-    async def push_text(self, recipient_id: str, text: str, *, retry_key: str):
-        self.requests.append((recipient_id, text, retry_key))
-        return LinePushResult(self.outcome, 500 if self.outcome == "unknown" else 200)
 
 
 async def create_pending_event(

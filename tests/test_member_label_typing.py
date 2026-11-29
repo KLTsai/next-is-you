@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from playwright.sync_api import expect, sync_playwright
 
-from test_rehearsal import rehearsal
+from rehearsal_support import rehearsal
 
 
 def test_rehearsal_member_label_typed_by_the_organizer_is_not_cleared(tmp_path, screen):

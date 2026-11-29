@@ -18,7 +18,7 @@ from next_is_you.auth import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME, issue_sessio
 from next_is_you.identity import IdentityRepository
 from next_is_you.persistence import VisitRepository
 from next_is_you.send_gate import SystemSendGate
-from test_scheduler_outbox import LocalDurableStorage, make_gate
+from send_gate_support import LocalDurableStorage, make_gate
 from visit_states import add_draft, move_draft_to
 from worker import create_app
 

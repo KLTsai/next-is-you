@@ -13,14 +13,14 @@ import asyncio
 import pytest
 
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
-from test_ntuh_reader import (
+from ntuh_reader_support import (
+    FakeSource,
     SCHEDULE_FIRST_VISIT,
     SCHEDULE_FIXTURE,
     SCHEDULE_SECOND_VISIT,
-    FakeSource,
-    preflight_now,
     counts,
     gate_with_visit,
+    preflight_now,
     seed_ntuh_at,
 )
 from visit_states import move_draft_to

@@ -14,8 +14,8 @@ import pytest
 from next_is_you.domain import ReadSkipped
 from next_is_you.ntuh_reader import FetchedPage
 from ntuh_reads import listing, progress
-from test_ntuh_detail_reading import BLANK_LIST, kinds, running_visit, tick
-from test_ntuh_reader import (
+from ntuh_detail_support import BLANK_LIST, kinds, running_visit, tick_at
+from ntuh_reader_support import (
     DAY,
     PAGE,
     TwoPageSource,
@@ -26,7 +26,7 @@ from test_ntuh_reader import (
     seed_ntuh_at,
     taipei,
 )
-from test_visit_day_matching import tick_every_minute
+from visit_day_support import tick_every_minute
 
 # This module serves NTUH reader values (#205).
 pytestmark = pytest.mark.usefixtures("serve_reader_values")
@@ -48,7 +48,7 @@ async def test_the_first_scheduled_read_leaves_one_hour_before_the_published_sta
     _, gate = await running_visit(source, session=session)
     await tick_every_minute(gate, taipei(0, 1), taipei(*first) - timedelta(minutes=1))
     assert source.requests == []
-    await tick(gate, *first)
+    await tick_at(gate, *first)
     assert source.list_posts == 1
 
 
@@ -65,7 +65,7 @@ async def test_a_page_that_fails_before_the_first_read_neither_blocks_nor_messag
     assert counts(database, "v")[2] == 0
     # The source is healthy by the first read, and nothing earlier is held against it.
     source.listed, source.detail = PAGE, progress(current=25, highest=25)
-    await tick(gate, 12, 30)
+    await tick_at(gate, 12, 30)
     assert counts(database, "v") == ("usable", "none", 0)
     assert await kinds(gate) == ["near"]
 
@@ -84,7 +84,7 @@ async def test_start_before_the_first_read_reads_once_and_nothing_follows_until_
     await tick_every_minute(gate, taipei(7, 1), taipei(12, 29))
     assert len(source.requests) == requests
     assert counts(database, "v") == found == ("unavailable", "no_observation", 0)
-    await tick(gate, 12, 30)
+    await tick_at(gate, 12, 30)
     assert source.list_posts == 5
 
 

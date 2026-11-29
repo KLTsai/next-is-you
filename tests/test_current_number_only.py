@@ -23,7 +23,8 @@ from synthetic_hospital import (
     SyntheticSource,
     synthetic_entry,
 )
-from test_ntuh_reader import LocalDurableStorage, gate_with_visit
+from send_gate_support import LocalDurableStorage
+from ntuh_reader_support import gate_with_visit
 
 TAIPEI = timezone(timedelta(hours=8))
 TODAY = date(2026, 11, 17)

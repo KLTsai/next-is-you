@@ -28,7 +28,6 @@ from next_is_you.domain import (
 )
 from next_is_you.hospital_registry import forget_other_days
 from next_is_you.ntuh_reader import STATE_KEY, FetchedPage
-from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from ntuh_reads import (
     DetailRead,
     card,
@@ -37,11 +36,10 @@ from ntuh_reads import (
     progress,
     with_rows,
 )
-from test_ntuh_reader import (
+from ntuh_reader_support import (
     CHECK_IN_ORDER_CLINIC,
     DAY,
     PAGE,
-    LocalDurableStorage,
     TwoPageSource,
     counts,
     gate_with_visit,
@@ -51,14 +49,16 @@ from test_ntuh_reader import (
     seed_ntuh_at,
     taipei,
 )
-from test_visit_day_matching import (
-    SCHEDULE_FIXTURE,
-    VISIT_DAY,
+from send_gate_support import LocalDurableStorage
+from ntuh_reader_support import SCHEDULE_FIXTURE
+from visit_day_support import (
     SwitchableSource,
+    VISIT_DAY,
     at,
     started_three_days_ahead,
     tick_every_minute,
 )
+from ntuh_detail_support import BLANK_LIST, kinds, running_visit, tick_at
 
 # This module serves NTUH reader values (#205).
 pytestmark = pytest.mark.usefixtures("serve_reader_values")
@@ -68,7 +68,6 @@ SERVICE_ID = "8000011"
 
 
 NO_CARD = with_rows(PAGE, of_doctor("合成醫師丙"), doctor="其他醫師")
-BLANK_LIST = page_with("")
 UNUSABLE_PAGES = [
     pytest.param(FetchedPage(404, ""), id="not-found"),
     pytest.param(FetchedPage(410, ""), id="gone"),
@@ -77,23 +76,6 @@ UNUSABLE_PAGES = [
     pytest.param(progress(room="合成科 99診", current=26, highest=30), id="room"),
     pytest.param(progress(room="合成科 111診", current=26, highest=30), id="111"),
 ]
-
-
-async def running_visit(source, *, patient: int = 28, session: str = "afternoon"):
-    """A visit on the fixture clinic that is already running on its day."""
-    database, gate = await gate_with_visit(source)
-    await seed_ntuh_at(database, gate, "v", DAY, session=session, patient=patient)
-    repository = VisitRepository(CloudflareD1Store(database))
-    assert await repository.lifecycle.start("v", taipei(0, 1))
-    return database, gate
-
-
-async def tick(gate, hour: int, minute: int) -> dict:
-    return await gate.scheduled_tick(taipei(hour, minute).isoformat())
-
-
-async def kinds(gate) -> list[str]:
-    return [event["event_kind"] for event in (await gate.test_snapshot())["events"]]
 
 
 def stored_number(database):
@@ -306,11 +288,11 @@ async def test_a_repeated_read_in_one_tick_gives_the_same_answer():
 async def test_a_garbled_detail_light_is_invalid_data_and_reaches_the_family(light):
     source = TwoPageSource(page_with("010"), progress(current=10, highest=10))
     database, gate = await running_visit(source)
-    await tick(gate, 14, 0)
+    await tick_at(gate, 14, 0)
     # A light that is not a number parses as "invalid", whatever it shows.
     source.detail = DetailRead("invalid")
     for minute in (2, 3, 5):
-        await tick(gate, 14, minute)
+        await tick_at(gate, 14, minute)
     assert counts(database, "v")[:2] == ("invalid", "invalid_data")
     assert await kinds(gate) == ["unavailable"]
     # The link still leads to the clinic's page, so the list is not read again.
@@ -407,15 +389,15 @@ async def test_the_frozen_highest_called_never_looks_like_a_later_block(resets):
     # then calls 20 to 31, and 25, 26 and 27 are each a near reminder.
     source = TwoPageSource(BLANK_LIST, progress(current=22, highest=80))
     database, gate = await running_visit(source)
-    await tick(gate, 13, 0)
-    await tick(gate, 13, 2)
+    await tick_at(gate, 13, 0)
+    await tick_at(gate, 13, 2)
     # The page's unexplained number asks the list once; the resets come after it.
-    await tick(gate, 13, 4)
+    await tick_at(gate, 13, 4)
     assert source.list_posts == 2
     minute = 6
     for page in (*resets, *(progress(current=n, highest=n) for n in range(20, 32))):
         source.detail = page
-        await tick(gate, 13, minute)
+        await tick_at(gate, 13, minute)
         minute += 2
     assert await kinds(gate) == ["near"] * 3
 
@@ -436,11 +418,11 @@ async def test_a_clinic_that_called_between_the_two_pages_is_noticed_at_once():
     # the page's number looks frozen until the list is asked again.
     source = TwoPageSource(BLANK_LIST, progress(current=25, highest=25))
     database, gate = await running_visit(source)
-    await tick(gate, 13, 30)
+    await tick_at(gate, 13, 30)
     source.listed = PAGE
-    await tick(gate, 13, 32)
+    await tick_at(gate, 13, 32)
     assert await kinds(gate) == []
-    await tick(gate, 13, 34)
+    await tick_at(gate, 13, 34)
     assert await kinds(gate) == ["near"]
 
 
@@ -462,7 +444,7 @@ async def test_an_evening_session_is_recorded_and_sends_nothing(capsys):
     database, gate = await running_visit(source, session="evening")
     for minute, number in ((0, 25), (2, 26), (4, 27)):
         source.detail = progress(current=number, highest=30)
-        await tick(gate, 19, minute)
+        await tick_at(gate, 19, minute)
     assert await kinds(gate) == []
     assert counts(database, "v") == ("unavailable", "no_observation", 0)
     logged = [
@@ -484,7 +466,7 @@ async def test_an_evening_session_is_recorded_and_sends_nothing(capsys):
 async def test_an_evening_card_without_a_detail_link_sends_nothing_either():
     source = TwoPageSource(with_rows(PAGE, lambda row: True, service_id=""), progress())
     database, gate = await running_visit(source, session="evening")
-    await tick(gate, 19, 0)
+    await tick_at(gate, 19, 0)
     assert await kinds(gate) == []
     assert not source.detail_urls
 
@@ -497,7 +479,7 @@ async def test_an_evening_substitute_is_still_shown_to_the_organizer():
     )
     database, gate = await running_visit(source, session="evening")
     for minute in (0, 2):
-        await tick(gate, 19, minute)
+        await tick_at(gate, 19, minute)
         assert counts(database, "v")[:2] == ("unavailable", "substitute_doctor")
 
 
@@ -506,7 +488,7 @@ async def test_an_evening_source_that_fails_still_reaches_the_family():
     source = TwoPageSource(FetchedPage(503, ""), FetchedPage(503, ""))
     database, gate = await running_visit(source, session="evening")
     for minute in (0, 2, 3, 5):
-        await tick(gate, 19, minute)
+        await tick_at(gate, 19, minute)
     assert await kinds(gate) == ["unavailable"]
 
 
@@ -514,8 +496,8 @@ async def test_an_evening_source_that_fails_still_reaches_the_family():
 async def test_a_blank_after_the_clinic_called_is_not_a_failure_and_sends_nothing():
     source = TwoPageSource(page_with("010"), progress(current=10, highest=10))
     database, gate = await running_visit(source)
-    await tick(gate, 14, 0)
-    await tick(gate, 14, 2)
+    await tick_at(gate, 14, 0)
+    await tick_at(gate, 14, 2)
     assert stored_number(database) == 10
     source.detail = progress(
         highest=10, numbers=((28, "checked_in"), (29, "not_checked_in"))
@@ -574,16 +556,16 @@ async def test_a_later_block_is_recorded_and_sends_nothing():
 async def test_a_check_in_order_clinic_delivers_its_position_and_sends_nothing():
     source = TwoPageSource(BLANK_LIST, progress(check_in_order=True))
     database, gate = await running_visit(source)
-    await tick(gate, 13, 30)
+    await tick_at(gate, 13, 30)
     source.detail = progress(
         current=26,
         check_in_order=True,
         check_in_position=3,
         numbers=((28, "checked_in", 5),),
     )
-    await tick(gate, 13, 32)
+    await tick_at(gate, 13, 32)
     source.detail = replace(source.detail, check_in_position=4)
-    await tick(gate, 13, 34)
+    await tick_at(gate, 13, 34)
     assert await kinds(gate) == []
 
     r = gate.hospital_reader()
@@ -626,11 +608,11 @@ async def test_start_is_accepted_while_the_found_clinic_shows_no_usable_number(
 async def test_a_link_that_stops_leading_to_the_clinic_falls_back_to_the_list(page):
     source = TwoPageSource(page_with("024"), progress(current=24, highest=24))
     database, gate = await running_visit(source)
-    await tick(gate, 15, 0)
-    await tick(gate, 15, 2)
+    await tick_at(gate, 15, 0)
+    await tick_at(gate, 15, 2)
     source.detail = page
     source.listed = page_with("026")
-    await tick(gate, 15, 4)
+    await tick_at(gate, 15, 4)
     # 26 is the list's; the wrong page's own number is never used.
     assert counts(database, "v") == ("usable", "none", 0)
     assert stored_number(database) == 26
@@ -678,8 +660,8 @@ async def test_a_new_link_is_followed_and_learns_the_page_afresh():
 async def test_a_card_that_disappears_before_the_clinic_calls_is_noticed():
     source = TwoPageSource(BLANK_LIST, progress())
     database, gate = await running_visit(source)
-    await tick(gate, 12, 30)
-    await tick(gate, 12, 32)
+    await tick_at(gate, 12, 30)
+    await tick_at(gate, 12, 32)
     source.listed = NO_CARD
     await tick_every_minute(gate, taipei(12, 33), taipei(13, 29))
     # The organizer sees it at once; the family is not messaged until it counts.
@@ -693,8 +675,8 @@ async def test_a_card_that_disappears_before_the_clinic_calls_is_noticed():
 async def test_a_substitute_who_takes_the_clinic_before_it_calls_is_noticed():
     source = TwoPageSource(BLANK_LIST, progress())
     database, gate = await running_visit(source)
-    await tick(gate, 13, 0)
-    await tick(gate, 13, 2)
+    await tick_at(gate, 13, 0)
+    await tick_at(gate, 13, 2)
     assert counts(database, "v")[:2] == ("unavailable", "no_observation")
     source.listed = with_rows(
         BLANK_LIST, of_doctor("合成醫師丙"), doctor="住院醫師(代)"
@@ -702,7 +684,7 @@ async def test_a_substitute_who_takes_the_clinic_before_it_calls_is_noticed():
     await tick_every_minute(gate, taipei(13, 3), taipei(13, 30))
     assert counts(database, "v")[:2] == ("unavailable", "substitute_doctor")
     source.detail = progress(doctor="住院醫師", current=25, highest=25)
-    await tick(gate, 13, 32)
+    await tick_at(gate, 13, 32)
     assert counts(database, "v")[:2] == ("usable", "substitute_doctor")
 
 
@@ -724,9 +706,9 @@ async def test_a_refused_detail_page_stops_the_source_for_the_day():
 async def test_a_redirected_detail_page_stops_reading_the_session_for_the_day():
     source = TwoPageSource(page_with("010"), progress(current=10, highest=10))
     database, gate = await running_visit(source)
-    await tick(gate, 15, 0)
+    await tick_at(gate, 15, 0)
     source.detail = FetchedPage(302, "")
-    await tick(gate, 15, 2)
+    await tick_at(gate, 15, 2)
     assert counts(database, "v")[:2] == ("unavailable", "access_denied")
     count = len(source.requests)
     # Healthy again, and in the near window, but a refusal is never read around.
@@ -758,10 +740,10 @@ async def test_a_list_read_states_no_numbers_and_an_empty_page_states_none_left(
 async def test_near_follows_the_detail_light_whatever_the_list_says():
     source = TwoPageSource(page_with("010"), progress(current=10, highest=40))
     database, gate = await running_visit(source)
-    await tick(gate, 15, 0)
+    await tick_at(gate, 15, 0)
     for minute, light in ((2, 24), (4, 25), (6, 25), (8, 27), (10, 26), (12, 28)):
         source.detail = progress(current=light, highest=40)
-        await tick(gate, 15, minute)
+        await tick_at(gate, 15, minute)
     # 25, 27 and 26 each moved inside the window of patient 28; the repeated 25
     # and the numbers outside it did not.
     assert await kinds(gate) == ["near"] * 3
@@ -771,10 +753,10 @@ async def test_near_follows_the_detail_light_whatever_the_list_says():
 async def test_three_failed_detail_reads_send_one_unavailable_message():
     source = TwoPageSource(page_with("010"), progress(current=10, highest=10))
     database, gate = await running_visit(source)
-    await tick(gate, 15, 0)
+    await tick_at(gate, 15, 0)
     source.detail = source.listed = FetchedPage(503, "")
     for minute in (2, 3, 5, 9, 13):
-        await tick(gate, 15, minute)
+        await tick_at(gate, 15, minute)
     assert await kinds(gate) == ["unavailable"]
 
 
@@ -846,12 +828,12 @@ async def test_a_throttled_source_is_left_alone_on_both_pages():
 async def test_a_reminder_with_an_unknown_outcome_is_retried_after_the_page_blanks():
     source = TwoPageSource(page_with("010"), progress(current=26, highest=26))
     database, gate = await running_visit(source)
-    await tick(gate, 14, 0)
+    await tick_at(gate, 14, 0)
     await gate.set_test_line_mode("unknown")
-    await tick(gate, 14, 2)
+    await tick_at(gate, 14, 2)
     await gate.set_test_line_mode("accepted")
     source.detail = progress(highest=26)
-    await tick(gate, 14, 4)
+    await tick_at(gate, 14, 4)
     (event,) = (await gate.test_snapshot())["events"]
     assert (event["outcome"], event["attempt_count"]) == ("accepted", 2)
 
@@ -884,8 +866,8 @@ async def test_a_page_the_list_contradicts_is_not_used():
     # this session's, has called 1.
     source = TwoPageSource(BLANK_LIST, progress(current=26, highest=30))
     database, gate = await running_visit(source)
-    await tick(gate, 13, 30)
-    await tick(gate, 13, 32)
+    await tick_at(gate, 13, 30)
+    await tick_at(gate, 13, 32)
     source.listed = page_with("001")
     await tick_every_minute(gate, taipei(13, 33), taipei(14, 20))
     assert await kinds(gate) == []
@@ -896,15 +878,15 @@ async def test_a_page_the_list_contradicts_is_not_used():
 async def test_a_readable_page_between_failures_ends_their_run():
     source = TwoPageSource(page_with("010"), progress(current=10, highest=10))
     database, gate = await running_visit(source)
-    await tick(gate, 14, 0)
+    await tick_at(gate, 14, 0)
     source.detail = source.listed = FetchedPage(503, "")
-    await tick(gate, 14, 2)
-    await tick(gate, 14, 3)
+    await tick_at(gate, 14, 2)
+    await tick_at(gate, 14, 3)
     assert counts(database, "v")[2] == 2
     source.detail, source.listed = progress(highest=10), page_with("010")
     await tick_every_minute(gate, taipei(14, 4), taipei(16, 59))
     source.detail = source.listed = FetchedPage(503, "")
-    await tick(gate, 17, 1)
+    await tick_at(gate, 17, 1)
     assert counts(database, "v")[2] == 1
     assert await kinds(gate) == []
 
@@ -945,8 +927,8 @@ async def test_a_visit_started_days_ahead_reads_the_detail_page_on_its_day():
 async def linked_gate():
     source = TwoPageSource(page_with("010"), progress(current=10, highest=10))
     database, gate = await running_visit(source)
-    await tick(gate, 15, 0)
-    await tick(gate, 15, 2)
+    await tick_at(gate, 15, 0)
+    await tick_at(gate, 15, 2)
     assert SERVICE_ID in gate.ctx.storage.values[STATE_KEY]
     return database, gate
 
@@ -979,7 +961,7 @@ async def test_the_link_is_dropped_the_next_day_whatever_holds_the_tick(held):
     database, gate = await linked_gate()
     await held(gate)
     # The same day keeps it, so a hold does not cost the running visit its state.
-    await tick(gate, 23, 58)
+    await tick_at(gate, 23, 58)
     assert SERVICE_ID in gate.ctx.storage.values[STATE_KEY]
     await gate.scheduled_tick((taipei(0, 1) + timedelta(days=1)).isoformat())
     assert SERVICE_ID not in json.dumps(gate.ctx.storage.values, default=str)

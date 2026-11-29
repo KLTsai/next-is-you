@@ -10,12 +10,7 @@ import pytest
 from local_d1 import LocalD1
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.send_gate import SystemSendGate
-from test_scheduler_outbox import (
-    LocalContext,
-    LocalDurableStorage,
-    make_gate,
-    seed,
-)
+from send_gate_support import LocalContext, LocalDurableStorage, make_gate, seed
 
 # The seeded visit is on 2026-09-27; its Taipei cutoff is 2026-09-27T15:59Z.
 STOPPED_AT = "2026-09-27T13:00:00Z"

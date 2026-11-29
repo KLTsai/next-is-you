@@ -21,8 +21,8 @@ from next_is_you.domain import ClinicScope, ClinicSession, QueueObservation, Rea
 from next_is_you.ntuh_detail import ExpectedCall
 from next_is_you.ntuh_reader import ListRow
 
-from test_ntuh_capture_replay import capture, cards, detail, numbers_as_shown
-from test_ntuh_reader import TwoPageSource, reader
+from ntuh_captures_support import capture, cards, detail, numbers_as_shown
+from ntuh_reader_support import TwoPageSource, reader
 
 ROUNDS = ("before_open", "just_open", "midway")
 STAMPS = {"before_open": "1245", "just_open": "1350", "midway": "1500"}

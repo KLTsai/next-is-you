@@ -44,7 +44,7 @@ from next_is_you.ntuh_reader import (
     parse_schedule,
     schedule_url,
 )
-from test_scheduler_outbox import LocalDurableStorage
+from send_gate_support import LocalDurableStorage
 
 CAPTURES = Path(__file__).parent / "fixtures" / "hospitals" / "ntuh_captures"
 TAIPEI = timezone(timedelta(hours=8))

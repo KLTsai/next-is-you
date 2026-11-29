@@ -13,14 +13,14 @@ from datetime import timedelta
 import pytest
 
 from ntuh_reads import ScheduleRead, schedule
-from test_ntuh_reader import (
-    SCHEDULE_FIRST_VISIT,
-    SCHEDULE_FIXTURE,
+from ntuh_reader_support import (
     FakeSource,
     PREFLIGHT_SIM_SOURCE_DATE,
-    preflight_now,
+    SCHEDULE_FIRST_VISIT,
+    SCHEDULE_FIXTURE,
     counts,
     gate_with_visit,
+    preflight_now,
     seed_ntuh_at,
 )
 

@@ -28,7 +28,7 @@ from next_is_you.domain import QueueObservation
 from next_is_you.line_messaging import LinePushHttpResponse
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.send_gate import SystemSendGate
-from test_scheduler_outbox import LocalContext, LocalDurableStorage
+from send_gate_support import LocalContext, LocalDurableStorage
 
 # D1 limits, "Queries per Worker invocation", Workers Free.
 FREE_PLAN_QUERIES = 50

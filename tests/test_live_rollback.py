@@ -17,8 +17,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
-from test_delivery_state import delivery_state  # noqa: E402
-from test_live_config import job_steps, runs  # noqa: E402
+from delivery_state_support import delivery_state  # noqa: E402
+from workflow_steps_support import job_steps, runs  # noqa: E402
 
 CONFIGS = {
     "staging": "wrangler.staging.jsonc",

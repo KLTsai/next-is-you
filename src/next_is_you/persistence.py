@@ -4,15 +4,22 @@ from __future__ import annotations
 
 import hashlib
 import json
+import uuid
 from datetime import date, datetime, timedelta
-from typing import Any, Literal, Mapping, Sequence
+from typing import Any, Mapping, Sequence
 
 from next_is_you import visit_lifecycle
-from next_is_you.alerts import REMINDER_CAP
 from next_is_you.auth import SESSION_TTL_SECONDS
+from next_is_you.reminder_decision import (
+    NEAR,
+    REMINDER_CAP,
+    ReminderDecision,
+    ReminderMemory,
+    ReminderState,
+    StoredReminders,
+)
 from next_is_you.storage import SqlStore, Statement, iso_utc
 
-ReminderResult = Literal["created", "exists", "cap_reached", "not_eligible"]
 # What counts toward the cap: every reminder but the legacy `near` and the skipped.
 _REMINDER_COUNT = """SELECT COUNT(*) FROM outbound_events
                     WHERE visit_id = ? AND recipient_id = ?
@@ -378,31 +385,36 @@ class VisitRepository:
             )
         )
 
-    async def event_kinds(self, visit_id: str) -> set[tuple[str, str]]:
-        rows = await self._store.fetch_all(
-            Statement(
-                "SELECT recipient_id, event_kind FROM outbound_events WHERE visit_id = ?",
-                (visit_id,),
+    async def reminder_state(self, visit_id: str) -> ReminderState:
+        """What the reminder decision reads about one visit, in one batch."""
+        memory_rows, reminder_rows = await self._store.fetch_batch(
+            (
+                Statement(
+                    """SELECT near_prev_observed_number, consecutive_unusable_reads
+                    FROM visits WHERE id = ?""",
+                    (visit_id,),
+                ),
+                Statement(
+                    """SELECT recipient_id, event_kind, outcome
+                    FROM outbound_events WHERE visit_id = ?
+                    ORDER BY created_at, rowid""",
+                    (visit_id,),
+                ),
             )
         )
-        return {(str(row["recipient_id"]), str(row["event_kind"])) for row in rows}
-
-    async def near_counts(self, visit_id: str) -> dict[str, int]:
-        """Near reminders created per recipient, counting every outcome.
-
-        Superseded reminders still count, so the 20-per-visit-and-recipient cap
-        bounds every created reminder regardless of whether it was delivered.
-        """
-        rows = await self._store.fetch_all(
-            Statement(
-                """SELECT recipient_id, COUNT(*) AS near_count
-                FROM outbound_events
-                WHERE visit_id = ? AND event_kind = 'near'
-                GROUP BY recipient_id""",
-                (visit_id,),
-            )
+        if not memory_rows:
+            raise LookupError(visit_id)
+        previous = memory_rows[0]["near_prev_observed_number"]
+        return ReminderState(
+            ReminderMemory(
+                int(previous) if previous is not None else None,
+                int(memory_rows[0]["consecutive_unusable_reads"]),
+            ),
+            StoredReminders.from_rows(
+                (str(row["recipient_id"]), str(row["event_kind"]), str(row["outcome"]))
+                for row in reminder_rows
+            ),
         )
-        return {str(row["recipient_id"]): int(row["near_count"]) for row in rows}
 
     async def retryable_events(self, visit_id: str) -> list[Mapping[str, Any]]:
         return await self._store.fetch_all(
@@ -438,153 +450,65 @@ class VisitRepository:
         )
         return rows[0] if rows else None
 
-    async def create_reminder(
-        self,
-        *,
-        event_id: str,
-        visit_id: str,
-        recipient_id: str,
-        event_kind: str,
-        retry_key: str,
-        payload_json: str,
-        now: datetime,
-        skipped: bool = False,
-    ) -> ReminderResult:
-        """Store one reminder for one recipient, and say what came of it.
-
-        A skipped reminder was due together with a more urgent one: it holds its
-        kind, so it is never sent later, and does not count toward the cap. A
-        refusal is an answer, not an error, so one recipient's cap never fails the
-        tick for the others. Legacy `near` reminders have their own cap.
-        """
-        await self._store.execute(
-            Statement(
-                f"""INSERT INTO outbound_events (
-                    id, visit_id, recipient_id, event_kind, retry_key,
-                    payload_json, outcome, created_at
-                ) SELECT ?, ?, ?, ?, ?, ?, ?, ?
-                WHERE EXISTS (
-                    SELECT 1 FROM visits AS v
-                    JOIN visit_recipients AS vr ON vr.visit_id = v.id
-                    JOIN recipients AS r ON r.id = vr.recipient_id
-                    WHERE v.id = ? AND v.state = 'active'
-                        AND r.id = ? AND r.active = 1
-                        AND r.consented_at IS NOT NULL
-                        AND r.friendship_checked_at IS NOT NULL
-                ) AND (? OR ({_REMINDER_COUNT}) < ?)
-                ON CONFLICT DO NOTHING""",
-                (
-                    event_id,
-                    visit_id,
-                    recipient_id,
-                    event_kind,
-                    retry_key,
-                    payload_json,
-                    "skipped" if skipped else "pending",
-                    iso_utc(now),
-                    visit_id,
-                    recipient_id,
-                    1 if skipped or event_kind == "near" else 0,
-                    visit_id,
-                    recipient_id,
-                    REMINDER_CAP,
-                ),
-            )
-        )
-        rows = await self._store.fetch_all(
-            Statement(
-                f"""SELECT
-                    EXISTS (SELECT 1 FROM outbound_events WHERE id = ?) AS created,
-                    EXISTS (
-                        SELECT 1 FROM outbound_events
-                        WHERE visit_id = ? AND recipient_id = ? AND event_kind = ?
-                    ) AS kind_stored,
-                    ({_REMINDER_COUNT}) AS reminder_count""",
-                (
-                    event_id,
-                    visit_id,
-                    recipient_id,
-                    event_kind,
-                    visit_id,
-                    recipient_id,
-                ),
-            )
-        )
-        stored = rows[0]
-        if stored["created"]:
-            return "created"
-        if stored["kind_stored"]:
-            return "exists"
-        if not skipped and int(stored["reminder_count"]) >= REMINDER_CAP:
-            return "cap_reached"
-        return "not_eligible"
-
     async def update_observation(
-        self,
-        visit_id: str,
-        *,
-        current_number: int | None,
-        observed_at: datetime,
-        consecutive_unusable_reads: int,
+        self, visit_id: str, *, current_number: int | None, observed_at: datetime
     ) -> bool:
+        """Record the number shown for a running visit, apart from its reminders."""
         return (
             await self._store.execute(
                 Statement(
                     """UPDATE visits SET near_last_current_number = ?,
-                        latest_observed_at = ?, consecutive_unusable_reads = ?
+                        latest_observed_at = ?
                     WHERE id = ? AND state = 'active'""",
-                    (
-                        current_number,
-                        iso_utc(observed_at),
-                        consecutive_unusable_reads,
-                        visit_id,
-                    ),
+                    (current_number, iso_utc(observed_at), visit_id),
                 )
             )
             == 1
         )
 
-    async def commit_near_reminders(
+    async def commit_reminders(
         self,
         visit_id: str,
+        decision: ReminderDecision,
         *,
-        observed_number: int,
         observed_at: datetime,
         now: datetime,
-        new_events: Sequence[Mapping[str, str]],
     ) -> int:
-        """Record a usable scheduled read and its near reminders atomically.
+        """Store one reminder decision in one atomic batch, and say how many stuck.
 
-        The previously observed number advances together with the near reminders
-        it triggers, in one transaction, so a crash can neither leave the number
-        advanced without its reminder (which would lose a reminder) nor leave a
-        reminder without the number advanced (which would duplicate it on the next
-        tick reading the same number). For each affected recipient an earlier
-        unsent near reminder (still pending or unknown) is superseded first, so at
-        most the latest reminder stays deliverable; accepted or in-flight
-        reminders are left untouched. ``new_events`` entries carry ``event_id``,
-        ``recipient_id``, ``retry_key`` and ``payload_json``. Returns the number
-        of near reminders inserted.
+        The reminders, the skipped ones, the cap check and the reminder memory go
+        together, so a crash can neither advance the memory without its reminder
+        (which would lose one) nor leave a reminder without the memory (which would
+        repeat it). A reminder this refuses (a removed recipient, the cap of 8, a
+        kind already stored) is an answer, not an error: it is not stored and the
+        rest of the decision still is. A new `near` reminder first supersedes the
+        recipient's earlier unsent one; accepted or in-flight ones stay.
+        The number the read showed (`decision.current_number`) is stored with it.
+        Returns the number of reminders stored.
         """
         statements: list[Statement] = []
-        settled = iso_utc(now)
         created_at = iso_utc(now)
-        for spec in new_events:
-            statements.append(
-                Statement(
-                    """UPDATE outbound_events SET outcome = 'superseded',
-                        settled_at = ?, error_code = 'superseded_by_newer_near'
-                    WHERE visit_id = ? AND recipient_id = ? AND event_kind = 'near'
-                        AND outcome IN ('pending', 'unknown')""",
-                    (settled, visit_id, spec["recipient_id"]),
+        event_ids: list[str] = []
+        for reminder in decision.reminders:
+            event_id = str(uuid.uuid4())
+            event_ids.append(event_id)
+            if reminder.kind == NEAR:
+                statements.append(
+                    Statement(
+                        """UPDATE outbound_events SET outcome = 'superseded',
+                            settled_at = ?, error_code = 'superseded_by_newer_near'
+                        WHERE visit_id = ? AND recipient_id = ?
+                            AND event_kind = 'near'
+                            AND outcome IN ('pending', 'unknown')""",
+                        (created_at, visit_id, reminder.recipient_id),
+                    )
                 )
-            )
             statements.append(
                 Statement(
-                    """INSERT INTO outbound_events (
+                    f"""INSERT INTO outbound_events (
                         id, visit_id, recipient_id, event_kind, retry_key,
                         payload_json, outcome, created_at
-                    ) SELECT ?, ?, ?, 'near', ?, ?, 'pending', ?
+                    ) SELECT ?, ?, ?, ?, ?, ?, ?, ?
                     WHERE EXISTS (
                         SELECT 1 FROM visits AS v
                         JOIN visit_recipients AS vr ON vr.visit_id = v.id
@@ -593,35 +517,51 @@ class VisitRepository:
                             AND r.id = ? AND r.active = 1
                             AND r.consented_at IS NOT NULL
                             AND r.friendship_checked_at IS NOT NULL
-                    )""",
+                    ) AND (? OR ({_REMINDER_COUNT}) < ?)
+                    ON CONFLICT DO NOTHING""",
                     (
-                        spec["event_id"],
+                        event_id,
                         visit_id,
-                        spec["recipient_id"],
-                        spec["retry_key"],
-                        spec["payload_json"],
+                        reminder.recipient_id,
+                        reminder.kind,
+                        str(uuid.uuid4()),
+                        json.dumps(
+                            {"text": reminder.text},
+                            ensure_ascii=False,
+                            separators=(",", ":"),
+                        ),
+                        "skipped" if reminder.skipped else "pending",
                         created_at,
                         visit_id,
-                        spec["recipient_id"],
+                        reminder.recipient_id,
+                        1 if reminder.skipped or reminder.kind == NEAR else 0,
+                        visit_id,
+                        reminder.recipient_id,
+                        REMINDER_CAP,
                     ),
                 )
             )
         statements.append(
             Statement(
                 """UPDATE visits SET near_prev_observed_number = ?,
-                    near_last_current_number = ?, latest_observed_at = ?,
-                    consecutive_unusable_reads = 0
+                    consecutive_unusable_reads = ?, near_last_current_number = ?,
+                    latest_observed_at = ?
                 WHERE id = ? AND state = 'active'""",
-                (observed_number, observed_number, iso_utc(observed_at), visit_id),
+                (
+                    decision.memory.last_observed_number,
+                    decision.memory.unusable_reads,
+                    decision.current_number,
+                    iso_utc(observed_at),
+                    visit_id,
+                ),
             )
         )
         await self._store.batch(statements)
-        if not new_events:
+        if not event_ids:
             return 0
         # Count the reminders that actually persisted from their own ids, rather
         # than from batch change counts, whose result shape varies across the D1
         # binding and local test doubles.
-        event_ids = [spec["event_id"] for spec in new_events]
         placeholders = ",".join("?" for _ in event_ids)
         persisted = await self._store.fetch_all(
             Statement(

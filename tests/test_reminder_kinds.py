@@ -13,8 +13,14 @@ from pathlib import Path
 import pytest
 
 from local_d1 import MIGRATIONS, LocalD1
-from next_is_you.alerts import REMINDER_CAP, REMINDER_KINDS
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
+from next_is_you.reminder_decision import (
+    REMINDER_CAP,
+    REMINDER_KINDS,
+    Reminder,
+    ReminderDecision,
+    ReminderMemory,
+)
 from next_is_you.scheduler import OutboxScheduler
 from send_gate_support import (
     RecordingLine,
@@ -23,6 +29,7 @@ from send_gate_support import (
     seed,
     tick,
 )
+from visit_states import sendable_event_id, store_reminder
 
 ROOT = Path(__file__).resolve().parents[1]
 NOW = datetime.fromisoformat("2026-09-27T13:00:00+00:00")
@@ -48,27 +55,15 @@ async def visit_for(*recipients: str) -> tuple[LocalD1, object, VisitRepository]
     return database, gate, VisitRepository(CloudflareD1Store(database))
 
 
-async def create(repository, kind, recipient="r1", *, skipped=False, event_id=None):
-    return await repository.create_reminder(
-        event_id=event_id or str(uuid.uuid4()),
-        visit_id="v1",
-        recipient_id=recipient,
-        event_kind=kind,
-        retry_key=str(uuid.uuid4()),
-        payload_json='{"text":"synthetic"}',
-        now=NOW,
-        skipped=skipped,
+async def create(repository, kind, recipient="r1", *, skipped=False) -> int:
+    """Commit one reminder as a tick would. Returns how many were stored."""
+    return await store_reminder(
+        repository, kind, recipient_id=recipient, skipped=skipped, now=NOW
     )
 
 
-def outcomes(database, recipient="r1") -> dict[str, str]:
-    return dict(
-        tuple(row)
-        for row in database.connection.execute(
-            "SELECT event_kind, outcome FROM outbound_events WHERE recipient_id = ?",
-            (recipient,),
-        )
-    )
+async def outcomes(repository, recipient="r1") -> dict[str, tuple[str, ...]]:
+    return (await repository.reminder_state("v1")).stored.outcomes(recipient)
 
 
 def raw_insert(database, kind, outcome="pending", recipient="r1"):
@@ -82,13 +77,13 @@ def raw_insert(database, kind, outcome="pending", recipient="r1"):
 
 @pytest.mark.asyncio
 async def test_the_ninth_reminder_is_refused_for_that_recipient_only():
-    database, _, repository = await visit_for("r2")
+    _, _, repository = await visit_for("r2")
     assert len(KINDS) == REMINDER_CAP + 1
     for kind in KINDS[:-1]:
-        assert await create(repository, kind) == "created"
-    assert await create(repository, KINDS[-1]) == "cap_reached"
-    assert await create(repository, KINDS[-1], "r2") == "created"
-    assert set(outcomes(database)) == set(KINDS[:-1])
+        assert await create(repository, kind) == 1
+    assert await create(repository, KINDS[-1]) == 0
+    assert await create(repository, KINDS[-1], "r2") == 1
+    assert set(await outcomes(repository)) == set(KINDS[:-1])
 
 
 @pytest.mark.asyncio
@@ -99,9 +94,10 @@ async def test_a_second_reminder_of_one_kind_is_refused():
             database.connection.execute(
                 "DELETE FROM outbound_events WHERE event_kind = ?", (KINDS[0],)
             )
-        assert await create(repository, kind) == "created"
-        # At the cap too, a repeat is a repeat and not a blocked send.
-        assert await create(repository, kind) == "exists"
+        assert await create(repository, kind) == 1
+        # At the cap too, a repeat is a repeat and stores nothing.
+        assert await create(repository, kind) == 0
+        assert len((await outcomes(repository))[kind]) == 1
     for kind in KINDS[1:]:
         with pytest.raises(sqlite3.IntegrityError):
             raw_insert(database, kind, "skipped" if kind != "unavailable" else "failed")
@@ -109,13 +105,17 @@ async def test_a_second_reminder_of_one_kind_is_refused():
 
 @pytest.mark.asyncio
 async def test_skipped_reminders_hold_their_kind_and_never_count_or_send():
-    database, gate, repository = await visit_for()
+    _, _, repository = await visit_for()
     for kind in KINDS[:3]:
-        assert await create(repository, kind, skipped=True) == "created"
-        assert await create(repository, kind) == "exists"
+        assert await create(repository, kind, skipped=True) == 1
+        assert await create(repository, kind) == 0
     for kind in KINDS[3:]:
-        assert await create(repository, kind) == "created"
-    assert len(KINDS) == 9 and len(outcomes(database)) == 9
+        assert await create(repository, kind) == 1
+    stored = await outcomes(repository)
+    assert len(KINDS) == 9 and len(stored) == 9
+    assert {kind for kind in KINDS[:3] if stored[kind] == ("skipped",)} == set(
+        KINDS[:3]
+    )
     sendable = {row["event_kind"] for row in await repository.retryable_events("v1")}
     assert sendable == set(KINDS[3:])
     (visit,) = [v for v in await repository.organizer_visits() if v["id"] == "v1"]
@@ -125,13 +125,13 @@ async def test_skipped_reminders_hold_their_kind_and_never_count_or_send():
 
 @pytest.mark.asyncio
 async def test_at_the_cap_a_skipped_or_a_near_reminder_is_still_stored():
-    database, _, repository = await visit_for()
+    _, _, repository = await visit_for()
     for kind in KINDS[1:]:
-        assert await create(repository, kind) == "created"
-    assert await create(repository, KINDS[0]) == "cap_reached"
-    assert await create(repository, "near") == "created"
-    assert await create(repository, KINDS[0], skipped=True) == "created"
-    assert outcomes(database)[KINDS[0]] == "skipped"
+        assert await create(repository, kind) == 1
+    assert await create(repository, KINDS[0]) == 0
+    assert await create(repository, "near") == 1
+    assert await create(repository, KINDS[0], skipped=True) == 1
+    assert (await outcomes(repository))[KINDS[0]] == ("skipped",)
 
 
 @pytest.mark.asyncio
@@ -170,16 +170,15 @@ async def test_near_reminders_and_the_new_kinds_have_separate_caps():
     with pytest.raises(sqlite3.IntegrityError, match="cap of 20"):
         raw_insert(database, "near")
     for kind in KINDS[:REMINDER_CAP]:
-        assert await create(repository, kind) == "created"
+        assert await create(repository, kind) == 1
 
 
 @pytest.mark.asyncio
 async def test_a_retry_under_the_same_key_never_counts_again():
-    database, _, repository = await visit_for()
-    event_id = str(uuid.uuid4())
-    for kind in KINDS[:6]:
+    _, _, repository = await visit_for()
+    for kind in KINDS[:7]:
         await create(repository, kind)
-    await create(repository, KINDS[6], event_id=event_id)
+    event_id = await sendable_event_id(repository, KINDS[6])
     line = RecordingLine("unknown")
     scheduler = OutboxScheduler(repository, None, line, lambda: NOW)
 
@@ -191,35 +190,99 @@ async def test_a_retry_under_the_same_key_never_counts_again():
     assert len(line.requests) == 4
     assert len({retry_key for _, _, retry_key in line.requests}) == 1
     # One place left, taken by a new reminder; then the cap.
-    assert await create(repository, KINDS[7]) == "created"
-    assert await create(repository, KINDS[8]) == "cap_reached"
+    assert await create(repository, KINDS[7]) == 1
+    assert await create(repository, KINDS[8]) == 0
 
 
 @pytest.mark.asyncio
 async def test_a_removed_recipient_gets_no_reminder():
     database, _, repository = await visit_for()
     database.connection.execute("UPDATE recipients SET active = 0 WHERE id = 'r1'")
-    assert await create(repository, "passed") == "not_eligible"
+    assert await create(repository, "passed") == 0
+
+
+@pytest.mark.asyncio
+async def test_a_decision_commits_its_reminders_and_memory_together():
+    _, _, repository = await visit_for()
+    state = await repository.reminder_state("v1")
+    stored = await repository.commit_reminders(
+        "v1",
+        ReminderDecision(
+            (Reminder("r1", "passed", "synthetic"),),
+            ReminderMemory(83, 1),
+            83,
+        ),
+        observed_at=NOW,
+        now=NOW,
+    )
+    after = await repository.reminder_state("v1")
+    assert state.memory == ReminderMemory(None, 0)
+    assert stored == 1
+    assert after.memory == ReminderMemory(83, 1)
+    assert after.stored.outcomes("r1") == {"passed": ("pending",)}
+
+
+class CutOffD1(LocalD1):
+    """The local database, losing the connection as a reminder write is sent."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.cut_off = False
+
+    async def batch(self, statements):
+        if self.cut_off and any(
+            "INTO outbound_events" in item.sql for item in statements
+        ):
+            self.cut_off = False
+            raise ConnectionError("connection lost")
+        return await super().batch(statements)
+
+
+@pytest.mark.asyncio
+async def test_a_tick_cut_off_before_its_commit_stores_each_reminder_once():
+    database = CutOffD1()
+    gate = make_gate(database)
+    await seed(gate)
+    repository = VisitRepository(CloudflareD1Store(database))
+    await gate.set_test_observation(82)
+    scheduler = OutboxScheduler(
+        repository, gate.hospital_reader(), RecordingLine("accepted"), lambda: NOW
+    )
+
+    database.cut_off = True
+    with pytest.raises(ConnectionError):
+        await scheduler.prepare_tick(NOW)
+    # Nothing was stored, and the number was not remembered as read.
+    state = await repository.reminder_state("v1")
+    assert state.stored.outcomes("r1") == {}
+    assert state.memory == ReminderMemory(None, 0)
+
+    first = await scheduler.prepare_tick(NOW)
+    second = await scheduler.prepare_tick(NOW)
+    assert [first.events_created, second.events_created] == [1, 0]
+    assert (
+        len((await repository.reminder_state("v1")).stored.outcomes("r1")["near"]) == 1
+    )
 
 
 @pytest.mark.asyncio
 async def test_a_capped_unavailable_message_does_not_fail_the_tick_for_others():
     database, gate, repository = await visit_for("r2")
     for kind in REMINDER_KINDS:
-        assert await create(repository, kind) == "created"
+        assert await create(repository, kind) == 1
     database.connection.execute("UPDATE outbound_events SET outcome = 'accepted'")
     await accept_database_edits(gate)
     await gate.set_test_observation(None, False)
     results = [await tick(gate, f"2026-09-27T13:0{minute}:00Z") for minute in range(3)]
-    assert set(outcomes(database, "r2")) == {"unavailable"}
-    assert "unavailable" not in outcomes(database)
+    assert set(await outcomes(repository, "r2")) == {"unavailable"}
+    assert "unavailable" not in await outcomes(repository)
     assert [result["events_created"] for result in results] == [0, 0, 1]
     assert [result["requests_started"] for result in results] == [0, 0, 1]
 
 
 @pytest.mark.asyncio
 async def test_the_tick_plan_names_the_recipient_the_cap_blocked():
-    database, gate, repository = await visit_for("r2")
+    _, gate, repository = await visit_for("r2")
     for kind in REMINDER_KINDS:
         await create(repository, kind)
     await gate.set_test_observation(None, False)

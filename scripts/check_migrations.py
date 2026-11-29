@@ -4,22 +4,15 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import sys
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-# The kinds #164 added (src/next_is_you/alerts.py); spelled out, as this check runs
-# without the application.
-REMINDER_KINDS = (
-    "check_in_soon",
-    "passed",
-    "checked_in",
-    "getting_close",
-    "almost_turn",
-    "check_in_order",
-    "left_list",
-    "left_list_not_checked_in",
-)
+# The reminder kinds are defined once, in the reminder decision module.
+sys.path.insert(0, str(ROOT / "src"))
+from next_is_you.reminder_decision import REMINDER_KINDS  # noqa: E402
+
 MIGRATION_NAME = re.compile(r"^(\d{4})_[a-z0-9_]+\.sql$")
 
 # Issue #111: migrations from this number on start with a risk header. Earlier

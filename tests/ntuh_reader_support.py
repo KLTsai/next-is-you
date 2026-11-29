@@ -340,7 +340,6 @@ async def active_visit(database, gate, visit_id="d1", patient=28):
         visit_id,
         current_number=25,
         observed_at=taipei(14, 59),
-        consecutive_unusable_reads=0,
     )
     assert await repository.set_source_read(visit_id, "usable", "none")
 

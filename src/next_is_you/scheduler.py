@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import json
-import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Awaitable, Callable, Mapping, Protocol
 
-from next_is_you.alerts import evaluate_alerts
 from next_is_you.domain import (
     ClinicScope,
     ClinicSession,
@@ -20,14 +18,11 @@ from next_is_you.domain import (
 )
 from next_is_you.line_messaging import LinePushResult
 from next_is_you.persistence import VisitRepository
+from next_is_you.reminder_decision import after_page_understood, decide_reminders
 from next_is_you.storage import TAIPEI
 from next_is_you.visit_lifecycle import visit_cutoff
 
 LINE_RETRY_WINDOW = timedelta(hours=24)
-_MESSAGES = {
-    "near": "候診進度已接近您的號碼，請留意現場叫號。",
-    "unavailable": "目前無法取得診間候診進度，請留意現場叫號。",
-}
 # Reasons that mean a schedule read failed transiently; the sweep leaves such
 # drafts untouched and retries on the next Taipei day.
 _SWEEP_TRANSIENT_REASONS = frozenset(
@@ -163,11 +158,12 @@ class OutboxScheduler:
                     if observation.progress is not None:
                         # A page was read and understood, so it ends a run of
                         # unusable reads and no earlier number stays shown.
-                        await self._visits.update_observation(
+                        state = await self._visits.reminder_state(visit_id)
+                        await self._visits.commit_reminders(
                             visit_id,
-                            current_number=None,
+                            after_page_understood(state.memory),
                             observed_at=_parse_time(observation.progress.observed_at),
-                            consecutive_unusable_reads=0,
+                            now=sample_time,
                         )
                         # A reminder already queued is still owed its retry.
                         event_ids.extend(
@@ -185,82 +181,26 @@ class OutboxScheduler:
                     )
             await self._visits.set_source_read(visit_id, source_status, source_reason)
             recipients = tuple(str(row["recipient_id"]) for row in selected_rows)
-            existing = await self._visits.event_kinds(visit_id)
-            unavailable_already = frozenset(
-                recipient for recipient, kind in existing if kind == "unavailable"
-            )
-            previous_observed_number = (
-                int(visit["near_prev_observed_number"])
-                if visit["near_prev_observed_number"] is not None
-                else None
-            )
-            evaluation = evaluate_alerts(
+            decision = decide_reminders(
                 expected_scope=scope,
                 patient_number=int(visit["patient_number"]),
                 observation=observation,
-                selected_recipients=recipients,
-                previous_observed_number=previous_observed_number,
-                near_counts=await self._visits.near_counts(visit_id),
-                unavailable_already_sent=unavailable_already,
-                previous_unusable_reads=int(visit["consecutive_unusable_reads"]),
+                recipients=recipients,
+                state=await self._visits.reminder_state(visit_id),
             )
-            observed_at = (
-                _parse_time(observation.observed_at)
-                if observation is not None
-                else sample_time
+            created += await self._visits.commit_reminders(
+                visit_id,
+                decision,
+                observed_at=(
+                    _parse_time(observation.observed_at)
+                    if observation is not None
+                    else sample_time
+                ),
+                now=sample_time,
             )
-            if evaluation.usable_observation:
-                assert (
-                    observation is not None and observation.current_number is not None
-                )
-                new_events = [
-                    {
-                        "event_id": str(uuid.uuid4()),
-                        "recipient_id": recipient_id,
-                        "retry_key": str(uuid.uuid4()),
-                        "payload_json": json.dumps(
-                            {"text": _MESSAGES["near"]},
-                            ensure_ascii=False,
-                            separators=(",", ":"),
-                        ),
-                    }
-                    for recipient_id in evaluation.near_recipients
-                ]
-                # Advance the previously observed number and persist its near
-                # reminders in one transaction so a crash cannot lose or duplicate
-                # a reminder on the next tick.
-                created += await self._visits.commit_near_reminders(
-                    visit_id,
-                    observed_number=int(observation.current_number),
-                    observed_at=observed_at,
-                    now=sample_time,
-                    new_events=new_events,
-                )
-            else:
-                await self._visits.update_observation(
-                    visit_id,
-                    current_number=None,
-                    observed_at=observed_at,
-                    consecutive_unusable_reads=evaluation.consecutive_unusable_reads,
-                )
-                for recipient_id in evaluation.unavailable_recipients:
-                    stored = await self._visits.create_reminder(
-                        event_id=str(uuid.uuid4()),
-                        visit_id=visit_id,
-                        recipient_id=recipient_id,
-                        event_kind="unavailable",
-                        retry_key=str(uuid.uuid4()),
-                        payload_json=json.dumps(
-                            {"text": _MESSAGES["unavailable"]},
-                            ensure_ascii=False,
-                            separators=(",", ":"),
-                        ),
-                        now=sample_time,
-                    )
-                    if stored == "created":
-                        created += 1
-                    elif stored == "cap_reached":
-                        cap_reached.append((visit_id, recipient_id))
+            cap_reached.extend(
+                (visit_id, recipient) for recipient in decision.cap_blocked
+            )
             evaluated += 1
 
             event_ids.extend(

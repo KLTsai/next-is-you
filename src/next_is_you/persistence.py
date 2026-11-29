@@ -822,12 +822,3 @@ class VisitRepository:
             )
             == 1
         )
-
-    async def withdraw_recipient(self, recipient_id: str) -> bool:
-        return await self.recipients.withdraw(recipient_id)
-
-    async def erase_settled_withdrawals(self) -> int:
-        return await self.recipients.erase_settled_withdrawals()
-
-    async def erase_lapsed_pending_invitees(self, now: datetime) -> int:
-        return await self.recipients.erase_lapsed_pending_invitees(now)

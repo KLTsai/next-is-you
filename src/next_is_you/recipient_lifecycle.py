@@ -2,7 +2,7 @@
 
 A recipient's state is stored in three columns (`active`, `consented_at`,
 `friendship_checked_at`). Every state, and the one condition for "may receive
-LINE messages", is defined here; a caller takes a transition or asks `MAY_RECEIVE`
+LINE messages", is defined here; a caller takes a transition or asks `may_receive`
 and names no column combination of its own.
 
 - pending invitee: accepted an invitation and may confirm the LINE friendship.

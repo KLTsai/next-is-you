@@ -545,10 +545,8 @@ async def test_withdrawal_that_fails_at_the_erase_leaves_the_recipient_untouched
         "/api/organizer/recipients/r1/withdraw",
     )
 
-    assert (
-        database.connection.execute("SELECT active FROM recipients").fetchall()[0][0]
-        == 1
-    )
+    eligible = await VisitRepository(CloudflareD1Store(database)).eligible_recipients()
+    assert [row["id"] for row in eligible] == ["r1"]
     await assert_not_interrupted(gate)
     assert len(await sent(gate)) == 1
 

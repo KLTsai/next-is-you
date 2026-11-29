@@ -144,7 +144,7 @@ async def test_start_requires_an_active_selected_recipient() -> None:
     await make_draft(repo)
     assert not await repo.lifecycle.start("v1", at("2026-09-27T00:02:00Z"))
     assert await repo.add_recipient("v1", "r1", at("2026-09-27T00:03:00Z"))
-    assert await repo.withdraw_recipient("r1")
+    assert await repo.recipients.withdraw("r1")
     assert not await repo.lifecycle.start("v1", at("2026-09-27T00:04:00Z"))
 
 
@@ -278,7 +278,7 @@ async def test_withdrawal_disables_recipient_then_erases_after_inflight_send_set
         ) VALUES ('e1', 'v1', 'r1', 'near', 'retry-1', '{}', 'in_flight', '2026-09-27T00:04:00Z')"""
     )
 
-    assert await repo.withdraw_recipient("r1")
+    assert await repo.recipients.withdraw("r1")
     assert (
         store.connection.execute(
             "SELECT active FROM recipients WHERE id = 'r1'"
@@ -294,7 +294,7 @@ async def test_withdrawal_disables_recipient_then_erases_after_inflight_send_set
     store.connection.execute(
         "UPDATE outbound_events SET outcome = 'accepted' WHERE id = 'e1'"
     )
-    assert await repo.erase_settled_withdrawals() == 1
+    assert await repo.recipients.erase_settled_withdrawals() == 1
     assert (
         store.connection.execute(
             "SELECT COUNT(*) FROM recipients WHERE id = 'r1'"

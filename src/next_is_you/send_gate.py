@@ -665,7 +665,7 @@ class SystemSendGate(_DurableObjectBase):
             repository = self._step_repository()
             await self._check_ledger()
             await repository.recover_in_flight_events(timestamp)
-            withdrawn = await repository.withdraw_recipient(recipient_id)
+            withdrawn = await repository.recipients.withdraw(recipient_id)
             await self._save_ledger()
             return withdrawn
 

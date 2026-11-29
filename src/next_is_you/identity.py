@@ -27,7 +27,7 @@ def hash_invitation(token: str) -> str:
 class IdentityRepository:
     def __init__(self, store: SqlStore) -> None:
         self._store = store
-        self.lifecycle = RecipientLifecycle(store)
+        self.recipients = RecipientLifecycle(store)
 
     async def create_invitation(
         self, organizer: str, member_label: str, now: datetime

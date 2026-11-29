@@ -52,6 +52,7 @@ from next_is_you.local_test_runtime import (
 )
 from next_is_you.ntuh_reader import WorkersFetcher
 from next_is_you.refusal_catalog import RefusalCode
+from next_is_you.reminder_decision import after_start_read
 from next_is_you.scheduler import LifecycleCounts, OutboxScheduler, TickPlan
 from next_is_you.persistence import OUTSIDE_SEND_RECORD, SEND_RESULT
 
@@ -473,10 +474,14 @@ class SystemSendGate(_DurableObjectBase):
                 return {"error": RefusalCode.OBSERVATION_UNTRUSTED}
             if not await repository.lifecycle.start(visit_id, timestamp):
                 return {"error": RefusalCode.INELIGIBLE_RECIPIENTS}
-            await repository.update_observation(
+            await repository.commit_reminders(
                 visit_id,
-                current_number=observation.current_number,
+                after_start_read(
+                    (await repository.reminder_state(visit_id)).memory,
+                    observation.current_number,
+                ),
                 observed_at=observed_at,
+                now=timestamp,
             )
             await repository.set_source_read(
                 visit_id,

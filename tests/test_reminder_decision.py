@@ -8,6 +8,7 @@ from next_is_you.reminder_decision import (
     ReminderState,
     StoredReminders,
     after_page_understood,
+    after_start_read,
     decide_reminders,
 )
 
@@ -214,3 +215,11 @@ def test_an_understood_page_without_a_number_ends_the_unusable_run():
     assert decision.reminders == ()
     assert decision.memory == ReminderMemory(83, 0)
     assert decision.current_number is None
+
+
+def test_a_start_read_ends_the_unusable_run_and_keeps_the_last_scheduled_number():
+    decision = after_start_read(ReminderMemory(83, 2), 84)
+
+    assert decision.reminders == ()
+    assert decision.memory == ReminderMemory(83, 0)
+    assert decision.current_number == 84

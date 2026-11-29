@@ -132,6 +132,16 @@ def after_page_understood(memory: ReminderMemory) -> ReminderDecision:
     return ReminderDecision((), ReminderMemory(memory.last_observed_number, 0))
 
 
+def after_start_read(memory: ReminderMemory, current_number: int) -> ReminderDecision:
+    """A visit starts on a usable read: nothing is owed and the unusable run ends.
+
+    It is not a scheduled read, so the last observed number stays as it was.
+    """
+    return ReminderDecision(
+        (), ReminderMemory(memory.last_observed_number, 0), current_number
+    )
+
+
 def decide_reminders(
     *,
     expected_scope: ClinicScope,

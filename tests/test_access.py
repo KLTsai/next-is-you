@@ -177,3 +177,53 @@ def test_a_route_answers_the_captain_as_it_answers_an_organizer(captain):
     assert organizer.status_code == captain_answer.status_code == 201
     assert asyncio.run(post(CAPTAIN, headers=False)).status_code == 403
     assert asyncio.run(post(None)).status_code == 401
+
+
+def _logout_app(captain: str = ""):
+    return create_app(
+        settings={
+            "line_login_channel_id": "local-channel",
+            "line_login_channel_secret": "local-channel-secret",
+            "line_login_redirect_uri": "https://family.example/auth/line/callback",
+            "session_secret": SECRET,
+            "organizer_subjects": {ORGANIZER, CAPTAIN},
+            "captain_subject": captain,
+        },
+        identity_repository=IdentityRepository(LocalStore(LocalD1())),
+        clock=lambda: NOW,
+    )
+
+
+def _logout(subject: str | None, role: str = "organizer", *, good_csrf: bool = True):
+    async def run():
+        async with AsyncClient(
+            transport=ASGITransport(app=_logout_app(CAPTAIN)),
+            base_url="https://family.example",
+        ) as browser:
+            headers = {}
+            if subject:
+                set_session(browser, subject, role, now=NOW)
+                headers = csrf(browser) if good_csrf else {"x-csrf-token": "wrong"}
+            return await browser.post("/auth/logout", headers=headers)
+
+    return asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("subject", "role", "good_csrf", "status"),
+    [
+        (None, "organizer", True, 403),
+        (ORGANIZER, "organizer", False, 403),
+        (ORGANIZER, "organizer", True, 204),
+        (CAPTAIN, "organizer", True, 204),
+        ("line-former", "organizer", True, 204),
+        ("line-r", "recipient", True, 204),
+    ],
+)
+def test_logout_ends_any_signed_session_and_refuses_the_rest_with_403(
+    subject, role, good_csrf, status
+):
+    response = _logout(subject, role, good_csrf=good_csrf)
+    assert response.status_code == status
+    if status == 204:
+        assert "max-age=0" in response.headers["set-cookie"].lower()

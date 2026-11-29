@@ -19,6 +19,7 @@ from next_is_you.access import (
     Action,
     ActorKind,
     Refusal,
+    authenticate_session,
     authorize,
     may_sign_in_as_organizer,
     session_role,
@@ -32,10 +33,8 @@ from next_is_you.auth import (
     issue_login_transaction,
     issue_session,
     login_transaction_cookie_options,
-    require_csrf,
     session_cookie_options,
     verify_login_transaction,
-    verify_session,
 )
 from next_is_you.identity import IdentityRepository, hash_invitation
 from next_is_you.domain import ClinicSession, SourceCapability
@@ -331,15 +330,13 @@ def create_app(
 
     @app.post("/auth/logout", status_code=204)
     async def logout(request: Request) -> Response:
-        config = _login_settings(request)
-        try:
-            claims = verify_session(
-                request.cookies.get(SESSION_COOKIE_NAME, ""),
-                config.session_secret,
-                now=int(request.app.state.clock()),
-            )
-            require_csrf(claims, request.headers.get("x-csrf-token"))
-        except AuthError:
+        claims = authenticate_session(
+            session_secret=_login_settings(request).session_secret,
+            session_cookie=request.cookies.get(SESSION_COOKIE_NAME, ""),
+            csrf_header=request.headers.get("x-csrf-token"),
+            now=int(request.app.state.clock()),
+        )
+        if claims is None:
             return Response(status_code=403)
         response = Response(status_code=204)
         _clear_session_cookies(response)

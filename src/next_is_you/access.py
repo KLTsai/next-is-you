@@ -143,3 +143,23 @@ async def authorize(
         if not active and not pending:
             return Decision(None, Refusal.NOT_AN_ACTIVE_RECIPIENT)
     return Decision(actor, None)
+
+
+def authenticate_session(
+    *,
+    session_secret: str,
+    session_cookie: str,
+    csrf_header: str | None,
+    now: int,
+) -> SessionClaims | None:
+    """Claims of any validly signed session whose CSRF token matches, else None.
+
+    Ending a session is open to everyone holding one, whatever their role or
+    whether they are still on the organizer list, so this resolves no actor.
+    """
+    try:
+        claims = verify_session(session_cookie, session_secret, now=now)
+        require_csrf(claims, csrf_header)
+    except AuthError:
+        return None
+    return claims

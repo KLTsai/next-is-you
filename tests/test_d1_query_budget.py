@@ -155,9 +155,9 @@ class Household:
                 "LINE_CHANNEL_ACCESS_TOKEN": "fixture-token",
             },
         )
-        self.gate._hospital_reader = lambda: self.reader
-        self.gate._line_transport = self.line
-        self.gate._line_bot_info = OwnAccount()
+        self.gate.hospital_reader_override = self.reader
+        self.gate.line_transport = self.line
+        self.gate.line_bot_info = OwnAccount()
 
     async def tick(self, minute: int = 0) -> dict[str, Any]:
         when = f"2026-09-27T13:{minute:02d}:00Z"

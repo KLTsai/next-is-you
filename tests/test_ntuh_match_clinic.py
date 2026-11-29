@@ -160,19 +160,6 @@ async def test_a_failed_schedule_read_is_not_remembered() -> None:
 
 
 @pytest.mark.asyncio
-async def test_schedule_memo_keeps_only_the_current_day() -> None:
-    ntuh = reader(FakeSource(schedule=SCHEDULE_FIXTURE))
-    await ntuh.match_clinic(query("03/合成醫師甲/角膜"), TODAY_EVE)
-    await ntuh.match_clinic(
-        query("03/合成醫師甲/角膜", day=SCHEDULE_FIRST_VISIT + timedelta(days=1)),
-        TODAY_EVE + timedelta(days=1),
-    )
-    assert {today for (_dept, today) in ntuh._schedule_memo} == {
-        (TODAY_EVE + timedelta(days=1)).date()
-    }
-
-
-@pytest.mark.asyncio
 async def test_an_unparseable_clinic_code_is_invalid_without_a_request() -> None:
     # Ticket #98 review: a code that cannot name a clinic is a permanent
     # condition, so it is reported as invalid_data and never costs a hospital

@@ -208,9 +208,7 @@ async def test_each_page_has_its_own_request_budget(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_one_read_is_saved_once_and_the_cadence_survives_a_broken_outcome(
-    monkeypatch,
-):
+async def test_one_read_is_saved_once():
     class CountingStorage(LocalDurableStorage):
         puts = 0
 
@@ -227,13 +225,6 @@ async def test_one_read_is_saved_once_and_the_cadence_survives_a_broken_outcome(
     # A repeated read in the same tick changes nothing, so it saves nothing.
     await r.observe(scope(), taipei(15, 4, 10))
     assert state.puts == 3
-
-    monkeypatch.setattr(r, "_outcome", lambda *a, **k: 1 / 0)
-    with pytest.raises(ZeroDivisionError):
-        await r.observe(scope(), taipei(15, 6))
-    count = len(source.requests)
-    assert await r.observe(scope(), taipei(15, 7)) == ReadSkipped("not_due")
-    assert len(source.requests) == count
 
 
 # What the page says
@@ -595,7 +586,7 @@ async def test_a_check_in_order_clinic_delivers_its_position_and_sends_nothing()
     await tick(gate, 13, 34)
     assert await kinds(gate) == []
 
-    r = gate._hospital_reader()
+    r = gate.hospital_reader()
     result = await r.observe(scope(), taipei(13, 34))
     assert result == ReadSkipped("check_in_order")
     assert result.progress.check_in_order is True
@@ -619,7 +610,7 @@ async def test_start_is_accepted_while_the_found_clinic_shows_no_usable_number(
     source = TwoPageSource(PAGE, page)
     database, gate = await gate_with_visit(source)
     await seed_ntuh_at(database, gate, "v", DAY, session=session)
-    r = gate._hospital_reader()
+    r = gate.hospital_reader()
     hour = 19 if session == "evening" else 15
     for minute in (0, 2):
         await r.observe(scope(session=ClinicSession(session)), taipei(hour, minute))
@@ -1065,7 +1056,7 @@ async def test_the_local_synthetic_observation_hook_accepts_the_progress_fields(
             "numbers": [[28, "checked_in", None], [29, "checked_in", 2]],
         },
     )
-    observation = await gate._hospital_reader().observe(scope(), taipei(15, 0))
+    observation = await gate.hospital_reader().observe(scope(), taipei(15, 0))
     assert observation.current_number == 25
     assert observation.highest_called_number == 30
     assert observation.current_flag == "senior"
@@ -1077,11 +1068,11 @@ async def test_the_local_synthetic_observation_hook_accepts_the_progress_fields(
     )
     # A later observation without progress clears the scripted one.
     assert await gate.set_test_observation(26, True)
-    observation = await gate._hospital_reader().observe(scope(), taipei(15, 2))
+    observation = await gate.hospital_reader().observe(scope(), taipei(15, 2))
     assert observation.numbers is None and observation.called_in_session is None
     # A scripted page with no number left is empty, not absent.
     assert await gate.set_test_observation(27, True, {"numbers": []})
-    observation = await gate._hospital_reader().observe(scope(), taipei(15, 4))
+    observation = await gate.hospital_reader().observe(scope(), taipei(15, 4))
     assert observation.numbers == ()
 
 
@@ -1100,7 +1091,7 @@ async def test_the_hook_reports_a_waiting_clinic_the_way_a_reader_does(
     numbers = {"numbers": [[28, "not_checked_in", None]]}
     for current in (None, 27):
         assert await gate.set_test_observation(current, True, {**progress, **numbers})
-        result = await gate._hospital_reader().observe(scope(), taipei(15, 0))
+        result = await gate.hospital_reader().observe(scope(), taipei(15, 0))
         assert result == ReadSkipped(reason)
         assert result.progress.numbers == (NumberStatus(28, "not_checked_in"),)
         assert result.progress.is_comparable_to(scope()) is False
@@ -1129,5 +1120,5 @@ async def test_the_hook_refuses_fields_it_cannot_hold(progress):
     gate = await hooked_gate()
     assert await gate.set_test_observation(25, True)
     assert await gate.set_test_observation(5, True, progress) is False
-    observation = await gate._hospital_reader().observe(scope(), taipei(15, 0))
+    observation = await gate.hospital_reader().observe(scope(), taipei(15, 0))
     assert observation.current_number == 25

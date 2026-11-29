@@ -830,7 +830,7 @@ async def test_future_roster_labels_and_details_match_the_schedule_cards() -> No
     source = FakeSource(schedule=SCHEDULE_FIXTURE)
     roster = await reader(source).list_clinics(
         RosterQuery("ntuh-main", "OPH", SCHEDULE_FIRST_VISIT),
-        _schedule_sim_now(),
+        schedule_sim_now(),
     )
     by_doctor = {c.doctor: c for c in roster.clinics}
     assert by_doctor["合成醫師甲"].label == "03 · 合成醫師甲（早診）"
@@ -904,7 +904,7 @@ async def test_list_clinics_rejects_date_beyond_schedule_window() -> None:
     assert source.requests == []
 
 
-def _schedule_sim_now() -> datetime:
+def schedule_sim_now() -> datetime:
     """A Taipei `now` whose date is the day before the schedule fixture starts."""
     return datetime(
         SCHEDULE_SIM_TODAY.year,
@@ -921,7 +921,7 @@ async def test_list_clinics_future_date_filters_schedule_and_drops_cancelled() -
     source = FakeSource(schedule=SCHEDULE_FIXTURE)
     roster = await reader(source).list_clinics(
         RosterQuery("ntuh-main", "OPH", SCHEDULE_FIRST_VISIT),
-        _schedule_sim_now(),
+        schedule_sim_now(),
     )
     assert roster.available and roster.reason == "ok"
     doctors = {clinic.doctor for clinic in roster.clinics}
@@ -959,7 +959,7 @@ async def test_list_clinics_future_date_reports_no_observation_when_cancelled_on
     source = FakeSource(schedule=only_cancelled)
     roster = await reader(source).list_clinics(
         RosterQuery("ntuh-main", "OPH", datetime(2026, 11, 12).date()),
-        _schedule_sim_now(),
+        schedule_sim_now(),
     )
     assert roster == ClinicRoster(False, (), "no_observation")
 
@@ -975,7 +975,7 @@ async def test_list_clinics_future_date_timeout_degrades_without_crashing() -> N
 
     roster = await reader(TimeoutFetch()).list_clinics(
         RosterQuery("ntuh-main", "OPH", SCHEDULE_SECOND_VISIT),
-        _schedule_sim_now(),
+        schedule_sim_now(),
     )
     assert not roster.available
     assert roster.reason in {"timeout", "no_observation"}
@@ -1023,7 +1023,7 @@ async def gate_with_visit(source: FakeSource, *, enabled: bool = True):
     if enabled:
         env["NTUH_READER_ENABLED"] = "1"
     gate = SystemSendGate(LocalContext(LocalDurableStorage()), env)
-    gate._ntuh_fetcher = source
+    gate.ntuh_fetcher = source
     return database, gate
 
 
@@ -1157,7 +1157,7 @@ async def test_production_hold_disables_start_and_reader_status_even_if_enabled(
         "NTUH_READER_ENABLED": "1",
     }
     gate = SystemSendGate(LocalContext(LocalDurableStorage()), env)
-    gate._ntuh_fetcher = source
+    gate.ntuh_fetcher = source
     repository = await seed_ntuh(database, gate, "d1")
 
     assert await gate.start_visit("d1", taipei(15, 0).isoformat()) == {
@@ -1207,14 +1207,14 @@ async def seed_ntuh_at(
 # Pre-flight validation for Start (Issue #58)
 
 
-_PREFLIGHT_SIM_SOURCE_DATE = datetime(2026, 11, 9).date()
+PREFLIGHT_SIM_SOURCE_DATE = datetime(2026, 11, 9).date()
 
 
-def _preflight_now() -> datetime:
+def preflight_now() -> datetime:
     return datetime(
-        _PREFLIGHT_SIM_SOURCE_DATE.year,
-        _PREFLIGHT_SIM_SOURCE_DATE.month,
-        _PREFLIGHT_SIM_SOURCE_DATE.day,
+        PREFLIGHT_SIM_SOURCE_DATE.year,
+        PREFLIGHT_SIM_SOURCE_DATE.month,
+        PREFLIGHT_SIM_SOURCE_DATE.day,
         14,
         0,
         tzinfo=timezone(timedelta(hours=8)),
@@ -1225,9 +1225,9 @@ def _preflight_now() -> datetime:
 async def test_preflight_blocks_start_when_visit_date_is_in_the_past() -> None:
     source = FakeSource(PAGE)
     database, gate = await gate_with_visit(source)
-    past = _PREFLIGHT_SIM_SOURCE_DATE - timedelta(days=1)
+    past = PREFLIGHT_SIM_SOURCE_DATE - timedelta(days=1)
     await seed_ntuh_at(database, gate, "past", past)
-    result = await gate.start_visit("past", _preflight_now().isoformat())
+    result = await gate.start_visit("past", preflight_now().isoformat())
     assert result == {"error": "visit_date_past"}
     # No live fetches: pre-flight short-circuits before touching the source.
     assert source.urls == []
@@ -1238,9 +1238,9 @@ async def test_preflight_blocks_start_when_visit_date_is_in_the_past() -> None:
 async def test_preflight_blocks_start_when_date_is_out_of_schedule_window() -> None:
     source = FakeSource(PAGE)
     database, gate = await gate_with_visit(source)
-    beyond = _PREFLIGHT_SIM_SOURCE_DATE + timedelta(days=20)
+    beyond = PREFLIGHT_SIM_SOURCE_DATE + timedelta(days=20)
     await seed_ntuh_at(database, gate, "far", beyond)
-    result = await gate.start_visit("far", _preflight_now().isoformat())
+    result = await gate.start_visit("far", preflight_now().isoformat())
     assert result == {
         "error": "visit_date_out_of_schedule_window",
         "schedule_end": "2026-11-23",
@@ -1265,7 +1265,7 @@ async def test_preflight_blocks_start_when_doctor_not_scheduled() -> None:
         clinic_code="99/陌生醫師/角膜",
         session="morning",
     )
-    result = await gate.start_visit("mismatch", _preflight_now().isoformat())
+    result = await gate.start_visit("mismatch", preflight_now().isoformat())
     assert result == {"error": "doctor_not_scheduled"}
     assert counts(database, "mismatch")[:2] == ("scope_mismatch", "scope_mismatch")
 
@@ -1277,7 +1277,7 @@ async def test_preflight_blocks_start_when_schedule_source_is_unreachable() -> N
     source = FakeSource(PAGE, schedule=ScheduleRead(status="schema_drift"))
     database, gate = await gate_with_visit(source)
     await seed_ntuh_at(database, gate, "down", SCHEDULE_FIRST_VISIT, session="morning")
-    result = await gate.start_visit("down", _preflight_now().isoformat())
+    result = await gate.start_visit("down", preflight_now().isoformat())
     assert result == {"error": "schedule_unavailable"}
     assert counts(database, "down")[:2] == ("unavailable", "schema_drift")
 
@@ -1294,7 +1294,7 @@ async def test_future_date_start_transitions_to_active_without_an_observation() 
         clinic_code="03/合成醫師甲/角膜",
         session="morning",
     )
-    result = await gate.start_visit("future", _preflight_now().isoformat())
+    result = await gate.start_visit("future", preflight_now().isoformat())
     assert result == {"state": "active"}
     visit = await repository.get_visit("future")
     assert visit["state"] == "active"

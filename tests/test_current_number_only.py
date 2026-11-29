@@ -15,6 +15,7 @@ import pytest
 
 from local_d1 import LocalD1
 from next_is_you import hospital_registry
+from next_is_you.domain import ReadFailed, ReadSkipped
 from next_is_you.persistence import CloudflareD1Store, Statement, VisitRepository
 from next_is_you.scheduler import OutboxScheduler
 from synthetic_hospital import (
@@ -164,23 +165,43 @@ async def test_the_daily_sweep_leaves_current_number_only_drafts_unflagged() -> 
     assert await repository.drafts_due_for_preflight_sweep(TODAY) == []
 
 
-def test_current_number_only_error_maps_only_the_clinic_not_open_skips() -> None:
-    from next_is_you.domain import ReadFailed, ReadSkipped
-    from next_is_you.send_gate import _current_number_only_error
+class _RefusedStartRead(hospital_registry.RegistryHospitalReader):
+    """The registry reader, with its Start read refused for a given reason."""
 
-    for reason in ("clinic_not_started", "clinic_ended"):
-        assert (
-            _current_number_only_error(ReadSkipped(reason))
-            == "hospital_cannot_find_clinic"
+    def __init__(self, refusal: ReadSkipped | ReadFailed) -> None:
+        super().__init__(
+            hospital_registry.ReaderDeps(
+                storage=LocalDurableStorage(), fetch=SyntheticSource()
+            )
         )
-    # A skip that says nothing about the clinic is not "cannot find the clinic".
-    assert _current_number_only_error(ReadSkipped("not_due")) == (
-        "hospital_page_unreachable"
-    )
-    # An unmapped failure status must not raise.
-    assert _current_number_only_error(ReadFailed("weird", "x")) == (
-        "observation_unavailable"
-    )
+        self.refusal = refusal
+
+    async def observe_for_start(self, scope, now):
+        return self.refusal
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("refusal", "error"),
+    [
+        (ReadSkipped("clinic_not_started"), "hospital_cannot_find_clinic"),
+        (ReadSkipped("clinic_ended"), "hospital_cannot_find_clinic"),
+        # A skip that says nothing about the clinic is not "cannot find the clinic".
+        (ReadSkipped("not_due"), "hospital_page_unreachable"),
+        (ReadFailed("unavailable", "empty_result"), "hospital_cannot_find_clinic"),
+        (ReadFailed("unavailable", "timeout"), "hospital_page_unreachable"),
+    ],
+)
+async def test_start_names_a_refused_read_by_whether_the_clinic_is_open(
+    refusal: ReadSkipped | ReadFailed, error: str
+) -> None:
+    database, gate = await gate_with_visit(SyntheticSource())
+    gate.hospital_reader_override = _RefusedStartRead(refusal)
+    await seed(database, TODAY)
+
+    result = await gate.start_visit("v", NOW.isoformat())
+
+    assert result == {"error": error}
 
 
 @pytest.mark.asyncio

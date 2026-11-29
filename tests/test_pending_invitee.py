@@ -18,19 +18,11 @@ from next_is_you.line_login import VerifiedLineIdentity
 from next_is_you.persistence import VisitRepository, iso_utc
 from next_is_you.send_gate import SystemSendGate
 from line_identity_support import FakeFriendship, SECRET, csrf, set_session
-from send_gate_support import LocalContext
+from send_gate_support import Clock, LocalContext
 from worker import create_app
 
 ORGANIZER = "line-organizer"
 ACCEPTED_AT = datetime(2026, 11, 20, 2, 0, tzinfo=timezone.utc)
-
-
-class Clock:
-    def __init__(self, now: datetime) -> None:
-        self.now = now
-
-    def __call__(self) -> float:
-        return self.now.timestamp()
 
 
 class FakeLogin:

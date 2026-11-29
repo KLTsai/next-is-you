@@ -19,7 +19,6 @@ from typing import Any, Callable
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-import next_is_you.send_gate as send_gate_module
 from next_is_you import hospital_registry
 from next_is_you.auth import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME, issue_session
 from next_is_you.domain import (
@@ -33,7 +32,7 @@ from next_is_you.identity import IdentityRepository
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.send_gate import SystemSendGate
 from local_d1 import LocalD1
-from send_gate_support import LocalDurableStorage, make_gate, seed
+from send_gate_support import Clock, LocalDurableStorage, make_gate, seed
 from worker import create_app
 
 SECRET = "failed-step-test-secret-with-at-least-32-bytes"
@@ -128,24 +127,6 @@ class HookedStorage(LocalDurableStorage):
             self.fail_clearing_request = False
             raise StorageFailed(key)
         await super().put(key, value)
-
-
-class Clock:
-    """Stands in for the gate's clock on a tick that is given no fixed time."""
-
-    def __init__(self, monkeypatch, start: str) -> None:
-        self.set(start)
-        clock = self
-
-        class FakeDatetime(datetime):
-            @classmethod
-            def now(cls, tz=None):
-                return clock.current
-
-        monkeypatch.setattr(send_gate_module, "datetime", FakeDatetime)
-
-    def set(self, when: str) -> None:
-        self.current = _at(when)
 
 
 def _at(when: str) -> datetime:
@@ -335,7 +316,8 @@ async def test_tick_fails_after_ending_a_visit_between_reads(monkeypatch) -> Non
     """Needs a second running visit, which only data older than #172 can hold."""
     database, gate = await running()
     await seed(gate, visit_id="v2", recipient_id="r2", visit_day="2026-09-28")
-    clock = Clock(monkeypatch, BEFORE_CUTOFF)
+    clock = Clock(BEFORE_CUTOFF)
+    clock.freeze_gate(monkeypatch)
     database.at(ACTIVE_ROWS, lambda: clock.set(PAST_CUTOFF))
 
     await failing_tick(database, gate, EVENT_KINDS, None)
@@ -351,7 +333,8 @@ async def test_tick_fails_after_ending_a_visit_between_reads(monkeypatch) -> Non
 async def test_tick_fails_after_ending_a_visit_instead_of_sending(monkeypatch) -> None:
     storage = HookedStorage()
     database, gate = await running(storage)
-    clock = Clock(monkeypatch, BEFORE_CUTOFF)
+    clock = Clock(BEFORE_CUTOFF)
+    clock.freeze_gate(monkeypatch)
 
     def cross_cutoff() -> None:
         clock.set(PAST_CUTOFF)
@@ -383,7 +366,8 @@ async def test_tick_fails_while_abandoning_an_attempt_at_the_cutoff(
     monkeypatch,
 ) -> None:
     database, gate = await running()
-    clock = Clock(monkeypatch, BEFORE_CUTOFF)
+    clock = Clock(BEFORE_CUTOFF)
+    clock.freeze_gate(monkeypatch)
     database.at(ATTEMPT_COUNT, lambda: clock.set(PAST_CUTOFF))
 
     await failing_tick(database, gate, ABORT_ATTEMPT, None)

@@ -2,10 +2,42 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
+
+import next_is_you.send_gate as send_gate_module
 from local_d1 import LocalD1
 from next_is_you.line_messaging import LinePushResult
 from next_is_you.send_gate import SystemSendGate
+
+
+class Clock:
+    """The time a test says it is, for the gate and for code that takes a clock.
+
+    Call it for epoch seconds, move it by assigning `now` or calling `set`, and
+    call `freeze_gate` to make the gate's own `datetime.now()` read it too.
+    """
+
+    def __init__(self, start: datetime | str) -> None:
+        self.set(start)
+
+    def __call__(self) -> float:
+        return self.now.timestamp()
+
+    def set(self, when: datetime | str) -> None:
+        if isinstance(when, str):
+            when = datetime.fromisoformat(when.replace("Z", "+00:00"))
+        self.now = when.astimezone(timezone.utc)
+
+    def freeze_gate(self, monkeypatch) -> None:
+        clock = self
+
+        class FakeDatetime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return clock.now
+
+        monkeypatch.setattr(send_gate_module, "datetime", FakeDatetime)
 
 
 class LocalDurableStorage:

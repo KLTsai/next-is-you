@@ -68,7 +68,9 @@ async def test_opt_in_landing_right_after_the_withdraw_update_cannot_undo_it() -
 
 
 @pytest.mark.asyncio
-async def test_opt_in_landing_between_statements_cannot_revive_a_withdrawn_recipient() -> None:
+async def test_opt_in_landing_between_statements_cannot_revive_a_withdrawn_recipient() -> (
+    None
+):
     database = LocalD1()
     store = LocalStore(database)
     gate = make_gate(database)
@@ -103,9 +105,7 @@ async def test_opt_in_landing_between_statements_cannot_revive_a_withdrawn_recip
         set_session(second, _subject("r1"), "recipient")
 
         async def opt_in_request() -> None:
-            response = await second.post(
-                "/api/recipient/opt-in", headers=csrf(second)
-            )
+            response = await second.post("/api/recipient/opt-in", headers=csrf(second))
             landed.append(response.status_code)
 
         database.run_after("SELECT", opt_in_request)

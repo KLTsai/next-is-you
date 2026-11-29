@@ -392,6 +392,10 @@ class FakeGitHub:
         self.raw = {}
         self.failing = {}
 
+    def answer_everything_with(self, stdout):
+        """Every command prints this, whatever it asks."""
+        self.raw[""] = stdout
+
     def deploy(self, environment, *shas):
         """Successful deployments to an environment, newest first."""
         for sha in shas:
@@ -943,7 +947,7 @@ def test_an_unparseable_pause_variable_names_the_fact(github):
 
 
 def test_an_unexpected_shape_stops_the_guard_as_unknown_not_refused(github):
-    github.raw[""] = "{}"
+    github.answer_everything_with("{}")
     out, err = io.StringIO(), io.StringIO()
     code = delivery_state.run_guard(
         delivery_state.read_guard_snapshot, "v0.3.0", out, err
@@ -957,7 +961,7 @@ def test_an_unexpected_shape_stops_the_guard_as_unknown_not_refused(github):
 
 
 def test_an_unexpected_shape_stops_status_without_a_report(github):
-    github.raw[""] = "{}"
+    github.answer_everything_with("{}")
     out, err = io.StringIO(), io.StringIO()
     code = delivery_state.run_status(delivery_state.read_snapshot, out, err)
     assert code == 1

@@ -51,6 +51,11 @@ from next_is_you.local_test_runtime import (
     scripted_progress_fields,
 )
 from next_is_you.ntuh_reader import WorkersFetcher
+from next_is_you.paused_service import (
+    PausedService,
+    env_field,
+    SendInterruptionReason,
+)
 from next_is_you.refusal_catalog import RefusalCode
 from next_is_you.reminder_decision import after_start_read
 from next_is_you.scheduler import LifecycleCounts, OutboxScheduler, TickPlan
@@ -131,7 +136,7 @@ class SystemSendGate(_DurableObjectBase):
             await self._forget_other_days(tick_time)
             # A recovery hold freezes everything the ledger covers until the
             # captain reconciles; expired drafts are outside it and still go.
-            if await self._recovery_held():
+            if await self._paused().send_interruption() is not None:
                 return _held_result(await self._delete_expired_drafts(tick_time))
             if not await self._check_ledger():
                 return {
@@ -155,7 +160,7 @@ class SystemSendGate(_DurableObjectBase):
         result = {**_plan_result(plan), **asdict(cleaned)}
         for event_id in plan.event_ids:
             async with self._lock:
-                if await self._held():
+                if not await self._paused().may_send():
                     break
                 if not await self._check_ledger():
                     break
@@ -170,15 +175,14 @@ class SystemSendGate(_DurableObjectBase):
                     result["requests_started"] += 1
                     result[outcome.outcome] += 1
                 if not outcome.settled:
-                    await self.ctx.storage.put("recovery_hold", True)
+                    await self._paused().interrupt_send()
                     result["held"] = True
                     result["reason"] = "outbox_settlement_missing"
                     break
                 if outcome.started:
                     if not await self._request_ledger_matches(event_id):
-                        await self.ctx.storage.put("recovery_hold", True)
-                        await self.ctx.storage.put(
-                            "recovery_hold_reason", "d1_ledger_changed_during_send"
+                        await self._paused().interrupt_send(
+                            SendInterruptionReason.LEDGER_CHANGED_DURING_SEND
                         )
                         result["held"] = True
                         result["reason"] = "d1_ledger_changed_during_send"
@@ -694,23 +698,19 @@ class SystemSendGate(_DurableObjectBase):
             await self._check_ledger()
             await self._repository().recover_in_flight_events(timestamp)
             await self._save_ledger()
-            await self.ctx.storage.put("recovery_hold", True)
+            await self._paused().interrupt_send()
             return True
 
     async def resume_after_reconciliation(self, reconciled: bool) -> bool:
-        if reconciled is not True or not local_test_mode(self.env):
+        if reconciled is not True:
             return False
         async with self._lock:
-            if not await self._held():
+            paused = self._paused()
+            if not await paused.can_resume_send():
                 return False
             await self._save_ledger()
             await self._clear_request_context()
-            await self.ctx.storage.put("recovery_hold", False)
-            await self.ctx.storage.put("recovery_hold_reason", "")
-            await self.ctx.storage.put(
-                "reconciled_at", datetime.now(timezone.utc).isoformat()
-            )
-            return True
+            return await paused.resume_send(datetime.now(timezone.utc))
 
     async def correct_test_watch(
         self,
@@ -748,24 +748,25 @@ class SystemSendGate(_DurableObjectBase):
 
     async def restore_test_state(self) -> bool:
         self._require_test_mode()
-        store = CloudflareD1Store(_field(self.env, "DB"))
+        store = CloudflareD1Store(env_field(self.env, "DB"))
         await store.execute(Statement("DELETE FROM outbound_events"))
         return True
 
     async def recovery_held(self) -> bool:
-        return await self._held()
+        return not await self._paused().may_send()
 
     async def sending_interrupted(self) -> bool:
-        # A send interruption is the recovery hold only. An environment that is
-        # not live yet sends nothing either, but that is not an interruption.
-        return await self._recovery_held()
+        # An environment that is not live yet sends nothing either, but that is
+        # not an interruption.
+        return await self._paused().send_interruption() is not None
 
     async def scheduler_status(self) -> dict[str, Any]:
-        recovery_hold = await self._recovery_held()
+        paused = self._paused()
+        recovery_hold = await paused.send_interruption() is not None
         line, unavailable = await self._line_sender()
         return {
             "held": unavailable is not None or recovery_hold,
-            "live": committed_live(self.env),
+            "live": paused.live,
             "recovery_hold": recovery_hold,
             "hospital_reader_available": line is not None
             and self._hospital_reader() is not None,
@@ -778,13 +779,8 @@ class SystemSendGate(_DurableObjectBase):
             drafts_deleted=await self._repository().lifecycle.delete_expired_drafts(now)
         )
 
-    async def _recovery_held(self) -> bool:
-        return (await self.ctx.storage.get("recovery_hold")) is True
-
-    async def _held(self) -> bool:
-        # Only a live environment (its committed config, #237) or the synthetic
-        # local rehearsal can send; a token or resume request cannot make one live.
-        return not _can_send(self.env) or await self._recovery_held()
+    def _paused(self) -> PausedService:
+        return PausedService(self.ctx.storage, self.env)
 
     async def _check_ledger(self) -> bool:
         digest = await self._repository().scheduler_ledger_digest()
@@ -793,8 +789,7 @@ class SystemSendGate(_DurableObjectBase):
             await self.ctx.storage.put("scheduler_ledger_digest", digest)
             return True
         if str(stored) != digest:
-            await self.ctx.storage.put("recovery_hold", True)
-            await self.ctx.storage.put("recovery_hold_reason", "d1_ledger_mismatch")
+            await self._paused().interrupt_send(SendInterruptionReason.LEDGER_MISMATCH)
             return False
         return True
 
@@ -845,7 +840,7 @@ class SystemSendGate(_DurableObjectBase):
         raise AssertionError("unreachable")
 
     def _repository(self) -> VisitRepository:
-        binding = _field(self.env, "DB")
+        binding = env_field(self.env, "DB")
         if binding is None:
             raise RuntimeError("D1 binding is unavailable")
         return VisitRepository(CloudflareD1Store(binding))
@@ -853,7 +848,7 @@ class SystemSendGate(_DurableObjectBase):
     def _step_repository(self) -> VisitRepository:
         """The repository a gate step writes through once it holds the gate lock."""
         return VisitRepository(
-            _GateStepStore(_field(self.env, "DB"), self._save_ledger)
+            _GateStepStore(env_field(self.env, "DB"), self._save_ledger)
         )
 
     def hospital_reader(self) -> HospitalReader | None:
@@ -879,10 +874,10 @@ class SystemSendGate(_DurableObjectBase):
         """
         if self.hospital_reader_override is not None:
             return self.hospital_reader_override
-        if local_test_mode(self.env):
-            if str(_field(self.env, "NTUH_READER_ENABLED", "")) != "1":
+        if self._paused().local_test:
+            if str(env_field(self.env, "NTUH_READER_ENABLED", "")) != "1":
                 return LocalTestHospitalReader(self.ctx.storage)
-        elif not committed_live(self.env):
+        elif not self._paused().live:
             return None
         return RegistryHospitalReader(
             ReaderDeps(storage=self.ctx.storage, fetch=self.ntuh_fetcher)
@@ -961,20 +956,20 @@ class SystemSendGate(_DurableObjectBase):
         the committed one on every call. An unreadable answer is not kept and
         is asked again on the next tick.
         """
-        if local_test_mode(self.env):
+        if self._paused().local_test:
             transport = LocalTestLineTransport(
-                database=_field(self.env, "DB"),
+                database=env_field(self.env, "DB"),
                 storage=self.ctx.storage,
                 started=self._test_request_started,
                 release=self._test_request_release,
             )
             return LinePushClient("local-test-only-token", transport), None
-        if not committed_live(self.env):
+        if not self._paused().live:
             return None, "not_live"
-        token = str(_field(self.env, "LINE_CHANNEL_ACCESS_TOKEN", "") or "").strip()
+        token = str(env_field(self.env, "LINE_CHANNEL_ACCESS_TOKEN", "") or "").strip()
         if not token:
             return None, "line_token_missing"
-        expected = str(_field(self.env, "LINE_BOT_BASIC_ID", "") or "").strip()
+        expected = str(env_field(self.env, "LINE_BOT_BASIC_ID", "") or "").strip()
         if not expected:
             return None, "line_account_not_committed"
         fingerprint = hashlib.sha256(token.encode()).hexdigest()
@@ -1053,7 +1048,7 @@ class SystemSendGate(_DurableObjectBase):
         self._require_test_mode()
         timestamp = _datetime(now).isoformat().replace("+00:00", "Z")
         subject = "U" + hashlib.sha256(recipient_id.encode()).hexdigest()[:32]
-        store = CloudflareD1Store(_field(self.env, "DB"))
+        store = CloudflareD1Store(env_field(self.env, "DB"))
         await store.execute(
             Statement(
                 """INSERT OR IGNORE INTO recipients (
@@ -1077,7 +1072,7 @@ class SystemSendGate(_DurableObjectBase):
         timestamp = _datetime(now)
         if not await self._check_ledger():
             return False
-        store = CloudflareD1Store(_field(self.env, "DB"))
+        store = CloudflareD1Store(env_field(self.env, "DB"))
         await store.execute(
             Statement(
                 """INSERT OR IGNORE INTO recipients (
@@ -1114,7 +1109,7 @@ class SystemSendGate(_DurableObjectBase):
 
     async def test_snapshot(self) -> dict[str, Any]:
         self._require_test_mode()
-        store = CloudflareD1Store(_field(self.env, "DB"))
+        store = CloudflareD1Store(env_field(self.env, "DB"))
         events = await store.fetch_all(
             Statement(
                 """SELECT id, visit_id, recipient_id, event_kind, retry_key,
@@ -1123,7 +1118,7 @@ class SystemSendGate(_DurableObjectBase):
             )
         )
         return {
-            "held": await self._held(),
+            "held": not await self._paused().may_send(),
             "events": [dict(row) for row in events],
             "line_requests": json.loads(
                 await self.ctx.storage.get("test_line_requests") or "[]"
@@ -1134,7 +1129,7 @@ class SystemSendGate(_DurableObjectBase):
         }
 
     def _require_test_mode(self) -> None:
-        if not local_test_mode(self.env):
+        if not self._paused().local_test:
             raise RuntimeError("local scheduler test controls are disabled")
 
 
@@ -1198,31 +1193,6 @@ def _current_number_only_error(
     if observation.status == "unavailable":
         return RefusalCode.HOSPITAL_PAGE_UNREACHABLE
     return _START_ERRORS.get(observation.status, RefusalCode.OBSERVATION_UNAVAILABLE)
-
-
-def committed_live(env: Any) -> bool:
-    """Whether the environment is live (GLOSSARY.md: Live), from its committed config.
-
-    `NIY_LIVE` is a var in the environment's own `wrangler.*.jsonc`, so every
-    deploy writes the committed value (#237). Only the exact string "true" is
-    live; anything else, a missing value included, is not.
-    """
-    return _field(env, "NIY_LIVE", "") == "true"
-
-
-def _can_send(env: Any) -> bool:
-    return local_test_mode(env) or committed_live(env)
-
-
-def local_test_mode(env: Any) -> bool:
-    value = _field(env, "NIY006_LOCAL_TEST_MODE", "")
-    return str(_field(env, "NIY_ENVIRONMENT", "")) == "local-test" and str(value) == "1"
-
-
-def _field(value: Any, key: str, default: Any = None) -> Any:
-    if isinstance(value, Mapping):
-        return value.get(key, default)
-    return getattr(value, key, default) if value is not None else default
 
 
 def _epoch_ms(value: datetime) -> int:

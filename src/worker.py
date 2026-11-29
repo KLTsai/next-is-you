@@ -63,8 +63,10 @@ from next_is_you.line_messaging import (
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.storage import iso_utc
 
+from next_is_you.paused_service import local_test_mode, may_change_send_interruption
+
 # Wrangler discovers the Durable Object class from this imported module export.
-from next_is_you.send_gate import SystemSendGate, local_test_mode  # noqa: F401
+from next_is_you.send_gate import SystemSendGate  # noqa: F401
 
 try:
     from workers import asgi
@@ -763,9 +765,11 @@ def create_app(
 
     @app.post("/api/organizer/scheduler/recovery-hold", status_code=204)
     async def hold_scheduler_for_reconciliation(request: Request) -> Response:
-        _, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
+        actor, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
         if denied:
             return denied
+        if not may_change_send_interruption(actor):
+            return _refusal_response(Refusal.NOT_ALLOWED)
         gate = _send_gate(request)
         if gate is None:
             return JSONResponse(
@@ -776,9 +780,11 @@ def create_app(
 
     @app.post("/api/organizer/scheduler/resume", status_code=204)
     async def resume_scheduler_after_reconciliation(request: Request) -> Response:
-        _, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
+        actor, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
         if denied:
             return denied
+        if not may_change_send_interruption(actor):
+            return _refusal_response(Refusal.NOT_ALLOWED)
         try:
             body = await request.json()
         except Exception:

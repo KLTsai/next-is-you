@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from next_is_you.send_gate import committed_live
+from next_is_you.paused_service import committed_live
 from workflow_steps_support import argv, runs
 
 ROOT = Path(__file__).resolve().parents[1]

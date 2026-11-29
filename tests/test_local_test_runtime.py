@@ -162,3 +162,97 @@ def test_the_gate_module_defines_no_test_double() -> None:
     assert local_test_runtime.LocalTestLineTransport.__module__ == (
         local_test_runtime.__name__
     )
+
+
+TICK_TIME = "2026-09-27T13:00:00Z"
+
+
+async def _due_reminder_gate(
+    env_vars: dict,
+) -> tuple[SystemSendGate, _Storage, LocalD1]:
+    """A running visit with a due reminder, and a gate built from `env_vars`.
+
+    The visit is seeded and observed through a gate under the local test
+    configuration, sharing database and storage with the returned gate. That
+    gate reads through a reader the test supplies, so no reader selection
+    stands between a due reminder and its LINE sender.
+    """
+    database = LocalD1()
+    context = _Context()
+    seeding = SystemSendGate(context, {"DB": database, **_vars(LOCAL_TEST_CONFIG)})
+    assert await seeding.seed_test_visit("v1", "r1", "2026-09-27", 85, TICK_TIME)
+    assert await seeding.set_test_observation(82)
+    gate = SystemSendGate(context, {"DB": database, **env_vars})
+    gate.hospital_reader_override = local_test_runtime.LocalTestHospitalReader(
+        context.storage
+    )
+    return gate, context.storage, database
+
+
+def _event_count(database: LocalD1) -> int:
+    return database.connection.execute(
+        "SELECT COUNT(*) FROM outbound_events WHERE visit_id = 'v1'"
+    ).fetchone()[0]
+
+
+@pytest.mark.asyncio
+async def test_the_local_test_configuration_sends_a_due_reminder_through_the_double() -> (
+    None
+):
+    gate, storage, database = await _due_reminder_gate(_vars(LOCAL_TEST_CONFIG))
+
+    result = await gate.scheduled_tick(TICK_TIME)
+
+    assert result["requests_started"] == 1
+    assert len(json.loads(await storage.get("test_line_requests"))) == 1
+    assert _event_count(database) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("config", DEPLOYED_CONFIGS)
+async def test_a_deployed_configuration_sends_nothing_through_the_line_double(
+    config: str,
+) -> None:
+    # The reader is supplied, so only the LINE sender's selection is under test.
+    gate, storage, database = await _due_reminder_gate(_vars(config))
+
+    result = await gate.scheduled_tick(TICK_TIME)
+
+    # No sender means no reminder is even prepared, and nothing reaches the double.
+    assert _event_count(database) == 0
+    assert await storage.get("test_line_requests") is None
+    assert result["line_unavailable_reason"]
+
+
+class _VerifiedLineAccount:
+    async def basic_id(self, channel_access_token: str) -> str:
+        return "@synthetic"
+
+
+async def _unreachable_hospital(request):
+    raise OSError("the synthetic hospital is unreachable")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("config", DEPLOYED_CONFIGS)
+async def test_a_live_deployed_configuration_reads_the_hospital_not_the_double(
+    config: str,
+) -> None:
+    # Live with a verified LINE account, so the LINE sender is real and only the
+    # hospital reader's selection stands between Start and the stub observation.
+    live = {
+        **_vars(config),
+        "NIY_LIVE": "true",
+        "LINE_CHANNEL_ACCESS_TOKEN": "synthetic-token",
+        "LINE_BOT_BASIC_ID": "@synthetic",
+    }
+    gate, repository, _ = await _gate_with_a_scripted_draft(live)
+    gate.line_bot_info = _VerifiedLineAccount()
+    gate.ntuh_fetcher = _unreachable_hospital
+
+    result = await gate.start_visit("draft", START_TIME)
+
+    # The real reader refuses the synthetic clinic as outside its registry; the
+    # double would have answered with the scripted observation and activated it.
+    assert result == {"error": "observation_scope_mismatch"}
+    assert (await repository.get_visit("draft"))["state"] == "draft"

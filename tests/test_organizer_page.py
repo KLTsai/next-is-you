@@ -302,11 +302,24 @@ def test_the_official_source_link_looks_the_same_on_the_form_as_on_a_card(organi
     name = "開啟院方官方來源（新分頁）"
     on_card = organizer.card(visit).get_by_role("link", name=name)
     on_form = organizer.page.locator("#visit-form").get_by_role("link", name=name)
+    expect(on_card).to_be_visible()
+    expect(on_form).to_be_visible()
+    card_selector = f'article[aria-labelledby="visit-{visit}"] a[target="_blank"]'
     for style in ("color", "font-weight"):
-        expected = on_card.evaluate(
-            "(link, style) => getComputedStyle(link).getPropertyValue(style)", style
+        # The dashboard repaints and replaces the card's link, and a replaced
+        # link reads as "". Read both links in one step and poll until they
+        # are both present and equal.
+        organizer.page.wait_for_function(
+            """([card, form, style]) => {
+                const read = (selector) => {
+                    const link = document.querySelector(selector);
+                    return link ? getComputedStyle(link).getPropertyValue(style) : "";
+                };
+                const [onCard, onForm] = [read(card), read(form)];
+                return onCard !== "" && onCard === onForm;
+            }""",
+            arg=[card_selector, "#visit-form .source-ref a", style],
         )
-        expect(on_form).to_have_css(style, expected)
     # Only the words are the link, as on the card, not the whole row.
     row = organizer.page.locator("#visit-form .source-ref")
     assert organizer.box(on_form)["width"] < organizer.box(row)["width"]

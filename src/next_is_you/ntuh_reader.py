@@ -42,7 +42,7 @@ from html.parser import HTMLParser
 from typing import Any, Awaitable, Callable, Mapping, Protocol
 from urllib.parse import parse_qs, urlencode, urlparse
 
-from next_is_you.clinic_memory import ClinicMemory, PageFacts, waiting_reason
+from next_is_you.clinic_memory import ClinicMemory, PageFacts
 from next_is_you.domain import (
     ClinicOption,
     ExpectedCall,
@@ -1117,7 +1117,7 @@ class NtuhProgressReader:
         )
         if card.check_in_order:
             return ReadSkipped(
-                waiting_reason(memory.called, True) or "check_in_order",
+                "check_in_order" if memory.called else "clinic_not_started",
                 substitute_doctor=substitute,
                 progress=progress,
             )
@@ -1341,9 +1341,7 @@ class NtuhProgressReader:
         if fetched:
             # A highest called left from before the session is not this session's.
             memory.observe(
-                PageFacts(
-                    page.current_light, page.highest_called, page.check_in_position
-                ),
+                _page_facts(page),
                 read_at,
                 proves_call=proves_call,
                 carried_over=(entry.get("baseline") or _NO_BASELINE)[1],
@@ -1588,7 +1586,11 @@ def _same_room(page_room: str, room: str) -> bool:
 
 def _signature(page: ProgressObservation) -> list[int | None]:
     """The values that move when a clinic calls, in `_NO_BASELINE` order."""
-    return [page.current_light, page.highest_called, page.check_in_position]
+    return _page_facts(page).key()
+
+
+def _page_facts(page: ProgressObservation) -> PageFacts:
+    return PageFacts(page.current_light, page.highest_called, page.check_in_position)
 
 
 def _progress_to_json(progress: ProgressObservation) -> dict[str, Any]:

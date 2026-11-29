@@ -9,7 +9,6 @@ from datetime import date, datetime
 from typing import Any, Mapping, Sequence
 
 from next_is_you import visit_lifecycle
-from next_is_you.auth import SESSION_TTL_SECONDS
 from next_is_you.recipient_lifecycle import RecipientLifecycle, may_receive
 from next_is_you.refusal_catalog import SOURCE_READ_REASONS, SOURCE_READ_STATUSES
 from next_is_you.reminder_decision import (

@@ -762,7 +762,7 @@ class SystemSendGate(_DurableObjectBase):
             "live": committed_live(self.env),
             "recovery_hold": recovery_hold,
             "hospital_reader_available": line is not None
-            and self.hospital_reader() is not None,
+            and self._hospital_reader() is not None,
             # Why LINE messages cannot be sent, or None when they can.
             "line_unavailable_reason": unavailable,
         }
@@ -835,6 +835,11 @@ class SystemSendGate(_DurableObjectBase):
             _GateStepStore(_field(self.env, "DB"), self._save_ledger)
         )
 
+    def hospital_reader(self) -> HospitalReader | None:
+        """The reader this gate reads with, for local tests that observe it directly."""
+        self._require_test_mode()
+        return self._hospital_reader()
+
     async def _reader(self) -> HospitalReader | None:
         """The hospital reader, only while LINE messages can be sent too.
 
@@ -843,9 +848,9 @@ class SystemSendGate(_DurableObjectBase):
         cannot activate a visit that would never get a reminder.
         """
         line, _ = await self._line_sender()
-        return self.hospital_reader() if line is not None else None
+        return self._hospital_reader() if line is not None else None
 
-    def hospital_reader(self) -> HospitalReader | None:
+    def _hospital_reader(self) -> HospitalReader | None:
         """No hospital reader unless the environment is live (#237).
 
         The synthetic local rehearsal reads its scripted stub, or the real
@@ -967,7 +972,7 @@ class SystemSendGate(_DurableObjectBase):
     def _scheduler(self, clock, line: LinePushClient | None) -> OutboxScheduler:
         return OutboxScheduler(
             self._step_repository(),
-            self.hospital_reader(),
+            self._hospital_reader(),
             line,
             clock,
         )

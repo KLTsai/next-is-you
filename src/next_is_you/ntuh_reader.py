@@ -57,6 +57,7 @@ from next_is_you.domain import (
     ReadFailed,
     ReadSkipped,
     RosterQuery,
+    SESSIONS_REFUSED_WHEN_UNLISTED,
     proven_highest_called,
 )
 from next_is_you.ntuh_detail import (
@@ -794,7 +795,11 @@ class NtuhProgressReader:
             query.department_code, today, memo_at=now
         )
         offered = _listed_sessions(rows, query.visit_date) if status == "ok" else None
-        if offered is not None and query.session not in offered:
+        if (
+            offered is not None
+            and query.session in SESSIONS_REFUSED_WHEN_UNLISTED
+            and query.session not in offered
+        ):
             return ClinicMatch(MatchKind.SESSION_NOT_OFFERED)
 
         def same_clinic(session: ClinicSession, room: str, doctor: str) -> bool:

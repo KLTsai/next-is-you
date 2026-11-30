@@ -979,8 +979,29 @@ async def test_start_of_an_evening_draft_is_refused_when_the_schedule_lists_no_e
         clinic_code="03/合成醫師甲/角膜",
         session="evening",
     )
+    before = counts(database, "evening")
     result = await gate.start_visit("evening", preflight_now().isoformat())
     assert result == {"error": "session_not_offered"}
+    assert counts(database, "evening") == before
+
+
+@pytest.mark.asyncio
+async def test_a_missing_afternoon_keeps_the_doctor_not_scheduled_answer() -> None:
+    # 11/10 of the synthetic schedule lists a morning clinic only here.
+    only_morning = schedule(
+        slot(SCHEDULE_FIRST_VISIT, ClinicSession.MORNING, "03", "合成醫師甲", "角膜")
+    )
+    database, gate = await gate_with_visit(FakeSource(schedule=only_morning))
+    await seed_ntuh_at(
+        database,
+        gate,
+        "pm",
+        SCHEDULE_FIRST_VISIT,
+        clinic_code="03/合成醫師甲/角膜",
+        session="afternoon",
+    )
+    result = await gate.start_visit("pm", preflight_now().isoformat())
+    assert result == {"error": "doctor_not_scheduled"}
 
 
 @pytest.mark.asyncio
@@ -1016,9 +1037,13 @@ async def test_the_gate_says_whether_the_schedule_lists_a_session() -> None:
     day = SCHEDULE_FIRST_VISIT.isoformat()
     now = preflight_now().isoformat()
     assert await gate.session_offered("ntuh-main", "OPH", day, "evening", now) is True
-    assert (
-        await gate.session_offered("ntuh-main", "OPH", day, "afternoon", now) is False
+    # Only the evening is refused when unlisted; the organizer's text names it.
+    assert await gate.session_offered("ntuh-main", "OPH", day, "afternoon", now) is None
+    no_evening = schedule(
+        slot(SCHEDULE_FIRST_VISIT, ClinicSession.MORNING, "05", "合成醫師乙", "網膜")
     )
+    _, bare = await gate_with_visit(FakeSource(schedule=no_evening))
+    assert await bare.session_offered("ntuh-main", "OPH", day, "evening", now) is False
     # A date the schedule lists nothing for is not a "no evening clinic" answer.
     assert (
         await gate.session_offered("ntuh-main", "OPH", "2026-11-12", "evening", now)

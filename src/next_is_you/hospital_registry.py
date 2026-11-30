@@ -20,6 +20,7 @@ from next_is_you.domain import (
     ClinicSession,
     ClinicScope,
     HospitalId,
+    SESSIONS_REFUSED_WHEN_UNLISTED,
     HospitalReader,
     MatchKind,
     MatchQuery,
@@ -221,10 +222,12 @@ class RegistryHospitalReader:
     ) -> bool | None:
         """Whether the hospital's published schedule lists `session` that day.
 
-        Save, edit, the picker and Start all ask this one question (#183).
+        Save, edit and Start ask this one question (#183); the picker lists the same schedule.
         `None` when the schedule cannot say, so nothing is refused on a guess.
         """
         if capability_of(query.hospital) is not SourceCapability.FULL_SCHEDULE:
+            return None
+        if session not in SESSIONS_REFUSED_WHEN_UNLISTED:
             return None
         if not offers_department(query.hospital, query.department_code):
             return None

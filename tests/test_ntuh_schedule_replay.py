@@ -297,9 +297,7 @@ def test_a_page_over_the_cap_is_on_the_page_but_too_large(dept: str) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("dept", sorted(OVER_CAP))
-async def test_a_page_over_the_cap_gives_no_roster(
-    dept: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_a_page_over_the_cap_gives_no_roster(dept: str) -> None:
     code, _ = OVER_CAP[dept]
     picker, source = reader(schedule_page(dept))
     roster = await picker.list_clinics(
@@ -313,9 +311,7 @@ async def test_a_page_over_the_cap_gives_no_roster(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("dept", sorted(OVER_CAP))
-async def test_a_page_over_the_cap_matches_nothing(
-    dept: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_a_page_over_the_cap_matches_nothing(dept: str) -> None:
     code, card = OVER_CAP[dept]
     picker, source = reader(schedule_page(dept))
     match = await picker.match_clinic(

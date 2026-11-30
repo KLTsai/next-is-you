@@ -17,8 +17,10 @@ from typing import Any, Awaitable, Callable, Mapping
 from next_is_you.domain import (
     ClinicMatch,
     ClinicRoster,
+    ClinicSession,
     ClinicScope,
     HospitalId,
+    SESSIONS_REFUSED_WHEN_UNLISTED,
     HospitalReader,
     MatchKind,
     MatchQuery,
@@ -31,7 +33,6 @@ from next_is_you.domain import (
 )
 from next_is_you.ntuh_reader import (
     HOSPITAL_ID as NTUH_MAIN_ID,
-    SUPPORTED_DEPARTMENT,
     Fetcher,
     NtuhProgressReader,
     forget_other_days as ntuh_forget_other_days,
@@ -116,8 +117,8 @@ HOSPITAL_REGISTRY: Mapping[HospitalId, HospitalEntry] = {
             "https://registration.ntuh.gov.tw/WebReg/WebReg/"
             "ClinicCurrentLightNo?vHospCode=T0"
         ),
-        # Only ophthalmology is evidenced today; mirrors ntuh_reader's scope.
-        departments=(SupportedDepartment(SUPPORTED_DEPARTMENT, "眼科"),),
+        # Only ophthalmology is evidenced today (#180 adds more).
+        departments=(SupportedDepartment("OPH", "眼科"),),
         clinic_code_labels=("診間", "醫師", "門診別"),
         forget_other_days=ntuh_forget_other_days,
     ),
@@ -159,6 +160,14 @@ def capability_of(hospital: HospitalId) -> SourceCapability:
     return entry.capability if entry is not None else SourceCapability.UNSUPPORTED
 
 
+def offers_department(hospital: HospitalId, department_code: str) -> bool:
+    """Whether the registry declares `department_code` for `hospital`."""
+    entry = HOSPITAL_REGISTRY.get(hospital)
+    return entry is not None and any(
+        dept.code == department_code for dept in entry.departments
+    )
+
+
 class RegistryHospitalReader:
     """Dispatch each read to the reader registered for `scope.hospital`."""
 
@@ -172,6 +181,8 @@ class RegistryHospitalReader:
         reader = self._reader_for(scope.hospital)
         if reader is None:
             return ReadFailed("unavailable", "no_observation")
+        if not offers_department(scope.hospital, scope.department_code):
+            return ReadFailed("scope_mismatch", "scope_mismatch")
         return await reader.observe(scope, now)
 
     async def observe_for_start(
@@ -180,11 +191,15 @@ class RegistryHospitalReader:
         reader = self._reader_for(scope.hospital)
         if reader is None:
             return ReadFailed("unavailable", "no_observation")
+        if not offers_department(scope.hospital, scope.department_code):
+            return ReadFailed("scope_mismatch", "scope_mismatch")
         return await reader.observe_for_start(scope, now)
 
     async def list_clinics(self, query: RosterQuery, now: datetime) -> ClinicRoster:
         if capability_of(query.hospital) is not SourceCapability.FULL_SCHEDULE:
             return ClinicRoster(False, (), "unsupported")
+        if not offers_department(query.hospital, query.department_code):
+            return ClinicRoster(False, (), "scope_mismatch")
         reader = self._reader_for(query.hospital)
         lister = getattr(reader, "list_clinics", None)
         if lister is None:
@@ -194,11 +209,39 @@ class RegistryHospitalReader:
     async def match_clinic(self, query: MatchQuery, now: datetime) -> ClinicMatch:
         if capability_of(query.hospital) is not SourceCapability.FULL_SCHEDULE:
             return ClinicMatch(MatchKind.NOT_APPLICABLE)
+        if not offers_department(query.hospital, query.department_code):
+            return ClinicMatch(MatchKind.UNAVAILABLE, reason="scope_mismatch")
         reader = self._reader_for(query.hospital)
         matcher = getattr(reader, "match_clinic", None)
         if matcher is None:
             return ClinicMatch(MatchKind.UNAVAILABLE, reason="no_observation")
         return await matcher(query, now)
+
+    async def offered_sessions(
+        self, query: RosterQuery, now: datetime
+    ) -> frozenset[ClinicSession] | None:
+        """The sessions the hospital's published schedule lists, or `None`."""
+        if capability_of(query.hospital) is not SourceCapability.FULL_SCHEDULE:
+            return None
+        if not offers_department(query.hospital, query.department_code):
+            return None
+        lister = getattr(self._reader_for(query.hospital), "offered_sessions", None)
+        return None if lister is None else await lister(query, now)
+
+    async def session_offered(
+        self, query: RosterQuery, session: ClinicSession, now: datetime
+    ) -> bool | None:
+        """Whether the hospital's published schedule lists `session` that day.
+
+        Save, edit and Start ask this one question (#183); the picker lists the same schedule.
+        `None` when the schedule cannot say, so nothing is refused on a guess.
+        """
+        if capability_of(query.hospital) is not SourceCapability.FULL_SCHEDULE:
+            return None
+        if session not in SESSIONS_REFUSED_WHEN_UNLISTED:
+            return None
+        sessions = await self.offered_sessions(query, now)
+        return None if sessions is None else session in sessions
 
     def _reader_for(self, hospital: HospitalId) -> HospitalReader | None:
         cached = self._readers.get(hospital)

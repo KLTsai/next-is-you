@@ -163,6 +163,11 @@ START_REFUSAL_CASES: tuple[StartRefusalCase, ...] = (
         hospital=full_schedule_registration(ClinicMatch(MatchKind.NOT_SCHEDULED)),
     ),
     StartRefusalCase(
+        code="session_not_offered",
+        text="臺大公布的門診表上，這個科別這天沒有夜間門診。",
+        hospital=full_schedule_registration(ClinicMatch(MatchKind.SESSION_NOT_OFFERED)),
+    ),
+    StartRefusalCase(
         code="schedule_unavailable",
         text="暫時無法驗證醫師排班（院方頁回應異常），請稍後再試。",
         hospital=full_schedule_registration(

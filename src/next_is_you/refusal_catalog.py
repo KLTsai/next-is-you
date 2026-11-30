@@ -28,6 +28,7 @@ class RefusalCode(StrEnum):
     SCHEDULER_HELD = "scheduler_held"
     VISIT_DATE_PAST = "visit_date_past"
     DOCTOR_NOT_SCHEDULED = "doctor_not_scheduled"
+    SESSION_NOT_OFFERED = "session_not_offered"
     SCHEDULE_UNAVAILABLE = "schedule_unavailable"
     VISIT_DATE_OUT_OF_SCHEDULE_WINDOW = "visit_date_out_of_schedule_window"
     START_ON_VISIT_DAY_ONLY = "start_on_visit_day_only"
@@ -55,6 +56,7 @@ START_REFUSAL_CODES = MappingProxyType(
         RefusalCode.SCHEDULER_HELD: 503,
         RefusalCode.VISIT_DATE_PAST: 409,
         RefusalCode.DOCTOR_NOT_SCHEDULED: 409,
+        RefusalCode.SESSION_NOT_OFFERED: 409,
         RefusalCode.SCHEDULE_UNAVAILABLE: 503,
         RefusalCode.VISIT_DATE_OUT_OF_SCHEDULE_WINDOW: 409,
         RefusalCode.START_ON_VISIT_DAY_ONLY: 409,

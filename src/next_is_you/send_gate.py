@@ -523,6 +523,9 @@ class SystemSendGate(_DurableObjectBase):
             if match.release_time is not None:
                 refusal["release_time"] = match.release_time.isoformat()
             return refusal
+        if match.kind is MatchKind.SESSION_NOT_OFFERED:
+            # The stored draft stays exactly as it is.
+            return {"error": RefusalCode.SESSION_NOT_OFFERED}
         if match.kind in (MatchKind.NOT_SCHEDULED, MatchKind.CANCELLED):
             await repository.set_source_read(
                 visit_id, "scope_mismatch", "scope_mismatch"
@@ -860,6 +863,33 @@ class SystemSendGate(_DurableObjectBase):
             ReaderDeps(storage=self.ctx.storage, fetch=self.ntuh_fetcher)
         )
 
+    async def session_offered(
+        self,
+        hospital: str,
+        department_code: str,
+        visit_date: str,
+        session: str,
+        now: str,
+    ) -> bool | None:
+        """Whether the hospital's schedule lists the session, or `None` if unknown.
+
+        Save and edit ask it before they store a draft. With no reader, or a
+        reader that cannot say, nothing is refused.
+        """
+        reader = await self._reader()
+        asker = getattr(reader, "session_offered", None)
+        if asker is None:
+            return None
+        try:
+            query = RosterQuery(
+                hospital=require_registered(hospital),
+                department_code=department_code,
+                visit_date=date.fromisoformat(visit_date),
+            )
+            return await asker(query, ClinicSession(session), _datetime(now))
+        except (ValueError, TypeError):
+            return None
+
     async def list_clinics(
         self, hospital: str, department_code: str, visit_date: str, now: str
     ) -> dict[str, Any]:
@@ -903,6 +933,10 @@ class SystemSendGate(_DurableObjectBase):
                 for option in roster.clinics
             ],
         }
+        # The sessions the published schedule lists for that day, when it says.
+        sessions = await _offered_sessions(reader, query, when)
+        if sessions is not None:
+            result["offered_sessions"] = sorted(s.value for s in sessions)
         # Optional fields, present only when the reader states them for a day
         # the hospital has not published yet.
         if roster.schedule_end is not None:
@@ -1132,6 +1166,13 @@ class _GateStepStore(CloudflareD1Store):
         changes = await super().batch(statements)
         await self._save()
         return changes
+
+
+async def _offered_sessions(
+    reader: Any, query: RosterQuery, now: datetime
+) -> frozenset[ClinicSession] | None:
+    asker = getattr(reader, "offered_sessions", None)
+    return None if asker is None else await asker(query, now)
 
 
 _START_WAITS = frozenset(

@@ -37,7 +37,11 @@ from next_is_you.auth import (
     verify_login_transaction,
 )
 from next_is_you.identity import IdentityRepository, hash_invitation
-from next_is_you.domain import ClinicSession, SourceCapability
+from next_is_you.domain import (
+    SESSIONS_REFUSED_WHEN_UNLISTED,
+    ClinicSession,
+    SourceCapability,
+)
 from next_is_you.hospital_registry import (
     HOSPITAL_REGISTRY,
     capability_of,
@@ -485,6 +489,11 @@ def create_app(
                         "capability": entry.capability.value,
                         "source_url": progress_link(hospital),
                         "clinic_code_labels": list(entry.clinic_code_labels),
+                        "sessions": [
+                            session.value
+                            for session in ClinicSession
+                            if session not in SESSIONS_REFUSED_WHEN_UNLISTED
+                        ],
                         "departments": [
                             {"code": dept.code, "display_name": dept.display_name}
                             for dept in entry.departments
@@ -528,6 +537,9 @@ def create_app(
         repository = _visit_repository(request)
         if repository is None:
             return _api_error("service_unavailable", 503)
+        refused = await _session_refusal(request, parsed)
+        if refused is not None:
+            return refused
         visit_id = str(uuid.uuid4())
         try:
             created = await repository.create_organizer_draft(
@@ -550,6 +562,9 @@ def create_app(
         gate = _send_gate(request)
         if gate is None:
             return _api_error("service_unavailable", 503)
+        refused = await _session_refusal(request, parsed)
+        if refused is not None:
+            return refused
         rpc_request = json.dumps(
             {
                 "visit_id": visit_id,
@@ -636,6 +651,9 @@ def create_app(
         gate = _send_gate(request)
         if gate is None:
             return _api_error("service_unavailable", 503)
+        refused = await _session_refusal(request, parsed)
+        if refused is not None:
+            return refused
         rpc_request = json.dumps(
             {
                 "visit_id": visit_id,
@@ -1084,6 +1102,29 @@ def _draft_input(body: Mapping[str, Any] | None) -> dict[str, Any] | Response:
     if capability_of(parsed["hospital"]) is SourceCapability.UNSUPPORTED:
         return _api_error("hospital_unsupported", 400)
     return parsed
+
+
+async def _session_refusal(
+    request: Request, parsed: Mapping[str, Any]
+) -> JSONResponse | None:
+    """Refuse a draft whose session the hospital's schedule does not list (#183).
+
+    Save and edit ask the same question as Start. When the schedule cannot say,
+    nothing is refused here and Start decides.
+    """
+    gate = _send_gate(request)
+    if gate is None:
+        return None
+    offered = await gate.session_offered(
+        parsed["hospital"],
+        parsed["department_code"],
+        parsed["visit_day"].isoformat(),
+        parsed["clinic_session"],
+        iso_utc(_now(request)),
+    )
+    if offered is False:
+        return _api_error("session_not_offered", 409)
+    return None
 
 
 def _bounded_code(value: Any) -> str:

@@ -14,6 +14,10 @@ export interface HospitalCatalogEntry {
   capability: SourceCapability;
   source_url: string | null;
   clinic_code_labels: string[];
+  // The sessions offered without the schedule listing them. A session the
+  // hospital only offers where its published schedule lists it (the evening)
+  // is not here; the roster names it when the schedule does.
+  sessions: Session[];
   departments: SupportedDepartment[];
 }
 
@@ -38,6 +42,8 @@ export interface ClinicRoster {
   available: boolean;
   reason: string;
   clinics: ClinicOption[];
+  // The sessions the published schedule lists for the day, when it says.
+  offered_sessions?: Session[];
   // Present when the day is not yet published: the last day the hospital's
   // clinic schedule covers, and when the hospital says the day will be added.
   schedule_end?: string | null;

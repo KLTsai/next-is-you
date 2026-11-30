@@ -16,6 +16,7 @@ from next_is_you.domain import (
     ReadFailed,
     RosterQuery,
     SourceCapability,
+    SupportedDepartment,
 )
 from next_is_you.hospital_registry import (
     HospitalEntry,
@@ -28,6 +29,7 @@ from next_is_you.hospital_registry import (
 pytestmark = pytest.mark.usefixtures("serve_reader_values")
 
 NOW = datetime(2026, 9, 27, 6, 0, tzinfo=timezone.utc)
+OPH = (SupportedDepartment("OPH", "眼科"),)
 
 
 def _scope(hospital: str = "ntuh-main") -> ClinicScope:
@@ -124,7 +126,11 @@ async def test_dispatches_by_hospital_and_builds_the_reader_once(monkeypatch) ->
         "HOSPITAL_REGISTRY",
         {
             "ntuh-main": HospitalEntry(
-                "Test General", _FullReader, OFFICIAL, build_reader=build
+                "Test General",
+                _FullReader,
+                OFFICIAL,
+                build_reader=build,
+                departments=OPH,
             )
         },
     )
@@ -167,6 +173,7 @@ async def test_current_number_only_tier_still_reads(monkeypatch) -> None:
                 _CurrentOnlyReader,
                 OFFICIAL,
                 build_reader=lambda _deps: reader,
+                departments=OPH,
             )
         },
     )
@@ -194,6 +201,7 @@ async def test_roster_is_routed_to_a_full_schedule_reader(monkeypatch) -> None:
                 _FullReader,
                 OFFICIAL,
                 build_reader=lambda _deps: reader,
+                departments=OPH,
             )
         },
     )
@@ -453,3 +461,70 @@ class TestRegistryContract:
         )
         row = connection.execute("SELECT hospital FROM visits").fetchone()
         assert row == (hospital,)
+
+
+class _SessionsReader(_RecordingReader):
+    def __init__(self, sessions) -> None:
+        super().__init__()
+        self.sessions = sessions
+
+    async def offered_sessions(self, query, now):
+        return self.sessions
+
+
+def _registry_with(monkeypatch, reader, departments=OPH) -> RegistryHospitalReader:
+    monkeypatch.setattr(
+        hospital_registry,
+        "HOSPITAL_REGISTRY",
+        {
+            "ntuh-main": HospitalEntry(
+                "Test General",
+                _FullReader,
+                OFFICIAL,
+                build_reader=lambda _deps: reader,
+                departments=departments,
+            )
+        },
+    )
+    return RegistryHospitalReader(ReaderDeps(storage=object(), fetch=object()))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("listed", "session", "expected"),
+    [
+        (frozenset({ClinicSession.EVENING}), ClinicSession.EVENING, True),
+        (frozenset({ClinicSession.MORNING}), ClinicSession.EVENING, False),
+        (None, ClinicSession.EVENING, None),
+    ],
+)
+async def test_the_registry_answers_whether_a_session_is_offered_from_the_schedule(
+    monkeypatch, listed, session, expected
+) -> None:
+    dispatcher = _registry_with(monkeypatch, _SessionsReader(listed))
+    query = RosterQuery("ntuh-main", "OPH", date(2026, 9, 28))
+    assert await dispatcher.session_offered(query, session, NOW) is expected
+
+
+@pytest.mark.asyncio
+async def test_a_department_the_registry_does_not_declare_is_not_offered(
+    monkeypatch,
+) -> None:
+    dispatcher = _registry_with(monkeypatch, _SessionsReader(None))
+    scope = _scope()
+    other = ClinicScope(
+        scope.hospital, scope.visit_date, "MED", scope.clinic_code, scope.session
+    )
+    assert await dispatcher.observe(other, NOW) == ReadFailed(
+        "scope_mismatch", "scope_mismatch"
+    )
+    assert await dispatcher.list_clinics(
+        RosterQuery("ntuh-main", "MED", date(2026, 9, 27)), NOW
+    ) == ClinicRoster(False, (), "scope_mismatch")
+    match = await dispatcher.match_clinic(
+        MatchQuery(
+            "ntuh-main", "MED", date(2026, 9, 27), ClinicSession.MORNING, "11/Wang/x"
+        ),
+        NOW,
+    )
+    assert match == ClinicMatch(MatchKind.UNAVAILABLE, reason="scope_mismatch")

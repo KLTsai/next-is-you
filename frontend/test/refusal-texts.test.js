@@ -5,6 +5,7 @@ import { unpublishedDayNotice } from "../src/schedule-window.js";
 
 test("visitErrorMessage maps the backend's Start-time error codes to user-facing text", () => {
   assert.ok(visitErrorMessage("doctor_not_scheduled").includes("並沒有看診"));
+  assert.equal(visitErrorMessage("session_not_offered"), "臺大公布的門診表上，這個科別這天沒有夜間門診。");
   assert.ok(visitErrorMessage("schedule_unavailable").includes("請稍後再試"));
   assert.equal(visitErrorMessage("visit_date_out_of_schedule_window"), "");
   assert.ok(visitErrorMessage("visit_date_past").includes("看診日期已過"));

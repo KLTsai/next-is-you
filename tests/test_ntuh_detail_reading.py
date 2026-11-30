@@ -439,57 +439,55 @@ async def test_a_number_that_never_changes_asks_the_list_once_not_on_every_read(
 # Situations no one has observed, and clinics without a current number
 
 
+# An evening session follows the rules of a morning or an afternoon (#183).
+SESSION_HOURS = [("afternoon", 15), ("evening", 19)]
+
+
 @pytest.mark.asyncio
-async def test_an_evening_session_is_recorded_and_sends_nothing(capsys):
+@pytest.mark.parametrize(("session", "hour"), SESSION_HOURS)
+async def test_a_session_reads_and_reminds_the_same_whichever_session_it_is(
+    session, hour, capsys
+):
     source = TwoPageSource(PAGE, progress(current=25, highest=30))
-    database, gate = await running_visit(source, session="evening")
+    database, gate = await running_visit(source, session=session)
     for minute, number in ((0, 25), (2, 26), (4, 27)):
         source.detail = progress(current=number, highest=30)
-        await tick_at(gate, 19, minute)
-    assert await kinds(gate) == []
-    assert counts(database, "v") == ("unavailable", "no_observation", 0)
-    logged = [
-        json.loads(line)
-        for line in capsys.readouterr().out.splitlines()
-        if "ntuh_unobserved_situation" in line
-    ]
-    assert logged == [
-        {
-            "event": "ntuh_unobserved_situation",
-            "situation": "evening_session",
-            "session": "evening",
-            "date": "2026-10-22",
-        }
-    ]
+        await tick_at(gate, hour, minute)
+    assert await kinds(gate) == ["near"] * 3
+    assert counts(database, "v")[:2] == ("usable", "none")
+    assert "ntuh_unobserved_situation" not in capsys.readouterr().out
 
 
 @pytest.mark.asyncio
-async def test_an_evening_card_without_a_detail_link_sends_nothing_either():
+@pytest.mark.parametrize(("session", "hour"), SESSION_HOURS)
+async def test_a_card_without_a_detail_link_is_read_from_the_list(session, hour):
     source = TwoPageSource(with_rows(PAGE, lambda row: True, service_id=""), progress())
-    database, gate = await running_visit(source, session="evening")
-    await tick_at(gate, 19, 0)
-    assert await kinds(gate) == []
+    database, gate = await running_visit(source, session=session)
+    await tick_at(gate, hour, 0)
+    assert await kinds(gate) == ["near"]
     assert not source.detail_urls
 
 
 @pytest.mark.asyncio
-async def test_an_evening_substitute_is_still_shown_to_the_organizer():
+@pytest.mark.parametrize(("session", "hour"), SESSION_HOURS)
+async def test_a_substitute_is_shown_to_the_organizer_in_any_session(session, hour):
     source = TwoPageSource(
         with_rows(PAGE, of_doctor("合成醫師丙"), doctor="住院醫師(代)"),
         progress(doctor="住院醫師", current=25, highest=25),
     )
-    database, gate = await running_visit(source, session="evening")
+    database, gate = await running_visit(source, session=session)
     for minute in (0, 2):
-        await tick_at(gate, 19, minute)
-        assert counts(database, "v")[:2] == ("unavailable", "substitute_doctor")
+        await tick_at(gate, hour, minute)
+        assert counts(database, "v")[:2] == ("usable", "substitute_doctor")
 
 
 @pytest.mark.asyncio
-async def test_an_evening_source_that_fails_still_reaches_the_family():
+@pytest.mark.parametrize(("session", "hour"), SESSION_HOURS)
+async def test_a_source_that_fails_reaches_the_family_in_any_session(session, hour):
     source = TwoPageSource(FetchedPage(503, ""), FetchedPage(503, ""))
-    database, gate = await running_visit(source, session="evening")
+    database, gate = await running_visit(source, session=session)
     for minute in (0, 2, 3, 5):
-        await tick_at(gate, 19, minute)
+        await tick_at(gate, hour, minute)
     assert await kinds(gate) == ["unavailable"]
 
 

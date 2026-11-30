@@ -351,7 +351,14 @@ function clinicSectionMarkup(
   const formatHint = labels.length
     ? `照院方進度頁上顯示的「${escapeHtml(labels.join(" / "))}」文字填寫。`
     : "照院方進度頁上顯示的資訊填寫。";
-  const sessionOptions = (["morning", "afternoon", "evening"] as const)
+  // Only sessions the hospital offers: the catalog's, plus any the published
+  // schedule lists for this day. A saved draft keeps its own session in the list
+  // so editing never swaps it silently; saving it is refused with the reason.
+  const listed = rosterReady && roster?.offered_sessions ? roster.offered_sessions : [];
+  const savedSession = editing?.visit?.session;
+  const sessionChoices = (Object.keys(sessionNames) as OrganizerVisit["session"][])
+    .filter((value) => entry.sessions.includes(value) || listed.includes(value) || value === savedSession);
+  const sessionOptions = sessionChoices
     .map((value) => `<option value="${value}" ${selectedSession === value ? "selected" : ""}>${sessionNames[value]}</option>`)
     .join("");
   const codeField = fieldMarkup(

@@ -251,11 +251,20 @@ class ClinicRoster:
     release_time: datetime | None = None
 
 
+# The sessions whose absence from a published schedule is refused as
+# `session_not_offered` (#183). The organizer's text names the evening clinic, so
+# any other session missing from a day keeps the existing `doctor_not_scheduled`.
+SESSIONS_REFUSED_WHEN_UNLISTED = frozenset({ClinicSession.EVENING})
+
+
 class MatchKind(StrEnum):
     """How a hospital's clinic schedule answers for a stored draft."""
 
     MATCHED = "matched"
     NOT_SCHEDULED = "not_scheduled"
+    # The schedule lists clinics for the department and date, none in the
+    # draft's session (#183).
+    SESSION_NOT_OFFERED = "session_not_offered"
     CANCELLED = "cancelled"
     NOT_YET_PUBLISHED = "not_yet_published"
     UNAVAILABLE = "unavailable"

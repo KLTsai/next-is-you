@@ -720,3 +720,13 @@ def test_the_recipient_list_adds_no_divider_inside_its_field(organizer):
 
     expect(wrapper).to_have_css("border-top-width", "0px")
     expect(wrapper).to_have_css("padding-top", "0px")
+
+
+def test_typed_clinic_entry_offers_only_the_sessions_the_hospital_offers(organizer):
+    # No published day: the clinic is typed. The catalog names early and
+    # afternoon only; an evening needs the published schedule to list it (#183).
+    organizer.open("stopped")
+    organizer.field("date").fill(visit_day())
+    organizer.field("clinic_code").wait_for()
+    choices = organizer.field("session").locator("option")
+    expect(choices).to_have_text(["早診", "午診"])

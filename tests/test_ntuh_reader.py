@@ -29,6 +29,7 @@ from next_is_you.domain import (
     ReadFailed,
     ReadSkipped,
     RosterQuery,
+    SupportedDepartment,
 )
 from next_is_you.ntuh_reader import (
     AMPM_CODES,
@@ -240,7 +241,6 @@ async def test_duplicate_exact_rows_are_ambiguous() -> None:
 @pytest.mark.parametrize(
     "bad",
     [
-        scope(department="MED"),
         scope(hospital="shin-kong-taipei"),
         scope("not-a-composite-code"),
     ],
@@ -267,15 +267,10 @@ async def test_unsupported_scope_is_rejected_without_a_request(bad) -> None:
 async def test_every_session_is_read_at_any_hour_once_its_reads_began(session, hour):
     source = FakeSource(PAGE)
     observation = await reader(source).observe(scope(session=session), taipei(hour, 0))
-    if session == ClinicSession.EVENING:
-        # Nobody has observed an evening session: it is read, flagged and
-        # recorded, and sends nothing (#163).
-        assert observation == ReadSkipped(
-            "unobserved_situation", unobserved="evening_session"
-        )
-    else:
-        assert isinstance(observation, QueueObservation)
-        assert observation.current_number == 25
+    # An evening session is read like any other (#183).
+    assert isinstance(observation, QueueObservation)
+    assert observation.current_number == 25
+    assert observation.trustworthy_current
     assert source.last_body()["AmpmCode"] == AMPM_CODES[session]
 
 
@@ -511,6 +506,10 @@ async def test_card_missing_its_number_is_schema_drift_not_a_clinic_end(method):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    ("session", "hour"),
+    [(ClinicSession.AFTERNOON, 15), (ClinicSession.EVENING, 19)],
+)
+@pytest.mark.parametrize(
     "absent",
     [
         pytest.param(page_with(""), id="number-goes-blank"),
@@ -520,23 +519,31 @@ async def test_card_missing_its_number_is_schema_drift_not_a_clinic_end(method):
         ),
     ],
 )
-async def test_the_watch_ends_once_the_number_is_gone_for_two_reads(absent) -> None:
+async def test_the_watch_ends_once_the_number_is_gone_for_two_reads(
+    absent, session, hour
+) -> None:
     # A card without a detail link is read from the list alone, as before #163.
     source = FakeSource(PAGE, absent, links=False)
     r = reader(source)
     # A number opens the watch.
-    assert isinstance(await r.observe(scope(), taipei(15, 0)), QueueObservation)
+    assert isinstance(
+        await r.observe(scope(session=session), taipei(hour, 0)), QueueObservation
+    )
     # One read without it is an unusable read, not the end: the source may yet
     # come back, and a single blank must not stop the watch for good.
-    assert await r.observe(scope(), taipei(15, 2)) == ReadFailed(
+    assert await r.observe(scope(session=session), taipei(hour, 2)) == ReadFailed(
         "unavailable", "empty_result"
     )
-    assert await r.observe(scope(), taipei(15, 4)) == ReadSkipped("clinic_ended")
-    # Ended means ended: no further reads that day.
-    assert await r.observe(scope(), taipei(15, 6)) == ReadSkipped("clinic_ended")
-    assert await r.observe_for_start(scope(), taipei(15, 8)) == ReadSkipped(
+    assert await r.observe(scope(session=session), taipei(hour, 4)) == ReadSkipped(
         "clinic_ended"
     )
+    # Ended means ended: no further reads that day.
+    assert await r.observe(scope(session=session), taipei(hour, 6)) == ReadSkipped(
+        "clinic_ended"
+    )
+    assert await r.observe_for_start(
+        scope(session=session), taipei(hour, 8)
+    ) == ReadSkipped("clinic_ended")
     assert len(source.urls) == 3
 
 
@@ -807,16 +814,6 @@ async def test_list_clinics_is_unavailable_when_a_session_is_denied() -> None:
     assert len([r for r in source.requests if r.method == "POST"]) == 1
 
 
-@pytest.mark.asyncio
-async def test_list_clinics_rejects_an_unsupported_scope() -> None:
-    source = FakeSource(PAGE)
-    roster = await reader(source).list_clinics(
-        RosterQuery("ntuh-main", "CARD", DAY), taipei(14, 0)
-    )
-    assert not roster.available and roster.reason == "scope_mismatch"
-    assert source.requests == []
-
-
 # Scheduler and gate wiring
 
 
@@ -978,6 +975,109 @@ async def test_preflight_blocks_start_when_doctor_not_scheduled() -> None:
     result = await gate.start_visit("mismatch", preflight_now().isoformat())
     assert result == {"error": "doctor_not_scheduled"}
     assert counts(database, "mismatch")[:2] == ("scope_mismatch", "scope_mismatch")
+
+
+@pytest.mark.asyncio
+async def test_start_of_an_evening_draft_is_refused_when_the_schedule_lists_no_evening_clinic() -> (
+    None
+):
+    # Synthetic schedule: 11/10 lists a morning and an afternoon clinic only.
+    source = FakeSource(schedule=SCHEDULE_FIXTURE)
+    database, gate = await gate_with_visit(source)
+    await seed_ntuh_at(
+        database,
+        gate,
+        "evening",
+        SCHEDULE_FIRST_VISIT,
+        clinic_code="03/合成醫師甲/角膜",
+        session="evening",
+    )
+    before = counts(database, "evening")
+    result = await gate.start_visit("evening", preflight_now().isoformat())
+    assert result == {"error": "session_not_offered"}
+    assert counts(database, "evening") == before
+
+
+@pytest.mark.asyncio
+async def test_a_missing_afternoon_keeps_the_doctor_not_scheduled_answer() -> None:
+    # 11/10 of the synthetic schedule lists a morning clinic only here.
+    only_morning = schedule(
+        slot(SCHEDULE_FIRST_VISIT, ClinicSession.MORNING, "03", "合成醫師甲", "角膜")
+    )
+    database, gate = await gate_with_visit(FakeSource(schedule=only_morning))
+    await seed_ntuh_at(
+        database,
+        gate,
+        "pm",
+        SCHEDULE_FIRST_VISIT,
+        clinic_code="03/合成醫師甲/角膜",
+        session="afternoon",
+    )
+    result = await gate.start_visit("pm", preflight_now().isoformat())
+    assert result == {"error": "doctor_not_scheduled"}
+
+
+@pytest.mark.asyncio
+async def test_start_of_an_evening_draft_is_accepted_when_the_schedule_lists_it() -> (
+    None
+):
+    # Synthetic schedule: 11/10 lists an evening clinic, and no evening page
+    # was ever captured.
+    evening = schedule(
+        slot(SCHEDULE_FIRST_VISIT, ClinicSession.EVENING, "03", "合成醫師甲", "角膜"),
+        slot(SCHEDULE_FIRST_VISIT, ClinicSession.MORNING, "05", "合成醫師乙", "網膜"),
+    )
+    database, gate = await gate_with_visit(FakeSource(schedule=evening))
+    await seed_ntuh_at(
+        database,
+        gate,
+        "evening",
+        SCHEDULE_FIRST_VISIT,
+        clinic_code="03/合成醫師甲/角膜",
+        session="evening",
+    )
+    result = await gate.start_visit("evening", preflight_now().isoformat())
+    assert result == {"state": "active"}
+
+
+@pytest.mark.asyncio
+async def test_the_gate_says_whether_the_schedule_lists_a_session() -> None:
+    evening = schedule(
+        slot(SCHEDULE_FIRST_VISIT, ClinicSession.EVENING, "03", "合成醫師甲", "角膜"),
+        slot(SCHEDULE_FIRST_VISIT, ClinicSession.MORNING, "05", "合成醫師乙", "網膜"),
+    )
+    _, gate = await gate_with_visit(FakeSource(schedule=evening))
+    day = SCHEDULE_FIRST_VISIT.isoformat()
+    now = preflight_now().isoformat()
+    assert await gate.session_offered("ntuh-main", "OPH", day, "evening", now) is True
+    # Only the evening is refused when unlisted; the organizer's text names it.
+    assert await gate.session_offered("ntuh-main", "OPH", day, "afternoon", now) is None
+    no_evening = schedule(
+        slot(SCHEDULE_FIRST_VISIT, ClinicSession.MORNING, "05", "合成醫師乙", "網膜")
+    )
+    _, bare = await gate_with_visit(FakeSource(schedule=no_evening))
+    assert await bare.session_offered("ntuh-main", "OPH", day, "evening", now) is False
+    # A date the schedule lists nothing for is not a "no evening clinic" answer.
+    assert (
+        await gate.session_offered("ntuh-main", "OPH", "2026-11-12", "evening", now)
+        is None
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_picker_answer_names_the_sessions_the_schedule_lists() -> None:
+    evening = schedule(
+        slot(SCHEDULE_FIRST_VISIT, ClinicSession.EVENING, "03", "合成醫師甲", "角膜"),
+        slot(SCHEDULE_FIRST_VISIT, ClinicSession.MORNING, "05", "合成醫師乙", "網膜"),
+    )
+    _, gate = await gate_with_visit(FakeSource(schedule=evening))
+    answer = await gate.list_clinics(
+        "ntuh-main",
+        "OPH",
+        SCHEDULE_FIRST_VISIT.isoformat(),
+        preflight_now().isoformat(),
+    )
+    assert answer["offered_sessions"] == ["evening", "morning"]
 
 
 @pytest.mark.asyncio
@@ -1206,6 +1306,7 @@ async def test_gate_reports_no_release_time_when_the_reader_states_none(
     entry = dataclasses.replace(
         hospital_registry.HOSPITAL_REGISTRY["shin-kong-taipei"],
         reader_type=SyntheticReader,
+        departments=(SupportedDepartment("ANY", "合成科"),),
     )
     monkeypatch.setattr(
         hospital_registry,
@@ -1316,3 +1417,28 @@ async def test_a_substitute_mark_is_recognised_with_spacing_or_full_width(mark) 
     )
     assert isinstance(result, QueueObservation)
     assert result.substitute_doctor is True
+
+
+# An evening card that does not parse is the same unusable read an afternoon card
+# gets: no reason is specific to the evening (#183). Synthetic pages.
+SESSION_HOURS = [(ClinicSession.AFTERNOON, 15), (ClinicSession.EVENING, 19)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("session", "hour"), SESSION_HOURS)
+@pytest.mark.parametrize(
+    ("page", "expected"),
+    [
+        (page_with("000"), ReadFailed("invalid", "invalid_data")),
+        (page_with("abc"), ReadFailed("invalid", "invalid_data")),
+        (ListRead(status="schema"), ReadFailed("invalid", "schema_drift")),
+        (FetchedPage(404, ""), ReadFailed("invalid", "schema_drift")),
+    ],
+)
+async def test_a_card_that_does_not_parse_is_the_same_read_in_any_session(
+    session, hour, page, expected
+) -> None:
+    result = await reader(FakeSource(page)).observe(
+        scope(session=session), taipei(hour, 0)
+    )
+    assert result == expected

@@ -1415,3 +1415,28 @@ async def test_a_substitute_mark_is_recognised_with_spacing_or_full_width(mark) 
     )
     assert isinstance(result, QueueObservation)
     assert result.substitute_doctor is True
+
+
+# An evening card that does not parse is the same unusable read an afternoon card
+# gets: no reason is specific to the evening (#183). Synthetic pages.
+SESSION_HOURS = [(ClinicSession.AFTERNOON, 15), (ClinicSession.EVENING, 19)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("session", "hour"), SESSION_HOURS)
+@pytest.mark.parametrize(
+    ("page", "expected"),
+    [
+        (page_with("000"), ReadFailed("invalid", "invalid_data")),
+        (page_with("abc"), ReadFailed("invalid", "invalid_data")),
+        (ListRead(status="schema"), ReadFailed("invalid", "schema_drift")),
+        (FetchedPage(404, ""), ReadFailed("invalid", "schema_drift")),
+    ],
+)
+async def test_a_card_that_does_not_parse_is_the_same_read_in_any_session(
+    session, hour, page, expected
+) -> None:
+    result = await reader(FakeSource(page)).observe(
+        scope(session=session), taipei(hour, 0)
+    )
+    assert result == expected

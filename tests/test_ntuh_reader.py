@@ -1052,6 +1052,22 @@ async def test_the_gate_says_whether_the_schedule_lists_a_session() -> None:
 
 
 @pytest.mark.asyncio
+async def test_the_picker_answer_names_the_sessions_the_schedule_lists() -> None:
+    evening = schedule(
+        slot(SCHEDULE_FIRST_VISIT, ClinicSession.EVENING, "03", "合成醫師甲", "角膜"),
+        slot(SCHEDULE_FIRST_VISIT, ClinicSession.MORNING, "05", "合成醫師乙", "網膜"),
+    )
+    _, gate = await gate_with_visit(FakeSource(schedule=evening))
+    answer = await gate.list_clinics(
+        "ntuh-main",
+        "OPH",
+        SCHEDULE_FIRST_VISIT.isoformat(),
+        preflight_now().isoformat(),
+    )
+    assert answer["offered_sessions"] == ["evening", "morning"]
+
+
+@pytest.mark.asyncio
 async def test_preflight_blocks_start_when_schedule_source_is_unreachable() -> None:
     # The schedule does not parse (schema_drift); the gate fails closed with a
     # specific schedule_unavailable error.

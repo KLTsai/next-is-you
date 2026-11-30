@@ -480,10 +480,12 @@ def test_hospital_catalog_response_is_unchanged_for_ntuh_and_shin_kong():
         '"capability":"full_schedule","source_url":"https://registration.ntuh.gov.tw'
         '/WebReg/WebReg/ClinicCurrentLightNo?vHospCode=T0",'
         '"clinic_code_labels":["診間","醫師","門診別"],'
+        '"sessions":["morning","afternoon"],'
         '"departments":[{"code":"OPH","display_name":"眼科"}]},'
         '{"hospital":"shin-kong-taipei","display_name":"新光醫院（台北）",'
         '"capability":"unsupported","source_url":"https://reg.skh.org.tw/",'
-        '"clinic_code_labels":[],"departments":[]}]}'
+        '"clinic_code_labels":[],"sessions":["morning","afternoon"],'
+        '"departments":[]}]}'
     ).encode()
 
     async def scenario():

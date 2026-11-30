@@ -29,7 +29,11 @@ from next_is_you.auth import (
     verify_session,
 )
 from next_is_you.identity import IdentityRepository, hash_invitation
-from next_is_you.domain import ClinicSession, SourceCapability
+from next_is_you.domain import (
+    SESSIONS_REFUSED_WHEN_UNLISTED,
+    ClinicSession,
+    SourceCapability,
+)
 from next_is_you.hospital_registry import (
     HOSPITAL_REGISTRY,
     capability_of,
@@ -470,6 +474,11 @@ def create_app(
                         "capability": entry.capability.value,
                         "source_url": progress_link(hospital),
                         "clinic_code_labels": list(entry.clinic_code_labels),
+                        "sessions": [
+                            session.value
+                            for session in ClinicSession
+                            if session not in SESSIONS_REFUSED_WHEN_UNLISTED
+                        ],
                         "departments": [
                             {"code": dept.code, "display_name": dept.display_name}
                             for dept in entry.departments

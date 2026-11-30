@@ -217,6 +217,17 @@ class RegistryHospitalReader:
             return ClinicMatch(MatchKind.UNAVAILABLE, reason="no_observation")
         return await matcher(query, now)
 
+    async def offered_sessions(
+        self, query: RosterQuery, now: datetime
+    ) -> frozenset[ClinicSession] | None:
+        """The sessions the hospital's published schedule lists, or `None`."""
+        if capability_of(query.hospital) is not SourceCapability.FULL_SCHEDULE:
+            return None
+        if not offers_department(query.hospital, query.department_code):
+            return None
+        lister = getattr(self._reader_for(query.hospital), "offered_sessions", None)
+        return None if lister is None else await lister(query, now)
+
     async def session_offered(
         self, query: RosterQuery, session: ClinicSession, now: datetime
     ) -> bool | None:
@@ -229,13 +240,7 @@ class RegistryHospitalReader:
             return None
         if session not in SESSIONS_REFUSED_WHEN_UNLISTED:
             return None
-        if not offers_department(query.hospital, query.department_code):
-            return None
-        reader = self._reader_for(query.hospital)
-        lister = getattr(reader, "offered_sessions", None)
-        if lister is None:
-            return None
-        sessions = await lister(query, now)
+        sessions = await self.offered_sessions(query, now)
         return None if sessions is None else session in sessions
 
     def _reader_for(self, hospital: HospitalId) -> HospitalReader | None:

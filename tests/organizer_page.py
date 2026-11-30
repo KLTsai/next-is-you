@@ -134,6 +134,7 @@ class FakeBackend:
                         "capability": "full_schedule",
                         "source_url": SOURCE_URL,
                         "clinic_code_labels": ["診間", "醫師", "診別"],
+                        "sessions": ["morning", "afternoon"],
                         "departments": [
                             {"code": "SYN", "display_name": "合成科"},
                             {"code": "SYN2", "display_name": "合成二科"},

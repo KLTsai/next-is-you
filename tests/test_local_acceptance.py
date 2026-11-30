@@ -95,6 +95,7 @@ def test_local_http_acceptance_journey() -> None:
                             "ClinicCurrentLightNo?vHospCode=T0"
                         ),
                         "clinic_code_labels": ["診間", "醫師", "門診別"],
+                        "sessions": ["morning", "afternoon"],
                         "departments": [{"code": "OPH", "display_name": "眼科"}],
                     },
                     {
@@ -103,6 +104,7 @@ def test_local_http_acceptance_journey() -> None:
                         "capability": "unsupported",
                         "source_url": "https://reg.skh.org.tw/",
                         "clinic_code_labels": [],
+                        "sessions": ["morning", "afternoon"],
                         "departments": [],
                     },
                 ],
@@ -424,7 +426,7 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
                     "document.querySelector('input[name=patient_number]')?.value === '85'"
                 )
                 page.locator('input[name="patient_number"]').fill("85")
-                page.locator('select[name="session"]').select_option("evening")
+                page.locator('select[name="session"]').select_option("morning")
                 page.get_by_role("button", name="儲存草稿").click()
                 page.get_by_text(
                     "草稿修改已儲存。請在已儲存草稿按「重新檢查並開始」。", exact=True
@@ -433,7 +435,7 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
                 # wait for the card to reflect the new session rather than asserting
                 # immediately.
                 expect(
-                    page.get_by_text("晚診（evening）", exact=True).first
+                    page.get_by_text("早診（morning）", exact=True).first
                 ).to_be_visible()
 
                 configured = page.request.post(

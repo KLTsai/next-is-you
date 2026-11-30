@@ -939,6 +939,10 @@ class SystemSendGate(_DurableObjectBase):
                 for option in roster.clinics
             ],
         }
+        # The sessions the published schedule lists for that day, when it says.
+        sessions = await _offered_sessions(reader, query, when)
+        if sessions is not None:
+            result["offered_sessions"] = sorted(s.value for s in sessions)
         # Optional fields, present only when the reader states them for a day
         # the hospital has not published yet.
         if roster.schedule_end is not None:
@@ -1168,6 +1172,13 @@ class _GateStepStore(CloudflareD1Store):
         changes = await super().batch(statements)
         await self._save()
         return changes
+
+
+async def _offered_sessions(
+    reader: Any, query: RosterQuery, now: datetime
+) -> frozenset[ClinicSession] | None:
+    asker = getattr(reader, "offered_sessions", None)
+    return None if asker is None else await asker(query, now)
 
 
 _START_WAITS = frozenset(

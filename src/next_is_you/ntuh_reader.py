@@ -706,7 +706,7 @@ class NtuhProgressReader:
                 schedule_end=schedule_end,
                 release_time=release_time,
             )
-        return await self._list_future_schedule(query, today)
+        return await self._list_future_schedule(query, today, now)
 
     async def _future_schedule_rows(
         self, department_code: str, today: date, memo_at: datetime | None = None
@@ -886,7 +886,7 @@ class NtuhProgressReader:
         return ClinicRoster(True, tuple(options), "ok")
 
     async def _list_future_schedule(
-        self, query: RosterQuery, today: date
+        self, query: RosterQuery, today: date, now: datetime
     ) -> ClinicRoster:
         """A future date inside the 14-day window, filtered from the schedule.
 
@@ -895,7 +895,9 @@ class NtuhProgressReader:
         markers) only limit new registration and leave the clinic running, so
         a holder of an existing number still has a clinic and the row stays.
         """
-        status, rows = await self._future_schedule_rows(query.department_code, today)
+        status, rows = await self._future_schedule_rows(
+            query.department_code, today, memo_at=now
+        )
         if status != "ok":
             return ClinicRoster(False, (), status)
         matching = [

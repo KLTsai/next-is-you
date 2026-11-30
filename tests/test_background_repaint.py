@@ -105,6 +105,7 @@ class Organizer:
                             "capability": "full_schedule",
                             "source_url": "https://synthetic-hospital.example/progress",
                             "clinic_code_labels": ["診間", "醫師", "診別"],
+                            "sessions": ["morning", "afternoon"],
                             "departments": [{"code": "SYN", "display_name": "合成科"}],
                         }
                     ]

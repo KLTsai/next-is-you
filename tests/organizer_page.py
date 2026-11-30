@@ -86,6 +86,7 @@ class FakeBackend:
         self.visits: list[dict] = []
         self.source_readable = True
         self.stop_settles = True
+        self.sending_interrupted = False
 
     def open(self, page) -> None:
         page.goto(self.origin)
@@ -117,7 +118,11 @@ class FakeBackend:
         if (method, path) == ("GET", "/api/healthz"):
             return 200, {"status": "ok", "mode": "deployed"}
         if (method, path) == ("GET", "/api/organizer/visits"):
-            return 200, {"visits": self.visits, "sending_interrupted": False}
+            return 200, {
+                "visits": self.visits,
+                "sending_interrupted": self.sending_interrupted,
+                "paused_services": [],
+            }
         if (method, path) == ("POST", "/api/organizer/visits"):
             visit_id = next_id()
             self._add(visit_id, "draft", **body)
@@ -372,6 +377,11 @@ class RehearsalBackend:
         self.send_held = False
 
 
+# The longest wait between two polls of a stopping visit (#192): one jump of
+# this size fires the page's next poll whatever step of the waits it is on.
+POLL_JUMP_MS = 60_000
+
+
 class OrganizerPage:
     """What an organizer does and sees, plus holding or failing a request."""
 
@@ -381,7 +391,7 @@ class OrganizerPage:
         self.touch = touch
         self.sent: list[tuple[str, str]] = []
         self._poll_number = 0
-        self._failing: set[tuple[str, str]] = set()
+        self._failing: dict[tuple[str, str], int] = {}
         self._held: dict[tuple[str, str], list] = {}
         self._published_day = False
         page.clock.install()
@@ -418,9 +428,9 @@ class OrganizerPage:
             if self._matches(key, method, path):
                 waiting.append(route)
                 return
-        for key in self._failing:
+        for key, status in self._failing.items():
             if self._matches(key, method, path):
-                route.fulfill(status=503, content_type="application/json", body="{}")
+                route.fulfill(status=status, content_type="application/json", body="{}")
                 return
         if self._published_day and path.endswith("/clinics"):
             route.fulfill(
@@ -442,12 +452,12 @@ class OrganizerPage:
             visit["poll"] = self._poll_number
 
     @contextmanager
-    def failing(self, method: str, path: str):
-        self._failing.add((method, path))
+    def failing(self, method: str, path: str, status: int = 503):
+        self._failing[(method, path)] = status
         try:
             yield
         finally:
-            self._failing.remove((method, path))
+            del self._failing[(method, path)]
 
     @contextmanager
     def holding(self, method: str, path: str):
@@ -489,8 +499,8 @@ class OrganizerPage:
         """
         for _ in range(count):
             with self.repainting():
-                # Fires the page's own polling timer now, not a second from now.
-                self.page.clock.fast_forward(1000)
+                # Fires the page's own polling timer now, not up to a minute from now.
+                self.page.clock.fast_forward(POLL_JUMP_MS)
 
     def wait_for_polls(self, count: int) -> None:
         """Wait until the page has asked for the visits `count` more times."""
@@ -498,7 +508,7 @@ class OrganizerPage:
         for _ in range(500):
             if self.count_sent("GET", "/api/organizer/visits") >= target:
                 return
-            self.page.clock.fast_forward(1000)
+            self.page.clock.fast_forward(POLL_JUMP_MS)
             self.page.wait_for_timeout(20)
         raise AssertionError("The page stopped polling")
 
@@ -551,6 +561,10 @@ class OrganizerPage:
     def expect_status(self, text: str) -> None:
         status = self.page.locator("#app").get_by_role("status")
         expect(status.filter(has_text=text)).to_be_visible()
+
+    def expect_status_gone(self, text: str) -> None:
+        status = self.page.locator("#app").get_by_role("status")
+        expect(status.filter(has_text=text)).to_have_count(0)
 
     def expect_repeat_presses_ignored(self, button, method: str, path: str) -> None:
         expect(button).to_be_disabled()

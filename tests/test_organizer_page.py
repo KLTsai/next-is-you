@@ -36,6 +36,7 @@ from rehearsal_support import rehearsal
 from worktree_bootstrap import require_frontend_toolchain
 
 REQUEST_FAILED_TEXT = "操作未完成，請重新載入後再試。"
+OUT_OF_DATE_TEXT = "畫面可能不是最新狀態，將自動重試。"
 INVITATION_LINK = re.compile(r"/auth/line\?invite=.+")
 STOP_HINT = "看完診或不需要時按，停止後無法恢復。"
 STOPPED_TEXT = "已停止追蹤，不會再發新的 LINE 通知。"
@@ -519,6 +520,7 @@ def test_a_pending_start_check_says_so_and_ignores_repeat_presses(organizer):
         expect(organizer.state(draft)).not_to_have_text("追蹤中")
         # One visit may run at a time, so the start succeeds once this one is over.
         organizer.backend.settle_stop()
+        organizer.wait_for_polls(1)
         expect(organizer.state(stopping)).to_have_text("已停止")
     expect(organizer.state(draft)).to_have_text("追蹤中")
 
@@ -696,10 +698,13 @@ def test_stopping_a_running_visit_follows_it_until_it_has_stopped(organizer):
     expect(organizer.state(visit)).to_have_text("停止中")
 
     with organizer.failing("GET", "/api/organizer/visits"):
-        organizer.expect_status(f"狀態更新失敗，將自動重試。{REQUEST_FAILED_TEXT}")
+        organizer.wait_for_polls(1)
+        organizer.expect_status(OUT_OF_DATE_TEXT)
         expect(organizer.state(visit)).to_have_text("停止中")
 
     organizer.backend.settle_stop()
+    organizer.wait_for_polls(1)
+    organizer.expect_status_gone(OUT_OF_DATE_TEXT)
     expect(organizer.state(visit)).to_have_text("已停止")
     expect(organizer.stop_button(visit)).to_have_count(0)
     assert organizer.entered() == entered

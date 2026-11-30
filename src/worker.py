@@ -465,6 +465,9 @@ def create_app(
             {
                 "visits": list(grouped.values()),
                 "sending_interrupted": sending_interrupted,
+                # Empty until #160 and #179 fill it with the send interruption
+                # and hospital reading stops.
+                "paused_services": [],
             }
         )
 

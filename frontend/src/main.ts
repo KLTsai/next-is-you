@@ -697,7 +697,8 @@ async function pollVisits(): Promise<{ stopping: boolean; interrupted: boolean }
       authorized = false;
       message = "請登入已授權的設定者帳號。";
       renderDashboard();
-      return null;
+      // Signed out: nothing is left to poll for.
+      return { stopping: false, interrupted: false };
     }
     refreshWarning = OUT_OF_DATE_NOTICE;
     if (serverState() !== paintedServerState) repaintInBackground();

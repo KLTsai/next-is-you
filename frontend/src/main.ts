@@ -27,6 +27,7 @@ import { canRequestStart, formatSourceStatus, formatVisitState, sendInterruption
 import { sourceLinkMarkup } from "./source-link.js";
 import { clinicCodePreview, hasUnsavedChanges, SETUP_FIELDS, setupFormErrors } from "./setup-form.js";
 import { projectDashboardVisits } from "./dashboard-projection.js";
+import { createVisitsPoller } from "./visits-poller.js";
 import {
   currentNumberOnlyNotice,
   degradeNotice as scheduleDegradeNotice,
@@ -47,6 +48,8 @@ const ORGANIZER_STOPPED_TEXT = "已停止追蹤，不會再發新的 LINE 通知
 let recipients: Recipient[] = [];
 let visits: OrganizerVisit[] = [];
 let sendingInterrupted = false;
+// Services the server has paused; empty until #160 and #179 fill it.
+let pausedServices: string[] = [];
 let hospitals: HospitalCatalogEntry[] = [];
 let roster: ClinicRoster | null = null;
 let rosterLoading = false;
@@ -73,7 +76,6 @@ const startFailures = new Map<string, { text: string; code: string }>();
 // until the organizer's next action.
 let departedStartFailure: { visit: string; text: string } | null = null;
 const pendingRecipientRemovals = new Set<string>();
-let stoppingRefreshTimer: number | null = null;
 let backgroundRepaintTimer: number | null = null;
 let paintedServerState = "";
 let lastDateKeyAt = Number.NEGATIVE_INFINITY;
@@ -595,7 +597,7 @@ document.addEventListener("focusout", endComposition);
 function serverState(): string {
   return JSON.stringify([
     authorized, loading, localTestMode, message, refreshWarning,
-    recipients, visits, sendingInterrupted, hospitals,
+    recipients, visits, sendingInterrupted, pausedServices, hospitals,
   ]);
 }
 
@@ -669,17 +671,50 @@ function renderDashboard(preserveCurrentForm = true): void {
   restoreFieldFocus(fieldFocus);
 }
 
-function scheduleStoppingRefresh(): void {
-  if (stoppingRefreshTimer !== null) {
-    window.clearTimeout(stoppingRefreshTimer);
-    stoppingRefreshTimer = null;
-  }
-  if (!authorized || !visits.some((visit) => visit.state === "stopping")) return;
-  stoppingRefreshTimer = window.setTimeout(() => {
-    stoppingRefreshTimer = null;
-    void loadDashboard(false, true);
-  }, 1000);
+// What the poller needs to know about the latest answer.
+function pollAnswer(): { stopping: boolean; interrupted: boolean } {
+  return {
+    stopping: authorized && visits.some((visit) => visit.state === "stopping"),
+    interrupted: sendingInterrupted,
+  };
 }
+
+const OUT_OF_DATE_NOTICE = "畫面可能不是最新狀態，將自動重試。";
+
+// One poll is one request: the visits list. The recipient list, the hospital
+// list and the health check are read when the page opens and after the
+// organizer's own actions (loadDashboard).
+async function pollVisits(): Promise<{ stopping: boolean; interrupted: boolean } | null> {
+  if (!authorized) return null;
+  try {
+    const projection = await listVisits();
+    visits = projection.visits;
+    sendingInterrupted = projection.sending_interrupted === true;
+    pausedServices = projection.paused_services ?? [];
+    refreshWarning = "";
+  } catch (error) {
+    if (error instanceof OrganizerApiError && (error.status === 401 || error.status === 403)) {
+      authorized = false;
+      message = "請登入已授權的設定者帳號。";
+      renderDashboard();
+      // Signed out: nothing is left to poll for.
+      return { stopping: false, interrupted: false };
+    }
+    refreshWarning = OUT_OF_DATE_NOTICE;
+    if (serverState() !== paintedServerState) repaintInBackground();
+    return null;
+  }
+  if (serverState() !== paintedServerState) repaintInBackground();
+  return pollAnswer();
+}
+
+const visitsPoller = createVisitsPoller({
+  poll: pollVisits,
+  isHidden: () => document.hidden,
+  setTimer: (callback, ms) => window.setTimeout(callback, ms),
+  clearTimer: (id) => window.clearTimeout(id),
+});
+document.addEventListener("visibilitychange", () => visitsPoller.visibilityChanged());
 
 async function maybeFetchRoster(): Promise<void> {
   if (!authorized || rosterLoading) return;
@@ -705,7 +740,7 @@ async function maybeFetchRoster(): Promise<void> {
   repaintInBackground();
 }
 
-async function loadDashboard(preserveSaveConfirmation = false, background = false): Promise<void> {
+async function loadDashboard(preserveSaveConfirmation = false): Promise<void> {
   if (!serviceStatus) return;
   loading = true;
   try {
@@ -722,6 +757,7 @@ async function loadDashboard(preserveSaveConfirmation = false, background = fals
     recipients = recipientRoster.recipients;
     visits = projection.visits;
     sendingInterrupted = projection.sending_interrupted === true;
+    pausedServices = projection.paused_services ?? [];
     hospitals = catalog.hospitals;
     authorized = true;
     refreshWarning = "";
@@ -735,8 +771,9 @@ async function loadDashboard(preserveSaveConfirmation = false, background = fals
       if (preserveSaveConfirmation && authorized) {
         refreshWarning = "草稿已儲存，但清單更新失敗。請重新整理確認狀態。";
       } else if (authorized) {
+        // A stopping visit keeps being polled, so the page says it will retry.
         refreshWarning = visits.some((visit) => visit.state === "stopping")
-          ? `狀態更新失敗，將自動重試。${errorText(error)}`
+          ? OUT_OF_DATE_NOTICE
           : errorText(error);
       } else {
         message = errorText(error);
@@ -744,9 +781,8 @@ async function loadDashboard(preserveSaveConfirmation = false, background = fals
     }
   } finally {
     loading = false;
-    if (!background) renderDashboard();
-    else if (serverState() !== paintedServerState) repaintInBackground();
-    scheduleStoppingRefresh();
+    renderDashboard();
+    visitsPoller.answered(pollAnswer());
   }
 }
 
@@ -1044,6 +1080,7 @@ function bindActions(): void {
       message = errorText(error);
     } finally {
       pendingStops.delete(id);
+      visitsPoller.stopPressed();
       await loadDashboard();
     }
   }));

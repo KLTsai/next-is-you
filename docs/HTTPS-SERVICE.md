@@ -71,11 +71,13 @@ Sources: [Workers limits](https://developers.cloudflare.com/workers/platform/lim
 [DO pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/).
 D1 and DO operations fail when their Free quotas are exhausted; these are
 availability limits, not permission to upgrade. Account quotas include other
-applications. One minute Cron means 1,440 invocations/day, each using the same
-named gate. While production is not live, a tick returns before hospital access or LINE sends,
-but data cleanup still runs on every invocation (Issue #117), so each one reads
-and may write D1. Do not store patient data
-in this bootstrap. Full live workload/retention measurement belongs to acceptance criterion 6 of #22.
+applications. The Cron runs every 5 minutes (288 invocations/day) and only restores
+a missing alarm on the named gate ([ADR 0005](adr/0005-scheduler-tick-runs-from-a-durable-object-alarm.md)).
+The alarm runs the tick: every minute while a visit is running, every 5 minutes
+otherwise. While production is not live, a tick returns before hospital access or LINE sends,
+but data cleanup still runs on every tick (Issue #117), so each one reads
+and may write D1. The [daily budget](#daily-budget-issue-192) below adds these up.
+Do not store patient data in this bootstrap. Full live workload/retention measurement belongs to acceptance criterion 6 of #22.
 
 The Free plan is the proposed plan for this held bootstrap, not proven sufficient for
 this Python/FastAPI app's deployed CPU, startup, memory, or workload. Check those
@@ -85,6 +87,74 @@ The 2026-10-03 native dry run with pywrangler 1.17.4 / Wrangler 4.147.0 reported
 9,329.18 KiB total upload (2,305.70 KiB gzip), 1,018 modules and four asset files.
 No startup latency, memory, quota usage or provider measurements are available;
 deployed CPU is in the two sections below. Local wall-clock test timing is not a Free-plan CPU measurement.
+
+### Daily budget (Issue #192)
+
+Staging and Production can share one Cloudflare account, and the Free quotas
+belong to the account. This table adds up one day with **both environments
+running one visit each**, one organizer page left open on a visit stuck in
+`stopping` in each (the worst case for polling), the Cron, and the alarm.
+Worker requests and Durable Object requests reset at 00:00 UTC. After a limit,
+Cloudflare answers Workers with Error 1027, and the pages do not say whether
+Cron Triggers and alarms still run, so the budget keeps every limit under 50%.
+
+| What | Worker requests | DO requests | DO GB-s | D1 rows read | D1 rows written |
+| --- | --- | --- | --- | --- | --- |
+| One running visit: the alarm, every minute (1,440) | 0 | 1,440 | about 360 | about 430,000 | about 4,300 |
+| The Cron, every 5 minutes (288), calling `ensure_alarm` | 288 | 288 | about 4 | about 14,000 | 0 |
+| One open page stuck in `stopping`: at most 1,500 polls | 1,500 | 1,500 | about 19 | about 300,000 | 0 |
+| One page opening (the page, its files, four API reads) | about 10 | about 2 | 0 | about 1,000 | 0 |
+| The organizer's own actions (estimate: 20 a day, five requests each) | 100 | 20 | 0 | about 10,000 | about 60 |
+| Family pages, LINE login and webhooks (estimate) | 100 | 20 | 0 | about 1,000 | about 20 |
+| **One environment** | **about 2,000** | **about 3,300** | **about 390** | **about 760,000** | **about 4,400** |
+| **Staging and Production together** | **about 4,000** | **about 6,600** | **about 780** | **about 1,520,000** | **about 8,800** |
+| Free limit | 100,000 | 100,000 | 13,000 | 5,000,000 | 100,000 |
+| Share of the limit | 4% | 7% | 6% | 30% | 9% |
+
+Where each number comes from:
+
+- **Poll rate (measured, then bounded).** Before #192 an open page polled a
+  stopping visit about every second with four requests: 1,490 Worker requests in
+  1,017 s on Staging, read only with `wrangler tail` on 2026-11-22, about 126,000
+  a day. Now a poll is one request, the visits list, and the waits run 2, 4, 8,
+  16, 32, then 60 seconds (`frontend/src/visits-poller.js`). The browser test
+  with a fake clock (`tests/test_visits_polling.py`) counts 1,400 to 1,500
+  requests in 24 hours, so the table uses 1,500. During a send interruption the
+  wait is 60 seconds from the start, which is fewer. A hidden page sends nothing.
+  Each poll also asks the gate whether sending is interrupted, which is one
+  Durable Object request.
+- **Cron and alarm (from the code).** `wrangler.staging.jsonc` and
+  `wrangler.production.jsonc` set `*/5 * * * *`. The gate's alarm delay is one
+  minute with a running visit and five minutes without (`send_gate.py`). The
+  #170 check on Staging saw the alarm about every minute and Cron invocations
+  every 5 minutes.
+- **Static files.** The Workers config sets `run_worker_first`, so every page
+  file is a Worker request. A page opening is counted at about 10: the page, its
+  script and style, the icon, and the API reads. Serving them without the Worker
+  is outside #192.
+- **Durable Object GB-s (estimate).** 128 MB is 0.125 GB. The alarm is assumed to
+  stay busy about 2 s of wall time while it reads the hospital page and sends:
+  1,440 x 2 s x 0.125 GB = 360 GB-s. A poll or a Cron call is assumed to take
+  0.1 s. The 11,000 GB-s figure in the #192 problem statement was a Durable
+  Object busy the whole day. The Staging check below can replace this estimate
+  with the dashboard figure.
+- **D1 rows (estimate, deliberately high).** Not measured. A tick is assumed to
+  read 300 rows (at most 50 queries, which is the budget in
+  `tests/test_d1_query_budget.py`, most of them by key), a Cron data cleanup 50,
+  and the visits list 200 (visits, recipients and events joined, at household
+  size with 48 hours of retention). Writes: about 3 rows a tick for the latest
+  observation and read status, plus a few for sends and actions. The Durable
+  Object's own SQLite storage is tiny (alarm and digest bookkeeping) and far
+  under its 5,000,000 read and 100,000 write limits.
+- **Not counted.** The per-invocation Free limits (D1 queries, subrequests, CPU)
+  are in the table above (#298). Requests from other applications in the same
+  account, and anyone who reaches the public address (#131).
+
+Every column stays under 50% with both environments. Only one visit may be
+active or stopping at a time ([#172](https://github.com/KLTsai/next-is-you/issues/172)),
+so the alarm row does not multiply. The Staging check in #192 (`wrangler tail`
+for 15 minutes) confirms the poll rate. Replace the estimates with Cloudflare's
+dashboard figures when Staging has run for a day.
 
 ### Detail-page reader CPU check (Issue #162, 2026-11-21)
 

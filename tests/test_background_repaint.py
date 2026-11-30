@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from playwright.sync_api import expect, sync_playwright
 
+from organizer_page import POLL_JUMP_MS
 from worktree_bootstrap import require_frontend_toolchain
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,6 +52,9 @@ class Organizer:
         self.clinic_days: list[str] = []
 
     def add_stopping_visit(self) -> None:
+        # The page waits 2 to 60 seconds between polls of a stopping visit
+        # (#192): the test jumps the clock to the next poll instead of waiting.
+        self.page.clock.install()
         self.visits.append(
             {
                 "id": "synthetic-visit",
@@ -136,6 +140,7 @@ class Organizer:
         for _ in range(100):
             if self.polls >= seen + count:
                 return
+            self.page.clock.fast_forward(POLL_JUMP_MS)
             self.page.wait_for_timeout(100)
         raise AssertionError(f"the page polled {self.polls - seen} times")
 
@@ -285,7 +290,8 @@ def test_visit_that_finishes_stopping_is_shown_without_a_reload(dist, screen):
         app.open()
         expect(app.page.get_by_text("已停止")).to_have_count(0)
         app.visits[0]["state"] = "stopped"
-        expect(app.page.get_by_text("已停止").first).to_be_visible(timeout=10_000)
+        app.wait_for_polls(1)
+        expect(app.page.get_by_text("已停止").first).to_be_visible()
 
 
 def test_dropdown_stays_open_while_a_visit_is_stopping(dist, screen):

@@ -505,6 +505,10 @@ async def test_card_missing_its_number_is_schema_drift_not_a_clinic_end(method):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    ("session", "hour"),
+    [(ClinicSession.AFTERNOON, 15), (ClinicSession.EVENING, 19)],
+)
+@pytest.mark.parametrize(
     "absent",
     [
         pytest.param(page_with(""), id="number-goes-blank"),
@@ -514,23 +518,31 @@ async def test_card_missing_its_number_is_schema_drift_not_a_clinic_end(method):
         ),
     ],
 )
-async def test_the_watch_ends_once_the_number_is_gone_for_two_reads(absent) -> None:
+async def test_the_watch_ends_once_the_number_is_gone_for_two_reads(
+    absent, session, hour
+) -> None:
     # A card without a detail link is read from the list alone, as before #163.
     source = FakeSource(PAGE, absent, links=False)
     r = reader(source)
     # A number opens the watch.
-    assert isinstance(await r.observe(scope(), taipei(15, 0)), QueueObservation)
+    assert isinstance(
+        await r.observe(scope(session=session), taipei(hour, 0)), QueueObservation
+    )
     # One read without it is an unusable read, not the end: the source may yet
     # come back, and a single blank must not stop the watch for good.
-    assert await r.observe(scope(), taipei(15, 2)) == ReadFailed(
+    assert await r.observe(scope(session=session), taipei(hour, 2)) == ReadFailed(
         "unavailable", "empty_result"
     )
-    assert await r.observe(scope(), taipei(15, 4)) == ReadSkipped("clinic_ended")
-    # Ended means ended: no further reads that day.
-    assert await r.observe(scope(), taipei(15, 6)) == ReadSkipped("clinic_ended")
-    assert await r.observe_for_start(scope(), taipei(15, 8)) == ReadSkipped(
+    assert await r.observe(scope(session=session), taipei(hour, 4)) == ReadSkipped(
         "clinic_ended"
     )
+    # Ended means ended: no further reads that day.
+    assert await r.observe(scope(session=session), taipei(hour, 6)) == ReadSkipped(
+        "clinic_ended"
+    )
+    assert await r.observe_for_start(
+        scope(session=session), taipei(hour, 8)
+    ) == ReadSkipped("clinic_ended")
     assert len(source.urls) == 3
 
 

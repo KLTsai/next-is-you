@@ -26,7 +26,6 @@ from pathlib import Path
 
 import pytest
 
-import next_is_you.ntuh_reader as ntuh_reader
 from next_is_you.domain import (
     ClinicMatch,
     ClinicSession,
@@ -54,6 +53,7 @@ NOW = datetime(2026, 11, 25, 10, 16, tzinfo=TAIPEI)
 
 MORNING = ClinicSession.MORNING
 AFTERNOON = ClinicSession.AFTERNOON
+EVENING = ClinicSession.EVENING
 
 # Clinics on each page within the reader's size cap, counted by hand (see the
 # module docstring). `grep -o '<div class="doc-name">' <page> | wc -l`, one
@@ -301,7 +301,6 @@ async def test_a_page_over_the_cap_gives_no_roster(
     dept: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     code, _ = OVER_CAP[dept]
-    monkeypatch.setattr(ntuh_reader, "SUPPORTED_DEPARTMENT", code)
     picker, source = reader(schedule_page(dept))
     roster = await picker.list_clinics(
         RosterQuery("ntuh-main", code, date(2026, 11, 26)), NOW
@@ -318,7 +317,6 @@ async def test_a_page_over_the_cap_matches_nothing(
     dept: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     code, card = OVER_CAP[dept]
-    monkeypatch.setattr(ntuh_reader, "SUPPORTED_DEPARTMENT", code)
     picker, source = reader(schedule_page(dept))
     match = await picker.match_clinic(
         MatchQuery(
@@ -332,3 +330,82 @@ async def test_a_page_over_the_cap_matches_nothing(
     )
     assert [r.url for r in source.requests] == [schedule_url(code)]
     assert match == ClinicMatch(MatchKind.UNAVAILABLE, reason="schema_drift")
+
+
+# No capture has an evening clinic (#183). SYNTHETIC: the real 眼科 page with every
+# 下午門診 header relabelled 夜間門診, so each afternoon card of the capture reads
+# as an evening card of the same clinic.
+def synthetic_evening_page() -> str:
+    page = schedule_page("oph")
+    assert '<span class="me-2 date">下午門診</span>' in page
+    return page.replace(
+        '<span class="me-2 date">下午門診</span>',
+        '<span class="me-2 date">夜間門診</span>',
+    )
+
+
+def test_a_synthetic_evening_block_reads_as_the_evening_session() -> None:
+    status, rows = parse_schedule(synthetic_evening_page(), TODAY)
+    assert status == "ok"
+    assert not [r for r in rows if r.session == AFTERNOON]
+    assert (
+        row(12, 4, EVENING, "01", "劉耀臨", "成人斜視與屈調.. | 成人斜視與屈調", "停診")
+        in rows
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_picker_offers_an_evening_clinic_the_schedule_lists() -> None:
+    picker, _ = reader(synthetic_evening_page())
+    roster = await picker.list_clinics(
+        RosterQuery("ntuh-main", "OPH", date(2026, 12, 9)), NOW
+    )
+    assert roster.available
+    evening = [o for o in roster.clinics if o.session == EVENING]
+    assert ("09", "總醫師") in [(o.room, o.doctor) for o in evening]
+    assert not [o for o in roster.clinics if o.session == AFTERNOON]
+
+
+@pytest.mark.asyncio
+async def test_an_evening_draft_matches_a_clinic_the_schedule_lists() -> None:
+    picker, _ = reader(synthetic_evening_page())
+    match = await picker.match_clinic(
+        MatchQuery(
+            "ntuh-main", "OPH", date(2026, 12, 9), EVENING, "09/總醫師/普通門診"
+        ),
+        NOW,
+    )
+    assert match.kind is MatchKind.MATCHED
+
+
+@pytest.mark.asyncio
+async def test_an_evening_draft_is_not_offered_on_a_page_with_no_evening_block() -> (
+    None
+):
+    picker, _ = reader(schedule_page("oph"))
+    query = RosterQuery("ntuh-main", "OPH", date(2026, 12, 9))
+    assert await picker.offered_sessions(query, NOW) == {MORNING, AFTERNOON}
+    match = await picker.match_clinic(
+        MatchQuery(
+            "ntuh-main", "OPH", date(2026, 12, 9), EVENING, "09/總醫師/普通門診"
+        ),
+        NOW,
+    )
+    assert match == ClinicMatch(MatchKind.SESSION_NOT_OFFERED)
+
+
+@pytest.mark.parametrize("session_text", ["下午門診", "夜間門診"])
+def test_a_card_that_does_not_parse_is_left_out_the_same_way_in_any_session(
+    session_text: str,
+) -> None:
+    page = schedule_page("oph").replace("下午門診", session_text)
+    assert '<div class="doc-name">總醫師 | 09 診</div>' in page
+    broken = page.replace(
+        '<div class="doc-name">總醫師 | 09 診</div>',
+        '<div class="doc-name">總醫師 09 診</div>',
+    )
+    status, whole = parse_schedule(page, TODAY)
+    assert parse_schedule(broken, TODAY) == (
+        status,
+        [r for r in whole if (r.room, r.doctor) != ("09", "總醫師")],
+    )

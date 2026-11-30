@@ -278,6 +278,9 @@ class MatchKind(StrEnum):
 
     MATCHED = "matched"
     NOT_SCHEDULED = "not_scheduled"
+    # The schedule lists clinics for the department and date, none in the
+    # draft's session (#183).
+    SESSION_NOT_OFFERED = "session_not_offered"
     CANCELLED = "cancelled"
     NOT_YET_PUBLISHED = "not_yet_published"
     UNAVAILABLE = "unavailable"

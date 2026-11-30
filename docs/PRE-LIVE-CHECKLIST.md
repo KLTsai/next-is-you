@@ -215,9 +215,10 @@ Staging is used by the captain alone. No family member is invited to it.
 - A doctor change after the clinic has called is not noticed (`docs/NTUH-READER.md`).
 - If the reader's state is lost while a clinic is calling, the clinic reads as not
   started until the page moves or its card shows a number.
-- Until #183, an evening visit gets no progress reminder. NTUH Main's clinic
-  schedule shows no evening clinic (#180), so it does not hold back Staging
-  (captain, 2026-11-22).
+- An evening session follows the same rules as any other (#183), but no capture has
+  an evening clinic, so its reads are proven on synthetic pages only. The first
+  real evening visit is the first live evidence; read the Worker's log for
+  `ntuh_unobserved_situation` and the visit's source status after it.
 - There is no backup outside Cloudflare. D1 Time Travel (7 days) is the only
   restore path, and it does not roll back the send gate Durable Object, so any
   restore is followed by a send interruption.

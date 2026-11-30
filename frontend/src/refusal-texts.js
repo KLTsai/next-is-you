@@ -63,6 +63,10 @@ export const REFUSAL_TEXTS = Object.freeze({
     text: "所選醫師在那天並沒有看診，請重新選擇醫師或日期。",
     action: "pick_again",
   },
+  session_not_offered: {
+    text: "臺大公布的門診表上，這個科別這天沒有夜間門診。",
+    action: "pick_again",
+  },
   // No backend code reaches this text yet; #149 makes it real or removes it.
   clinic_combo_mismatch: {
     text: "科別、醫師與診間的組合與院方資料不符，請重新選擇。",

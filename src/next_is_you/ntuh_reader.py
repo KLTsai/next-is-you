@@ -78,7 +78,6 @@ DETAIL_PATH = f"{WEBREG_BASE}/ClinicCurrentLightNoDetail"
 SCHEDULE_PATH = f"{WEBREG_BASE}/RegDeptSchedule"
 HOSPITAL_ID = "ntuh-main"
 BRANCH_CODE = "T0"
-SUPPORTED_DEPARTMENT = "OPH"
 # RegDeptSchedule publishes the next two weekdays-filled calendar weeks; dates
 # past this cap are not reachable until they enter the window and are reported
 # as `visit_date_out_of_schedule_window` for the picker to degrade gracefully.
@@ -647,6 +646,14 @@ def _unpublished_window(today: date, visit_date: date) -> tuple[date, datetime]:
     )
 
 
+def _listed_sessions(
+    rows: list[ScheduleRow], visit_date: date
+) -> frozenset[ClinicSession] | None:
+    """The sessions the schedule lists on `visit_date`; `None` if it lists none."""
+    sessions = frozenset(row.session for row in rows if row.visit_date == visit_date)
+    return sessions or None
+
+
 class NtuhProgressReader:
     """Reads the official progress list under the owner-approved cadence."""
 
@@ -679,10 +686,7 @@ class NtuhProgressReader:
         whole roster unavailable, so the picker falls back to manual entry
         rather than offering a partial list.
         """
-        if (
-            query.hospital != HOSPITAL_ID
-            or query.department_code != SUPPORTED_DEPARTMENT
-        ):
+        if query.hospital != HOSPITAL_ID:
             return ClinicRoster(False, (), "scope_mismatch")
         today = now.astimezone(TAIPEI).date()
         if query.visit_date < today:
@@ -738,6 +742,25 @@ class NtuhProgressReader:
             self._schedule_memo[memo_key] = (memo_at, status, rows)
         return status, rows
 
+    async def offered_sessions(
+        self, query: RosterQuery, now: datetime
+    ) -> frozenset[ClinicSession] | None:
+        """The sessions NTUH's published schedule lists for the department and date.
+
+        Cancelled rows count: the schedule lists the clinic. `None` when the
+        schedule cannot say: the date is outside the 14 days it covers, the read
+        failed, or it lists no clinic at all that day.
+        """
+        if query.hospital != HOSPITAL_ID:
+            return None
+        today = now.astimezone(TAIPEI).date()
+        if not 0 <= (query.visit_date - today).days <= SCHEDULE_LOOKAHEAD_DAYS:
+            return None
+        status, rows = await self._future_schedule_rows(
+            query.department_code, today, memo_at=now
+        )
+        return _listed_sessions(rows, query.visit_date) if status == "ok" else None
+
     async def match_clinic(self, query: MatchQuery, now: datetime) -> ClinicMatch:
         """Decide whether a stored draft is on NTUH's clinic schedule.
 
@@ -747,10 +770,7 @@ class NtuhProgressReader:
         row found, so a same-day draft can be updated to what monitoring reads.
         A row marked `停診` or `颱風停診` answers as cancelled by the hospital.
         """
-        if (
-            query.hospital != HOSPITAL_ID
-            or query.department_code != SUPPORTED_DEPARTMENT
-        ):
+        if query.hospital != HOSPITAL_ID:
             return ClinicMatch(MatchKind.UNAVAILABLE, reason="scope_mismatch")
         today = now.astimezone(TAIPEI).date()
         if query.visit_date < today:
@@ -766,6 +786,16 @@ class NtuhProgressReader:
         key = parse_clinic_key(query.clinic_code)
         if key is None:
             return ClinicMatch(MatchKind.UNAVAILABLE, reason="invalid_data")
+        # One schedule read answers both "is the session offered" and, on a
+        # future day, "is the clinic on it". Today's clinic is matched on the
+        # live light table below, so a failed schedule read only skips the
+        # session check there.
+        status, rows = await self._future_schedule_rows(
+            query.department_code, today, memo_at=now
+        )
+        offered = _listed_sessions(rows, query.visit_date) if status == "ok" else None
+        if offered is not None and query.session not in offered:
+            return ClinicMatch(MatchKind.SESSION_NOT_OFFERED)
 
         def same_clinic(session: ClinicSession, room: str, doctor: str) -> bool:
             return (
@@ -802,9 +832,6 @@ class NtuhProgressReader:
                 MatchKind.MATCHED, f"{card.room}/{card.doctor}/{card.clinic_type}"
             )
 
-        status, rows = await self._future_schedule_rows(
-            query.department_code, today, memo_at=now
-        )
         if status != "ok":
             return ClinicMatch(MatchKind.UNAVAILABLE, reason=status)
         day_rows = [row for row in rows if row.visit_date == query.visit_date]
@@ -975,7 +1002,6 @@ class NtuhProgressReader:
         key = parse_clinic_key(scope.clinic_code)
         if (
             scope.hospital != HOSPITAL_ID
-            or scope.department_code != SUPPORTED_DEPARTMENT
             or scope.session not in AMPM_CODES
             or key is None
         ):
@@ -1139,10 +1165,6 @@ class NtuhProgressReader:
         # NTUH's list is the session's own, so a number on the card says the
         # clinic has called in this session.
         progress = replace(progress, current_number=number, called_in_session=True)
-        if scope.session == ClinicSession.EVENING:
-            return self._unobserved(
-                entry, scope, "evening_session", progress, fetched=fetched
-            )
         # This validates the read and requested scope, not the physical room
         # light. Department/session are not labeled in source rows.
         return replace(progress, trustworthy_current=True)
@@ -1367,10 +1389,6 @@ class NtuhProgressReader:
                 progress = replace(progress, called_in_session=None)
             return ReadSkipped(
                 "clinic_not_started", substitute_doctor=substitute, progress=progress
-            )
-        if scope.session == ClinicSession.EVENING:
-            return self._unobserved(
-                entry, scope, "evening_session", progress, fetched=fetched
             )
         if page.check_in_order:
             # Its light is not a called number, so no current-number rule applies.

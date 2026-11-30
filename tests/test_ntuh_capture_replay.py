@@ -17,7 +17,6 @@ from urllib.parse import parse_qsl
 
 import pytest
 
-import next_is_you.ntuh_reader as ntuh_reader
 from next_is_you.domain import ClinicScope, ClinicSession, QueueObservation
 from next_is_you.ntuh_reader import ListRow, parse_light_table, parse_request_token
 from next_is_you.ntuh_detail import (
@@ -842,7 +841,6 @@ async def test_a_waiting_number_labelled_highest_called_is_not_reported_2026_11_
 ) -> None:
     # 神經部 05診 范齡勻, afternoon of 2026-11-25. The reader serves 眼科 only
     # (#180), so the test opens that gate to read this department's real pages.
-    monkeypatch.setattr(ntuh_reader, "SUPPORTED_DEPARTMENT", "NEUR")
     source = TwoPageSource(
         capture("list_neur_pm_midway_2026-11-25_1500.html"),
         capture("detail_neur05_passed_2026-11-25_1500.html"),

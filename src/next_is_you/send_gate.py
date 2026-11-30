@@ -535,6 +535,12 @@ class SystemSendGate(_DurableObjectBase):
             if match.release_time is not None:
                 refusal["release_time"] = match.release_time.isoformat()
             return refusal
+        if match.kind is MatchKind.SESSION_NOT_OFFERED:
+            # The draft stays as it is: only the source status says why.
+            await repository.set_source_read(
+                visit_id, "scope_mismatch", "scope_mismatch"
+            )
+            return {"error": RefusalCode.SESSION_NOT_OFFERED}
         if match.kind in (MatchKind.NOT_SCHEDULED, MatchKind.CANCELLED):
             await repository.set_source_read(
                 visit_id, "scope_mismatch", "scope_mismatch"
@@ -865,6 +871,33 @@ class SystemSendGate(_DurableObjectBase):
         return RegistryHospitalReader(
             ReaderDeps(storage=self.ctx.storage, fetch=self.ntuh_fetcher)
         )
+
+    async def session_offered(
+        self,
+        hospital: str,
+        department_code: str,
+        visit_date: str,
+        session: str,
+        now: str,
+    ) -> bool | None:
+        """Whether the hospital's schedule lists the session, or `None` if unknown.
+
+        Save and edit ask it before they store a draft. With no reader, or a
+        reader that cannot say, nothing is refused.
+        """
+        reader = await self._reader()
+        asker = getattr(reader, "session_offered", None)
+        if asker is None:
+            return None
+        try:
+            query = RosterQuery(
+                hospital=require_registered(hospital),
+                department_code=department_code,
+                visit_date=date.fromisoformat(visit_date),
+            )
+            return await asker(query, ClinicSession(session), _datetime(now))
+        except (ValueError, TypeError):
+            return None
 
     async def list_clinics(
         self, hospital: str, department_code: str, visit_date: str, now: str

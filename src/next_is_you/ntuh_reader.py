@@ -1060,6 +1060,9 @@ class NtuhProgressReader:
                     "unavailable", "no_observation"
                 )
             result = await self._fetch_result(key, scope, entry, now)
+            if result.get("blocked"):
+                # A refusal is the paused service module's to remember, not ours.
+                return SourceRefused()
             self._record(entry, result, now)
             read_at = now
         assert read_at is not None and result is not None

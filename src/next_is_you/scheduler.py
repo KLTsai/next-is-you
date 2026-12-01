@@ -80,7 +80,7 @@ class OutboxScheduler:
         hospital_reader: HospitalReader | None,
         line_sender: LineSender | None,
         clock: Clock,
-        paused: PausedService | None = None,
+        paused: PausedService,
     ) -> None:
         self._paused = paused
         self._visits = repository
@@ -224,16 +224,12 @@ class OutboxScheduler:
         """The scheduled progress read, which the paused service module may hold back."""
         assert self._hospital is not None
         hospital = self._hospital
-        if self._paused is None:
-            return await hospital.observe(scope, now)
         return await self._paused.read_progress(
             ReadEntry.SCHEDULED_PROGRESS, scope, lambda: hospital.observe(scope, now)
         )
 
     async def _recheck_held(self, query: MatchQuery, today: date) -> bool:
         """Whether a reading stop holds back this draft's daily recheck."""
-        if self._paused is None:
-            return False
         source = ReadSource(query.hospital, query.department_code, query.session)
         stop = await self._paused.reading_stop(ReadEntry.DAILY_RECHECK, source, today)
         return stop is not None

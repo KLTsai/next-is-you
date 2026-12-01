@@ -143,7 +143,9 @@ Checks (install Chromium once with `uv run playwright install chromium`):
 | --- | --- | --- |
 | `npm test` | pytest without the `browser` tests, then `npm run test:ui` | Inner loop while editing |
 | `npm run test:all` | The full pytest suite, browser tests included | Before pushing a change to UI or Worker behavior |
-| `npm run check` | Every CI gate in order: `lint`, `typecheck`, `test:ui`, `build`, `check:migrations`, `check:diff`, `test:all` | Before pushing; green here means the CI gates should be green |
+| `npm run check` | Every CI gate in order: `lint`, `typecheck`, `test:ui`, `build`, `check:migrations`, `check:diff`, `test:all`, under a 40 minute limit | Once, right before pushing; green here means the CI gates should be green |
+
+The loop: run `npm test` (about 16 seconds) after each edit, and run the full `npm run check` once before pushing, not after every edit. `npm run check` takes 10 to 13 minutes on an idle machine and longer when many sessions share it. `scripts/run_with_timeout.py` stops it after 40 minutes, killing every child process (browsers and local workers included) and exiting with status 124; treat that as a hang to diagnose, not as a failure to rerun. `npm run check:gates` is the same sequence without the limit.
 
 Each gate is also its own script (`npm run lint`, `npm run typecheck`, and so on). The `browser` marker is assigned in `tests/conftest.py` to every test in a module that drives Chromium or starts a local Worker; `uv run pytest -m browser` runs only those. `check:diff` runs `scripts/check_ci_diff.sh` on the commits since `origin/main` and `git diff --check` on uncommitted changes.
 

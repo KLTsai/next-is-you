@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.6.0](https://github.com/KLTsai/next-is-you/compare/v0.5.1...v0.6.0) (2026-12-01)
+
+
+### Features
+
+* read NTUH detail page fields by what the page proves outside ophthalmology ([#333](https://github.com/KLTsai/next-is-you/issues/333)) ([49ea203](https://github.com/KLTsai/next-is-you/commit/49ea2033ef30f847d9a148ff5afbaa27cae4cab3))
+* treat an evening session like any other and offer it where the schedule lists it ([#323](https://github.com/KLTsai/next-is-you/issues/323)) ([8edee09](https://github.com/KLTsai/next-is-you/commit/8edee09c78e95eadb877a4481ce0bcd4d78df60b))
+
+
+### Bug Fixes
+
+* keep a recipient's withdrawal from being undone by a concurrent opt-in ([#319](https://github.com/KLTsai/next-is-you/issues/319)) ([aa551fd](https://github.com/KLTsai/next-is-you/commit/aa551fd73c95ad51477679273489547b53516139)), closes [#239](https://github.com/KLTsai/next-is-you/issues/239)
+* retry the digest read after the send gate's own write ([#311](https://github.com/KLTsai/next-is-you/issues/311)) ([a61650a](https://github.com/KLTsai/next-is-you/commit/a61650a88c093b394e04523bda3fb7719360543a))
+
+
+### Performance
+
+* back off polling of a stopping visit to stay within the Free plan ([#322](https://github.com/KLTsai/next-is-you/issues/322)) ([6bea9cc](https://github.com/KLTsai/next-is-you/commit/6bea9cc6c7a0080a620eddedd5513c465b159fd6))
+
 ## [0.5.1](https://github.com/KLTsai/next-is-you/compare/v0.5.0...v0.5.1) (2026-11-28)
 
 

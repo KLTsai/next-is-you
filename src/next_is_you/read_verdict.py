@@ -20,6 +20,7 @@ from next_is_you.domain import (
     QueueObservation,
     ReadFailed,
     ReadSkipped,
+    SourceRefused,
 )
 from next_is_you.refusal_catalog import SourceReadReason, SourceReadStatus
 
@@ -54,7 +55,7 @@ def reads_current_number(
 
 
 def judge_read(
-    read: QueueObservation | ReadSkipped | ReadFailed | None,
+    read: QueueObservation | ReadSkipped | ReadFailed | SourceRefused | None,
     expected: ClinicScope,
     now: datetime,
 ) -> ReadVerdict:
@@ -63,6 +64,8 @@ def judge_read(
         return _unusable(SourceReadStatus.UNAVAILABLE, SourceReadReason.NO_OBSERVATION)
     if isinstance(read, ReadFailed):
         return _unusable(read.status, read.reason)
+    if isinstance(read, SourceRefused):
+        return _unusable(SourceReadStatus.UNAVAILABLE, SourceReadReason.ACCESS_DENIED)
     if isinstance(read, ReadSkipped):
         return _skipped(read)
     return _observation(read, expected, now)

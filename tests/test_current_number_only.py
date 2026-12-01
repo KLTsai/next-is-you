@@ -23,7 +23,7 @@ from synthetic_hospital import (
     SyntheticSource,
     synthetic_entry,
 )
-from send_gate_support import LocalDurableStorage
+from send_gate_support import LocalDurableStorage, a_paused_service
 from ntuh_reader_support import gate_with_visit
 
 TAIPEI = timezone(timedelta(hours=8))
@@ -153,7 +153,9 @@ async def test_the_daily_sweep_leaves_current_number_only_drafts_unflagged() -> 
     reader = hospital_registry.RegistryHospitalReader(
         hospital_registry.ReaderDeps(storage=LocalDurableStorage(), fetch=source)
     )
-    scheduler = OutboxScheduler(repository, reader, None, lambda: NOW)
+    scheduler = OutboxScheduler(
+        repository, reader, None, lambda: NOW, a_paused_service()
+    )
 
     await scheduler.prepare_tick(NOW)
 
@@ -235,7 +237,9 @@ async def test_the_sweep_needs_no_registry_entry_to_skip_a_not_applicable_draft(
     # An unregistered hospital id: only the reader's answer may decide.
     database.connection.execute("PRAGMA foreign_keys = OFF")
     database.connection.execute("UPDATE visits SET hospital = 'unregistered-x'")
-    scheduler = OutboxScheduler(repository, Matcher(), None, lambda: NOW)
+    scheduler = OutboxScheduler(
+        repository, Matcher(), None, lambda: NOW, a_paused_service()
+    )
 
     await scheduler.prepare_tick(NOW)
 

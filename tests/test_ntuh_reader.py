@@ -28,6 +28,7 @@ from next_is_you.domain import (
     QueueObservation,
     ReadFailed,
     ReadSkipped,
+    SourceRefused,
     RosterQuery,
     SupportedDepartment,
 )
@@ -145,7 +146,7 @@ async def test_a_missing_token_fails_closed_without_posting() -> None:
 @pytest.mark.parametrize(
     ("selector", "expected"),
     [
-        (FetchedPage(403, ""), ReadFailed("unavailable", "access_denied")),
+        (FetchedPage(403, ""), SourceRefused()),
         (FetchedPage(503, ""), ReadFailed("unavailable", "no_observation")),
         (TimeoutError(), ReadFailed("unavailable", "timeout")),
     ],
@@ -474,16 +475,12 @@ async def test_start_does_not_hammer_the_source_during_backoff() -> None:
         ListRead(status="denied"),
     ],
 )
-async def test_challenge_or_denial_stops_reading_the_source(page) -> None:
-    source = FakeSource(page, PAGE)
-    r = reader(source)
-    denied = ReadFailed("unavailable", "access_denied")
-    assert await r.observe(scope(), taipei(15, 0)) == denied
-    assert await r.observe(scope(OTHER_CLINIC), taipei(15, 0, 1)) == denied
-    for minute in (1, 3, 10, 30):
-        assert await r.observe(scope(), taipei(15, minute)) == denied
-        assert await r.observe_for_start(scope(), taipei(15, minute)) == denied
-    assert len(source.urls) == 1
+async def test_a_challenge_or_denial_is_reported_as_a_source_refusal(page) -> None:
+    r = reader(FakeSource(page, PAGE))
+    refused = await r.observe(scope(), taipei(15, 0))
+    # Its own result, apart from an ordinary failed read, such as a 503.
+    assert refused == SourceRefused()
+    assert not isinstance(refused, ReadFailed)
 
 
 @pytest.mark.asyncio

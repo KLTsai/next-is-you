@@ -57,6 +57,7 @@ from next_is_you.domain import (
     QueueObservation,
     ReadFailed,
     ReadSkipped,
+    SourceRefused,
     RosterQuery,
     SESSIONS_REFUSED_WHEN_UNLISTED,
     proven_highest_called,
@@ -667,12 +668,12 @@ class NtuhProgressReader:
 
     async def observe(
         self, scope: ClinicScope, now: datetime
-    ) -> QueueObservation | ReadSkipped | ReadFailed:
+    ) -> QueueObservation | ReadSkipped | ReadFailed | SourceRefused:
         return await self._read(scope, now, for_start=False)
 
     async def observe_for_start(
         self, scope: ClinicScope, now: datetime
-    ) -> QueueObservation | ReadSkipped | ReadFailed:
+    ) -> QueueObservation | ReadSkipped | ReadFailed | SourceRefused:
         return await self._read(scope, now, for_start=True)
 
     async def list_clinics(self, query: RosterQuery, now: datetime) -> ClinicRoster:
@@ -1005,7 +1006,7 @@ class NtuhProgressReader:
 
     async def _read(
         self, scope: ClinicScope, now: datetime, *, for_start: bool
-    ) -> QueueObservation | ReadSkipped | ReadFailed:
+    ) -> QueueObservation | ReadSkipped | ReadFailed | SourceRefused:
         key = parse_clinic_key(scope.clinic_code)
         if (
             scope.hospital != HOSPITAL_ID
@@ -1028,18 +1029,14 @@ class NtuhProgressReader:
             separators=(",", ":"),
         )
         entry_key = f"{source}|clinic|{clinic_id}|{day}"
-        blocked_key = f"{source}|blocked|{day}"
         states = await self._load()
         entry = states.setdefault(entry_key, {})
-        legacy_entry = states.get(f"{source}|{scope.visit_date}", {})
-        if legacy_entry.get("blocked"):
-            states[blocked_key] = {"blocked": True}
-            await self._save(states, scope.visit_date)
-            return ReadFailed("unavailable", "access_denied")
+        # This reader keeps no stop of its own. A stop it stored before the paused
+        # service module took over is reported as a refusal, so the caller records it.
+        if _stored_refusal(states, source, scope.visit_date):
+            return SourceRefused()
         if ClinicMemory(entry).ended:
             return ReadSkipped("clinic_ended")
-        if states.get(blocked_key, {}).get("blocked"):
-            return ReadFailed("unavailable", "access_denied")
 
         read_at = _parse(entry.get("read_at"))
         age = now - read_at if read_at is not None else None
@@ -1063,9 +1060,10 @@ class NtuhProgressReader:
                     "unavailable", "no_observation"
                 )
             result = await self._fetch_result(key, scope, entry, now)
-            self._record(entry, result, now)
             if result.get("blocked"):
-                states[blocked_key] = {"blocked": True}
+                # A refusal is the paused service module's to remember, not ours.
+                return SourceRefused()
+            self._record(entry, result, now)
             read_at = now
         assert read_at is not None and result is not None
         try:
@@ -1094,7 +1092,7 @@ class NtuhProgressReader:
         *,
         fetched: bool,
         for_start: bool,
-    ) -> QueueObservation | ReadSkipped | ReadFailed:
+    ) -> QueueObservation | ReadSkipped | ReadFailed | SourceRefused:
         failure = _failure(result)
         if failure is not None:
             return failure
@@ -1135,7 +1133,7 @@ class NtuhProgressReader:
         *,
         substitute: bool,
         fetched: bool,
-    ) -> QueueObservation | ReadSkipped | ReadFailed:
+    ) -> QueueObservation | ReadSkipped | ReadFailed | SourceRefused:
         """What the list card says: its number, or that it shows none."""
         text = card.current.strip()
         memory = ClinicMemory(entry)
@@ -1554,7 +1552,11 @@ class NtuhProgressReader:
             entry_key: entry
             for entry_key, entry in states.items()
             if entry_key.endswith(f"|{today}")
-            and ("|clinic|" in entry_key or "|blocked|" in entry_key)
+            and (
+                "|clinic|" in entry_key
+                or "|blocked|" in entry_key
+                or entry.get("blocked")
+            )
         }
         await self._state.put(STATE_KEY, json.dumps(kept, separators=(",", ":")))
 
@@ -1694,8 +1696,20 @@ def _failed(status: str, reason: str, *, blocked: bool = False) -> dict[str, Any
     return result
 
 
-def _failure(result: dict[str, Any] | None) -> ReadFailed | None:
+def _stored_refusal(
+    states: dict[str, dict[str, Any]], source: str, visit_date: date
+) -> bool:
+    """Whether the reader stored a stop for the source that day, before the module."""
+    return bool(
+        states.get(f"{source}|blocked|{visit_date}", {}).get("blocked")
+        or states.get(f"{source}|{visit_date}", {}).get("blocked")
+    )
+
+
+def _failure(result: dict[str, Any] | None) -> ReadFailed | SourceRefused | None:
     if result is not None and "failure" in result:
+        if result.get("blocked"):
+            return SourceRefused()
         status, reason = result["failure"]
         return ReadFailed(status, reason)
     return None

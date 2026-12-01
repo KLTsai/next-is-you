@@ -8,6 +8,7 @@ from typing import Any
 import next_is_you.send_gate as send_gate_module
 from local_d1 import LocalD1
 from next_is_you.line_messaging import LinePushResult
+from next_is_you.paused_service import PausedService
 from next_is_you.send_gate import SystemSendGate
 
 
@@ -109,3 +110,11 @@ class RecordingLine:
     async def push_text(self, recipient_id: str, text: str, *, retry_key: str):
         self.requests.append((recipient_id, text, retry_key))
         return LinePushResult(self.outcome, 500 if self.outcome == "unknown" else 200)
+
+
+def a_paused_service() -> PausedService:
+    """A paused service module on its own empty storage, for a scheduler under test."""
+    return PausedService(
+        LocalDurableStorage(),
+        {"NIY006_LOCAL_TEST_MODE": "1", "NIY_ENVIRONMENT": "local-test"},
+    )

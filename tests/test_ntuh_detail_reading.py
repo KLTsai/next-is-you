@@ -26,6 +26,7 @@ from next_is_you.domain import (
     QueueObservation,
     ReadFailed,
     ReadSkipped,
+    SourceRefused,
 )
 from next_is_you.hospital_registry import forget_other_days
 from next_is_you.ntuh_reader import STATE_KEY, FetchedPage
@@ -153,16 +154,12 @@ async def test_a_failed_recheck_reads_the_detail_page_and_backs_off():
 
 
 @pytest.mark.asyncio
-async def test_a_refused_recheck_stops_the_source_for_the_day():
+async def test_a_refused_recheck_is_reported_as_a_source_refusal():
     source = TwoPageSource(BLANK_LIST, progress())
     r = reader(source)
     await r.observe(scope(), taipei(13, 0))
     source.listed = FetchedPage(403, "")
-    denied = ReadFailed("unavailable", "access_denied")
-    assert await r.observe(scope(), taipei(13, 30)) == denied
-    count = len(source.requests)
-    assert await r.observe(scope(), taipei(14, 30)) == denied
-    assert len(source.requests) == count
+    assert await r.observe(scope(), taipei(13, 30)) == SourceRefused()
 
 
 @pytest.mark.asyncio
@@ -688,17 +685,13 @@ async def test_a_substitute_who_takes_the_clinic_before_it_calls_is_noticed():
 
 
 @pytest.mark.asyncio
-async def test_a_refused_detail_page_stops_the_source_for_the_day():
+async def test_a_refused_detail_page_is_reported_as_a_source_refusal():
     source = TwoPageSource(PAGE, progress(current=25, highest=30))
     r = reader(source)
     await r.observe(scope(), taipei(15, 0))
     # A captcha page parses as "challenge".
     source.detail = DetailRead("challenge")
-    refused = await r.observe(scope(), taipei(15, 2))
-    assert refused == ReadFailed("unavailable", "access_denied")
-    count = len(source.requests)
-    again = await r.observe(scope(), taipei(15, 40))
-    assert again.reason == "access_denied" and len(source.requests) == count
+    assert await r.observe(scope(), taipei(15, 2)) == SourceRefused()
 
 
 @pytest.mark.asyncio
@@ -1010,7 +1003,7 @@ async def test_a_refusal_of_today_survives_the_cleanup():
     ]
     source = TwoPageSource(PAGE, progress())
     refused = await reader(source, storage).observe(scope(), taipei(13, 0))
-    assert refused.reason == "access_denied" and not source.requests
+    assert refused == SourceRefused() and not source.requests
 
 
 # The local synthetic observation hook

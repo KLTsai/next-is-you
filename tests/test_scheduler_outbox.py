@@ -16,6 +16,7 @@ from send_gate_support import (
     LocalContext,
     LocalDurableStorage,
     RecordingLine,
+    a_paused_service,
     accept_database_edits,
     make_gate,
     seed,
@@ -749,7 +750,9 @@ async def test_cutoff_rechecked_after_durable_pre_request_work() -> None:
     event_id = await create_pending_event(repository, initial_time)
     clock = [initial_time]
     line = RecordingLine("accepted")
-    scheduler = OutboxScheduler(repository, None, line, lambda: clock[0])
+    scheduler = OutboxScheduler(
+        repository, None, line, lambda: clock[0], a_paused_service()
+    )
 
     async def cross_cutoff(_event_id: str) -> None:
         clock[0] = datetime.fromisoformat("2026-09-27T15:59:00+00:00")
@@ -779,7 +782,9 @@ async def test_retry_window_rechecked_after_durable_pre_request_work() -> None:
     event_id = await create_pending_event(repository, initial_time)
     clock = [initial_time]
     line = RecordingLine("unknown")
-    scheduler = OutboxScheduler(repository, None, line, lambda: clock[0])
+    scheduler = OutboxScheduler(
+        repository, None, line, lambda: clock[0], a_paused_service()
+    )
 
     await scheduler.send_event(event_id)
     first = event(database)

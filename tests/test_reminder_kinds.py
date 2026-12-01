@@ -24,6 +24,7 @@ from next_is_you.reminder_decision import (
 from next_is_you.scheduler import OutboxScheduler
 from send_gate_support import (
     RecordingLine,
+    a_paused_service,
     accept_database_edits,
     make_gate,
     seed,
@@ -180,7 +181,7 @@ async def test_a_retry_under_the_same_key_never_counts_again():
         await create(repository, kind)
     event_id = await sendable_event_id(repository, KINDS[6])
     line = RecordingLine("unknown")
-    scheduler = OutboxScheduler(repository, None, line, lambda: NOW)
+    scheduler = OutboxScheduler(repository, None, line, lambda: NOW, a_paused_service())
 
     async def nothing(_event_id: str) -> None:
         return None
@@ -246,7 +247,11 @@ async def test_a_tick_cut_off_before_its_commit_stores_each_reminder_once():
     repository = VisitRepository(CloudflareD1Store(database))
     await gate.set_test_observation(82)
     scheduler = OutboxScheduler(
-        repository, gate.hospital_reader(), RecordingLine("accepted"), lambda: NOW
+        repository,
+        gate.hospital_reader(),
+        RecordingLine("accepted"),
+        lambda: NOW,
+        a_paused_service(),
     )
 
     database.cut_off = True
@@ -287,7 +292,11 @@ async def test_the_tick_plan_names_the_recipient_the_cap_blocked():
         await create(repository, kind)
     await gate.set_test_observation(None, False)
     scheduler = OutboxScheduler(
-        repository, gate.hospital_reader(), RecordingLine("accepted"), lambda: NOW
+        repository,
+        gate.hospital_reader(),
+        RecordingLine("accepted"),
+        lambda: NOW,
+        a_paused_service(),
     )
     plans = [await scheduler.prepare_tick(NOW) for _ in range(3)]
     assert [plan.cap_reached for plan in plans] == [(), (), (("v1", "r1"),)]

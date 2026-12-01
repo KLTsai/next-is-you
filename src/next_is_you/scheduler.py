@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Awaitable, Callable, Mapping, Protocol
 
 from next_is_you.domain import (
@@ -15,8 +15,10 @@ from next_is_you.domain import (
     MatchQuery,
     ReadFailed,
     ReadSkipped,
+    SourceRefused,
 )
 from next_is_you.line_messaging import LinePushResult
+from next_is_you.paused_service import PausedService, ReadEntry, ReadSource
 from next_is_you.persistence import VisitRepository
 from next_is_you.read_verdict import judge_read
 from next_is_you.reminder_decision import after_page_understood, decide_reminders
@@ -78,7 +80,9 @@ class OutboxScheduler:
         hospital_reader: HospitalReader | None,
         line_sender: LineSender | None,
         clock: Clock,
+        paused: PausedService,
     ) -> None:
+        self._paused = paused
         self._visits = repository
         self._hospital = hospital_reader
         self._line = line_sender
@@ -142,7 +146,7 @@ class OutboxScheduler:
 
             scope = _scope(visit)
             try:
-                observation = await self._hospital.observe(scope, sample_time)
+                observation = await self._observe(scope, sample_time)
             except TimeoutError:
                 observation = None
                 source_status, source_reason = "unavailable", "timeout"
@@ -175,7 +179,7 @@ class OutboxScheduler:
                     continue
                 assert verdict.status is not None and verdict.reason is not None
                 source_status, source_reason = verdict.status, verdict.reason
-                if isinstance(observation, ReadFailed):
+                if isinstance(observation, (ReadFailed, SourceRefused)):
                     observation = None
             await self._visits.set_source_read(visit_id, source_status, source_reason)
             recipients = tuple(str(row["recipient_id"]) for row in selected_rows)
@@ -216,6 +220,20 @@ class OutboxScheduler:
             cap_reached=tuple(cap_reached),
         )
 
+    async def _observe(self, scope: ClinicScope, now: datetime) -> Any:
+        """The scheduled progress read, which the paused service module may hold back."""
+        assert self._hospital is not None
+        hospital = self._hospital
+        return await self._paused.read_progress(
+            ReadEntry.SCHEDULED_PROGRESS, scope, lambda: hospital.observe(scope, now)
+        )
+
+    async def _recheck_held(self, query: MatchQuery, today: date) -> bool:
+        """Whether a reading stop holds back this draft's daily recheck."""
+        source = ReadSource(query.hospital, query.department_code, query.session)
+        stop = await self._paused.reading_stop(ReadEntry.DAILY_RECHECK, source, today)
+        return stop is not None
+
     async def _preflight_sweep(self, now: datetime) -> tuple[int, int]:
         """Re-validate every future draft once per Taipei day.
 
@@ -246,6 +264,8 @@ class OutboxScheduler:
                     clinic_code=str(draft["clinic_code"]),
                 )
             except ValueError:
+                continue
+            if await self._recheck_held(query, today):
                 continue
             try:
                 match = await matcher(query, now)

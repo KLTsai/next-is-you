@@ -37,6 +37,7 @@ from next_is_you.domain import (
     QueueObservation,
     ReadSkipped,
     RosterQuery,
+    SourceRefused,
     SourceCapability,
 )
 from next_is_you.hospital_registry import (
@@ -54,6 +55,8 @@ from next_is_you.local_test_runtime import (
 from next_is_you.ntuh_reader import WorkersFetcher
 from next_is_you.paused_service import (
     PausedService,
+    ReadEntry,
+    ReadSource,
     env_field,
     SendInterruptionReason,
 )
@@ -205,9 +208,9 @@ class SystemSendGate(_DurableObjectBase):
         logged and never stops the tick: the next one tries again.
         """
         try:
-            await forget_other_days(
-                self.ctx.storage, tick_time.astimezone(TAIPEI).date()
-            )
+            today = tick_time.astimezone(TAIPEI).date()
+            await forget_other_days(self.ctx.storage, today)
+            await self._paused().end_reading_stops_before(today)
         except Exception as error:
             print(
                 json.dumps(
@@ -420,7 +423,11 @@ class SystemSendGate(_DurableObjectBase):
             except (ValueError, TypeError, KeyError):
                 await repository.set_source_read(visit_id, "invalid", "invalid_data")
                 return {"error": RefusalCode.OBSERVATION_INVALID}
-            observation = await reader.observe_for_start(scope, timestamp)
+            observation = await self._paused().read_progress(
+                ReadEntry.START_PROGRESS,
+                scope,
+                lambda: reader.observe_for_start(scope, timestamp),
+            )
             verdict = judge_read(observation, scope, timestamp)
             # A skipped read that records nothing still refuses Start as an
             # unavailable read.
@@ -445,7 +452,7 @@ class SystemSendGate(_DurableObjectBase):
                 if reason is SourceReadReason.AMBIGUOUS_MATCH:
                     return {"error": RefusalCode.CLINIC_AMBIGUOUS}
                 if current_number_only and isinstance(
-                    observation, (ReadSkipped, ReadFailed)
+                    observation, (ReadSkipped, ReadFailed, SourceRefused)
                 ):
                     return {"error": _current_number_only_error(observation)}
                 if current_number_only and observation is None:
@@ -501,6 +508,16 @@ class SystemSendGate(_DurableObjectBase):
             return {"error": RefusalCode.OBSERVATION_INVALID}
 
         clinic_code = str(visit["clinic_code"])
+
+        if await self._reading_stopped(
+            ReadEntry.START_SCHEDULE,
+            hospital_enum,
+            str(visit["department_code"]),
+            session_enum,
+            timestamp,
+        ):
+            await repository.set_source_read(visit_id, "unavailable", "access_denied")
+            return {"error": RefusalCode.SCHEDULE_UNAVAILABLE}
 
         match = await reader.match_clinic(
             MatchQuery(
@@ -881,6 +898,14 @@ class SystemSendGate(_DurableObjectBase):
         if asker is None:
             return None
         try:
+            if await self._reading_stopped(
+                ReadEntry.SESSION_CHECK,
+                hospital,
+                department_code,
+                ClinicSession(session),
+                _datetime(now),
+            ):
+                return None
             query = RosterQuery(
                 hospital=require_registered(hospital),
                 department_code=department_code,
@@ -889,6 +914,19 @@ class SystemSendGate(_DurableObjectBase):
             return await asker(query, ClinicSession(session), _datetime(now))
         except (ValueError, TypeError):
             return None
+
+    async def _reading_stopped(
+        self,
+        entry: ReadEntry,
+        hospital: str,
+        department_code: str,
+        session: ClinicSession | None,
+        when: datetime,
+    ) -> bool:
+        """Whether a reading stop holds back this schedule read, as the module says."""
+        source = ReadSource(hospital, department_code, session)
+        day = when.astimezone(TAIPEI).date()
+        return await self._paused().reading_stop(entry, source, day) is not None
 
     async def list_clinics(
         self, hospital: str, department_code: str, visit_date: str, now: str
@@ -913,6 +951,10 @@ class SystemSendGate(_DurableObjectBase):
             when = _datetime(now)
         except (ValueError, TypeError):
             return {"available": False, "reason": "invalid_data", "clinics": []}
+        if await self._reading_stopped(
+            ReadEntry.CLINIC_PICKER, hospital, department_code, None, when
+        ):
+            return {"available": False, "reason": "access_denied", "clinics": []}
         roster: ClinicRoster = await lister(query, when)
         result: dict[str, Any] = {
             "available": roster.available,
@@ -1006,6 +1048,7 @@ class SystemSendGate(_DurableObjectBase):
             self._hospital_reader(),
             line,
             clock,
+            self._paused(),
         )
 
     async def set_test_observation(
@@ -1194,7 +1237,7 @@ _START_ERRORS = {
 
 
 def _current_number_only_error(
-    observation: ReadSkipped | ReadFailed,
+    observation: ReadSkipped | ReadFailed | SourceRefused,
 ) -> RefusalCode:
     """Split a refused Start read into "cannot find the clinic" and "unreachable".
 
@@ -1202,6 +1245,8 @@ def _current_number_only_error(
     is over; an empty or mismatched answer means the clinic is not shown. Any
     other unavailable read means the hospital page could not be read.
     """
+    if isinstance(observation, SourceRefused):
+        return RefusalCode.HOSPITAL_PAGE_UNREACHABLE
     if isinstance(observation, ReadSkipped):
         if observation.reason in {"clinic_not_started", "clinic_ended"}:
             return RefusalCode.HOSPITAL_CANNOT_FIND_CLINIC

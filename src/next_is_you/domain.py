@@ -182,6 +182,16 @@ class ReadFailed:
 
 
 @dataclass(frozen=True, slots=True)
+class SourceRefused:
+    """A reader outcome: the hospital's source refused the read.
+
+    A clear refusal (401, 403, a redirect, a challenge page) is not an ordinary
+    failed read. The reader keeps no stop of its own; the caller records a
+    reading stop in the paused service module from this result.
+    """
+
+
+@dataclass(frozen=True, slots=True)
 class RosterQuery:
     """What the setup UI asks a hospital: who is consulting a department that day.
 
@@ -312,16 +322,17 @@ class HospitalReader(Protocol):
     the Start read, which may reuse a recent good read. Both are part of the
     contract so Start never has to branch on which hospital it is talking to.
     Implementations fail closed: an unusable read is a `ReadFailed`, a read that
-    did not happen is a `ReadSkipped`, and `None` means no observation.
+    did not happen is a `ReadSkipped`, a refusal by the source is a
+    `SourceRefused`, and `None` means no observation.
     """
 
     async def observe(
         self, scope: ClinicScope, now: datetime
-    ) -> QueueObservation | ReadSkipped | ReadFailed | None: ...
+    ) -> QueueObservation | ReadSkipped | ReadFailed | SourceRefused | None: ...
 
     async def observe_for_start(
         self, scope: ClinicScope, now: datetime
-    ) -> QueueObservation | ReadSkipped | ReadFailed | None: ...
+    ) -> QueueObservation | ReadSkipped | ReadFailed | SourceRefused | None: ...
 
 
 class ScheduleReader(Protocol):

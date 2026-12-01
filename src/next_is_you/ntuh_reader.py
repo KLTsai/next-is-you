@@ -11,16 +11,17 @@ The request contract and the fragment's markup were captured on 2026-10-29
 same evidence shows the list is that session's schedule rather than the set of
 clinics consulting right now, so row presence says a clinic is scheduled and
 nothing more, and the current light is the number most recently called rather
-than a queue position. Supported scope stays department OPH, afternoon session,
-as Issue #20 set it.
+than a queue position. The department and the session are request parameters, and the hospital
+registry, not this module, declares which departments are offered (#180, #183).
 
 The fragment's "Last updated" text is render time, so it is never read.
 Freshness is the time this reader fetched the page; it is never taken from the
 page. Once the clinic's card is found, its detail-page link (`ServiceIDSE`) is
 kept for that day only and later reads are that page (`ntuh_detail.py`, #163).
 The list is read again every 30 minutes until the clinic calls, and whenever the
-link stops leading to the clinic's page. One read is one of the two pages, except
-that a page that fails may fall back to the other in the same read. Scheduled
+link stops leading to the clinic's page. A read that finds the card reads the page
+it links to in the same read, and a card's number is used only when no page can
+be read (#250). Scheduled
 reads begin one hour before the session's published start (#181).
 
 Live hospital behavior is unverified. Tests drive this module with fixture
@@ -214,7 +215,7 @@ class ListRow:
     clinic_type: str
     current: str
     # Non-empty when the card says the clinic calls by check-in order, in which
-    # case the light number is not a called number.
+    # case the light is the number being seen and says nothing of position.
     check_in_order: str = ""
     # `ServiceIDSE` of the card's detail-page link: one per card per day. Kept
     # only in the reader's transient state for that day, never in the database.
@@ -1134,7 +1135,11 @@ class NtuhProgressReader:
         substitute: bool,
         fetched: bool,
     ) -> QueueObservation | ReadSkipped | ReadFailed | SourceRefused:
-        """What the list card says: its number, or that it shows none."""
+        """What the list card says: its number, or that it shows none.
+
+        Only a card with no readable detail page is read this way: while the
+        page can be read, its number says nothing of the clinic (#250).
+        """
         text = card.current.strip()
         memory = ClinicMemory(entry)
         progress = QueueObservation(
@@ -1165,11 +1170,10 @@ class NtuhProgressReader:
         if fetched:
             # A called number opens the watch and clears any run of blank reads.
             memory.mark_called()
-            entry["card_number"] = number
             entry["blanks"] = 0
             entry["due_at"] = (now + MIN_READ_INTERVAL).isoformat()
-        # NTUH's list is the session's own, so a number on the card says the
-        # clinic has called in this session.
+        # With no detail page to read, the card is the session's own list, so a
+        # number on it says the clinic has called in this session.
         progress = replace(progress, current_number=number, called_in_session=True)
         # This validates the read and requested scope, not the physical room
         # light. Department/session are not labeled in source rows.
@@ -1211,6 +1215,14 @@ class NtuhProgressReader:
         listed = await _within_budget(self._read_light_table(key, scope))
         if "failure" not in listed:
             self._note_card(entry, listed, now)
+            if not entry.get("service_id"):
+                return listed
+            # The card's link leads to a page that can be read, and its number
+            # says nothing of the clinic: the page is read in this same read.
+            detail = await self._linked_page(entry, key)
+            if not detail.get("bad_link"):
+                return detail
+            self._drop_link(entry, detail, now)
             return listed
         if not linked or listed.get("blocked") or listed.get("throttled"):
             return listed
@@ -1228,17 +1240,7 @@ class NtuhProgressReader:
     ) -> dict[str, Any]:
         """The linked detail page, marked `bad_link` when it is no use to the clinic."""
         result = await _within_budget(self._read_detail_page(entry["service_id"], key))
-        if "detail" in result:
-            page = _progress_from_json(result["detail"])
-            if (
-                "card_number" in entry
-                and _signature(page) == entry.get("baseline")
-                and page.current_light != entry["card_number"]
-            ):
-                # The list says the clinic called another number, and this page has
-                # not moved since before it did.
-                return {**_failed("invalid", "stale_sample"), "bad_link": True}
-        elif result.get("outage") and int(entry.get("failures", 0)) >= 1:
+        if result.get("outage") and int(entry.get("failures", 0)) >= 1:
             # A page that fails twice in a row may be gone while the list is fine.
             return {**result, "bad_link": True}
         return result
@@ -1288,8 +1290,7 @@ class NtuhProgressReader:
         if service_id and service_id != entry.get("page_id"):
             # What was learnt from one page says nothing about another.
             ClinicMemory(entry).forget_page()
-            for fact in ("baseline", "card_number", "light_rechecked"):
-                entry.pop(fact, None)
+            entry.pop("baseline", None)
         if service_id:
             entry["service_id"] = entry["page_id"] = service_id
         else:
@@ -1355,15 +1356,6 @@ class NtuhProgressReader:
                 for value, frozen in zip(signature, baseline)
             ):
                 proves_call = True
-            elif (
-                page.current_light is not None
-                and not page.check_in_order
-                and not entry.get("light_rechecked")
-            ):
-                # A number no one saw change: the list's card, which is this
-                # session's own, says whether the clinic called it.
-                entry["light_rechecked"] = True
-                entry["list_due_at"] = read_at.isoformat()
         if fetched:
             # A highest called left from before the session is not this session's.
             memory.observe(
@@ -1374,13 +1366,12 @@ class NtuhProgressReader:
             )
         called = memory.called
         substitute = bool(entry.get("substitute"))
+        proven_highest = proven_highest_called(page.highest_called, page.numbers)
         progress = QueueObservation(
             scope=scope,
             observed_at=read_at.isoformat(),
             current_number=page.current_light,
-            highest_called_number=proven_highest_called(
-                page.highest_called, page.numbers
-            ),
+            highest_called_number=proven_highest,
             substitute_doctor=substitute,
             current_flag=page.current_flag,
             check_in_order=page.check_in_order,
@@ -1398,27 +1389,26 @@ class NtuhProgressReader:
                 "clinic_not_started", substitute_doctor=substitute, progress=progress
             )
         if page.check_in_order:
-            # Its light is not a called number, so no current-number rule applies.
+            # Its light is the number being seen, reported as the current light, but
+            # nothing reads it for position: no current-number rule applies.
             return ReadSkipped(
                 "check_in_order", substitute_doctor=substitute, progress=progress
             )
-        if page.highest_called is not None and memory.is_below_top(page.highest_called):
-            # The highest called only grows within a session, so a lower one is a
-            # later block starting its own numbers on the same page.
+        if proven_highest is not None and memory.is_below_top(proven_highest):
+            # A highest called the page proves only grows within a session, so a
+            # lower one is a later block starting its own numbers on the same page.
+            # The raw 已叫最大號 going down proves nothing: outside 眼科 it follows
+            # 預計叫號, which is reshuffled.
             return self._unobserved(
                 entry, scope, "later_block_opening", progress, fetched=fetched
             )
         if page.current_light is None:
             # Pages go blank for good when a clinic ends; the blank is not a
-            # failed read and sends nothing (#138 owns the end of a visit).
-            if fetched:
-                memory.went_blank()
+            # failed read and sends nothing (#138 owns the end of a visit). A clinic
+            # that calls again after it is read as any other.
             return ReadSkipped(
                 "blank_after_call", substitute_doctor=substitute, progress=progress
             )
-        if fetched and memory.calling_resumed():
-            # Calling resumed, so the blank was a pause, which no one has observed.
-            self._record_unobserved(entry, scope, "midday_blank")
         # This validates the read and requested scope, not the physical room light.
         return replace(progress, trustworthy_current=True)
 
@@ -1616,7 +1606,12 @@ def _signature(page: ProgressObservation) -> list[int | None]:
 
 
 def _page_facts(page: ProgressObservation) -> PageFacts:
-    return PageFacts(page.current_light, page.highest_called, page.check_in_position)
+    return PageFacts(
+        page.current_light,
+        page.highest_called,
+        page.check_in_position,
+        proven_highest_called(page.highest_called, page.numbers),
+    )
 
 
 def _progress_to_json(progress: ProgressObservation) -> dict[str, Any]:

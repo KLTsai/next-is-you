@@ -2,7 +2,7 @@
 
 It is hospital-independent. A reader reports what one page proves; this module
 keeps what several reads of the same clinic say together: whether the clinic has
-called in this session, its highest called so far, whether anything new changed,
+called in this session, its highest called so far (as pages prove it), whether anything new changed,
 the longest stretch with no change, and whether the clinic ended. Facts about one
 patient are reminder memory and never live here.
 
@@ -24,11 +24,16 @@ class PageFacts:
     """The page facts whose movement is a new change.
 
     This is the one place that decides what counts as a change.
+    `proven_highest_called` is the highest called when the page proves that number
+    was called (`proven_highest_called` in `domain.py`). It is not part of the
+    change: the later block comparison reads it, and a raw highest called that goes
+    down proves nothing.
     """
 
     light: int | None = None
     highest_called: int | None = None
     check_in_position: int | None = None
+    proven_highest_called: int | None = None
 
     def key(self) -> list[int | None]:
         return [self.light, self.highest_called, self.check_in_position]
@@ -103,10 +108,10 @@ class ClinicMemory:
             self.mark_called()
         if (
             self.called
-            and page.highest_called is not None
+            and page.proven_highest_called is not None
             and page.highest_called != carried_over
         ):
-            self._entry["top_called"] = max(page.highest_called, self.top_called)
+            self._entry["top_called"] = max(page.proven_highest_called, self.top_called)
         return Observed(changed=self._note_change(page, at))
 
     def _note_change(self, page: PageFacts, at: datetime) -> bool:
@@ -122,14 +127,6 @@ class ClinicMemory:
         self._entry["seen_at"] = at.isoformat()
         return changed
 
-    def went_blank(self) -> None:
-        """The light of a clinic that has called went blank."""
-        self._entry["went_blank"] = True
-
-    def calling_resumed(self) -> bool:
-        """True once after a blank light shows a number again: the blank was a pause."""
-        return bool(self._entry.pop("went_blank", False))
-
     def record_unobserved(self, situation: str) -> bool:
         """True the first time this situation is seen at this clinic today."""
         recorded = self._entry.setdefault("unobserved", [])
@@ -140,7 +137,7 @@ class ClinicMemory:
 
     def forget_page(self) -> None:
         """What was learnt from one page says nothing about another."""
-        for fact in ("top_called", "went_blank", "facts", "changed_at", "seen_at"):
+        for fact in ("top_called", "facts", "changed_at", "seen_at"):
             self._entry.pop(fact, None)
 
 

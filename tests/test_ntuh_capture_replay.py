@@ -17,7 +17,7 @@ from urllib.parse import parse_qsl
 
 import pytest
 
-from next_is_you.domain import ClinicScope, ClinicSession, QueueObservation
+from next_is_you.domain import ClinicScope, ClinicSession, QueueObservation, ReadSkipped
 from next_is_you.ntuh_reader import ListRow, parse_light_table, parse_request_token
 from next_is_you.ntuh_detail import (
     ExpectedCall,
@@ -26,7 +26,14 @@ from next_is_you.ntuh_detail import (
 
 from ntuh_reads import card, listing, served
 from ntuh_reader_support import TwoPageSource, reader
-from ntuh_captures_support import CAPTURES, capture, cards, detail, numbers_as_shown
+from ntuh_captures_support import (
+    CAPTURES,
+    before_the_call,
+    capture,
+    cards,
+    detail,
+    numbers_as_shown,
+)
 
 
 _NAMED_CAPTURE = re.compile(
@@ -295,11 +302,13 @@ async def test_reader_finds_the_card_on_a_real_list_and_reads_its_real_detail_pa
     None
 ):
     # The visit-day read of 眼科 02診 薛琴, morning of 2026-11-20: the first read
-    # finds the card on the 11:30:48 list, the next one reads the card's detail
-    # page captured at 11:30:51.
+    # finds the card on the 11:30:48 list and reads the card's detail page, the
+    # next one reads the page captured at 11:30:51. The first page is that capture
+    # edited only to blank its light, 已叫最大號 and 預計叫號, because a clinic
+    # counts as called once its page changes.
     source = TwoPageSource(
         capture("list_oph_am_2026-11-20_1130.html"),
-        capture("detail_oph02_exam_2026-11-20_1130.html"),
+        before_the_call("detail_oph02_exam_2026-11-20_1130.html"),
     )
     r = reader(source)
     clinic = ClinicScope(
@@ -314,15 +323,16 @@ async def test_reader_finds_the_card_on_a_real_list_and_reads_its_real_detail_pa
     found = await r.observe_for_start(
         clinic, datetime(2026, 11, 20, 11, 30, tzinfo=taipei)
     )
-    assert isinstance(found, QueueObservation)
-    assert found.current_number == 37
-    assert source.detail_urls == []
+    # The card shows 37, but the card's page can be read and has not moved.
+    assert isinstance(found, ReadSkipped) and found.reason == "clinic_not_started"
+    assert found.progress.called_in_session is False
+    source.detail = capture("detail_oph02_exam_2026-11-20_1130.html")
 
     read = await r.observe(clinic, datetime(2026, 11, 20, 11, 32, tzinfo=taipei))
 
-    assert [url.split("?")[1] for url in source.detail_urls] == [
+    assert {url.split("?")[1] for url in source.detail_urls} == {
         "ServiceIDSE=8140452&vHospitalCode=T0"
-    ]
+    }
     assert isinstance(read, QueueObservation)
     # The page: light 037 檢查號, 已叫最大號 043, 預計叫號 032 (過號) 044 (順號).
     assert read.current_number == 37
@@ -796,7 +806,7 @@ async def test_reader_reads_a_clinic_from_the_real_selector_list_and_detail() ->
     # the 10:15:08 list, then reads the card's detail page captured at 10:15:31.
     source = TwoPageSource(
         capture("list_oph_am_2026-11-25_1015.html"),
-        capture("detail_oph06_first_visit_2026-11-25_1015.html"),
+        before_the_call("detail_oph06_first_visit_2026-11-25_1015.html"),
     )
     r = reader(source)
     clinic = ClinicScope(
@@ -811,19 +821,20 @@ async def test_reader_reads_a_clinic_from_the_real_selector_list_and_detail() ->
     found = await r.observe_for_start(
         clinic, datetime(2026, 11, 25, 10, 15, tzinfo=taipei)
     )
-    assert isinstance(found, QueueObservation)
-    assert found.current_number == 34
-    assert source.detail_urls == []
+    # The card shows 34; the page, edited to be blank before the call, has not moved.
+    assert isinstance(found, ReadSkipped) and found.reason == "clinic_not_started"
+    assert len(source.detail_urls) == 1
     (post,) = [request for request in source.requests if request.method == "POST"]
     sent = dict(parse_qsl(post.body or ""))
     assert sent["__RequestVerificationToken"] == TOKEN_PLACEHOLDER
     assert (sent["DeptCode"], sent["AmpmCode"]) == ("OPH", "1")
 
+    source.detail = capture("detail_oph06_first_visit_2026-11-25_1015.html")
     read = await r.observe(clinic, datetime(2026, 11, 25, 10, 17, tzinfo=taipei))
 
-    assert [url.split("?")[1] for url in source.detail_urls] == [
+    assert {url.split("?")[1] for url in source.detail_urls} == {
         "ServiceIDSE=8148741&vHospitalCode=T0"
-    ]
+    }
     assert isinstance(read, QueueObservation)
     # The page: light 034 順號, 已叫最大號 034, 預計叫號 035 (順號) 007 (檢查號).
     assert read.current_number == 34
@@ -843,7 +854,7 @@ async def test_a_waiting_number_labelled_highest_called_is_not_reported_2026_11_
     # (#180), so the test opens that gate to read this department's real pages.
     source = TwoPageSource(
         capture("list_neur_pm_midway_2026-11-25_1500.html"),
-        capture("detail_neur05_passed_2026-11-25_1500.html"),
+        before_the_call("detail_neur05_passed_2026-11-25_1500.html"),
     )
     r = reader(source)
     clinic = ClinicScope(
@@ -856,6 +867,7 @@ async def test_a_waiting_number_labelled_highest_called_is_not_reported_2026_11_
     taipei = timezone(timedelta(hours=8))
 
     await r.observe_for_start(clinic, datetime(2026, 11, 25, 15, 0, tzinfo=taipei))
+    source.detail = capture("detail_neur05_passed_2026-11-25_1500.html")
     read = await r.observe(clinic, datetime(2026, 11, 25, 15, 2, tzinfo=taipei))
 
     # The page: light 005, 已叫最大號 016, and 16 is still listed as 未報到.
@@ -872,7 +884,7 @@ async def test_a_highest_called_no_longer_listed_is_reported_2026_11_20() -> Non
     # clinic's card, so the card is invented; the detail page is real.
     source = TwoPageSource(
         served(listing(card("12 診", "李承雍", "普通門診", "049"))),
-        capture("detail_oph12_exam_2026-11-20_1635.html"),
+        before_the_call("detail_oph12_exam_2026-11-20_1635.html"),
     )
     r = reader(source)
     clinic = ClinicScope(
@@ -885,6 +897,7 @@ async def test_a_highest_called_no_longer_listed_is_reported_2026_11_20() -> Non
     taipei = timezone(timedelta(hours=8))
 
     await r.observe_for_start(clinic, datetime(2026, 11, 20, 16, 35, tzinfo=taipei))
+    source.detail = capture("detail_oph12_exam_2026-11-20_1635.html")
     read = await r.observe(clinic, datetime(2026, 11, 20, 16, 37, tzinfo=taipei))
 
     # The page: light 049, 已叫最大號 047, and the list holds no 47.

@@ -64,8 +64,10 @@ async def test_a_page_that_fails_before_the_first_read_neither_blocks_nor_messag
     assert await kinds(gate) == []
     assert counts(database, "v")[2] == 0
     # The source is healthy by the first read, and nothing earlier is held against it.
-    source.listed, source.detail = PAGE, progress(current=25, highest=25)
+    source.listed, source.detail = PAGE, progress()
     await tick_at(gate, 12, 30)
+    source.detail = progress(current=25, highest=25)
+    await tick_at(gate, 12, 32)
     assert counts(database, "v") == ("usable", "none", 0)
     assert await kinds(gate) == ["near"]
 
@@ -77,7 +79,7 @@ async def test_start_before_the_first_read_reads_once_and_nothing_follows_until_
     await seed_ntuh_at(database, gate, "v", DAY)
     assert await gate.start_visit("v", taipei(7, 0).isoformat()) == {"state": "active"}
     # The roster's three sessions confirm the clinic; then the one read of it.
-    assert source.list_posts == 4 and source.detail_urls == []
+    assert source.list_posts == 4 and len(source.detail_urls) == 1
     requests = len(source.requests)
     # What Start found stays shown while nothing is read.
     found = counts(database, "v")
@@ -108,7 +110,8 @@ async def test_a_substitute_found_by_an_early_start_stays_shown_until_the_first_
 async def test_a_clinic_that_called_before_its_first_read_is_seen_as_called():
     # It called early: the list card shows a number, and the detail page a
     # frozen-looking one.
-    source = TwoPageSource(PAGE, progress(current=25, highest=30))
+    # With no page to read, the card is how a clinic that called early is seen.
+    source = TwoPageSource(PAGE, FetchedPage(404, ""))
     r = reader(source)
     assert await r.observe(scope(), taipei(12, 29)) == NOT_DUE
     first = await r.observe(scope(), taipei(12, 30))

@@ -46,6 +46,26 @@ def numbers_as_shown(listing: str) -> tuple[NumberStatus, ...]:
     return tuple(statuses)
 
 
+_LIGHTS_FROM = "<!--目前燈號-->"
+_LIGHTS_TO = '<div class="clinic-progress">'
+
+
+def before_the_call(name: str) -> str:
+    """The capture with its light, 已叫最大號 and 預計叫號 blank, as before the clinic calls.
+
+    The three blocks are the ones of `detail_surg05_dashes_2026-11-25_1350.html`,
+    a real page before its first call, and everything else is the capture's own.
+    A reader that sees this page first has a baseline to measure the capture
+    against (#250).
+    """
+    blank = capture("detail_surg05_dashes_2026-11-25_1350.html")
+    page = capture(name)
+    head, rest = page.split(_LIGHTS_FROM, 1)
+    _, tail = rest.split(_LIGHTS_TO, 1)
+    middle = blank.split(_LIGHTS_FROM, 1)[1].split(_LIGHTS_TO, 1)[0]
+    return f"{head}{_LIGHTS_FROM}{middle}{_LIGHTS_TO}{tail}"
+
+
 def detail(name: str) -> ProgressObservation:
     status, observation = parse_detail_page(capture(name))
     assert status == "ok"

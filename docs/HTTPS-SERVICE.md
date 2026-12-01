@@ -469,10 +469,13 @@ LINE Login proves nothing about reminder delivery.
    state or code returns `401`. Do not add an unauthorized account to the
    allowlist. Do not capture callback codes, cookies, provider tokens or patient
    information in evidence.
-3. **Recovery hold.** Set recovery hold through the authorized status API and
-   confirm the status endpoint reports `held: true`, `live: false`,
-   `recovery_hold: true`, `hospital_reader_available: false` and
-   `line_unavailable_reason: "not_live"`. The console
+3. **Recovery hold.** Set `CAPTAIN_LINE_ID` for this environment first, to an
+   ID that is also in `ORGANIZER_LINE_SUBJECTS`, and sign in as that captain;
+   otherwise the call answers `403`. Set recovery hold through the authorized
+   status API and confirm the status endpoint reports `held: true`,
+   `live: false`, `recovery_hold: true`, `hospital_reader_available: false`,
+   `line_unavailable_reason: "not_live"` and
+   `captain_unavailable_reason: null`. The console
    snippet is in
    [Stop, failure recovery and rollback](#stop-failure-recovery-and-rollback).
    No production resume is allowed in this bootstrap, even with

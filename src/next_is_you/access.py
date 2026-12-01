@@ -84,6 +84,10 @@ class Actor:
         return self.claims.subject
 
     @property
+    def is_captain(self) -> bool:
+        return self.kind is ActorKind.CAPTAIN
+
+    @property
     def is_organizer(self) -> bool:
         return self.kind in (ActorKind.ORGANIZER, ActorKind.CAPTAIN)
 

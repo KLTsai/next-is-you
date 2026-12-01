@@ -396,7 +396,7 @@ def create_app(
 
     @app.get("/api/organizer/recipients")
     async def organizer_recipients(request: Request) -> Response:
-        actor, denied = await _authorized(request, Action.ORGANIZE, csrf=False)
+        _, denied = await _authorized(request, Action.ORGANIZE, csrf=False)
         if denied:
             return denied
         repository = _visit_repository(request)
@@ -478,7 +478,7 @@ def create_app(
             {
                 "visits": list(grouped.values()),
                 "sending_interrupted": sending_interrupted,
-                "is_captain": actor.kind is ActorKind.CAPTAIN,
+                "is_captain": actor.is_captain,
                 # Empty until #160 and #179 fill it with the send interruption
                 # and hospital reading stops.
                 "paused_services": [],

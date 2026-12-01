@@ -489,6 +489,18 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
                     csrf_token,
                 )
                 assert organizer_hold == [403, "not_captain"]
+                organizer_resume = page.evaluate(
+                    """async (csrf) => {
+                        const response = await fetch('/api/organizer/scheduler/resume', {
+                            method: 'POST',
+                            headers: {'content-type': 'application/json', 'x-csrf-token': csrf},
+                            body: JSON.stringify({reconciled: true}),
+                        });
+                        return [response.status, (await response.json()).error.code];
+                    }""",
+                    csrf_token,
+                )
+                assert organizer_resume == [403, "not_captain"]
                 assert (
                     page.get_by_role("button", name=re.compile("中斷|暫停")).count()
                     == 0

@@ -517,7 +517,7 @@ state. It is not a retraction of an accepted LINE notification.
 
 To hold the whole service, the captain (the one `CAPTAIN_LINE_ID` names, see
 [SECRETS.md](SECRETS.md)) signed in on this environment sets recovery hold
-through the authorized status API. The call is captain-only: an organizer who
+through the authorized status API. The call, and resuming sending, are captain-only: an organizer who
 is not the captain gets 403 `not_captain`, and with no captain set (or one not
 on the organizer allowlist) everyone gets 403 `captain_not_configured`, with
 `captain_unavailable_reason` in the status answer saying which. The page has no

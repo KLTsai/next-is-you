@@ -1340,13 +1340,14 @@ class NtuhProgressReader:
         A detail page is not cleared after its session, so a number on it does
         not say the clinic has called. The first page read before the clinic
         calls is kept as the frozen baseline; the clinic has called in this
-        session once the page shows a value the baseline did not, or once the
-        list card showed a number. A value that only disappeared is no call. The
+        session once the page shows a value the baseline did not. The list card's
+        number is not asked (#250). A value that only disappeared is no call. The
         page's light feeds the existing current-number fields, so the near and
         unavailable behaviour is unchanged.
         """
         page = _progress_from_json(detail)
-        signature = _signature(page)
+        facts = _page_facts(page)
+        signature = facts.key()
         memory = ClinicMemory(entry)
         proves_call = False
         if fetched and not memory.called:
@@ -1366,7 +1367,7 @@ class NtuhProgressReader:
             )
         called = memory.called
         substitute = bool(entry.get("substitute"))
-        proven_highest = proven_highest_called(page.highest_called, page.numbers)
+        proven_highest = facts.proven_highest_called
         progress = QueueObservation(
             scope=scope,
             observed_at=read_at.isoformat(),

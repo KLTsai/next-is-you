@@ -29,7 +29,7 @@ from next_is_you.domain import (
     SourceRefused,
 )
 from next_is_you.hospital_registry import forget_other_days
-from next_is_you.ntuh_reader import STATE_KEY, FetchedPage
+from next_is_you.ntuh_reader import DETAIL_PATH, STATE_KEY, FetchedPage
 from ntuh_reads import (
     DetailRead,
     card,
@@ -98,14 +98,16 @@ async def test_the_list_is_read_until_the_card_is_found_then_only_the_progress()
     assert await r.observe(scope(), taipei(12, 40)) == ReadSkipped("card_not_listed")
     source.listed = page_with("024")
     assert await r.observe(scope(), taipei(12, 41)) == ReadSkipped("not_due")
-    assert isinstance(await r.observe(scope(), taipei(12, 45)), QueueObservation)
-    assert source.list_posts == 2 and not source.detail_urls
+    # The read that finds the card reads its page in the same read; the card's
+    # number says nothing of the clinic while the page can be read.
+    assert await r.observe(scope(), taipei(12, 45)) == ReadSkipped("clinic_not_started")
+    assert source.list_posts == 2 and len(source.detail_urls) == 1
     source.detail = progress(current=25, highest=30)
     # From here on only the detail page, every 2 minutes and never sooner.
     for minute in range(46, 60):
         await r.observe(scope(), taipei(12, minute))
     assert source.list_posts == 2
-    assert len(source.detail_urls) == 7
+    assert len(source.detail_urls) == 8
     assert all(f"ServiceIDSE={SERVICE_ID}&" in url for url in source.detail_urls)
 
 
@@ -120,8 +122,9 @@ async def test_the_list_is_rechecked_every_thirty_minutes_only_until_the_clinic_
         await r.observe(scope(), taipei(13 + minute // 60, minute % 60))
         if source.list_posts > before:
             lists.append(minute)
-        # One read is one page: never the list and the detail page together.
-        assert len(source.requests) - requests <= 2
+        # A read is the detail page alone (one request), or the list (a selector
+        # page and the list) with the page it links to.
+        assert len(source.requests) - requests <= 3
     assert lists == [0, 30, 60, 90]
 
     source.detail = progress(current=1, highest=1)
@@ -182,7 +185,7 @@ async def test_each_page_has_its_own_request_budget(monkeypatch):
     # clinic's: 0.3 s together, each page inside its own budget.
     source = TwoPageSource(PAGE, progress(current=24, highest=24), delay=0.1)
     r = reader(source)
-    assert isinstance(await r.observe(scope(), taipei(15, 0)), QueueObservation)
+    assert isinstance(await r.observe(scope(), taipei(15, 0)), ReadSkipped)
     source.detail = FetchedPage(404, "")
     assert isinstance(await r.observe(scope(), taipei(15, 2)), QueueObservation)
 
@@ -212,22 +215,20 @@ async def test_one_read_is_saved_once():
 
 @pytest.mark.asyncio
 async def test_the_observation_carries_the_progress_fields_the_page_states():
-    source = TwoPageSource(
-        page_with("024"),
-        progress(
-            current=25,
-            flag="passed",
-            highest=30,
-            expected=((27, "sequential"), (31, "passed")),
-            numbers=(
-                (25, "in_consultation"),
-                (28, "checked_in"),
-                (29, "not_checked_in"),
-            ),
-        ),
-    )
+    source = TwoPageSource(page_with("024"), progress())
     r = reader(source)
     await r.observe(scope(), taipei(15, 0))
+    source.detail = progress(
+        current=25,
+        flag="passed",
+        highest=30,
+        expected=((27, "sequential"), (31, "passed")),
+        numbers=(
+            (25, "in_consultation"),
+            (28, "checked_in"),
+            (29, "not_checked_in"),
+        ),
+    )
     observation = await r.observe(scope(), taipei(15, 2))
 
     assert isinstance(observation, QueueObservation)
@@ -250,11 +251,10 @@ async def test_the_observation_carries_the_progress_fields_the_page_states():
 async def test_an_expected_call_without_a_type_is_carried_with_an_unknown_kind():
     # A real page can show 預計叫號 as a bare number with no type (#205). The
     # reader passes the page through its stored form before reporting it.
-    source = TwoPageSource(
-        page_with("024"), progress(current=25, highest=30, expected=((27, None),))
-    )
+    source = TwoPageSource(page_with("024"), progress())
     r = reader(source)
     await r.observe(scope(), taipei(15, 0))
+    source.detail = progress(current=25, highest=30, expected=((27, None),))
     observation = await r.observe(scope(), taipei(15, 2))
 
     assert isinstance(observation, QueueObservation)
@@ -300,10 +300,22 @@ async def test_a_garbled_detail_light_is_invalid_data_and_reaches_the_family(lig
 @pytest.mark.asyncio
 @pytest.mark.parametrize("light", ["9" * 5000, "000", "²"])
 async def test_a_garbled_list_light_never_raises(light):
-    r = reader(TwoPageSource(page_with(light), progress()))
+    # A card with no detail link is read from the list alone.
+    card_only = with_rows(page_with(light), lambda row: True, service_id="")
+    r = reader(TwoPageSource(card_only, progress()))
     assert await r.observe(scope(), taipei(15, 0)) == ReadFailed(
         "invalid", "invalid_data"
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("light", ["9" * 5000, "000", "²"])
+async def test_a_garbled_list_light_is_ignored_while_the_detail_page_can_be_read(
+    light,
+):
+    r = reader(TwoPageSource(page_with(light), progress()))
+    read = await r.observe(scope(), taipei(15, 0))
+    assert isinstance(read, ReadSkipped) and read.reason == "clinic_not_started"
 
 
 # Called in this session
@@ -389,9 +401,9 @@ async def test_the_frozen_highest_called_never_looks_like_a_later_block(resets):
     database, gate = await running_visit(source)
     await tick_at(gate, 13, 0)
     await tick_at(gate, 13, 2)
-    # The page's unexplained number asks the list once; the resets come after it.
+    # The page's number never moved, and the list is no one to ask about it.
     await tick_at(gate, 13, 4)
-    assert source.list_posts == 2
+    assert source.list_posts == 1
     minute = 6
     for page in (*resets, *(progress(current=n, highest=n) for n in range(20, 32))):
         source.detail = page
@@ -401,9 +413,17 @@ async def test_the_frozen_highest_called_never_looks_like_a_later_block(resets):
 
 
 @pytest.mark.asyncio
-async def test_a_number_on_the_list_card_says_the_clinic_has_called():
-    # A read that starts mid-session has no frozen baseline to compare with.
+async def test_a_number_on_the_list_card_says_the_clinic_has_called_only_without_a_page():
+    # A read that starts mid-session has no frozen baseline to compare with, and
+    # while the card's page can be read, only a change on that page is a call.
     r = reader(TwoPageSource(PAGE, progress(current=25, highest=30)))
+    waiting = await r.observe(scope(), taipei(15, 0))
+    assert waiting.reason == "clinic_not_started"
+    assert waiting.progress.called_in_session is False
+    assert (await r.observe(scope(), taipei(15, 2))).reason == "clinic_not_started"
+
+    # The page is gone: the card, which is the session's own list, is what is left.
+    r = reader(TwoPageSource(PAGE, FetchedPage(404, "")))
     observation = await r.observe(scope(), taipei(15, 0))
     assert observation.called_in_session is True and observation.current_number == 25
     observation = await r.observe(scope(), taipei(15, 2))
@@ -411,26 +431,28 @@ async def test_a_number_on_the_list_card_says_the_clinic_has_called():
 
 
 @pytest.mark.asyncio
-async def test_a_clinic_that_called_between_the_two_pages_is_noticed_at_once():
-    # The list was read just before the first call and the page just after it, so
-    # the page's number looks frozen until the list is asked again.
+async def test_a_page_that_has_not_moved_is_not_a_call_whatever_the_card_shows():
+    # The page shows 25 of 25 from before the session and the card shows 25: the
+    # card is not asked about it, so the clinic has not called until the page moves.
     source = TwoPageSource(BLANK_LIST, progress(current=25, highest=25))
     database, gate = await running_visit(source)
     await tick_at(gate, 13, 30)
     source.listed = PAGE
-    await tick_at(gate, 13, 32)
+    for minute in (32, 34, 36):
+        await tick_at(gate, 13, minute)
     assert await kinds(gate) == []
-    await tick_at(gate, 13, 34)
+    source.detail = progress(current=26, highest=26)
+    await tick_at(gate, 13, 38)
     assert await kinds(gate) == ["near"]
 
 
 @pytest.mark.asyncio
-async def test_a_number_that_never_changes_asks_the_list_once_not_on_every_read():
+async def test_a_number_that_never_changes_never_asks_the_list():
     source = TwoPageSource(BLANK_LIST, progress(current=22, highest=80))
     r = reader(source)
-    for minute in range(0, 30):
+    for minute in range(0, 29):
         await r.observe(scope(), taipei(13, minute))
-    assert source.list_posts == 2
+    assert source.list_posts == 1
 
 
 # Situations no one has observed, and clinics without a current number
@@ -445,9 +467,10 @@ SESSION_HOURS = [("afternoon", 15), ("evening", 19)]
 async def test_a_session_reads_and_reminds_the_same_whichever_session_it_is(
     session, hour, capsys
 ):
-    source = TwoPageSource(PAGE, progress(current=25, highest=30))
+    source = TwoPageSource(PAGE, progress())
     database, gate = await running_visit(source, session=session)
-    for minute, number in ((0, 25), (2, 26), (4, 27)):
+    await tick_at(gate, hour, 0)
+    for minute, number in ((2, 25), (4, 26), (6, 27)):
         source.detail = progress(current=number, highest=30)
         await tick_at(gate, hour, minute)
     assert await kinds(gate) == ["near"] * 3
@@ -470,10 +493,12 @@ async def test_a_card_without_a_detail_link_is_read_from_the_list(session, hour)
 async def test_a_substitute_is_shown_to_the_organizer_in_any_session(session, hour):
     source = TwoPageSource(
         with_rows(PAGE, of_doctor("合成醫師丙"), doctor="住院醫師(代)"),
-        progress(doctor="住院醫師", current=25, highest=25),
+        progress(doctor="住院醫師"),
     )
     database, gate = await running_visit(source, session=session)
-    for minute in (0, 2):
+    await tick_at(gate, hour, 0)
+    source.detail = progress(doctor="住院醫師", current=25, highest=25)
+    for minute in (2, 4):
         await tick_at(gate, hour, minute)
         assert counts(database, "v")[:2] == ("usable", "substitute_doctor")
 
@@ -490,9 +515,10 @@ async def test_a_source_that_fails_reaches_the_family_in_any_session(session, ho
 
 @pytest.mark.asyncio
 async def test_a_blank_after_the_clinic_called_is_not_a_failure_and_sends_nothing():
-    source = TwoPageSource(page_with("010"), progress(current=10, highest=10))
+    source = TwoPageSource(page_with("010"), progress())
     database, gate = await running_visit(source)
     await tick_at(gate, 14, 0)
+    source.detail = progress(current=10, highest=10)
     await tick_at(gate, 14, 2)
     assert stored_number(database) == 10
     source.detail = progress(
@@ -506,11 +532,12 @@ async def test_a_blank_after_the_clinic_called_is_not_a_failure_and_sends_nothin
 
 
 @pytest.mark.asyncio
-async def test_a_blank_carries_the_numbers_and_a_resumed_clinic_is_recorded():
+async def test_a_blank_carries_the_numbers_and_a_resumed_clinic_is_an_ordinary_read():
     state = LocalDurableStorage()
-    source = TwoPageSource(PAGE, progress(current=25, highest=30))
+    source = TwoPageSource(PAGE, progress())
     r = reader(source, state)
     await r.observe(scope(), taipei(15, 0))
+    source.detail = progress(current=25, highest=30)
     await r.observe(scope(), taipei(15, 2))
     source.detail = progress(highest=30, numbers=((31, "checked_in"),))
     blank = await r.observe(scope(), taipei(15, 4))
@@ -523,20 +550,20 @@ async def test_a_blank_carries_the_numbers_and_a_resumed_clinic_is_recorded():
         (entry,) = json.loads(state.values[STATE_KEY]).values()
         return entry.get("unobserved")
 
-    # Every clinic observed stayed blank after its last call, so the blank alone
-    # is not the unobserved situation; calling again after it is.
+    # Calling again after a blank is an ordinary read, never recorded (#250).
     assert recorded() is None
     source.detail = progress(current=31, highest=31)
     assert isinstance(await r.observe(scope(), taipei(15, 6)), QueueObservation)
-    assert recorded() == ["midday_blank"]
+    assert recorded() is None
 
 
 @pytest.mark.asyncio
 async def test_a_later_block_is_recorded_and_sends_nothing():
     state = LocalDurableStorage()
-    source = TwoPageSource(PAGE, progress(current=25, highest=30))
+    source = TwoPageSource(PAGE, progress())
     r = reader(source, state)
     await r.observe(scope(), taipei(15, 0))
+    source.detail = progress(current=25, highest=30)
     await r.observe(scope(), taipei(15, 2))
     source.detail = progress(current=1, highest=1, numbers=((2, "checked_in"),))
     flagged = await r.observe(scope(), taipei(15, 4))
@@ -638,16 +665,31 @@ async def test_a_dead_link_before_the_session_starts_messages_no_one_and_recover
 
 @pytest.mark.asyncio
 async def test_a_new_link_is_followed_and_learns_the_page_afresh():
-    source = TwoPageSource(BLANK_LIST, progress(current=22, highest=80))
+    class MovedSource(TwoPageSource):
+        """Once `moved`, the first link is dead; every other link leads to `detail`."""
+
+        moved = False
+
+        async def __call__(self, request):
+            if (
+                self.moved
+                and request.url.startswith(DETAIL_PATH)
+                and SERVICE_ID in request.url
+            ):
+                self.requests.append(request)
+                return FetchedPage(404, "")
+            return await super().__call__(request)
+
+    source = MovedSource(BLANK_LIST, progress(current=22, highest=80))
     r = reader(source)
     await r.observe(scope(), taipei(13, 0))
     await r.observe(scope(), taipei(13, 2))
+    source.moved = True
     source.listed = with_rows(
         BLANK_LIST, lambda row: row.service_id == SERVICE_ID, service_id="8000099"
     )
-    source.detail = FetchedPage(404, "")
-    assert await r.observe(scope(), taipei(13, 4)) == ReadSkipped("clinic_not_started")
     source.detail = progress(current=60, highest=70)
+    assert await r.observe(scope(), taipei(13, 4)) == ReadSkipped("clinic_not_started")
     assert await r.observe(scope(), taipei(13, 6)) == ReadSkipped("clinic_not_started")
     assert "ServiceIDSE=8000099&" in source.detail_urls[-1]
 
@@ -713,11 +755,16 @@ async def test_a_redirected_detail_page_stops_reading_the_session_for_the_day():
 
 @pytest.mark.asyncio
 async def test_a_list_read_states_no_numbers_and_an_empty_page_states_none_left():
-    source = TwoPageSource(PAGE, progress(current=25, highest=25))
-    r = reader(source)
+    # The page is gone, so the card is read: it does not show the numbers.
+    r = reader(TwoPageSource(PAGE, FetchedPage(404, "")))
     listed = await r.observe(scope(), taipei(15, 0))
-    # The list card does not show the numbers: unknown, not "nobody is waiting".
+    # Unknown, not "nobody is waiting".
     assert listed.current_number == 25 and listed.numbers is None
+
+    source = TwoPageSource(PAGE, progress())
+    r = reader(source)
+    await r.observe(scope(), taipei(15, 0))
+    source.detail = progress(current=25, highest=25)
     read = await r.observe(scope(), taipei(15, 2))
     assert read.current_number == 25 and read.numbers == ()
     source.detail = FetchedPage(404, "")
@@ -772,10 +819,11 @@ async def test_a_page_that_keeps_failing_gives_way_to_a_healthy_list(outage):
 async def test_one_failed_page_keeps_the_link_and_never_asks_the_list():
     source = TwoPageSource(page_with("024"), FetchedPage(503, ""))
     r = reader(source)
-    await r.observe(scope(), taipei(15, 0))
-    assert isinstance(await r.observe(scope(), taipei(15, 2)), ReadFailed)
+    assert isinstance(await r.observe(scope(), taipei(15, 0)), ReadFailed)
+    source.detail = progress()
+    assert (await r.observe(scope(), taipei(15, 2))).reason == "clinic_not_started"
     source.detail = progress(current=25, highest=25)
-    assert (await r.observe(scope(), taipei(15, 3))).current_number == 25
+    assert (await r.observe(scope(), taipei(15, 4))).current_number == 25
     assert source.list_posts == 1
 
 
@@ -818,9 +866,10 @@ async def test_a_throttled_source_is_left_alone_on_both_pages():
 
 @pytest.mark.asyncio
 async def test_a_reminder_with_an_unknown_outcome_is_retried_after_the_page_blanks():
-    source = TwoPageSource(page_with("010"), progress(current=26, highest=26))
+    source = TwoPageSource(page_with("010"), progress())
     database, gate = await running_visit(source)
     await tick_at(gate, 14, 0)
+    source.detail = progress(current=26, highest=26)
     await gate.set_test_line_mode("unknown")
     await tick_at(gate, 14, 2)
     await gate.set_test_line_mode("accepted")
@@ -853,9 +902,10 @@ async def test_a_check_in_order_clinic_never_ends_on_list_reads():
 
 
 @pytest.mark.asyncio
-async def test_a_page_the_list_contradicts_is_not_used():
+async def test_a_card_that_contradicts_the_page_is_not_used_and_the_link_is_kept():
     # The page still shows the earlier session's 26 of 30 while the list, which is
-    # this session's, has called 1.
+    # this session's, has called 1. While the page can be read, only the page's own
+    # change is a call (#250), so nothing is read from the card and the link stays.
     source = TwoPageSource(BLANK_LIST, progress(current=26, highest=30))
     database, gate = await running_visit(source)
     await tick_at(gate, 13, 30)
@@ -863,7 +913,9 @@ async def test_a_page_the_list_contradicts_is_not_used():
     source.listed = page_with("001")
     await tick_every_minute(gate, taipei(13, 33), taipei(14, 20))
     assert await kinds(gate) == []
-    assert stored_number(database) == 1
+    assert stored_number(database) is None
+    assert counts(database, "v")[:2] == ("unavailable", "no_observation")
+    assert "ServiceIDSE" in source.detail_urls[-1]
 
 
 @pytest.mark.asyncio
@@ -889,6 +941,7 @@ async def test_a_visit_started_days_ahead_reads_the_detail_page_on_its_day():
         listing(card("03 診", "合成醫師甲", "普通門診", "")),
         schedule=SCHEDULE_FIXTURE,
         details=[progress(room="合成科 03診", doctor="合成醫師甲")],
+        links=True,
     )
     database, gate = await started_three_days_ahead(source)
     assert not source.detail_requests
@@ -903,7 +956,7 @@ async def test_a_visit_started_days_ahead_reads_the_detail_page_on_its_day():
     assert called["events_created"] == 1
     assert await kinds(gate) == ["near"]
     service_id = card("03 診", "合成醫師甲", "普通門診").service_id
-    assert len(source.detail_requests) == 2
+    assert len(source.detail_requests) == 3
     assert all(f"ServiceIDSE={service_id}" in r.url for r in source.detail_requests)
 
     # The link is kept only in that day's transient state, never in the database.

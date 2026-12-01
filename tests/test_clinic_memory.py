@@ -13,8 +13,14 @@ def at(minutes: int) -> datetime:
     return T0 + timedelta(minutes=minutes)
 
 
-def facts(light=None, highest=None, position=None) -> PageFacts:
-    return PageFacts(light=light, highest_called=highest, check_in_position=position)
+def facts(light=None, highest=None, position=None, proven=None) -> PageFacts:
+    """`proven` is the highest called the page proves, as the reader works it out."""
+    return PageFacts(
+        light=light,
+        highest_called=highest,
+        check_in_position=position,
+        proven_highest_called=proven,
+    )
 
 
 def test_a_clinic_has_not_called_until_a_page_proves_it():
@@ -29,10 +35,16 @@ def test_a_clinic_has_not_called_until_a_page_proves_it():
 
 def test_the_highest_called_only_grows_and_ignores_a_value_left_from_before():
     memory = ClinicMemory()
-    memory.observe(facts(highest=40), at(0), proves_call=True, carried_over=40)
+    memory.observe(
+        facts(highest=40, proven=40), at(0), proves_call=True, carried_over=40
+    )
     assert memory.top_called == 0
-    memory.observe(facts(highest=44), at(5), proves_call=True, carried_over=40)
-    memory.observe(facts(highest=42), at(10), proves_call=True, carried_over=40)
+    memory.observe(
+        facts(highest=44, proven=44), at(5), proves_call=True, carried_over=40
+    )
+    memory.observe(
+        facts(highest=42, proven=42), at(10), proves_call=True, carried_over=40
+    )
     assert memory.top_called == 44
     assert memory.is_below_top(3) is True
     assert memory.is_below_top(44) is False
@@ -40,8 +52,15 @@ def test_the_highest_called_only_grows_and_ignores_a_value_left_from_before():
 
 def test_the_highest_called_waits_until_the_clinic_has_called():
     memory = ClinicMemory()
-    memory.observe(facts(highest=9), at(0), proves_call=False)
+    memory.observe(facts(highest=9, proven=9), at(0), proves_call=False)
     assert memory.top_called == 0
+
+
+def test_a_highest_called_no_page_proves_never_becomes_the_top():
+    memory = ClinicMemory()
+    memory.observe(facts(light=5, highest=12), at(0), proves_call=True)
+    assert memory.top_called == 0
+    assert memory.is_below_top(11) is False
 
 
 def test_a_new_change_is_any_of_light_highest_called_or_position_moving():
@@ -66,24 +85,11 @@ def test_the_longest_no_change_stretch_counts_the_one_still_running():
     assert memory.longest_no_change == timedelta(minutes=45)
 
 
-def test_a_light_that_goes_blank_then_returns_is_a_pause_reported_once():
-    memory = ClinicMemory()
-    memory.observe(facts(light=5), at(0), proves_call=True)
-    memory.went_blank()
-    memory.went_blank()
-    assert memory.calling_resumed() is True
-    assert memory.calling_resumed() is False
-
-
-def test_calling_resumed_is_false_when_no_light_went_blank():
-    assert ClinicMemory().calling_resumed() is False
-
-
 def test_an_unobserved_situation_is_new_once_per_day():
     memory = ClinicMemory()
-    assert memory.record_unobserved("evening_session") is True
-    assert memory.record_unobserved("evening_session") is False
-    assert memory.record_unobserved("midday_blank") is True
+    assert memory.record_unobserved("later_block_opening") is True
+    assert memory.record_unobserved("later_block_opening") is False
+    assert memory.record_unobserved("another_situation") is True
 
 
 def test_the_clinic_ended_stays_ended():
@@ -95,11 +101,10 @@ def test_the_clinic_ended_stays_ended():
 
 def test_what_was_learnt_from_one_page_is_forgotten_when_the_page_changes():
     memory = ClinicMemory()
-    memory.observe(facts(light=5, highest=9), at(0), proves_call=True)
-    memory.went_blank()
+    memory.observe(facts(light=5, highest=9, proven=9), at(0), proves_call=True)
+    assert memory.top_called == 9
     memory.forget_page()
     assert memory.top_called == 0
-    assert memory.calling_resumed() is False
     assert memory.called is True
 
 

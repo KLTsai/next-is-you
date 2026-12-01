@@ -61,17 +61,17 @@ async def test_a_same_day_start_before_the_first_number_is_accepted() -> None:
 @pytest.mark.asyncio
 async def test_the_visit_runs_once_numbers_appear_after_an_early_start() -> None:
     # Patient 28; the clinic has not called at Start, then shows 025.
-    source = SwitchableSource(page_with(""))
+    source = SwitchableSource(page_with(""), links=False)
     database, gate = await gate_with_visit(source)
     await seed_ntuh_at(database, gate, "v", DAY, clinic_code=SCHEDULE_FORM)
     assert await gate.start_visit("v", taipei(9, 0).isoformat()) == {"state": "active"}
 
-    # The list when the reads begin, then the clinic's own page, still blank.
+    # The card shows nothing and has no page to read, so it is read every 5 minutes.
     for minute in (30, 32):
         waiting = await gate.scheduled_tick(taipei(12, minute).isoformat())
         assert waiting["events_created"] == 0
     source.page = PAGE
-    called = await gate.scheduled_tick(taipei(12, 34).isoformat())
+    called = await gate.scheduled_tick(taipei(12, 35).isoformat())
     assert called["events_created"] == 1
     assert counts(database, "v")[:2] == ("usable", "none")
 

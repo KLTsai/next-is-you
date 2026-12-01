@@ -70,6 +70,8 @@ def held_command(persist):
             f"SESSION_SIGNING_SECRET:{SECRET}",
             "--var",
             "ORGANIZER_LINE_SUBJECTS:fixture-organizer",
+            "--var",
+            "CAPTAIN_LINE_ID:fixture-organizer",
             ports=("--port", str(port), "--inspector-port", "0"),
         )
 
@@ -134,6 +136,7 @@ def test_held_native_configuration_and_recovery_hold_persist_across_restart(
             "recovery_hold": False,
             "hospital_reader_available": False,
             "line_unavailable_reason": "not_live",
+            "captain_unavailable_reason": None,
         }
         # Invitation persistence exercises real local D1 without inventing
         # consent or using any production synthetic control endpoint.

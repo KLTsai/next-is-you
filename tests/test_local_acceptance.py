@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import threading
 import time
 from datetime import date, timedelta
@@ -54,7 +55,11 @@ def test_local_http_acceptance_journey() -> None:
         app = create_app(
             settings={
                 "session_secret": SECRET,
-                "organizer_subjects": {"niy006-synthetic-organizer"},
+                "organizer_subjects": {
+                    "niy006-synthetic-organizer",
+                    "niy006-synthetic-captain",
+                },
+                "captain_subject": "niy006-synthetic-captain",
             },
             identity_repository=IdentityRepository(LocalStore(database)),
             visit_repository=visits,
@@ -246,7 +251,11 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
     app = create_app(
         settings={
             "session_secret": SECRET,
-            "organizer_subjects": {"niy006-synthetic-organizer"},
+            "organizer_subjects": {
+                "niy006-synthetic-organizer",
+                "niy006-synthetic-captain",
+            },
+            "captain_subject": "niy006-synthetic-captain",
         },
         identity_repository=IdentityRepository(LocalStore(database)),
         visit_repository=VisitRepository(LocalStore(database)),
@@ -469,6 +478,46 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
                     "section.visits:not(.saved-drafts) article.visit-card"
                 )
                 assert page.get_by_text(interruption_text).count() == 0
+                # The organizer may not interrupt; there is no button for anyone.
+                organizer_hold = page.evaluate(
+                    """async (csrf) => {
+                        const response = await fetch('/api/organizer/scheduler/recovery-hold', {
+                            method: 'POST', headers: {'x-csrf-token': csrf},
+                        });
+                        return [response.status, (await response.json()).error.code];
+                    }""",
+                    csrf_token,
+                )
+                assert organizer_hold == [403, "not_captain"]
+                organizer_resume = page.evaluate(
+                    """async (csrf) => {
+                        const response = await fetch('/api/organizer/scheduler/resume', {
+                            method: 'POST',
+                            headers: {'content-type': 'application/json', 'x-csrf-token': csrf},
+                            body: JSON.stringify({reconciled: true}),
+                        });
+                        return [response.status, (await response.json()).error.code];
+                    }""",
+                    csrf_token,
+                )
+                assert organizer_resume == [403, "not_captain"]
+                assert (
+                    page.get_by_role("button", name=re.compile("中斷|暫停")).count()
+                    == 0
+                )
+                # Only the captain's synthetic session can interrupt.
+                csrf_token = page.evaluate(
+                    """async () => {
+                        await fetch('/__niy006_test/organizer-session', {
+                            method: 'POST',
+                            headers: {'content-type': 'application/json'},
+                            body: JSON.stringify({captain: true}),
+                        });
+                        return document.cookie.split('; ')
+                            .find((cookie) => cookie.startsWith('__Host-ny_csrf='))?.split('=')[1];
+                    }"""
+                )
+                assert csrf_token
                 held_status = page.evaluate(
                     """async (csrf) => (await fetch('/api/organizer/scheduler/recovery-hold', {
                         method: 'POST', headers: {'x-csrf-token': csrf},

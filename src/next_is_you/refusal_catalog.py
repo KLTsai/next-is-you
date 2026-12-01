@@ -35,6 +35,9 @@ class RefusalCode(StrEnum):
     HOSPITAL_CANNOT_FIND_CLINIC = "hospital_cannot_find_clinic"
     HOSPITAL_PAGE_UNREACHABLE = "hospital_page_unreachable"
     SERVICE_UNAVAILABLE = "service_unavailable"
+    # Captain-only refusals (#238). Not Start refusals: #143 gives them texts.
+    NOT_CAPTAIN = "not_captain"
+    CAPTAIN_NOT_CONFIGURED = "captain_not_configured"
 
 
 # The worker also answers `service_unavailable` when the gate is missing, so it

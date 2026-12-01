@@ -84,7 +84,16 @@ def test_catalog_has_no_overlap_between_refusals_and_attention_reasons():
     assert not set(START_REFUSAL_CODES) & set(ATTENTION_REASONS)
 
 
-@pytest.mark.parametrize("code", sorted(RefusalCode))
+# Captain-only 403s (#238): codes of their own, outside the Start refusals,
+# with no frontend text until #143 adds them.
+CAPTAIN_ONLY_CODES = {RefusalCode.NOT_CAPTAIN, RefusalCode.CAPTAIN_NOT_CONFIGURED}
+
+
+def test_captain_only_codes_are_not_start_refusals():
+    assert not CAPTAIN_ONLY_CODES & set(START_REFUSAL_CODES)
+
+
+@pytest.mark.parametrize("code", sorted(set(RefusalCode) - CAPTAIN_ONLY_CODES))
 def test_each_start_refusal_has_an_http_status(code):
     assert START_REFUSAL_CODES[code] in {409, 503, 404}
 

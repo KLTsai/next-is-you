@@ -469,10 +469,13 @@ LINE Login proves nothing about reminder delivery.
    state or code returns `401`. Do not add an unauthorized account to the
    allowlist. Do not capture callback codes, cookies, provider tokens or patient
    information in evidence.
-3. **Recovery hold.** Set recovery hold through the authorized status API and
-   confirm the status endpoint reports `held: true`, `live: false`,
-   `recovery_hold: true`, `hospital_reader_available: false` and
-   `line_unavailable_reason: "not_live"`. The console
+3. **Recovery hold.** Set `CAPTAIN_LINE_ID` for this environment first, to an
+   ID that is also in `ORGANIZER_LINE_SUBJECTS`, and sign in as that captain;
+   otherwise the call answers `403`. Set recovery hold through the authorized
+   status API and confirm the status endpoint reports `held: true`,
+   `live: false`, `recovery_hold: true`, `hospital_reader_available: false`,
+   `line_unavailable_reason: "not_live"` and
+   `captain_unavailable_reason: null`. The console
    snippet is in
    [Stop, failure recovery and rollback](#stop-failure-recovery-and-rollback).
    No production resume is allowed in this bootstrap, even with
@@ -515,8 +518,13 @@ directory. On the deployed service closing the browser does not stop Cron. UI
 already started may settle first. If Stop fails, retry and inspect the saved
 state. It is not a retraction of an accepted LINE notification.
 
-To hold the whole service, the signed-in owner sets recovery hold through the
-authorized status API. Why the send interruption exists, what enters it and the
+To hold the whole service, the captain (the one `CAPTAIN_LINE_ID` names, see
+[SECRETS.md](SECRETS.md)) signed in on this environment sets recovery hold
+through the authorized status API. The call, and resuming sending, are captain-only: an organizer who
+is not the captain gets 403 `not_captain`, and with no captain set (or one not
+on the organizer allowlist) everyone gets 403 `captain_not_configured`, with
+`captain_unavailable_reason` in the status answer saying which. The page has no
+interrupt button for anyone. Why the send interruption exists, what enters it and the
 step-by-step send flow are in
 [ADR 0007](adr/0007-send-interruption-guards-the-send-record.md). These application actions use the current session's CSRF
 cookie without displaying it:
@@ -527,7 +535,8 @@ const hold = await fetch('/api/organizer/scheduler/recovery-hold', {method: 'POS
 console.log(hold.status); // 204; otherwise stop and investigate
 console.log(await (await fetch('/api/organizer/scheduler/status')).json());
 // held: true, live: false, recovery_hold: true,
-// hospital_reader_available: false, line_unavailable_reason: "not_live"
+// hospital_reader_available: false, line_unavailable_reason: "not_live",
+// captain_unavailable_reason: null
 ```
 
 Whether the environment is live comes from its committed config (`NIY_LIVE`,

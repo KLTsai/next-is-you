@@ -127,9 +127,9 @@ def local_test_mode(env: Any) -> bool:
 def may_change_send_interruption(actor: Actor) -> bool:
     """Whether this actor may enter or end a send interruption by hand.
 
-    Today an organizer may, the captain included (#238 narrows it).
+    Only the captain may. Organizers get neither interrupt nor resume.
     """
-    return actor.is_organizer
+    return actor.is_captain
 
 
 class PausedService:

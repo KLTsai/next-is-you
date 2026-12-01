@@ -30,7 +30,8 @@ def make_app(store: LocalStore, friendship: FakeFriendship):
             "line_login_channel_secret": "local-channel-secret",
             "line_login_redirect_uri": "https://family.example/auth/line/callback",
             "session_secret": SECRET,
-            "organizer_subjects": {"line-organizer"},
+            "organizer_subjects": {"line-organizer", "line-captain"},
+            "captain_subject": "line-captain",
         },
         line_client=FakeOAuth(),
         friendship_client=friendship,
@@ -306,7 +307,7 @@ def test_scheduler_recovery_controls_require_organizer_csrf_and_explicit_resume(
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="https://family.example"
         ) as client:
-            set_session(client, "line-organizer", "organizer")
+            set_session(client, "line-captain", "organizer")
 
             denied = await client.post("/api/organizer/scheduler/recovery-hold")
             assert denied.status_code == 403

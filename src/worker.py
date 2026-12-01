@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from next_is_you.access import (
     AccessConfig,
     Action,
+    Actor,
     ActorKind,
     Refusal,
     authenticate_session,
@@ -49,7 +50,11 @@ from next_is_you.hospital_registry import (
 )
 from next_is_you.progress_links import progress_link
 from next_is_you.visit_lifecycle import can_correct
-from next_is_you.refusal_catalog import START_REFUSAL_CODES, START_REFUSAL_FALLBACK
+from next_is_you.refusal_catalog import (
+    START_REFUSAL_CODES,
+    START_REFUSAL_FALLBACK,
+    RefusalCode,
+)
 from next_is_you.login_error_page import (
     FRIENDSHIP_MISSING,
     FRIENDSHIP_UNVERIFIABLE,
@@ -81,6 +86,10 @@ except ModuleNotFoundError as error:
 
 STATIC_ASSET_ROOT = Path(__file__).resolve().parents[1] / "dist"
 
+
+# Local test mode only: `organizer-session` signs in as one of these.
+_SYNTHETIC_ORGANIZER = "niy006-synthetic-organizer"
+_SYNTHETIC_CAPTAIN = "niy006-synthetic-captain"
 
 LINE_AUTHORIZE_URL = "https://access.line.me/oauth2/v2.1/authorize"
 
@@ -415,7 +424,7 @@ def create_app(
 
     @app.get("/api/organizer/visits")
     async def organizer_visits(request: Request) -> Response:
-        _, denied = await _authorized(request, Action.ORGANIZE, csrf=False)
+        actor, denied = await _authorized(request, Action.ORGANIZE, csrf=False)
         if denied:
             return denied
         repository = _visit_repository(request)
@@ -469,6 +478,7 @@ def create_app(
             {
                 "visits": list(grouped.values()),
                 "sending_interrupted": sending_interrupted,
+                "is_captain": actor.is_captain,
                 # Empty until #160 and #179 fill it with the send interruption
                 # and hospital reading stops.
                 "paused_services": [],
@@ -782,15 +792,23 @@ def create_app(
         gate = _send_gate(request)
         if gate is None:
             return _api_error("service_unavailable", 503)
-        return JSONResponse(await gate.scheduler_status())
+        reason = _access_config(
+            request, _login_settings(request)
+        ).captain_unavailable_reason
+        return JSONResponse(
+            {
+                **await gate.scheduler_status(),
+                "captain_unavailable_reason": reason.value if reason else None,
+            }
+        )
 
     @app.post("/api/organizer/scheduler/recovery-hold", status_code=204)
     async def hold_scheduler_for_reconciliation(request: Request) -> Response:
         actor, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
         if denied:
             return denied
-        if not may_change_send_interruption(actor):
-            return _refusal_response(Refusal.NOT_ALLOWED)
+        if (not_captain := _captain_only_denial(request, actor)) is not None:
+            return not_captain
         gate = _send_gate(request)
         if gate is None:
             return JSONResponse(
@@ -804,8 +822,8 @@ def create_app(
         actor, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
         if denied:
             return denied
-        if not may_change_send_interruption(actor):
-            return _refusal_response(Refusal.NOT_ALLOWED)
+        if (not_captain := _captain_only_denial(request, actor)) is not None:
+            return not_captain
         try:
             body = await request.json()
         except Exception:
@@ -844,8 +862,9 @@ def create_app(
             return JSONResponse({"detail": "Invalid test request"}, status_code=400)
         if operation == "organizer-session":
             settings = _login_settings(request)
+            as_captain = body.get("captain") is True
             session = issue_session(
-                "niy006-synthetic-organizer",
+                _SYNTHETIC_CAPTAIN if as_captain else _SYNTHETIC_ORGANIZER,
                 session_role(ActorKind.ORGANIZER),
                 settings.session_secret,
                 now=int(request.app.state.clock()),
@@ -1012,7 +1031,10 @@ def _login_settings(request: Request) -> LineLoginSettings:
             for part in values["ORGANIZER_LINE_SUBJECTS"].split(",")
             if part.strip()
         )
-        subjects.add("niy006-synthetic-organizer")
+        subjects.update((_SYNTHETIC_ORGANIZER, _SYNTHETIC_CAPTAIN))
+        # The synthetic captain stands in only while no real captain is set.
+        if not values["CAPTAIN_LINE_ID"]:
+            values["CAPTAIN_LINE_ID"] = _SYNTHETIC_CAPTAIN
         values["ORGANIZER_LINE_SUBJECTS"] = ",".join(subjects)
     settings = LineLoginSettings.from_mapping(values)
     if env is not None and not test_mode:
@@ -1242,6 +1264,16 @@ def _access_config(request: Request, config: LineLoginSettings) -> AccessConfig:
         captain_subject=config.captain_subject,
         login_ready=local_test_mode(request.scope.get("env")) or config.ready,
     )
+
+
+def _captain_only_denial(request: Request, actor: Actor) -> Response | None:
+    """The 403 for a captain-only action this actor may not take, else None."""
+    config = _access_config(request, _login_settings(request))
+    if config.captain_unavailable_reason is not None:
+        return _api_error(RefusalCode.CAPTAIN_NOT_CONFIGURED, 403)
+    if not may_change_send_interruption(actor):
+        return _api_error(RefusalCode.NOT_CAPTAIN, 403)
+    return None
 
 
 def _refusal_response(refusal: Refusal) -> Response:

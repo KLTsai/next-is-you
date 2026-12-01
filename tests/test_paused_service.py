@@ -162,12 +162,12 @@ async def test_only_a_live_or_local_test_environment_may_send(env, can_send):
 @pytest.mark.parametrize(
     ("kind", "allowed"),
     [
-        (ActorKind.ORGANIZER, True),
+        (ActorKind.ORGANIZER, False),
         (ActorKind.CAPTAIN, True),
         (ActorKind.RECIPIENT, False),
     ],
 )
-def test_an_organizer_may_enter_or_end_a_send_interruption(kind, allowed):
+def test_only_the_captain_may_enter_or_end_a_send_interruption(kind, allowed):
     claims = SessionClaims("subject", kind.value, "csrf", 0)
     assert may_change_send_interruption(Actor(kind, claims)) is allowed
 
@@ -204,7 +204,8 @@ async def test_the_routes_report_and_end_an_interruption_entered_through_the_mod
         "fixture-secret",
         "https://family.example/auth/line/callback",
         "fixture-session-signing-secret-at-least-32-bytes",
-        frozenset({"organizer"}),
+        frozenset({"organizer", "captain"}),
+        "captain",
     )
     app = create_app(
         settings=settings,
@@ -212,7 +213,7 @@ async def test_the_routes_report_and_end_an_interruption_entered_through_the_mod
         visit_repository=VisitRepository(CloudflareD1Store(database)),
         clock=lambda: 1000,
     )
-    session = issue_session("organizer", "organizer", settings.session_secret, now=1000)
+    session = issue_session("captain", "organizer", settings.session_secret, now=1000)
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="https://family.example"
     ) as client:

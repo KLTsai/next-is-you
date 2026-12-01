@@ -46,12 +46,32 @@ class Refusal(StrEnum):
     NOT_AN_ACTIVE_RECIPIENT = "not_an_active_recipient"
 
 
+class CaptainUnavailableReason(StrEnum):
+    """Why no one can act as the captain in this environment."""
+
+    NOT_SET = "captain_not_set"
+    NOT_ORGANIZER = "captain_not_organizer"
+
+
 @dataclass(frozen=True, slots=True)
 class AccessConfig:
     session_secret: str
     organizer_subjects: frozenset[str]
     captain_subject: str = ""
     login_ready: bool = True
+
+    @property
+    def captain_unavailable_reason(self) -> CaptainUnavailableReason | None:
+        """None when the captain is set and is on this environment's organizer list.
+
+        LINE user IDs are opaque per provider, so an ID from another
+        environment's provider cannot be told apart and counts as not set.
+        """
+        if not self.captain_subject:
+            return CaptainUnavailableReason.NOT_SET
+        if self.captain_subject not in self.organizer_subjects:
+            return CaptainUnavailableReason.NOT_ORGANIZER
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +82,10 @@ class Actor:
     @property
     def subject(self) -> str:
         return self.claims.subject
+
+    @property
+    def is_captain(self) -> bool:
+        return self.kind is ActorKind.CAPTAIN
 
     @property
     def is_organizer(self) -> bool:

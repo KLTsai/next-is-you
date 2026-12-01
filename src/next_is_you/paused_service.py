@@ -8,23 +8,31 @@ it, and nothing else reads or writes its storage.
 Its storage is the send gate's Durable Object storage, the only adapter. How a
 send enters an interruption stays ADR 0007's guarded write, and the digest save
 after the gate's own writes stays in the gated store; neither is a transition
-here. The pre-live read (#242) and the reading stop (#260) join this module.
+here. The pre-live read (#242) joins this module.
+
+The module also owns the reading stop: a hospital source that refused a read is
+left alone for the rest of that Taipei day. A reader reports the refusal as a
+`SourceRefused` result and keeps no stop of its own; the module records it,
+and every read entry asks it before reading.
 """
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
-from typing import Any, Mapping, Protocol
+from typing import Any, Awaitable, Callable, Mapping, Protocol, TypeVar
 
 from next_is_you.access import Actor
+from next_is_you.domain import ClinicScope, ClinicSession, SourceRefused
 
 # Storage keys. A deployed environment already holds the first two, so they
 # keep their names (no migration).
 _HOLD_KEY = "recovery_hold"
 _REASON_KEY = "recovery_hold_reason"
 _RECONCILED_AT_KEY = "reconciled_at"
+_READING_STOPS_KEY = "reading_stops"
 
 
 class DurableStorage(Protocol):
@@ -47,6 +55,56 @@ class SendInterruption:
     """An interruption in force. The reason is empty when its cause stores none."""
 
     reason: str
+
+
+class ReadEntry(StrEnum):
+    """Each way the main Worker reads a hospital, so each asks the module by name."""
+
+    SCHEDULED_PROGRESS = "scheduled_progress"
+    START_PROGRESS = "start_progress"
+    CLINIC_PICKER = "clinic_picker"
+    SESSION_CHECK = "session_check"
+    START_SCHEDULE = "start_schedule"
+    DAILY_RECHECK = "daily_recheck"
+
+
+# Today's answer (#179 widens it): a reading stop holds back the progress reads
+# only. The schedule reads (picker, Save and Edit, Start's schedule check, the
+# daily recheck) still go ahead.
+_HELD_BY_READING_STOP = frozenset(
+    (ReadEntry.SCHEDULED_PROGRESS, ReadEntry.START_PROGRESS)
+)
+
+
+class ReadingStopReason(StrEnum):
+    """Why reading stopped. Today a refused read is the only cause."""
+
+    ACCESS_DENIED = "access_denied"
+
+
+@dataclass(frozen=True, slots=True)
+class ReadSource:
+    """The part of a hospital one reading stop covers: a department's session."""
+
+    hospital: str
+    department_code: str
+    session: ClinicSession | None
+
+    @classmethod
+    def of(cls, scope: ClinicScope) -> "ReadSource":
+        return cls(scope.hospital, scope.department_code, scope.session)
+
+    def stop_key(self, day: date) -> str:
+        session = self.session.value if self.session is not None else "*"
+        return f"{self.hospital}|{self.department_code}|{session}|{day}"
+
+
+@dataclass(frozen=True, slots=True)
+class ReadingStop:
+    reason: str
+
+
+_Read = TypeVar("_Read")
 
 
 def committed_live(env: Any) -> bool:
@@ -122,6 +180,62 @@ class PausedService:
         await self._storage.put(_REASON_KEY, "")
         await self._storage.put(_RECONCILED_AT_KEY, now.isoformat())
         return True
+
+    async def reading_stop(
+        self, entry: ReadEntry, source: ReadSource, day: date
+    ) -> ReadingStop | None:
+        """The reading stop that holds back this read entry, or None to read."""
+        if entry not in _HELD_BY_READING_STOP:
+            return None
+        recorded = (await self._reading_stops()).get(source.stop_key(day))
+        if recorded is None:
+            return None
+        return ReadingStop(str(recorded.get("reason", "")))
+
+    async def stop_reading(
+        self, source: ReadSource, day: date, reason: ReadingStopReason
+    ) -> bool:
+        """Enter a reading stop for the day. Refused, and nothing written, when in force."""
+        stops = await self._reading_stops()
+        key = source.stop_key(day)
+        if key in stops:
+            return False
+        stops[key] = {"reason": reason.value}
+        await self._storage.put(_READING_STOPS_KEY, json.dumps(stops))
+        return True
+
+    async def end_reading_stops_before(self, today: date) -> bool:
+        """Leave the stops of days that are over. Nothing is written when none is."""
+        stops = await self._reading_stops()
+        kept = {key: stop for key, stop in stops.items() if key.endswith(f"|{today}")}
+        if kept == stops:
+            return False
+        await self._storage.put(_READING_STOPS_KEY, json.dumps(kept))
+        return True
+
+    async def read_progress(
+        self,
+        entry: ReadEntry,
+        scope: ClinicScope,
+        read: Callable[[], Awaitable[_Read]],
+    ) -> _Read | SourceRefused:
+        """Run a progress read unless a stop holds it, and record a refusal it reports."""
+        source = ReadSource.of(scope)
+        if await self.reading_stop(entry, source, scope.visit_date) is not None:
+            return SourceRefused()
+        result = await read()
+        if isinstance(result, SourceRefused):
+            await self.stop_reading(
+                source, scope.visit_date, ReadingStopReason.ACCESS_DENIED
+            )
+        return result
+
+    async def _reading_stops(self) -> dict[str, Any]:
+        try:
+            loaded = json.loads(await self._storage.get(_READING_STOPS_KEY) or "{}")
+        except (TypeError, ValueError):
+            return {}
+        return loaded if isinstance(loaded, dict) else {}
 
 
 def env_field(value: Any, key: str, default: Any = None) -> Any:

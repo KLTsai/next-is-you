@@ -27,6 +27,7 @@ from next_is_you.domain import (
     QueueObservation,
     ReadFailed,
     ReadSkipped,
+    SourceRefused,
     RosterQuery,
     SourceCapability,
     SupportedDepartment,
@@ -177,7 +178,7 @@ class RegistryHospitalReader:
 
     async def observe(
         self, scope: ClinicScope, now: datetime
-    ) -> QueueObservation | ReadSkipped | ReadFailed | None:
+    ) -> QueueObservation | ReadSkipped | ReadFailed | SourceRefused | None:
         reader = self._reader_for(scope.hospital)
         if reader is None:
             return ReadFailed("unavailable", "no_observation")
@@ -187,7 +188,7 @@ class RegistryHospitalReader:
 
     async def observe_for_start(
         self, scope: ClinicScope, now: datetime
-    ) -> QueueObservation | ReadSkipped | ReadFailed | None:
+    ) -> QueueObservation | ReadSkipped | ReadFailed | SourceRefused | None:
         reader = self._reader_for(scope.hospital)
         if reader is None:
             return ReadFailed("unavailable", "no_observation")

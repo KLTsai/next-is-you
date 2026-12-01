@@ -17,7 +17,13 @@ from next_is_you.domain import (
     MatchQuery,
     RosterQuery,
 )
+from next_is_you.paused_service import (
+    PausedService,
+    ReadingStopReason,
+    ReadSource,
+)
 from next_is_you.scheduler import OutboxScheduler
+from send_gate_support import LocalDurableStorage
 
 from next_is_you.persistence import (
     CloudflareD1Store,
@@ -25,6 +31,7 @@ from next_is_you.persistence import (
 )
 
 
+LOCAL = {"NIY006_LOCAL_TEST_MODE": "1", "NIY_ENVIRONMENT": "local-test"}
 TAIPEI = timezone(timedelta(hours=8))
 
 
@@ -160,9 +167,13 @@ async def _state(database: LocalD1, visit_id: str) -> str:
 
 
 def _scheduler(
-    repository: VisitRepository, reader: FakeRosterReader
+    repository: VisitRepository,
+    reader: FakeRosterReader,
+    paused: PausedService | None = None,
 ) -> OutboxScheduler:
-    return OutboxScheduler(repository, reader, None, lambda: taipei(2026, 11, 9))
+    return OutboxScheduler(
+        repository, reader, None, lambda: taipei(2026, 11, 9), paused
+    )
 
 
 @pytest.mark.asyncio
@@ -190,6 +201,32 @@ async def test_sweep_keeps_a_draft_whose_doctor_is_still_scheduled() -> None:
     assert await _state(database, "v-ok") == "draft"
     status, reason = await _source_read(database, "v-ok")
     assert (status, reason) == ("unavailable", "no_observation")
+    assert await _preflight_date(database, "v-ok") == "2026-11-09"
+
+
+@pytest.mark.asyncio
+async def test_sweep_still_reads_the_schedule_under_a_reading_stop() -> None:
+    database = LocalD1()
+    repository = await _repo(database)
+    now = taipei(2026, 11, 9, 14)
+    await _seed_draft(
+        repository, visit_id="v-ok", visit_day=date(2026, 11, 10), now=now
+    )
+    paused = PausedService(LocalDurableStorage(), LOCAL)
+    await paused.stop_reading(
+        ReadSource("ntuh-main", "OPH", ClinicSession.MORNING),
+        date(2026, 11, 9),
+        ReadingStopReason.ACCESS_DENIED,
+    )
+    reader = FakeRosterReader(
+        {
+            ("ntuh-main", "OPH", "2026-11-10"): _draft_match(
+                ClinicSession.MORNING, "03", "合成醫師甲"
+            ),
+        }
+    )
+    plan = await _scheduler(repository, reader, paused).prepare_tick(now)
+    assert plan.drafts_rechecked == 1
     assert await _preflight_date(database, "v-ok") == "2026-11-09"
 
 

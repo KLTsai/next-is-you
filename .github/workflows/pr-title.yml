@@ -3,6 +3,8 @@ name: PR title
 # Squash merge makes the pull request title the one Conventional Commit on
 # main, so a feat, fix or perf title on a change that only touches CI, scripts,
 # tests or docs would make Release Please propose a version nobody can notice.
+# The closing-reference job rides along because it also needs `edited`: the
+# no-mistakes pipeline rewrites bodies after the pull request opens.
 # This is its own workflow, not a job in ci.yml: scripts/delivery_state.py
 # counts exactly seven gate jobs, and `edited` in ci.yml would rerun all of
 # them on every title edit.
@@ -33,3 +35,13 @@ jobs:
         run: |
           set -o pipefail
           git diff --name-only --no-renames "$PR_BASE_SHA...$PR_HEAD_SHA" | python3 scripts/pr_title_gate.py
+
+  closing-reference:
+    name: PR body closing reference
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Reject a backticked issue number after a closing keyword
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: python3 scripts/pr_body_gate.py

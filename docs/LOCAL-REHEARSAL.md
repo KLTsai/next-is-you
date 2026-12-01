@@ -196,9 +196,9 @@ the source control and recheck; do not assume failure means active. If Stop fail
 the visit remains active until the service confirms it: retry and inspect state.
 
 For a recovery hold or unknown notification result, preserve the dataset and
-retry identity and inspect the snapshot. Keep sending held until an authorized
-operator has reconciled restored rows with notification history; the existing
-organizer resume API requires explicit reconciliation confirmation. Stop this
+retry identity and inspect the snapshot. Keep sending held until the captain
+has reconciled restored rows with notification history; the resume API is
+captain-only and requires explicit reconciliation confirmation. Stop this
 local process while investigating. Do not clear D1/DO or blindly resume. Unknown
 outcomes, bounded retries, both send/Stop orderings, authorization, consent,
 withdrawal and recovery holds remain covered by the existing regression tests;

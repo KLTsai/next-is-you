@@ -651,6 +651,7 @@ def test_visit_listing_reports_a_send_interruption_while_it_holds_and_not_after_
             assert (await http.get("/api/organizer/visits")).json() == {
                 "visits": [],
                 "sending_interrupted": False,
+                "is_captain": False,
                 # Empty until #160 and #179 fill it.
                 "paused_services": [],
             }

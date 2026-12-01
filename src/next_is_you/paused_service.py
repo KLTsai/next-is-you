@@ -24,7 +24,7 @@ from datetime import date, datetime
 from enum import StrEnum
 from typing import Any, Awaitable, Callable, Mapping, Protocol, TypeVar
 
-from next_is_you.access import Actor
+from next_is_you.access import Actor, ActorKind
 from next_is_you.domain import ClinicScope, ClinicSession, SourceRefused
 
 # Storage keys. A deployed environment already holds the first two, so they
@@ -127,9 +127,9 @@ def local_test_mode(env: Any) -> bool:
 def may_change_send_interruption(actor: Actor) -> bool:
     """Whether this actor may enter or end a send interruption by hand.
 
-    Today an organizer may, the captain included (#238 narrows it).
+    Only the captain may. Organizers get neither interrupt nor resume.
     """
-    return actor.is_organizer
+    return actor.kind is ActorKind.CAPTAIN
 
 
 class PausedService:

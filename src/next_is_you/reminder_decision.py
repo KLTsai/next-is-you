@@ -244,10 +244,10 @@ def decide_reminders(
     current_number = observation.current_number
     assert current_number is not None
     next_memory = ReminderMemory(current_number, 0)
-    shown = session_highest_called(observation)
+    highest_shown = session_highest_called(observation)
     ahead = _people_ahead(observation, patient_number)
     if ahead is None:
-        return ReminderDecision((), next_memory, shown)
+        return ReminderDecision((), next_memory, highest_shown)
     due = [CHECKED_IN]
     if ahead <= GETTING_CLOSE_AHEAD:
         due.append(GETTING_CLOSE)
@@ -282,7 +282,7 @@ def decide_reminders(
             )
             for kind in pending
         )
-    return ReminderDecision(tuple(owed), next_memory, shown, tuple(blocked))
+    return ReminderDecision(tuple(owed), next_memory, highest_shown, tuple(blocked))
 
 
 def _people_ahead(observation: QueueObservation, patient_number: int) -> int | None:

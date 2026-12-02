@@ -1216,12 +1216,13 @@ async def test_a_start_read_stores_the_highest_called_not_the_light():
 
 
 @pytest.mark.asyncio
-async def test_a_start_read_of_a_clinic_no_read_saw_change_stores_nothing():
+async def test_a_start_read_of_a_clinic_no_read_saw_change_keeps_the_stored_value():
     source = TwoPageSource(PAGE, progress(current=25, highest=30))
     database, gate = await gate_with_visit(source)
     await seed_ntuh_at(database, gate, "v", DAY)
     r = gate.hospital_reader()
     for minute in (0, 2):
         await r.observe(scope(), taipei(15, minute))
+    database.connection.execute("UPDATE visits SET near_last_current_number = 12")
     assert await gate.start_visit("v", taipei(15, 3).isoformat()) == {"state": "active"}
-    assert stored_number(database) is None
+    assert stored_number(database) == 12

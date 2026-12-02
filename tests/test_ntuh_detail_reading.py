@@ -673,7 +673,7 @@ async def test_a_substitute_who_takes_the_clinic_before_it_calls_is_noticed():
     database, gate = await running_visit(source)
     await tick_at(gate, 13, 0)
     await tick_at(gate, 13, 2)
-    assert counts(database, "v")[:2] == ("unavailable", "no_observation")
+    assert counts(database, "v")[:2] == ("unavailable", "clinic_not_started")
     source.listed = with_rows(
         BLANK_LIST, of_doctor("合成醫師丙"), doctor="住院醫師(代)"
     )

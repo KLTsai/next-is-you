@@ -122,6 +122,7 @@ def _full_schedule_hospital(
     return HospitalEntry(
         display_name=display_name,
         reader_type=reader_type,
+        schedule_reader_type=reader_type,
         official_link="https://synthetic-full-schedule.example/progress",
         build_reader=build_reader,
         departments=(SupportedDepartment("OPH", "眼科"),),

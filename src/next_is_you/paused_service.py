@@ -230,6 +230,21 @@ class PausedService:
             )
         return result
 
+    async def read_schedule(
+        self,
+        entry: ReadEntry,
+        source: ReadSource,
+        day: date,
+        read: Callable[[], Awaitable[_Read]],
+    ) -> _Read | SourceRefused:
+        """Run a schedule read unless a stop holds it, and record a refusal it reports."""
+        if await self.reading_stop(entry, source, day) is not None:
+            return SourceRefused()
+        result = await read()
+        if isinstance(result, SourceRefused):
+            await self.stop_reading(source, day, ReadingStopReason.ACCESS_DENIED)
+        return result
+
     async def _reading_stops(self) -> dict[str, Any]:
         try:
             loaded = json.loads(await self._storage.get(_READING_STOPS_KEY) or "{}")

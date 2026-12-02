@@ -15,20 +15,14 @@ from datetime import date, datetime
 from typing import Any, Awaitable, Callable, Mapping
 
 from next_is_you.domain import (
-    ClinicMatch,
-    ClinicRoster,
-    ClinicSession,
     ClinicScope,
     HospitalId,
-    SESSIONS_REFUSED_WHEN_UNLISTED,
     HospitalReader,
-    MatchKind,
-    MatchQuery,
     QueueObservation,
     ReadFailed,
     ReadSkipped,
+    ScheduleReader,
     SourceRefused,
-    RosterQuery,
     SourceCapability,
     SupportedDepartment,
 )
@@ -39,12 +33,6 @@ from next_is_you.ntuh_reader import (
     clinic_room_label,
     forget_other_days as ntuh_forget_other_days,
 )
-
-
-# What a reader must offer to be FULL_SCHEDULE: the picker's roster and the
-# draft check Start and the sweep use. Deriving from both means a reader that
-# implements only one is never offered as full schedule.
-_SCHEDULE_METHODS = ("list_clinics", "match_clinic")
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,13 +52,12 @@ class ReaderDeps:
 class HospitalEntry:
     """What the system knows about one hospital, independent of transport.
 
-    `capability` is derived, never declared: no `reader_type` means
-    unsupported; a reader type that can both list a clinic schedule and check
-    a draft against it (`list_clinics` and `match_clinic`) means full schedule;
-    otherwise current number only. It reads the type, so no reader is built and
-    no transport is touched. Retiring a hospital keeps the entry and
-    sets `reader_type` to `None`; reads then fail closed and the catalog shows
-    it as unsupported.
+    `capability` follows what the entry names, so no reader is built and no
+    transport is touched: no `reader_type` means unsupported; a
+    `schedule_reader_type` (a `ScheduleReader`, ADR 0002 and 0008) means full
+    schedule; otherwise current number only. Retiring a hospital keeps the entry
+    and sets `reader_type` to `None`; reads then fail closed and the catalog
+    shows it as unsupported.
 
     `official_link` is the fixed, server-owned, HTTPS-only progress page link
     (NIY-016); it is never taken from a caller. `build_reader` overrides how a
@@ -80,6 +67,9 @@ class HospitalEntry:
     display_name: str
     reader_type: type | None
     official_link: str
+    # The type that reads this hospital's clinic schedule. When the progress
+    # reader is that type, one instance serves both.
+    schedule_reader_type: type | None = None
     build_reader: Callable[[ReaderDeps], HospitalReader] | None = None
     # Departments the setup picker may offer; empty when none are supported yet.
     departments: tuple[SupportedDepartment, ...] = ()
@@ -99,10 +89,7 @@ class HospitalEntry:
     def capability(self) -> SourceCapability:
         if self.reader_type is None:
             return SourceCapability.UNSUPPORTED
-        if all(
-            callable(getattr(self.reader_type, name, None))
-            for name in _SCHEDULE_METHODS
-        ):
+        if self.schedule_reader_type is not None:
             return SourceCapability.FULL_SCHEDULE
         return SourceCapability.CURRENT_NUMBER_ONLY
 
@@ -114,11 +101,22 @@ class HospitalEntry:
             return self.build_reader(deps)
         return self.reader_type(deps.storage, deps.fetch)
 
+    def make_schedule_reader(
+        self, deps: ReaderDeps, reader: HospitalReader | None
+    ) -> ScheduleReader | None:
+        """This hospital's schedule reader: `reader` itself when it is one, else a new one."""
+        if self.schedule_reader_type is None:
+            return None
+        if isinstance(reader, self.schedule_reader_type):
+            return reader  # type: ignore[return-value]
+        return self.schedule_reader_type(deps.storage, deps.fetch)
+
 
 HOSPITAL_REGISTRY: Mapping[HospitalId, HospitalEntry] = {
     NTUH_MAIN_ID: HospitalEntry(
         display_name="臺大醫院總院",
         reader_type=NtuhProgressReader,
+        schedule_reader_type=NtuhProgressReader,
         official_link=(
             "https://registration.ntuh.gov.tw/WebReg/WebReg/"
             "ClinicCurrentLightNo?vHospCode=T0"
@@ -195,6 +193,7 @@ class RegistryHospitalReader:
     def __init__(self, deps: ReaderDeps) -> None:
         self._deps = deps
         self._readers: dict[HospitalId, HospitalReader] = {}
+        self._schedule_readers: dict[HospitalId, ScheduleReader] = {}
 
     async def observe(
         self, scope: ClinicScope, now: datetime
@@ -216,53 +215,18 @@ class RegistryHospitalReader:
             return ReadFailed("scope_mismatch", "scope_mismatch")
         return await reader.observe_for_start(scope, now)
 
-    async def list_clinics(self, query: RosterQuery, now: datetime) -> ClinicRoster:
-        if capability_of(query.hospital) is not SourceCapability.FULL_SCHEDULE:
-            return ClinicRoster(False, (), "unsupported")
-        if not offers_department(query.hospital, query.department_code):
-            return ClinicRoster(False, (), "scope_mismatch")
-        reader = self._reader_for(query.hospital)
-        lister = getattr(reader, "list_clinics", None)
-        if lister is None:
-            return ClinicRoster(False, (), "no_observation")
-        return await lister(query, now)
-
-    async def match_clinic(self, query: MatchQuery, now: datetime) -> ClinicMatch:
-        if capability_of(query.hospital) is not SourceCapability.FULL_SCHEDULE:
-            return ClinicMatch(MatchKind.NOT_APPLICABLE)
-        if not offers_department(query.hospital, query.department_code):
-            return ClinicMatch(MatchKind.UNAVAILABLE, reason="scope_mismatch")
-        reader = self._reader_for(query.hospital)
-        matcher = getattr(reader, "match_clinic", None)
-        if matcher is None:
-            return ClinicMatch(MatchKind.UNAVAILABLE, reason="no_observation")
-        return await matcher(query, now)
-
-    async def offered_sessions(
-        self, query: RosterQuery, now: datetime
-    ) -> frozenset[ClinicSession] | None:
-        """The sessions the hospital's published schedule lists, or `None`."""
-        if capability_of(query.hospital) is not SourceCapability.FULL_SCHEDULE:
+    def schedule_reader(self, hospital: HospitalId) -> ScheduleReader | None:
+        """The reader of this hospital's clinic schedule, or `None` when it has none."""
+        cached = self._schedule_readers.get(hospital)
+        if cached is not None:
+            return cached
+        entry = HOSPITAL_REGISTRY.get(hospital)
+        if entry is None:
             return None
-        if not offers_department(query.hospital, query.department_code):
-            return None
-        lister = getattr(self._reader_for(query.hospital), "offered_sessions", None)
-        return None if lister is None else await lister(query, now)
-
-    async def session_offered(
-        self, query: RosterQuery, session: ClinicSession, now: datetime
-    ) -> bool | None:
-        """Whether the hospital's published schedule lists `session` that day.
-
-        Save, edit and Start ask this one question (#183); the picker lists the same schedule.
-        `None` when the schedule cannot say, so nothing is refused on a guess.
-        """
-        if capability_of(query.hospital) is not SourceCapability.FULL_SCHEDULE:
-            return None
-        if session not in SESSIONS_REFUSED_WHEN_UNLISTED:
-            return None
-        sessions = await self.offered_sessions(query, now)
-        return None if sessions is None else session in sessions
+        reader = entry.make_schedule_reader(self._deps, self._reader_for(hospital))
+        if reader is not None:
+            self._schedule_readers[hospital] = reader
+        return reader
 
     def _reader_for(self, hospital: HospitalId) -> HospitalReader | None:
         cached = self._readers.get(hospital)

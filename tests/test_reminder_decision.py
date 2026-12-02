@@ -1,8 +1,16 @@
+from dataclasses import replace
 from datetime import date
 
 import pytest
 
-from next_is_you.domain import ClinicScope, ClinicSession, QueueObservation
+from next_is_you.domain import (
+    ClinicScope,
+    ClinicSession,
+    ExpectedCall,
+    NumberState,
+    NumberStatus,
+    QueueObservation,
+)
 from next_is_you.reminder_decision import (
     ReminderMemory,
     ReminderState,
@@ -26,12 +34,32 @@ def scope() -> ClinicScope:
     )
 
 
-def observation(scope: ClinicScope, current_number: int, *, trustworthy: bool = True):
+def observation(
+    scope: ClinicScope,
+    current_number: int = 70,
+    *,
+    trustworthy: bool = True,
+    highest: int | None = None,
+    numbers: tuple[NumberStatus, ...] | None = None,
+    expected: tuple[ExpectedCall, ...] = (),
+):
     return QueueObservation(
         scope=scope,
         observed_at="2026-09-27T13:00:00+08:00",
         current_number=current_number,
         trustworthy_current=trustworthy,
+        highest_called_number=highest,
+        numbers=numbers,
+        expected=expected,
+        called_in_session=True,
+    )
+
+
+def queue(ahead: int, *, patient: int = 85, own: NumberState = "checked_in"):
+    """The listed numbers of a clinic: `ahead` checked-in numbers below the patient's."""
+    return (
+        *(NumberStatus(patient - 1 - index, "checked_in") for index in range(ahead)),
+        NumberStatus(patient, own),
     )
 
 
@@ -45,9 +73,13 @@ def state(
     )
 
 
+CLINIC = "台大內科 07診"
+
+
 def decide(scope, read, recipients=("family-a",), *, patient=85, current=None):
     return decide_reminders(
         expected_scope=scope,
+        clinic=CLINIC,
         patient_number=patient,
         observation=read,
         recipients=recipients,
@@ -56,67 +88,213 @@ def decide(scope, read, recipients=("family-a",), *, patient=85, current=None):
 
 
 def owed(decision) -> tuple[tuple[str, str], ...]:
-    return tuple((item.recipient_id, item.kind) for item in decision.reminders)
+    return tuple(
+        (item.recipient_id, item.kind)
+        for item in decision.reminders
+        if not item.skipped
+    )
 
 
-@pytest.mark.parametrize("current", [82, 83, 84])
-def test_near_window_remind_every_selected_recipient_on_a_move(scope, current):
+def skipped(decision) -> tuple[str, ...]:
+    return tuple(item.kind for item in decision.reminders if item.skipped)
+
+
+def sent(kind: str, recipient: str = "family-a", outcome: str = "accepted"):
+    return (recipient, kind, outcome)
+
+
+CHECKED_IN_12_AHEAD = (
+    "台大內科 07診：85 號已報到，前面約 12 人。"
+    "叫號順序可能變動，系統會盡量在快輪到時通知你，但可能來不及，離開診間附近前請留意。"
+)
+
+
+def test_a_checked_in_number_is_told_how_many_people_are_ahead(scope):
+    decision = decide(scope, observation(scope, numbers=queue(12)))
+
+    assert owed(decision) == (("family-a", "checked_in"),)
+    assert decision.reminders[0].text == CHECKED_IN_12_AHEAD
+
+
+def test_the_checked_in_text_names_the_highest_called_only_when_the_read_has_one(scope):
+    decision = decide(scope, observation(scope, highest=27, numbers=queue(12)))
+
+    assert decision.reminders[0].text == (
+        "台大內科 07診：85 號已報到，已叫最大號 27，前面約 12 人。"
+        "叫號順序可能變動，系統會盡量在快輪到時通知你，但可能來不及，離開診間附近前請留意。"
+    )
+
+
+def test_getting_close_comes_at_8_people_ahead_and_almost_turn_at_5(scope):
+    getting_close = decide(
+        scope,
+        observation(scope, numbers=queue(8)),
+        current=state(stored=(sent("checked_in"),)),
+    )
+    almost = decide(
+        scope,
+        observation(scope, highest=27, numbers=queue(5)),
+        current=state(stored=(sent("checked_in"), sent("getting_close"))),
+    )
+
+    assert owed(getting_close) == (("family-a", "getting_close"),)
+    assert getting_close.reminders[0].text == (
+        "台大內科 07診：85 號前面約剩 8 人，可以開始往診間走了。"
+    )
+    assert owed(almost) == (("family-a", "almost_turn"),)
+    assert almost.reminders[0].text == (
+        "台大內科 07診：85 號快輪到了，已叫最大號 27，請回到診間門口等候。"
+    )
+
+
+def test_getting_close_names_the_highest_called_when_the_read_has_one(scope):
     decision = decide(
         scope,
-        observation(scope, current),
-        ("family-a", "family-b"),
-        current=state(last=81),
+        observation(scope, highest=27, numbers=queue(7)),
+        current=state(stored=(sent("checked_in"),)),
     )
 
-    assert owed(decision) == (("family-a", "near"), ("family-b", "near"))
-    assert decision.reminders[0].text == "候診進度已接近您的號碼，請留意現場叫號。"
-    assert decision.memory == ReminderMemory(current, 0)
-    assert decision.current_number == current
+    assert decision.reminders[0].text == (
+        "台大內科 07診：85 號前面約剩 7 人，已叫最大號 27，可以開始往診間走了。"
+    )
 
 
-def test_first_in_window_read_reminds_when_no_previous_scheduled_read(scope):
-    decision = decide(scope, observation(scope, 82))
+def test_a_number_listed_in_expected_calls_is_almost_turn_whatever_is_ahead(scope):
+    decision = decide(
+        scope,
+        observation(
+            scope, numbers=queue(12), expected=(ExpectedCall(85, "sequential"),)
+        ),
+        current=state(stored=(sent("checked_in"), sent("getting_close"))),
+    )
 
-    assert owed(decision) == (("family-a", "near"),)
-
-
-def test_same_number_as_previous_scheduled_read_owes_nothing(scope):
-    decision = decide(scope, observation(scope, 83), current=state(last=83))
-
-    assert owed(decision) == ()
-    assert decision.memory == ReminderMemory(83, 0)
-
-
-def test_moving_backward_inside_the_window_reminds_again(scope):
-    decision = decide(scope, observation(scope, 83), current=state(last=84))
-
-    assert owed(decision) == (("family-a", "near"),)
+    assert owed(decision) == (("family-a", "almost_turn"),)
 
 
-def test_recipient_at_the_near_cap_gets_no_further_reminder(scope):
-    stored = tuple(("family-a", "near", "accepted") for _ in range(20)) + tuple(
-        ("family-b", "near", "superseded") for _ in range(19)
+def test_only_the_most_urgent_is_sent_and_the_others_count_as_sent(scope):
+    decision = decide(scope, observation(scope, numbers=queue(4)))
+
+    assert owed(decision) == (("family-a", "almost_turn"),)
+    assert sorted(skipped(decision)) == ["checked_in", "getting_close"]
+    assert "快輪到了" in decision.reminders[-1].text
+
+
+def test_each_reminder_is_sent_once_and_a_later_rise_does_not_re_arm_it(scope):
+    stored = (sent("checked_in"), sent("getting_close"), sent("almost_turn"))
+
+    assert (
+        decide(
+            scope, observation(scope, numbers=queue(4)), current=state(stored=stored)
+        ).reminders
+        == ()
+    )
+    assert (
+        decide(
+            scope, observation(scope, numbers=queue(12)), current=state(stored=stored)
+        ).reminders
+        == ()
+    )
+    # A skipped reminder holds its kind too.
+    held = (
+        sent("checked_in", outcome="skipped"),
+        sent("getting_close", outcome="skipped"),
+        sent("almost_turn"),
+    )
+    assert (
+        decide(
+            scope, observation(scope, numbers=queue(7)), current=state(stored=held)
+        ).reminders
+        == ()
+    )
+
+
+def test_people_ahead_are_the_checked_in_and_being_seen_numbers_below_the_patients(
+    scope,
+):
+    numbers = (
+        NumberStatus(80, "in_consultation"),
+        NumberStatus(81, "checked_in"),
+        NumberStatus(82, "not_checked_in"),
+        NumberStatus(83, "first_visit"),
+        NumberStatus(86, "checked_in"),
+        NumberStatus(85, "checked_in"),
+    )
+    decision = decide(scope, observation(scope, numbers=numbers))
+
+    assert "前面約 2 人" in decision.reminders[0].text
+
+
+def test_the_current_light_alone_never_triggers_a_reminder(scope):
+    for light in (60, 82, 84, 85):
+        assert (
+            decide(
+                scope,
+                observation(scope, light, numbers=queue(12, own="not_checked_in")),
+            ).reminders
+            == ()
+        )
+
+
+def test_a_read_that_lists_no_numbers_is_never_counted_as_nobody_ahead(scope):
+    decision = decide(scope, observation(scope, 84, numbers=None))
+
+    assert decision.reminders == ()
+    assert decision.memory == ReminderMemory(84, 0)
+
+
+@pytest.mark.parametrize("own", ["not_checked_in", "first_visit", "in_consultation"])
+def test_a_number_that_is_not_checked_in_gets_none_of_them(scope, own):
+    assert decide(scope, observation(scope, numbers=queue(3, own=own))).reminders == ()
+
+
+def test_a_number_the_page_does_not_list_gets_none_of_them(scope):
+    numbers = tuple(item for item in queue(3) if item.number != 85)
+
+    assert decide(scope, observation(scope, numbers=numbers)).reminders == ()
+
+
+def test_a_check_in_order_clinic_gets_none_of_them(scope):
+    read = replace(observation(scope, numbers=queue(3)), check_in_order=True)
+
+    assert decide(scope, read).reminders == ()
+
+
+def test_a_recipient_already_told_is_not_told_again_while_another_is(scope):
+    decision = decide(
+        scope,
+        observation(scope, numbers=queue(12)),
+        ("family-a", "family-b"),
+        current=state(stored=(sent("checked_in"),)),
+    )
+
+    assert owed(decision) == (("family-b", "checked_in"),)
+
+
+def test_a_recipient_at_the_cap_of_8_gets_no_reminder_and_is_reported(scope):
+    kinds = (
+        "check_in_soon",
+        "passed",
+        "check_in_order",
+        "left_list",
+        "left_list_not_checked_in",
+        "unavailable",
+    )
+    stored = tuple(sent(kind) for kind in kinds) + (
+        sent("checked_in"),
+        sent("getting_close"),
     )
     decision = decide(
         scope,
-        observation(scope, 83),
+        observation(scope, numbers=queue(4)),
         ("family-a", "family-b"),
-        current=state(last=82, stored=stored),
+        current=state(stored=stored),
     )
 
-    assert owed(decision) == (("family-b", "near"),)
-    assert decision.memory == ReminderMemory(83, 0)
+    assert owed(decision) == (("family-b", "almost_turn"),)
+    assert decision.cap_blocked == ("family-a",)
 
 
-@pytest.mark.parametrize("current", [81, 85, 86])
-def test_outside_near_window_never_reminds_or_catches_up(scope, current):
-    decision = decide(scope, observation(scope, current), current=state(last=70))
-
-    assert owed(decision) == ()
-    assert decision.memory == ReminderMemory(current, 0)
-
-
-def test_untrusted_or_wrong_scope_read_owes_no_near_reminder(scope):
+def test_untrusted_or_wrong_scope_read_owes_no_checked_in_reminder(scope):
     other_scope = ClinicScope(
         hospital=scope.hospital,
         visit_date=scope.visit_date,
@@ -127,7 +305,9 @@ def test_untrusted_or_wrong_scope_read_owes_no_near_reminder(scope):
         room_code=scope.room_code,
     )
     decision = decide(
-        scope, observation(other_scope, 82), current=state(last=70, unusable=1)
+        scope,
+        observation(other_scope, 82, numbers=queue(3)),
+        current=state(last=70, unusable=1),
     )
 
     assert owed(decision) == ()
@@ -178,7 +358,7 @@ def test_a_warning_the_cap_stops_is_reported_for_that_recipient_only(scope):
     assert decision.cap_blocked == ("family-a",)
 
 
-def test_skipped_reminders_and_near_ones_do_not_count_toward_the_cap(scope):
+def test_skipped_reminders_and_legacy_near_rows_do_not_count_toward_the_cap(scope):
     stored = (
         tuple(("family-a", "near", "accepted") for _ in range(10))
         + (("family-a", "passed", "skipped"),) * 1
@@ -195,8 +375,8 @@ def test_skipped_reminders_and_near_ones_do_not_count_toward_the_cap(scope):
 
 def test_a_read_run_again_from_the_same_state_owes_the_same(scope):
     # A tick cut off before its commit leaves the state as it was.
-    first = decide(scope, observation(scope, 83), current=state(last=82))
-    second = decide(scope, observation(scope, 83), current=state(last=82))
+    first = decide(scope, observation(scope, numbers=queue(4)), current=state(last=82))
+    second = decide(scope, observation(scope, numbers=queue(4)), current=state(last=82))
 
     assert first == second
 

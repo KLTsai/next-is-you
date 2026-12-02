@@ -14,7 +14,7 @@ import pytest
 from next_is_you.domain import ReadSkipped
 from next_is_you.ntuh_reader import FetchedPage
 from ntuh_reads import listing, progress
-from ntuh_detail_support import BLANK_LIST, kinds, running_visit, tick_at
+from ntuh_detail_support import BLANK_LIST, QUEUE_28, kinds, running_visit, tick_at
 from ntuh_reader_support import (
     DAY,
     PAGE,
@@ -66,10 +66,10 @@ async def test_a_page_that_fails_before_the_first_read_neither_blocks_nor_messag
     # The source is healthy by the first read, and nothing earlier is held against it.
     source.listed, source.detail = PAGE, progress()
     await tick_at(gate, 12, 30)
-    source.detail = progress(current=25, highest=25)
+    source.detail = progress(current=25, highest=25, numbers=QUEUE_28)
     await tick_at(gate, 12, 32)
     assert counts(database, "v") == ("usable", "none", 0)
-    assert await kinds(gate) == ["near"]
+    assert await kinds(gate) == ["checked_in"]
 
 
 @pytest.mark.asyncio
@@ -126,9 +126,10 @@ async def test_a_clinic_that_first_calls_late_in_its_session_is_still_followed()
     source = TwoPageSource(BLANK_LIST, progress())
     _, gate = await running_visit(source)
     await tick_every_minute(gate, taipei(12, 30), taipei(17, 59))
-    source.listed, source.detail = PAGE, progress(current=25, highest=25)
+    source.listed = PAGE
+    source.detail = progress(current=25, highest=25, numbers=QUEUE_28)
     await tick_every_minute(gate, taipei(18, 0), taipei(18, 2))
-    assert await kinds(gate) == ["near"]
+    assert await kinds(gate) == ["checked_in"]
 
 
 @pytest.mark.asyncio

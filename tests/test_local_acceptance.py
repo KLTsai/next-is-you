@@ -30,6 +30,17 @@ from local_acceptance_support import (
 # These journeys serve the built UI from dist/ through create_app.
 pytestmark = pytest.mark.usefixtures("built_ui")
 
+# Patient 85 is checked in with 12 checked-in numbers below it, so a usable read
+# owes the first checked-in reminder.
+CHECKED_IN_OBSERVATION = {
+    "current_number": 70,
+    "trustworthy": True,
+    "progress": {
+        "called_in_session": True,
+        "numbers": [[number, "checked_in", None] for number in range(73, 86)],
+    },
+}
+
 
 def test_local_http_acceptance_journey() -> None:
     async def scenario() -> None:
@@ -159,7 +170,7 @@ def test_local_http_acceptance_journey() -> None:
 
             configured = await http.post(
                 "/__niy006_test/observation",
-                json={"current_number": 82, "trustworthy": True},
+                json=CHECKED_IN_OBSERVATION,
             )
             assert configured.json() == {"configured": True}
             started = await http.post(
@@ -177,7 +188,7 @@ def test_local_http_acceptance_journey() -> None:
                 assert tick.json()["events_created"] == 0
             await http.post(
                 "/__niy006_test/observation",
-                json={"current_number": 82, "trustworthy": True},
+                json=CHECKED_IN_OBSERVATION,
             )
             first_alert = await http.post("/__niy006_test/tick", json={"now": NOW_TEXT})
             assert first_alert.json()["events_created"] == 1
@@ -192,7 +203,7 @@ def test_local_http_acceptance_journey() -> None:
             requests = snapshot.json()["line_requests"]
             assert [
                 (event["recipient_id"], event["event_kind"]) for event in events
-            ] == [("selected-family", "near")]
+            ] == [("selected-family", "checked_in")]
             assert len(requests) == 1, (snapshot.json(), first_alert.json())
             assert requests[0]["outbox_persisted"] is True
             assert (
@@ -210,7 +221,7 @@ def test_local_http_acceptance_journey() -> None:
             assert stopped.json() == {"state": "stopped"}
             await http.post(
                 "/__niy006_test/observation",
-                json={"current_number": 82, "trustworthy": True},
+                json=CHECKED_IN_OBSERVATION,
             )
             after_stop = await http.post(
                 "/__niy006_test/tick",
@@ -449,7 +460,7 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
 
                 configured = page.request.post(
                     f"{origin}/__niy006_test/observation",
-                    data={"current_number": 82, "trustworthy": True},
+                    data=CHECKED_IN_OBSERVATION,
                 )
                 assert configured.status == 200
                 first_draft.get_by_role("button", name="重新檢查並開始").click()
@@ -541,14 +552,16 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
                 page.get_by_role("button", name="重新整理").click()
                 expect(page.get_by_text(interruption_text)).to_have_count(0)
 
-                for current, tick_at in (
-                    (85, NOW_TEXT),
-                    (86, "2026-09-27T13:02:00Z"),
-                    (82, "2026-09-27T13:03:00Z"),
+                for observation, tick_at in (
+                    ({"current_number": 85, "trustworthy": True}, NOW_TEXT),
+                    (
+                        {"current_number": 86, "trustworthy": True},
+                        "2026-09-27T13:02:00Z",
+                    ),
+                    (CHECKED_IN_OBSERVATION, "2026-09-27T13:03:00Z"),
                 ):
                     page.request.post(
-                        f"{origin}/__niy006_test/observation",
-                        data={"current_number": current, "trustworthy": True},
+                        f"{origin}/__niy006_test/observation", data=observation
                     )
                     page.request.post(
                         f"{origin}/__niy006_test/tick", data={"now": tick_at}
@@ -597,7 +610,7 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
                 assert "草稿" in first_draft.locator(".state").inner_text()
                 page.request.post(
                     f"{origin}/__niy006_test/observation",
-                    data={"current_number": 82, "trustworthy": True},
+                    data=CHECKED_IN_OBSERVATION,
                 )
                 page.request.post(
                     f"{origin}/__niy006_test/tick",
@@ -614,7 +627,7 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
         for row in database.connection.execute(
             "SELECT recipient_id, event_kind, outcome FROM outbound_events"
         ).fetchall()
-    ] == [("selected-family", "near", "accepted")]
+    ] == [("selected-family", "checked_in", "accepted")]
     requests = json.loads(gate.ctx.storage.values["test_line_requests"])
     assert len(requests) == 1
     assert requests[0]["outbox_persisted"] is True

@@ -36,6 +36,7 @@ from next_is_you.ntuh_reader import (
     HOSPITAL_ID as NTUH_MAIN_ID,
     Fetcher,
     NtuhProgressReader,
+    clinic_room_label,
     forget_other_days as ntuh_forget_other_days,
 )
 
@@ -89,6 +90,10 @@ class HospitalEntry:
     # Taipei day. Called with the storage alone, so it runs while reading is off
     # or held and after the reader is retired. `None` when a reader keeps nothing.
     forget_other_days: Callable[[Any, date], Awaitable[None]] | None = None
+    # How families call the hospital in a reminder (`台大`), and how its clinic code
+    # reads as a room (`07診`). Both fall back to the full name and the raw code.
+    short_name: str = ""
+    room_label: Callable[[str], str | None] | None = None
 
     @property
     def capability(self) -> SourceCapability:
@@ -122,6 +127,8 @@ HOSPITAL_REGISTRY: Mapping[HospitalId, HospitalEntry] = {
         departments=(SupportedDepartment("OPH", "眼科"),),
         clinic_code_labels=("診間", "醫師", "門診別"),
         forget_other_days=ntuh_forget_other_days,
+        short_name="台大",
+        room_label=clinic_room_label,
     ),
     # No reader until Issue #44 evidences a usable Shin Kong source; until then
     # it is offered to no one and reads fail closed.
@@ -159,6 +166,19 @@ def capability_of(hospital: HospitalId) -> SourceCapability:
     """What a hospital's source exposes, defaulting to unsupported if unknown."""
     entry = HOSPITAL_REGISTRY.get(hospital)
     return entry.capability if entry is not None else SourceCapability.UNSUPPORTED
+
+
+def clinic_name(scope: ClinicScope) -> str:
+    """The clinic as a reminder names it, for example `台大內科 07診`."""
+    entry = HOSPITAL_REGISTRY.get(scope.hospital)
+    if entry is None:
+        return f"{scope.department_code} {scope.clinic_code}"
+    department = next(
+        (d.display_name for d in entry.departments if d.code == scope.department_code),
+        scope.department_code,
+    )
+    room = entry.room_label(scope.clinic_code) if entry.room_label else None
+    return f"{entry.short_name or entry.display_name}{department} {room or scope.clinic_code}"
 
 
 def offers_department(hospital: HospitalId, department_code: str) -> bool:

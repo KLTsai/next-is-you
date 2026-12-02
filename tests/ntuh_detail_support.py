@@ -7,6 +7,14 @@ from ntuh_reader_support import DAY, gate_with_visit, page_with, seed_ntuh_at, t
 
 
 BLANK_LIST = page_with("")
+# Patient 28 is checked in with 12 checked-in people ahead: only the first
+# checked-in reminder is due. No highest called of the tests lies in it.
+QUEUE_28 = tuple((number, "checked_in") for number in (*range(2, 14), 28))
+
+
+def queue_28(ahead: int):
+    """Patient 28 checked in with `ahead` checked-in people in front of them."""
+    return tuple((number, "checked_in") for number in (*range(28 - ahead, 28), 28))
 
 
 async def running_visit(source, *, patient: int = 28, session: str = "afternoon"):

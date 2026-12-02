@@ -17,6 +17,7 @@ from next_is_you.domain import (
     ReadSkipped,
     SourceRefused,
 )
+from next_is_you.hospital_registry import clinic_name
 from next_is_you.line_messaging import LinePushResult
 from next_is_you.paused_service import PausedService, ReadEntry, ReadSource
 from next_is_you.persistence import VisitRepository
@@ -185,6 +186,7 @@ class OutboxScheduler:
             recipients = tuple(str(row["recipient_id"]) for row in selected_rows)
             decision = decide_reminders(
                 expected_scope=scope,
+                clinic=clinic_name(scope),
                 patient_number=int(visit["patient_number"]),
                 observation=observation,
                 recipients=recipients,

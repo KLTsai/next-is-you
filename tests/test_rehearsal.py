@@ -12,6 +12,17 @@ from playwright.sync_api import expect, sync_playwright
 from screens import PHONE
 from rehearsal_support import rehearsal
 
+# Patient 85 is checked in with 12 checked-in numbers below it, so a usable read
+# owes the first checked-in reminder.
+CHECKED_IN_OBSERVATION = {
+    "current_number": 70,
+    "trustworthy": True,
+    "progress": {
+        "called_in_session": True,
+        "numbers": [[number, "checked_in", None] for number in range(73, 86)],
+    },
+}
+
 
 def control(page, origin, operation, data=None):
     response = page.request.post(
@@ -80,7 +91,7 @@ def test_rehearsal_started_reminder_keeps_its_last_recipient(tmp_path, screen):
                     page,
                     origin,
                     "observation",
-                    {"current_number": 82, "trustworthy": True},
+                    CHECKED_IN_OBSERVATION,
                 )
                 assert page.request.post(origin + "/__niy006_test/alarm").ok
                 page.get_by_role("button", name="重新整理").click()
@@ -178,7 +189,7 @@ def test_rehearsal_stop_shows_stopping_while_fake_line_request_is_in_flight(
                     page,
                     origin,
                     "observation",
-                    {"current_number": 82, "trustworthy": True},
+                    CHECKED_IN_OBSERVATION,
                 )
                 control(page, origin, "line-mode", {"mode": "wait"})
                 page.evaluate(
@@ -357,12 +368,12 @@ def test_rehearsal_expired_reminder_can_be_corrected_and_restarted_without_dupli
                     page,
                     origin,
                     "observation",
-                    {"current_number": 82, "trustworthy": True},
+                    CHECKED_IN_OBSERVATION,
                 )
                 assert page.request.post(origin + "/__niy006_test/alarm").ok
                 first = control(page, origin, "snapshot")
                 assert len(first["events"]) == len(first["line_requests"]) == 1
-                assert first["events"][0]["event_kind"] == "near"
+                assert first["events"][0]["event_kind"] == "checked_in"
                 control(page, origin, "tick", {"now": expired_at.isoformat()})
                 page.get_by_role("button", name="重新整理").click()
                 card = page.locator(
@@ -409,7 +420,7 @@ def test_rehearsal_expired_reminder_can_be_corrected_and_restarted_without_dupli
                     page,
                     origin,
                     "observation",
-                    {"current_number": 82, "trustworthy": True},
+                    CHECKED_IN_OBSERVATION,
                 )
                 draft.locator('[data-start="rehearsal-expired-restart"]').click()
                 active = page.locator(
@@ -581,7 +592,16 @@ def test_rehearsal_ui_retains_drafts_and_deduplicates_after_process_restart(
                     page,
                     origin,
                     "observation",
-                    {"current_number": 83, "trustworthy": True},
+                    {
+                        "current_number": 70,
+                        "trustworthy": True,
+                        "progress": {
+                            "called_in_session": True,
+                            "numbers": [
+                                [number, "checked_in", None] for number in range(74, 87)
+                            ],
+                        },
+                    },
                 )
                 assert page.request.post(origin + "/__niy006_test/alarm").ok
                 first = control(page, origin, "snapshot")

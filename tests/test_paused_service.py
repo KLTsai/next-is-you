@@ -18,7 +18,13 @@ from next_is_you.paused_service import (
     SendInterruptionReason,
     may_change_send_interruption,
 )
-from send_gate_support import LocalDurableStorage, make_gate, seed, tick
+from send_gate_support import (
+    LocalDurableStorage,
+    make_gate,
+    seed,
+    set_checked_in,
+    tick,
+)
 from worker import LineLoginSettings, create_app
 
 LOCAL = {"NIY006_LOCAL_TEST_MODE": "1", "NIY_ENVIRONMENT": "local-test"}
@@ -177,7 +183,7 @@ async def test_with_an_interruption_entered_the_tick_sends_nothing_until_it_is_r
     database = LocalD1()
     gate = make_gate(database)
     await seed(gate)
-    await gate.set_test_observation(82)
+    await set_checked_in(gate, 12)
     paused = PausedService(gate.ctx.storage, gate.env)
     await paused.interrupt_send(SendInterruptionReason.LEDGER_MISMATCH)
 

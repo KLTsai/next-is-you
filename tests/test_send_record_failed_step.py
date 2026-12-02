@@ -32,7 +32,13 @@ from next_is_you.identity import IdentityRepository
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.send_gate import SystemSendGate
 from local_d1 import LocalD1
-from send_gate_support import Clock, LocalDurableStorage, make_gate, seed
+from send_gate_support import (
+    Clock,
+    LocalDurableStorage,
+    make_gate,
+    seed,
+    set_checked_in,
+)
 from worker import create_app
 
 SECRET = "failed-step-test-secret-with-at-least-32-bytes"
@@ -151,7 +157,10 @@ async def running(
     database = HookedD1()
     gate = make_gate(database, storage)
     await seed(gate)
-    await gate.set_test_observation(current, trustworthy=current is not None)
+    if current is None:
+        await gate.set_test_observation(None, trustworthy=False)
+    else:
+        await set_checked_in(gate, 12)
     return database, gate
 
 

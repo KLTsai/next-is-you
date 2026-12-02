@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from send_gate_support import LocalContext, LocalDurableStorage
+from send_gate_support import LocalContext, LocalDurableStorage, checked_in
 from local_d1 import LocalD1
 from next_is_you import local_test_runtime, send_gate
 from next_is_you.persistence import CloudflareD1Store, Statement, VisitRepository
@@ -160,7 +160,7 @@ async def _due_reminder_gate(
     context = LocalContext()
     seeding = SystemSendGate(context, {"DB": database, **_vars(LOCAL_TEST_CONFIG)})
     assert await seeding.seed_test_visit("v1", "r1", "2026-09-27", 85, TICK_TIME)
-    assert await seeding.set_test_observation(82)
+    assert await seeding.set_test_observation(70, progress=checked_in(12))
     gate = SystemSendGate(context, {"DB": database, **env_vars})
     gate.hospital_reader_override = local_test_runtime.LocalTestHospitalReader(
         context.storage

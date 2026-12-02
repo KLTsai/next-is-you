@@ -143,36 +143,33 @@ A field it does not know, or a value it cannot hold, is refused with `400` and
 that calls by check-in order: both send nothing, keep their progress fields, and
 need no `current_number`. Start the visit before setting either.
 
-For patient number `85`, set a near observation at `82` and run the alarm now:
+For patient number `85`, list the number as checked in with 12 people ahead and
+run the alarm now:
 
 ```sh
 curl --fail-with-body -X POST http://127.0.0.1:8787/__niy006_test/observation \
   -H 'content-type: application/json' \
-  --data '{"current_number":82,"trustworthy":true}'
+  --data '{"current_number":70,"trustworthy":true,"progress":{"called_in_session":true,"numbers":[[85,"checked_in",null],[60,"checked_in",null],[61,"checked_in",null],[62,"checked_in",null],[63,"checked_in",null],[64,"checked_in",null],[65,"checked_in",null],[66,"checked_in",null],[67,"checked_in",null],[68,"checked_in",null],[69,"checked_in",null],[70,"in_consultation",null],[71,"checked_in",null]]}}'
 curl --fail-with-body -X POST http://127.0.0.1:8787/__niy006_test/alarm
 curl --fail-with-body -X POST http://127.0.0.1:8787/__niy006_test/snapshot \
   -H 'content-type: application/json' --data '{}'
 ```
 
-Expected for this first in-window read: one `near` event, `outcome: accepted`,
+Expected for this first read: one `checked_in` event, `outcome: accepted`,
 `attempt_count: 1`, and one fake `line_requests` entry with the same `retry_key`
-and `outbox_persisted: true`. If the saved patient number changed, choose a trusted
-current number 1-3 below it. The snapshot may include earlier events when reusing
+and `outbox_persisted: true`. The snapshot may include earlier events when reusing
 a dataset; compare the selected visit/event rather than assuming the global
 count always starts at zero.
 
-The near reminder repeats as the called number moves inside the window (the 3
-numbers before the patient number). Set the observation to `83`, invoke the hook,
-and snapshot again: a second `near` event is created because the number moved
-from `82` to `83`. Each move inside the window that reaches a number different
-from the previous scheduled read sends another reminder (forward, backward, or
-re-entering after leaving), up to 20 per visit and recipient; the target number
-itself and numbers past it send none. Each reminder is its own event with its own
-`retry_key`.
+Each reminder is sent once. Set 5 or fewer checked-in numbers below `85` (for
+example, drop `60` to `67` from the list), invoke the hook, and snapshot again:
+the next event is `almost_turn`, and `getting_close` is stored as `skipped`
+because it was due in the same read. Raising the number of people ahead again
+sends nothing. Each reminder is its own event with its own `retry_key`.
 
 Invoke the same hook again at the same observed number. Stop the process with
 Ctrl-C, restart with the same command, then invoke it again and inspect the
-snapshot. Reading the same number creates no further event: the existing event
+snapshot. Reading the same list creates no further event: the existing event
 IDs, retry keys, outcomes, attempt counts and request history must remain,
 without an additional request. Both D1 history and the DO fake-request log are
 durable; a blank/reset request counter is not deduplication evidence. UI refresh
@@ -209,7 +206,7 @@ an Active reminder and sends no further notices. Before automatic cleanup, choos
 **修正後重新啟動** on that expired reminder, update its date or appointment details,
 and save. It returns to **已儲存草稿** as the same reminder; use
 **重新檢查並開始** to recheck the source before it can become **追蹤中**
-again. Correction by itself must not add another `near` event. Confirmed
+again. Correction by itself must not add another reminder event. Confirmed
 **停止追蹤** ends monitoring and all later notifications; a notice already in
 flight may settle before Stop is confirmed. After the first successful start,
 existing recipients can be removed from the reminder card, but the frozen roster

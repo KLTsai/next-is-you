@@ -266,6 +266,15 @@ def parse_clinic_key(clinic_code: str) -> ClinicKey | None:
     return ClinicKey(*parts)
 
 
+def clinic_room_label(clinic_code: str) -> str | None:
+    """The room as a family reads it on the slip, `07診`, from `room/doctor/type`."""
+    key = parse_clinic_key(clinic_code)
+    if key is None:
+        return None
+    room = key.room.replace(" ", "").removesuffix("診")
+    return f"{room}診" if room else None
+
+
 def selector_page_url() -> str:
     """The page whose GET carries the anti-forgery token and the session cookies."""
     return f"{SELECTOR_PATH}?{urlencode({'vHospCode': BRANCH_CODE})}"
@@ -1342,8 +1351,7 @@ class NtuhProgressReader:
         calls is kept as the frozen baseline; the clinic has called in this
         session once the page shows a value the baseline did not. The list card's
         number is not asked (#250). A value that only disappeared is no call. The
-        page's light feeds the existing current-number fields, so the near and
-        unavailable behaviour is unchanged.
+        page's light feeds the current-number fields and the unavailable behaviour.
         """
         page = _progress_from_json(detail)
         facts = _page_facts(page)

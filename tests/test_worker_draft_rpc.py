@@ -211,7 +211,7 @@ def test_wrangler_draft_save_crosses_real_worker_durable_object_binding(tmp_path
                 assert json.loads(response_body) == {"error": {"code": error_code}}
 
         # Issue #163: the synthetic observation's progress fields cross the same
-        # binding. Number 82 is near patient 85 only once the clinic has called.
+        # binding. Patient 85 is told of the people ahead only once the clinic has called.
         def test_control(operation, body):
             status, response_body, _ = _request(
                 base_url + f"/__niy006_test/{operation}",
@@ -222,7 +222,9 @@ def test_wrangler_draft_save_crosses_real_worker_durable_object_binding(tmp_path
             return status, json.loads(response_body)
 
         observation = {"current_number": 82, "trustworthy": True}
-        numbers = [[85, "not_checked_in", None], [86, "checked_in", 2]]
+        numbers = [[number, "checked_in", None] for number in range(73, 86)] + [
+            [86, "checked_in", 2]
+        ]
         for called, minute, events in ((False, 0, 0), (True, 2, 1)):
             assert test_control(
                 "observation",

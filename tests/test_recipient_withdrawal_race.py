@@ -11,7 +11,7 @@ from line_identity_support import SECRET, csrf, set_session
 from local_d1 import LocalD1, LocalStore
 from next_is_you.identity import IdentityRepository
 from next_is_you.persistence import VisitRepository
-from send_gate_support import make_gate, seed, tick
+from send_gate_support import make_gate, seed, set_checked_in, tick
 from worker import create_app
 
 
@@ -25,7 +25,7 @@ async def test_opt_in_landing_right_after_the_withdraw_update_cannot_undo_it() -
     store = LocalStore(database)
     gate = make_gate(database)
     await seed(gate)
-    await gate.set_test_observation(82)
+    await set_checked_in(gate, 12)
     app = create_app(
         settings={
             "line_login_channel_id": "local-channel",

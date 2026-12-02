@@ -1,7 +1,7 @@
 """Which reminders a read owes each recipient, and what the visit remembers.
 
-One module owns the rule: the reminder kinds, their thresholds, sending each kind
-at most once, the reminder cap and the unavailable message's trigger. It is pure.
+One module owns the rule: the reminder kinds, their thresholds and texts, sending each
+kind at most once, the reminder cap and the unavailable message's trigger. It is pure.
 The caller loads the visit's `ReminderState` from storage, passes the read in, and
 commits the returned `ReminderDecision` in one atomic write
 (`VisitRepository.commit_reminders`). Whether a kind was already sent, or skipped,
@@ -19,7 +19,6 @@ from typing import Iterable, Mapping, Sequence
 from next_is_you.domain import ClinicScope, QueueObservation
 from next_is_you.read_verdict import reads_current_number
 
-NEAR = "near"
 UNAVAILABLE = "unavailable"
 # The reminder kinds of #136, in its letter order (a) to (h). Each is stored at most
 # once per recipient and visit; `passed` also covers "being seen while not checked in".
@@ -37,14 +36,43 @@ REMINDER_KINDS = (
 # visit. It counts reminders, never LINE retries, and not the skipped ones. The
 # database enforces it too.
 REMINDER_CAP = 8
-# The legacy near reminder has its own cap, until #165 removes the rule.
-NEAR_DISTANCE = 3
-NEAR_REMINDER_CAP = 20
 UNAVAILABLE_FAILURE_THRESHOLD = 3
-TEXTS = {
-    NEAR: "候診進度已接近您的號碼，請留意現場叫號。",
-    UNAVAILABLE: "目前無法取得診間候診進度，請留意現場叫號。",
-}
+# The checked-in reminders (#136 c, d, e), least to most urgent. A read owes the
+# kinds whose condition holds and that are not stored yet; only the most urgent is
+# sent and the others are stored as skipped.
+CHECKED_IN, GETTING_CLOSE, ALMOST_TURN = "checked_in", "getting_close", "almost_turn"
+CHECKED_IN_KINDS = (CHECKED_IN, GETTING_CLOSE, ALMOST_TURN)
+GETTING_CLOSE_AHEAD = 8
+ALMOST_TURN_AHEAD = 5
+UNAVAILABLE_TEXT = "目前無法取得診間候診進度，請留意現場叫號。"
+
+
+def reminder_text(
+    kind: str,
+    *,
+    clinic: str,
+    patient_number: int,
+    ahead: int,
+    highest_called: int | None,
+) -> str:
+    """The message of a checked-in reminder; the one place that words them.
+
+    Every message starts with the clinic and the patient number. 已叫最大號 is
+    named only when the read reports one.
+    """
+    head = f"{clinic}：{patient_number} 號"
+    called = f"已叫最大號 {highest_called}，" if highest_called is not None else ""
+    if kind == CHECKED_IN:
+        return (
+            f"{head}已報到，{called}前面約 {ahead} 人。"
+            "叫號順序可能變動，系統會盡量在快輪到時通知你，但可能來不及，"
+            "離開診間附近前請留意。"
+        )
+    if kind == GETTING_CLOSE:
+        return f"{head}前面約剩 {ahead} 人，{called}可以開始往診間走了。"
+    if kind == ALMOST_TURN:
+        return f"{head}快輪到了，{called}請回到診間門口等候。"
+    raise ValueError(f"no checked-in text for {kind!r}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,16 +111,12 @@ class StoredReminders:
         """Each stored kind of one recipient, with the outcome of each reminder."""
         return dict(self._outcomes.get(recipient_id, {}))
 
-    def near_count(self, recipient_id: str) -> int:
-        """Near reminders created, whatever their outcome, superseded ones too."""
-        return len(self._outcomes.get(recipient_id, {}).get(NEAR, ()))
-
     def counted(self, recipient_id: str) -> int:
         """Reminders that count toward the cap of 8."""
         return sum(
             1
             for kind, outcomes in self._outcomes.get(recipient_id, {}).items()
-            if kind != NEAR
+            if kind != "near"  # legacy rows; #147 drops them
             for outcome in outcomes
             if outcome != "skipped"
         )
@@ -146,6 +170,7 @@ def after_start_read(memory: ReminderMemory, current_number: int) -> ReminderDec
 def decide_reminders(
     *,
     expected_scope: ClinicScope,
+    clinic: str,
     patient_number: int,
     observation: QueueObservation | None,
     recipients: Sequence[str],
@@ -153,14 +178,17 @@ def decide_reminders(
 ) -> ReminderDecision:
     """Decide the reminders one scheduled read owes each of `recipients`.
 
-    `recipients` must already exclude recipients removed or withdrawn.
+    `recipients` must already exclude recipients removed or withdrawn. `clinic`
+    is how the messages name the clinic.
 
-    A near reminder is owed to a recipient when the read is usable, the current
-    number is inside the near window (1..``NEAR_DISTANCE`` numbers before the
-    patient number) and it differs from the last usable scheduled read. Entering
-    the window, moving forward or backward inside it, and re-entering after
-    leaving all qualify, because only equality to the prior read suppresses a
-    reminder. A recipient at ``NEAR_REMINDER_CAP`` gets no further one.
+    A checked-in patient is owed (c) on the first usable read, (d) once 8 or
+    fewer people are ahead and (e) once 5 or fewer are, or the number is listed
+    in 預計叫號. People ahead are the listed numbers below the patient's whose
+    status is 已報到 or 看診中. Each kind is sent once per recipient: when
+    several are due in one read only the most urgent is sent and the others are
+    stored as skipped. The current light alone owes nothing, a read that lists
+    no numbers owes nothing (it is never 0 ahead), and neither does a patient
+    who is not checked in, including one being seen.
 
     The unavailable message is owed once, to each recipient, on the third unusable
     read in a row. Reminders for the same recipient stop at ``REMINDER_CAP``.
@@ -186,23 +214,67 @@ def decide_reminders(
             if stored.counted(recipient_id) >= REMINDER_CAP:
                 blocked.append(recipient_id)
                 continue
-            owed.append(Reminder(recipient_id, UNAVAILABLE, TEXTS[UNAVAILABLE]))
+            owed.append(Reminder(recipient_id, UNAVAILABLE, UNAVAILABLE_TEXT))
         return ReminderDecision(tuple(owed), next_memory, None, tuple(blocked))
 
     assert observation is not None
     current_number = observation.current_number
     assert current_number is not None
     next_memory = ReminderMemory(current_number, 0)
-    in_window = 1 <= patient_number - current_number <= NEAR_DISTANCE
-    moved = current_number != memory.last_observed_number
-    if not (in_window and moved):
+    ahead = _people_ahead(observation, patient_number)
+    if ahead is None:
         return ReminderDecision((), next_memory, current_number)
-    return ReminderDecision(
-        tuple(
-            Reminder(recipient_id, NEAR, TEXTS[NEAR])
-            for recipient_id in recipients
-            if stored.near_count(recipient_id) < NEAR_REMINDER_CAP
-        ),
-        next_memory,
-        current_number,
+    due = [CHECKED_IN]
+    if ahead <= GETTING_CLOSE_AHEAD:
+        due.append(GETTING_CLOSE)
+    if ahead <= ALMOST_TURN_AHEAD or any(
+        call.number == patient_number for call in observation.expected
+    ):
+        due.append(ALMOST_TURN)
+    owed = []
+    blocked = []
+    highest_called = observation.highest_called_number
+    for recipient_id in recipients:
+        # `due` runs from least to most urgent, so the last pending kind is sent.
+        pending = [kind for kind in due if not stored.has(recipient_id, kind)]
+        if not pending:
+            continue
+        if stored.counted(recipient_id) >= REMINDER_CAP:
+            blocked.append(recipient_id)
+            continue
+        urgent = pending[-1]
+        owed.extend(
+            Reminder(
+                recipient_id,
+                kind,
+                reminder_text(
+                    kind,
+                    clinic=clinic,
+                    patient_number=patient_number,
+                    ahead=ahead,
+                    highest_called=highest_called,
+                ),
+                skipped=kind != urgent,
+            )
+            for kind in pending
+        )
+    return ReminderDecision(tuple(owed), next_memory, current_number, tuple(blocked))
+
+
+def _people_ahead(observation: QueueObservation, patient_number: int) -> int | None:
+    """People ahead of a checked-in patient, or None when nothing is owed.
+
+    None for a read that lists no numbers, a check-in-order clinic (#167), and a
+    patient who is not 已報到, such as one being seen.
+    """
+    if observation.numbers is None or observation.check_in_order:
+        return None
+    own = [item for item in observation.numbers if item.number == patient_number]
+    if not own or own[0].state != "checked_in":
+        return None
+    return sum(
+        1
+        for item in observation.numbers
+        if item.number < patient_number
+        and item.state in ("checked_in", "in_consultation")
     )

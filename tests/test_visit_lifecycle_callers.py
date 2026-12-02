@@ -18,7 +18,7 @@ from next_is_you.auth import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME, issue_sessio
 from next_is_you.identity import IdentityRepository
 from next_is_you.persistence import VisitRepository
 from next_is_you.send_gate import SystemSendGate
-from send_gate_support import LocalDurableStorage, make_gate
+from send_gate_support import LocalDurableStorage, make_gate, set_checked_in
 from visit_states import add_draft, move_draft_to
 from worker import create_app
 
@@ -191,7 +191,7 @@ async def running_visit() -> tuple[LocalD1, LocalDurableStorage, SystemSendGate]
     storage = LocalDurableStorage()
     gate = make_gate(database, storage)
     assert await gate.seed_test_visit("v1", "r1", "2026-09-27", 85, BEFORE_CUTOFF)
-    await gate.set_test_observation(82)
+    await set_checked_in(gate, 12)
     return database, storage, gate
 
 

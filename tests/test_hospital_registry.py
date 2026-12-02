@@ -23,6 +23,7 @@ from next_is_you.hospital_registry import (
     ReaderDeps,
     RegistryHospitalReader,
     capability_of,
+    clinic_name,
 )
 
 # This module serves NTUH reader values (#205).
@@ -528,3 +529,26 @@ async def test_a_department_the_registry_does_not_declare_is_not_offered(
         NOW,
     )
     assert match == ClinicMatch(MatchKind.UNAVAILABLE, reason="scope_mismatch")
+
+
+@pytest.mark.parametrize(
+    ("department", "clinic_code", "name"),
+    [
+        ("OPH", "07診/合成醫師丙/醫師約診", "台大眼科 07診"),
+        ("OPH", "7 診/合成醫師丙/醫師約診", "台大眼科 7診"),
+        ("OPH", "11/Wang/Dr. Appt.", "台大眼科 11診"),
+        ("MED", "unreadable", "台大MED unreadable"),
+    ],
+)
+def test_a_reminder_names_the_clinic_the_way_a_family_says_it(
+    department, clinic_code, name
+):
+    scope = ClinicScope(
+        hospital="ntuh-main",
+        visit_date=date(2026, 9, 27),
+        department_code=department,
+        clinic_code=clinic_code,
+        session=ClinicSession.AFTERNOON,
+    )
+
+    assert clinic_name(scope) == name

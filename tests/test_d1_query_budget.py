@@ -31,7 +31,7 @@ from typing import Any, Awaitable, Callable, Iterator, Sequence, TypeVar
 import pytest
 
 from local_d1 import LocalD1, Prepared
-from next_is_you.domain import QueueObservation
+from next_is_you.domain import NumberStatus, QueueObservation
 from next_is_you.line_messaging import LinePushHttpResponse
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.send_gate import SystemSendGate
@@ -108,7 +108,11 @@ class CountingD1(LocalD1):
 
 
 class ScriptedReader:
-    """One clinic's called number, or no usable read. It never queries D1."""
+    """One clinic's called number, or no usable read. It never queries D1.
+
+    Patient 85 is checked in with 12 people ahead, so a usable read owes the first
+    checked-in reminder.
+    """
 
     def __init__(self, current: int | None) -> None:
         self.current = current
@@ -121,6 +125,10 @@ class ScriptedReader:
             observed_at=now.isoformat(),
             current_number=self.current,
             trustworthy_current=True,
+            called_in_session=True,
+            numbers=tuple(
+                NumberStatus(number, "checked_in") for number in range(73, 86)
+            ),
         )
 
 
@@ -208,7 +216,7 @@ async def household(recipients: int, current: int | None = 82) -> Household:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("recipients", [1, 2, 3])
-async def test_a_tick_sends_every_near_reminder_within_the_limit(
+async def test_a_tick_sends_every_checked_in_reminder_within_the_limit(
     recipients: int,
 ) -> None:
     home = await household(recipients)
@@ -242,7 +250,7 @@ async def test_a_tick_sends_every_unavailable_message_within_the_limit(
 
 @pytest.mark.asyncio
 async def test_a_tick_retries_one_recipient_within_the_limit() -> None:
-    """LINE answers 5xx: the unavailable retry and a new near reminder both go."""
+    """LINE answers 5xx: the unavailable retry and a new checked-in reminder both go."""
     home = await household(1, current=None)
     home.line.status = 500
     for minute in range(3):

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -19,7 +20,9 @@ from send_gate_support import (
     a_paused_service,
     accept_database_edits,
     make_gate,
+    checked_in,
     seed,
+    set_checked_in,
     tick,
 )
 
@@ -58,17 +61,20 @@ def event(database: LocalD1, visit_id: str = "v1") -> dict[str, Any]:
     return dict(row)
 
 
-async def near_outcomes(
-    database: LocalD1, visit_id: str = "v1", recipient_id: str = "r1"
+async def outcomes_of(
+    database: LocalD1, kind: str, visit_id: str = "v1", recipient_id: str = "r1"
 ) -> tuple[str, ...]:
-    """The outcome of each near reminder of one recipient, oldest first."""
+    """The outcome of each reminder of one kind of one recipient, oldest first."""
     repository = VisitRepository(CloudflareD1Store(database))
     state = await repository.reminder_state(visit_id)
-    return state.stored.outcomes(recipient_id).get("near", ())
+    return state.stored.outcomes(recipient_id).get(kind, ())
 
 
-async def near_count(database: LocalD1, visit_id: str = "v1") -> int:
-    return len(await near_outcomes(database, visit_id))
+async def reminder_count(database: LocalD1, visit_id: str = "v1") -> int:
+    """Checked-in reminders stored for the visit's first recipient, skipped ones too."""
+    repository = VisitRepository(CloudflareD1Store(database))
+    state = await repository.reminder_state(visit_id)
+    return sum(len(outcomes) for outcomes in state.stored.outcomes("r1").values())
 
 
 async def prev_observed(database: LocalD1, visit_id: str = "v1") -> int | None:
@@ -76,97 +82,171 @@ async def prev_observed(database: LocalD1, visit_id: str = "v1") -> int | None:
     return (await repository.reminder_state(visit_id)).memory.last_observed_number
 
 
-async def observe_tick(gate: SystemSendGate, current: int, when: str) -> dict[str, Any]:
-    await gate.set_test_observation(current)
+async def observe_tick(gate: SystemSendGate, ahead: int, when: str) -> dict[str, Any]:
+    """One scheduled read of a clinic where the patient has `ahead` people in front."""
+    await set_checked_in(gate, ahead)
     return await tick(gate, when)
 
 
 @pytest.mark.asyncio
-async def test_duplicate_ticks_reading_the_same_number_create_one_near_event() -> None:
+async def test_duplicate_ticks_reading_the_same_page_create_one_event() -> None:
     database = LocalD1()
     gate = make_gate(database)
     await seed(gate)
-    await gate.set_test_observation(82)
+    await set_checked_in(gate, 12)
 
     first = await tick(gate)
     second = await tick(gate, "2026-09-27T13:01:00Z")
     assert first["events_created"] == 1
     assert second["events_created"] == 0
-    assert await near_count(database) == 1
-    assert await prev_observed(database) == 82
+    assert await outcomes_of(database, "checked_in") == ("accepted",)
+    assert await prev_observed(database) == 40
     assert len((await gate.test_snapshot())["line_requests"]) == 1
 
 
 @pytest.mark.asyncio
-async def test_near_window_sequences_each_create_their_own_reminder() -> None:
+async def test_each_reminder_is_sent_once_while_the_queue_moves_up_and_down() -> None:
     database = LocalD1()
     gate = make_gate(database)
     await seed(gate, patient_number=85)
 
-    # Before the window: an in-range but earlier read, then entering the window.
-    assert (await observe_tick(gate, 51, "2026-09-27T13:00:00Z"))["events_created"] == 0
-    assert (await observe_tick(gate, 82, "2026-09-27T13:01:00Z"))["events_created"] == 1
-    # Moving forward inside the window: 82 -> 83 -> 84 give three reminders total.
-    assert (await observe_tick(gate, 83, "2026-09-27T13:02:00Z"))["events_created"] == 1
-    assert (await observe_tick(gate, 84, "2026-09-27T13:03:00Z"))["events_created"] == 1
-    # Leaving the window and re-entering at the same number sends again.
-    assert (await observe_tick(gate, 7, "2026-09-27T13:04:00Z"))["events_created"] == 0
-    assert (await observe_tick(gate, 84, "2026-09-27T13:05:00Z"))["events_created"] == 1
-    # Moving backward inside the window sends again.
-    assert (await observe_tick(gate, 83, "2026-09-27T13:06:00Z"))["events_created"] == 1
-    # The target number and numbers past it never send.
-    assert (await observe_tick(gate, 85, "2026-09-27T13:07:00Z"))["events_created"] == 0
-    assert (await observe_tick(gate, 86, "2026-09-27T13:08:00Z"))["events_created"] == 0
+    # 12, 11, 9 ahead: only the first read is news.
+    for minute, (ahead, created) in enumerate(
+        (
+            (12, 1),
+            (11, 0),
+            (9, 0),
+            (8, 1),
+            (9, 0),
+            (7, 0),
+            (5, 1),
+            (9, 0),
+            (12, 0),
+            (4, 0),
+            (0, 0),
+        )
+    ):
+        read = await observe_tick(gate, ahead, f"2026-09-27T13:{minute:02d}:00Z")
+        assert read["events_created"] == created, (ahead, minute)
 
-    assert await near_count(database) == 5
+    kinds = [event["event_kind"] for event in (await gate.test_snapshot())["events"]]
+    # The synthetic visit's department is not one the hospital offers, so its
+    # code names the clinic.
+    assert kinds == ["checked_in", "getting_close", "almost_turn"]
+    assert [
+        json.loads(event["payload_json"])["text"]
+        for event in (await gate.test_snapshot())["events"]
+    ] == [
+        "台大SYN SYN-1：85 號已報到，前面約 12 人。"
+        "叫號順序可能變動，系統會盡量在快輪到時通知你，但可能來不及，離開診間附近前請留意。",
+        "台大SYN SYN-1：85 號前面約剩 8 人，可以開始往診間走了。",
+        "台大SYN SYN-1：85 號快輪到了，請回到診間門口等候。",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_checking_in_with_4_people_ahead_sends_only_the_last_reminder() -> None:
+    database = LocalD1()
+    gate = make_gate(database)
+    await seed(gate, patient_number=85)
+
+    assert (await observe_tick(gate, 4, "2026-09-27T13:00:00Z"))["events_created"] == 3
+
+    assert await outcomes_of(database, "almost_turn") == ("accepted",)
+    assert await outcomes_of(database, "checked_in") == ("skipped",)
+    assert await outcomes_of(database, "getting_close") == ("skipped",)
+    assert len((await gate.test_snapshot())["line_requests"]) == 1
+    # The skipped ones count as sent: a later read with more people ahead is quiet.
+    assert (await observe_tick(gate, 12, "2026-09-27T13:01:00Z"))["events_created"] == 0
+    assert (await observe_tick(gate, 7, "2026-09-27T13:02:00Z"))["events_created"] == 0
+
+
+@pytest.mark.asyncio
+async def test_the_current_light_alone_sends_nothing() -> None:
+    database = LocalD1()
+    gate = make_gate(database)
+    await seed(gate, patient_number=85)
+
+    for minute, light in enumerate((51, 82, 83, 84, 85, 86)):
+        await gate.set_test_observation(light)
+        result = await tick(gate, f"2026-09-27T13:{minute:02d}:00Z")
+        assert result["events_created"] == 0
     assert await prev_observed(database) == 86
+    assert (await gate.test_snapshot())["line_requests"] == []
 
 
 @pytest.mark.asyncio
-async def test_skipped_number_still_counts_as_a_move() -> None:
+async def test_a_read_that_lists_no_numbers_sends_nothing_from_people_ahead() -> None:
     database = LocalD1()
     gate = make_gate(database)
-    await seed(gate, patient_number=55)
+    await seed(gate, patient_number=85)
+    await gate.set_test_observation(84, progress={"called_in_session": True})
 
-    assert (await observe_tick(gate, 51, "2026-09-27T13:00:00Z"))["events_created"] == 0
-    # 51 -> 54 skips 52 and 53 but still enters the window and sends once.
-    assert (await observe_tick(gate, 54, "2026-09-27T13:01:00Z"))["events_created"] == 1
-    assert await near_count(database) == 1
+    assert (await tick(gate))["events_created"] == 0
+    assert await reminder_count(database) == 0
 
 
 @pytest.mark.asyncio
-async def test_corrected_watch_repeats_in_the_new_window() -> None:
+async def test_a_number_being_seen_gets_none_of_the_checked_in_reminders() -> None:
     database = LocalD1()
     gate = make_gate(database)
-    await seed(gate)
-    await gate.set_test_observation(82)
+    await seed(gate, patient_number=85)
+    progress = checked_in(3)
+    progress["numbers"][-1][1] = "in_consultation"
+    await gate.set_test_observation(85, progress=progress)
 
-    assert (await tick(gate))["events_created"] == 1
-    assert await near_count(database) == 1
-
-    assert await gate.correct_test_watch("v1", "2026-09-27", 86, "2026-09-27T13:02:00Z")
-    # Patient number is now 86, so the window is 83..85 and 83 is a fresh move.
-    assert (await observe_tick(gate, 83, "2026-09-27T13:03:00Z"))["events_created"] == 1
-    snapshot = await gate.test_snapshot()
-    assert await near_count(database) == 2
-    assert [event["event_kind"] for event in snapshot["events"]] == ["near", "near"]
+    assert (await tick(gate))["events_created"] == 0
 
 
 @pytest.mark.asyncio
-async def test_ui_start_observation_does_not_count_as_a_previous_scheduled_read() -> (
+async def test_a_number_checked_in_before_the_clinic_calls_is_told_once_it_has() -> (
     None
 ):
     database = LocalD1()
     gate = make_gate(database)
-    # seed_test_visit starts the visit; make its observation an in-window number.
-    await gate.set_test_observation(83)
     await seed(gate, patient_number=85)
-    assert await prev_observed(database) is None
+    waiting = checked_in(12)
+    waiting["called_in_session"] = False
+    await gate.set_test_observation(None, progress=waiting)
+    assert (await tick(gate, "2026-09-27T13:00:00Z"))["events_created"] == 0
 
-    # The first scheduled read repeats that same in-window number and must send,
-    # because the Start observation is not a previous scheduled read.
-    assert (await observe_tick(gate, 83, "2026-09-27T13:01:00Z"))["events_created"] == 1
-    assert await prev_observed(database) == 83
+    # The clinic calls; the first read after it counts the people ahead of that read.
+    assert (await observe_tick(gate, 6, "2026-09-27T13:01:00Z"))["events_created"] == 2
+    assert await outcomes_of(database, "checked_in") == ("skipped",)
+    assert await outcomes_of(database, "getting_close") == ("accepted",)
+
+
+@pytest.mark.asyncio
+async def test_no_reminder_is_sent_while_the_page_is_blank_after_a_call() -> None:
+    database = LocalD1()
+    gate = make_gate(database)
+    await seed(gate, patient_number=85)
+    assert (await observe_tick(gate, 12, "2026-09-27T13:00:00Z"))["events_created"] == 1
+
+    # The light goes blank after a call, though numbers are still listed.
+    blank = checked_in(5)
+    await gate.set_test_observation(None, progress=blank)
+    assert (await tick(gate, "2026-09-27T13:01:00Z"))["events_created"] == 0
+    assert await outcomes_of(database, "almost_turn") == ()
+
+    # Calling resumes and the rules apply again.
+    assert (await observe_tick(gate, 5, "2026-09-27T13:02:00Z"))["events_created"] == 2
+    assert await outcomes_of(database, "almost_turn") == ("accepted",)
+
+
+@pytest.mark.asyncio
+async def test_a_corrected_watch_does_not_repeat_what_was_sent() -> None:
+    database = LocalD1()
+    gate = make_gate(database)
+    await seed(gate)
+    await set_checked_in(gate, 12)
+
+    assert (await tick(gate))["events_created"] == 1
+
+    assert await gate.correct_test_watch("v1", "2026-09-27", 86, "2026-09-27T13:02:00Z")
+    await set_checked_in(gate, 12, patient=86)
+    assert (await tick(gate, "2026-09-27T13:03:00Z"))["events_created"] == 0
+    assert await outcomes_of(database, "checked_in") == ("accepted",)
 
 
 @pytest.mark.asyncio
@@ -175,58 +255,66 @@ async def test_unusable_reads_do_not_change_the_previous_observed_number() -> No
     gate = make_gate(database)
     await seed(gate, patient_number=85)
 
-    assert (await observe_tick(gate, 83, "2026-09-27T13:00:00Z"))["events_created"] == 1
-    assert await prev_observed(database) == 83
+    assert (await observe_tick(gate, 12, "2026-09-27T13:00:00Z"))["events_created"] == 1
+    assert await prev_observed(database) == 40
 
-    # An outage: unusable reads neither create a near reminder nor move the
-    # previously observed number (the third read raises the separate unavailable
-    # warning, which is unchanged by this issue).
+    # An outage: unusable reads create no reminder and do not move the previously
+    # observed number (the third read raises the separate unavailable warning).
     await gate.set_test_observation(None, trustworthy=False)
     for minute in range(1, 4):
         await tick(gate, f"2026-09-27T13:0{minute}:00Z")
-    assert await prev_observed(database) == 83
-    assert await near_count(database) == 1
+    assert await prev_observed(database) == 40
+    assert await reminder_count(database) == 2
 
-    # The same number read again after the outage creates no reminder.
-    assert (await observe_tick(gate, 83, "2026-09-27T13:05:00Z"))["events_created"] == 0
-    assert await near_count(database) == 1
+    # The same page read again after the outage creates no reminder.
+    assert (await observe_tick(gate, 12, "2026-09-27T13:05:00Z"))["events_created"] == 0
+    assert await reminder_count(database) == 2
 
 
-@pytest.mark.asyncio
-async def test_twenty_near_cap_is_enforced_and_survives_restart() -> None:
-    database = LocalD1()
-    gate = make_gate(database)
-    await seed(gate, patient_number=1000)
-
-    # Alternate inside the window so each read is a fresh move. The window for
-    # patient 1000 is 997, 998, 999.
-    created = 0
-    for index in range(30):
-        current = 998 if index % 2 == 0 else 999
-        minute = f"2026-09-27T{13 + index // 60:02d}:{index % 60:02d}:00Z"
-        created += (await observe_tick(gate, current, minute))["events_created"]
-    assert created == 20
-    assert await near_count(database) == 20
-
-    # The cap is stored, not just enforced by application code: a raw 21st insert
-    # is rejected by the database.
-    with pytest.raises(sqlite3.IntegrityError):
+def _insert_reminders(database: LocalD1, recipient: str, kinds: tuple[str, ...]):
+    for kind in kinds:
         database.connection.execute(
             """INSERT INTO outbound_events (
                 id, visit_id, recipient_id, event_kind, retry_key, payload_json,
                 outcome, created_at
-            ) VALUES ('overflow', 'v1', 'r1', 'near', 'overflow-key', '{}', 'pending',
-                '2026-09-27T14:00:00Z')"""
+            ) VALUES (?, 'v1', ?, ?, ?, '{}', 'accepted', '2026-09-27T12:00:00Z')""",
+            (f"{recipient}-{kind}", recipient, kind, f"{recipient}-{kind}-key"),
         )
 
-    # The previously observed number keeps updating past the cap.
-    before = await prev_observed(database)
-    other = 997 if before != 997 else 998
-    assert (await observe_tick(gate, other, "2026-09-27T15:00:00Z"))[
-        "events_created"
-    ] == 0
-    assert await near_count(database) == 20
-    assert await prev_observed(database) == other
+
+EIGHT_REMINDERS = (
+    "check_in_soon",
+    "passed",
+    "check_in_order",
+    "left_list",
+    "left_list_not_checked_in",
+    "unavailable",
+    "checked_in",
+    "getting_close",
+)
+
+
+@pytest.mark.asyncio
+async def test_the_cap_of_8_holds_and_survives_a_restart() -> None:
+    database = LocalD1()
+    gate = make_gate(database)
+    await seed(gate, patient_number=85)
+    _insert_reminders(database, "r1", EIGHT_REMINDERS)
+    await accept_database_edits(gate)
+
+    assert (await observe_tick(gate, 4, "2026-09-27T13:00:00Z"))["events_created"] == 0
+    assert await reminder_count(database) == 8
+
+    # The cap is stored, not just enforced by application code: a raw 9th insert
+    # is rejected by the database.
+    with pytest.raises(sqlite3.IntegrityError):
+        _insert_reminders(database, "r1", ("almost_turn",))
+
+    # A restarted gate on the same database still holds it.
+    restarted = make_gate(database)
+    await set_checked_in(restarted, 4)
+    assert (await tick(restarted, "2026-09-27T13:01:00Z"))["events_created"] == 0
+    assert await reminder_count(database) == 8
 
 
 @pytest.mark.asyncio
@@ -247,47 +335,41 @@ async def test_each_recipient_is_capped_independently() -> None:
         (timestamp,),
     )
     # r1 is already at the cap; r2 has room.
-    for index in range(20):
-        database.connection.execute(
-            """INSERT INTO outbound_events (
-                id, visit_id, recipient_id, event_kind, retry_key, payload_json,
-                outcome, created_at
-            ) VALUES (?, 'v1', 'r1', 'near', ?, '{}', 'accepted', '2026-09-27T12:00:00Z')""",
-            (f"r1-near-{index}", f"r1-key-{index}"),
-        )
+    _insert_reminders(database, "r1", EIGHT_REMINDERS)
     # Reconcile the gate with the out-of-band seed rows.
     await accept_database_edits(gate)
 
-    assert (await observe_tick(gate, 83, "2026-09-27T13:01:00Z"))["events_created"] == 1
-    assert len(await near_outcomes(database, "v1", "r1")) == 20
-    assert len(await near_outcomes(database, "v1", "r2")) == 1
+    assert (await observe_tick(gate, 12, "2026-09-27T13:01:00Z"))["events_created"] == 1
+    assert (
+        sum(len(v) for v in (await outcomes_by_recipient(database, "r1")).values()) == 8
+    )
+    assert await outcomes_by_recipient(database, "r2") == {"checked_in": ("accepted",)}
+
+
+async def outcomes_by_recipient(database: LocalD1, recipient_id: str):
+    repository = VisitRepository(CloudflareD1Store(database))
+    return (await repository.reminder_state("v1")).stored.outcomes(recipient_id)
 
 
 @pytest.mark.asyncio
-async def test_newer_near_supersedes_an_unsent_earlier_one_but_not_an_accepted_one() -> (
-    None
-):
+async def test_nothing_is_ever_superseded_when_an_earlier_reminder_is_unsent() -> None:
     database = LocalD1()
     gate = make_gate(database)
     await seed(gate, patient_number=85)
     await gate.set_test_line_mode("unknown")
 
-    # First reminder is attempted but its LINE outcome is unknown (unsent).
-    assert (await observe_tick(gate, 82, "2026-09-27T13:00:00Z"))["events_created"] == 1
-    assert await near_outcomes(database) == ("unknown",)
+    # The first reminder is attempted but its LINE outcome is unknown (unsent).
+    assert (await observe_tick(gate, 12, "2026-09-27T13:00:00Z"))["events_created"] == 1
+    assert await outcomes_of(database, "checked_in") == ("unknown",)
 
-    # A fresh move supersedes the unsent reminder and leaves only the newest
-    # pending for delivery, while the superseded row still counts toward the cap.
+    # A later reminder does not supersede it: the earlier one is retried and sent.
     await gate.set_test_line_mode("accepted")
-    assert (await observe_tick(gate, 83, "2026-09-27T13:01:00Z"))["events_created"] == 1
-    assert await near_outcomes(database) == ("superseded", "accepted")
-    # Each reminder keeps its own retry key.
-    requests = (await gate.test_snapshot())["line_requests"]
-    assert len({request["retry_key"] for request in requests}) == len(requests) == 2
-
-    # An accepted reminder is never retracted by a later move.
-    assert (await observe_tick(gate, 84, "2026-09-27T13:02:00Z"))["events_created"] == 1
-    assert await near_outcomes(database) == ("superseded", "accepted", "accepted")
+    assert (await observe_tick(gate, 8, "2026-09-27T13:01:00Z"))["events_created"] == 1
+    assert await outcomes_of(database, "checked_in") == ("accepted",)
+    assert await outcomes_of(database, "getting_close") == ("accepted",)
+    assert not database.connection.execute(
+        "SELECT 1 FROM outbound_events WHERE outcome = 'superseded'"
+    ).fetchone()
 
 
 @pytest.mark.asyncio
@@ -295,7 +377,7 @@ async def test_recovery_digest_detects_previous_observed_number_difference() -> 
     database = LocalD1()
     gate = make_gate(database)
     await seed(gate, patient_number=85)
-    await observe_tick(gate, 83, "2026-09-27T13:00:00Z")
+    await observe_tick(gate, 12, "2026-09-27T13:00:00Z")
 
     repository = VisitRepository(CloudflareD1Store(database))
     baseline = await repository.scheduler_ledger_digest()
@@ -338,7 +420,7 @@ async def test_unknown_retries_reuse_exact_key_and_stop_after_twenty_four_hours(
         visit_day="2026-09-30",
         now="2026-09-28T12:00:00Z",
     )
-    await gate.set_test_observation(82)
+    await set_checked_in(gate, 12)
     await gate.set_test_line_mode("unknown")
 
     await tick(gate, "2026-09-28T12:00:00Z")
@@ -362,7 +444,7 @@ async def test_restarted_invocation_recovers_inflight_and_reuses_retry_key() -> 
     database = LocalD1()
     gate = make_gate(database)
     await seed(gate)
-    await gate.set_test_observation(82)
+    await set_checked_in(gate, 12)
     await gate.set_test_line_mode("crash_once")
 
     with pytest.raises(asyncio.CancelledError):
@@ -397,7 +479,7 @@ async def test_taipei_cutoff_blocks_new_request_at_and_after_boundary(
     database = LocalD1()
     gate = make_gate(database)
     await seed(gate, now="2026-09-27T13:00:00Z")
-    await gate.set_test_observation(82)
+    await set_checked_in(gate, 12)
 
     await tick(gate, when)
 
@@ -418,7 +500,7 @@ async def test_stop_transitions_to_stopping_during_active_request_and_blocks_lat
     database = LocalD1()
     gate = make_gate(database)
     await seed(gate)
-    await gate.set_test_observation(82)
+    await set_checked_in(gate, 12)
     await gate.set_test_line_mode("wait")
 
     sending = asyncio.create_task(tick(gate))
@@ -456,7 +538,7 @@ async def test_withdrawal_waits_for_active_request_then_erases_identity_and_even
     database = LocalD1()
     gate = make_gate(database)
     await seed(gate)
-    await gate.set_test_observation(82)
+    await set_checked_in(gate, 12)
     await gate.set_test_line_mode("wait")
 
     sending = asyncio.create_task(tick(gate))
@@ -489,7 +571,7 @@ async def test_visit_recipient_removal_cannot_remove_the_last_recipient() -> Non
     database = LocalD1()
     gate = make_gate(database)
     await seed(gate)
-    await gate.set_test_observation(82)
+    await set_checked_in(gate, 12)
     await gate.set_test_line_mode("wait")
 
     sending = asyncio.create_task(tick(gate))
@@ -544,7 +626,7 @@ async def test_visit_recipient_removal_cannot_block_the_only_recipient() -> None
     database = LocalD1()
     gate = make_gate(database)
     await seed(gate)
-    await gate.set_test_observation(82)
+    await set_checked_in(gate, 12)
 
     removing = asyncio.create_task(
         gate.remove_visit_recipient("v1", "r1", "2026-09-27T13:00:00Z")
@@ -629,7 +711,7 @@ async def test_close_wins_ordering_and_no_request_begins_after_close() -> None:
     database = LocalD1()
     gate = make_gate(database)
     await seed(gate)
-    await gate.set_test_observation(82)
+    await set_checked_in(gate, 12)
 
     assert await gate.stop_visit("v1", "2026-09-27T13:00:00Z") == "stopped"
     await tick(gate, "2026-09-27T13:01:00Z")
@@ -643,7 +725,7 @@ async def test_withdrawal_wins_ordering_and_no_request_begins_after_close() -> N
     database = LocalD1()
     gate = make_gate(database)
     await seed(gate)
-    await gate.set_test_observation(82)
+    await set_checked_in(gate, 12)
 
     assert await gate.withdraw_recipient("r1", "2026-09-27T13:00:00Z")
     await tick(gate, "2026-09-27T13:01:00Z")
@@ -660,7 +742,7 @@ async def test_recovery_hold_survives_d1_restore_and_gate_restart_until_explicit
     storage = LocalDurableStorage()
     gate = make_gate(database, storage)
     await seed(gate)
-    await gate.set_test_observation(82)
+    await set_checked_in(gate, 12)
     await tick(gate)
     sent_event = event(database)
     assert await gate.hold_for_reconciliation()
@@ -736,8 +818,10 @@ async def test_draft_deletes_exactly_forty_eight_hours_after_taipei_cutoff() -> 
 async def create_pending_event(
     repository: VisitRepository, now: datetime, *, visit_id: str = "v1"
 ) -> str:
-    assert 1 == await store_reminder(repository, "near", visit_id=visit_id, now=now)
-    return await sendable_event_id(repository, "near", visit_id=visit_id)
+    assert 1 == await store_reminder(
+        repository, "checked_in", visit_id=visit_id, now=now
+    )
+    return await sendable_event_id(repository, "checked_in", visit_id=visit_id)
 
 
 @pytest.mark.asyncio
@@ -958,9 +1042,9 @@ async def test_organizer_correction_keeps_logical_id_and_alert_cap() -> None:
     database = LocalD1()
     gate = make_gate(database)
     await seed(gate, visit_day="2026-09-29", now="2026-09-28T12:00:00Z")
-    await gate.set_test_observation(82)
+    await set_checked_in(gate, 12)
     await tick(gate, "2026-09-28T12:00:00Z")
-    assert await near_count(database) == 1
+    assert await reminder_count(database) == 1
     assert await gate.stop_visit("v1", "2026-09-28T12:01:00Z") == "stopped"
 
     assert await gate.correct_stopped_visit(
@@ -981,7 +1065,7 @@ async def test_organizer_correction_keeps_logical_id_and_alert_cap() -> None:
         ).fetchone()[0]
         == 1
     )
-    assert await near_count(database) == 1
+    assert await reminder_count(database) == 1
 
 
 @pytest.mark.asyncio
@@ -989,7 +1073,7 @@ async def test_a_ledger_mismatch_is_reported_as_a_send_interruption() -> None:
     database = LocalD1()
     gate = make_gate(database)
     await seed(gate)
-    await observe_tick(gate, 83, "2026-09-27T13:00:00Z")
+    await observe_tick(gate, 12, "2026-09-27T13:00:00Z")
     assert await gate.sending_interrupted() is False
 
     # Something outside the system's control changed what it has sent.
@@ -1014,7 +1098,7 @@ async def test_alarm_with_an_active_visit_schedules_the_next_alarm_a_minute_late
     storage = LocalDurableStorage()
     gate = make_gate(database, storage)
     await seed(gate)
-    await gate.set_test_observation(82)
+    await set_checked_in(gate, 12)
 
     result = await gate.alarm_tick("2026-09-27T13:00:00Z")
 
@@ -1081,14 +1165,14 @@ async def test_an_alarm_delivered_twice_sends_nothing_twice() -> None:
     database = LocalD1()
     gate = make_gate(database)
     await seed(gate)
-    await gate.set_test_observation(82)
+    await set_checked_in(gate, 12)
 
     first = await gate.alarm_tick("2026-09-27T13:00:00Z")
     second = await gate.alarm_tick("2026-09-27T13:00:00Z")
 
     assert first["requests_started"] == 1
     assert second["requests_started"] == 0
-    assert await near_count(database) == 1
+    assert await reminder_count(database) == 1
     assert len((await gate.test_snapshot())["line_requests"]) == 1
 
 
@@ -1170,9 +1254,9 @@ async def test_a_refused_start_leaves_the_alarm_alone() -> None:
 async def finished_visit_with_history(database: LocalD1) -> SystemSendGate:
     gate = make_gate(database)
     await seed(gate, visit_id="done", recipient_id="r1")
-    await gate.set_test_observation(82)
+    await set_checked_in(gate, 12)
     await tick(gate, "2026-09-27T13:00:00Z")
-    assert await near_count(database, "done") == 1
+    assert await reminder_count(database, "done") == 1
     assert await gate.stop_visit("done", "2026-09-27T13:01:00Z") == "stopped"
     return gate
 

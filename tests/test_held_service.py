@@ -16,6 +16,7 @@ from send_gate_support import (
     accept_database_edits,
     make_gate,
     seed,
+    set_checked_in,
 )
 from worker import LineLoginSettings, create_app
 
@@ -50,7 +51,7 @@ async def test_non_test_environment_cannot_send_or_resume_even_with_test_flag(
     storage = LocalDurableStorage()
     rehearsal = make_gate(database, storage)
     await seed(rehearsal)
-    await rehearsal.set_test_observation(82)
+    await set_checked_in(rehearsal, 12)
     # An already active row from a restored dataset must also stay held.
     env = {"DB": database, "NIY006_LOCAL_TEST_MODE": "1"}
     if environment is not None:

@@ -17,7 +17,9 @@ from local_d1 import LocalD1
 from next_is_you.line_messaging import LinePushHttpResponse
 from next_is_you.send_gate import SystemSendGate
 from ntuh_reader_support import DAY, FakeSource, PAGE, active_visit, seed_ntuh, taipei
+from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from send_gate_support import LocalContext, LocalDurableStorage
+from visit_states import store_reminder
 
 # This module serves NTUH reader values (#205).
 pytestmark = pytest.mark.usefixtures("serve_reader_values")
@@ -69,7 +71,8 @@ def staging_env(database: LocalD1, **overrides: Any) -> dict[str, Any]:
     return {name: value for name, value in env.items() if value is not None}
 
 
-async def live_gate(**overrides: Any):
+async def live_gate(*, reminder_due: bool = False, **overrides: Any):
+    """A live gate with a running visit; `reminder_due` queues a reminder to send."""
     database = LocalD1()
     source = FakeSource(PAGE)
     line = RecordingLineTransport()
@@ -81,6 +84,10 @@ async def live_gate(**overrides: Any):
     gate.line_transport = line
     gate.line_bot_info = bot_info
     await active_visit(database, gate)
+    if reminder_due:
+        # A list read lists no numbers, so the reader owes no one a reminder.
+        repository = VisitRepository(CloudflareD1Store(database))
+        assert 1 == await store_reminder(repository, "checked_in", visit_id="d1")
     return gate, source, line, bot_info
 
 
@@ -93,7 +100,7 @@ def sent_events(gate: SystemSendGate) -> int:
 
 @pytest.mark.asyncio
 async def test_live_environment_reads_the_hospital_and_sends() -> None:
-    gate, source, line, _ = await live_gate()
+    gate, source, line, _ = await live_gate(reminder_due=True)
 
     result = await gate.scheduled_tick(taipei(15, 2).isoformat())
 
@@ -170,7 +177,7 @@ async def test_live_environment_without_its_own_line_token_sends_nothing_and_say
 
 @pytest.mark.asyncio
 async def test_a_verified_token_is_looked_up_once_until_it_changes() -> None:
-    gate, _, line, bot_info = await live_gate()
+    gate, _, line, bot_info = await live_gate(reminder_due=True)
 
     await gate.scheduled_tick(taipei(15, 2).isoformat())
     await gate.scheduled_tick(taipei(15, 3).isoformat())

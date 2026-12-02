@@ -72,12 +72,15 @@ async def test_the_visit_runs_once_numbers_appear_after_an_early_start() -> None
         assert waiting["events_created"] == 0
     source.page = PAGE
     called = await gate.scheduled_tick(taipei(12, 35).isoformat())
-    assert called["events_created"] == 1
+    # The card lists no numbers, so it owes no one a reminder.
+    assert called["events_created"] == 0
     assert counts(database, "v")[:2] == ("usable", "none")
 
 
 @pytest.mark.asyncio
-async def test_a_visit_started_three_days_ahead_reaches_a_near_reminder() -> None:
+async def test_a_visit_started_three_days_ahead_is_read_from_the_card_on_its_day() -> (
+    None
+):
     source = SwitchableSource(
         listing(card("03 診", "合成醫師甲", "普通門診", "012")),
         schedule=SCHEDULE_FIXTURE,
@@ -86,10 +89,8 @@ async def test_a_visit_started_three_days_ahead_reaches_a_near_reminder() -> Non
 
     tick = await gate.scheduled_tick(at(VISIT_DAY, 9, 0).isoformat())
 
-    assert tick["events_created"] == 1
+    assert tick["events_created"] == 0
     assert counts(database, "v")[:2] == ("usable", "none")
-    snapshot = await gate.test_snapshot()
-    assert [event["event_kind"] for event in snapshot["events"]] == ["near"]
 
 
 @pytest.mark.asyncio
@@ -153,7 +154,7 @@ async def test_a_substitute_card_runs_the_visit_and_marks_it() -> None:
 
     tick = await gate.scheduled_tick(at(VISIT_DAY, 9, 0).isoformat())
 
-    assert tick["events_created"] == 1
+    assert tick["events_created"] == 0
     assert counts(database, "v")[:2] == ("usable", "substitute_doctor")
 
 

@@ -98,6 +98,30 @@ async def seed(
     )
 
 
+def checked_in(ahead: int, *, patient: int = 85, highest: int | None = None) -> dict:
+    """A page where `patient` is checked in with `ahead` checked-in numbers below it.
+
+    With 12 ahead, only the first checked-in reminder is due.
+    """
+    progress: dict = {
+        "called_in_session": True,
+        "numbers": [[patient - 1 - index, "checked_in", None] for index in range(ahead)]
+        + [[patient, "checked_in", None]],
+    }
+    if highest is not None:
+        progress["highest_called_number"] = highest
+    return progress
+
+
+async def set_checked_in(
+    gate: SystemSendGate, ahead: int, *, patient: int = 85, current: int = 40
+) -> None:
+    """Script a usable read of a clinic where `patient` is checked in."""
+    assert await gate.set_test_observation(
+        current, progress=checked_in(ahead, patient=patient)
+    )
+
+
 async def tick(gate: SystemSendGate, when: str = "2026-09-27T13:00:00Z"):
     return await gate.scheduled_tick(when)
 

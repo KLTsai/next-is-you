@@ -12,7 +12,6 @@ from next_is_you import visit_lifecycle
 from next_is_you.recipient_lifecycle import RecipientLifecycle, may_receive
 from next_is_you.refusal_catalog import SOURCE_READ_REASONS, SOURCE_READ_STATUSES
 from next_is_you.reminder_decision import (
-    NEAR,
     REMINDER_CAP,
     ReminderDecision,
     ReminderMemory,
@@ -21,7 +20,8 @@ from next_is_you.reminder_decision import (
 )
 from next_is_you.storage import SqlStore, Statement, iso_utc
 
-# What counts toward the cap: every reminder but the legacy `near` and the skipped.
+# What counts toward the cap: every reminder but the skipped. Old `near` rows are
+# excluded too; #147's rebuild drops them and this exclusion with them.
 _REMINDER_COUNT = """SELECT COUNT(*) FROM outbound_events
                     WHERE visit_id = ? AND recipient_id = ?
                         AND event_kind != 'near' AND outcome != 'skipped'"""
@@ -373,6 +373,8 @@ class VisitRepository:
         )
         if not memory_rows:
             raise LookupError(visit_id)
+        # `near_prev_observed_number` is the last observed light; the checked-in
+        # reminders do not read it, and #147 slice A keeps or drops the column.
         previous = memory_rows[0]["near_prev_observed_number"]
         return ReminderState(
             ReminderMemory(
@@ -419,7 +421,11 @@ class VisitRepository:
     async def update_observation(
         self, visit_id: str, *, current_number: int | None, observed_at: datetime
     ) -> bool:
-        """Record the number shown for a running visit, apart from its reminders."""
+        """Record the number shown for a running visit, apart from its reminders.
+
+        `near_last_current_number` is the column name only; #147 slice A keeps or
+        renames it, and the slice "Store highest called" changes what it holds.
+        """
         return (
             await self._store.execute(
                 Statement(
@@ -447,8 +453,9 @@ class VisitRepository:
         (which would lose one) nor leave a reminder without the memory (which would
         repeat it). A reminder this refuses (a removed recipient, the cap of 8, a
         kind already stored) is an answer, not an error: it is not stored and the
-        rest of the decision still is. A new `near` reminder first supersedes the
-        recipient's earlier unsent one; accepted or in-flight ones stay.
+        rest of the decision still is. Nothing writes `superseded` any more; the
+        value stays in the `outcome` CHECK and `notification_count` until #247's
+        migration settles it.
         The number the read showed (`decision.current_number`) is stored with it.
         Returns the number of reminders stored.
         """
@@ -458,17 +465,6 @@ class VisitRepository:
         for reminder in decision.reminders:
             event_id = str(uuid.uuid4())
             event_ids.append(event_id)
-            if reminder.kind == NEAR:
-                statements.append(
-                    Statement(
-                        """UPDATE outbound_events SET outcome = 'superseded',
-                            settled_at = ?, error_code = 'superseded_by_newer_near'
-                        WHERE visit_id = ? AND recipient_id = ?
-                            AND event_kind = 'near'
-                            AND outcome IN ('pending', 'unknown')""",
-                        (created_at, visit_id, reminder.recipient_id),
-                    )
-                )
             statements.append(
                 Statement(
                     f"""INSERT INTO outbound_events (
@@ -498,7 +494,7 @@ class VisitRepository:
                         created_at,
                         visit_id,
                         reminder.recipient_id,
-                        1 if reminder.skipped or reminder.kind == NEAR else 0,
+                        1 if reminder.skipped else 0,
                         visit_id,
                         reminder.recipient_id,
                         REMINDER_CAP,

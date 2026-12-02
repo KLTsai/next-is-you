@@ -28,6 +28,7 @@ from send_gate_support import (
     accept_database_edits,
     make_gate,
     seed,
+    set_checked_in,
     tick,
 )
 from visit_states import sendable_event_id, store_reminder
@@ -125,12 +126,11 @@ async def test_skipped_reminders_hold_their_kind_and_never_count_or_send():
 
 
 @pytest.mark.asyncio
-async def test_at_the_cap_a_skipped_or_a_near_reminder_is_still_stored():
+async def test_at_the_cap_a_skipped_reminder_is_still_stored():
     _, _, repository = await visit_for()
     for kind in KINDS[1:]:
         assert await create(repository, kind) == 1
     assert await create(repository, KINDS[0]) == 0
-    assert await create(repository, "near") == 1
     assert await create(repository, KINDS[0], skipped=True) == 1
     assert (await outcomes(repository))[KINDS[0]] == ("skipped",)
 
@@ -164,7 +164,8 @@ async def test_the_schema_refuses_the_ninth_and_an_unknown_kind():
 
 
 @pytest.mark.asyncio
-async def test_near_reminders_and_the_new_kinds_have_separate_caps():
+async def test_old_near_rows_and_the_new_kinds_have_separate_caps():
+    # No code writes near any more; the trigger stays for old rows until #147.
     database, _, repository = await visit_for()
     for _ in range(20):
         raw_insert(database, "near")
@@ -245,7 +246,7 @@ async def test_a_tick_cut_off_before_its_commit_stores_each_reminder_once():
     gate = make_gate(database)
     await seed(gate)
     repository = VisitRepository(CloudflareD1Store(database))
-    await gate.set_test_observation(82)
+    await set_checked_in(gate, 12)
     scheduler = OutboxScheduler(
         repository,
         gate.hospital_reader(),
@@ -266,7 +267,8 @@ async def test_a_tick_cut_off_before_its_commit_stores_each_reminder_once():
     second = await scheduler.prepare_tick(NOW)
     assert [first.events_created, second.events_created] == [1, 0]
     assert (
-        len((await repository.reminder_state("v1")).stored.outcomes("r1")["near"]) == 1
+        len((await repository.reminder_state("v1")).stored.outcomes("r1")["checked_in"])
+        == 1
     )
 
 

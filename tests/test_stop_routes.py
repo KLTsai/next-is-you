@@ -18,7 +18,7 @@ from next_is_you.identity import IdentityRepository
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.send_gate import SystemSendGate
 from local_d1 import LocalD1
-from send_gate_support import make_gate, seed
+from send_gate_support import make_gate, seed, set_checked_in
 from worker import create_app
 
 SECRET = "stop-routes-test-secret-with-at-least-32-bytes"
@@ -64,7 +64,7 @@ async def running() -> tuple[LocalD1, SystemSendGate]:
     database = LocalD1()
     gate = make_gate(database)
     await seed(gate)
-    await gate.set_test_observation(82)
+    await set_checked_in(gate, 12)
     return database, gate
 
 

@@ -85,7 +85,7 @@ async def test_start_before_the_first_read_reads_once_and_nothing_follows_until_
     found = counts(database, "v")
     await tick_every_minute(gate, taipei(7, 1), taipei(12, 29))
     assert len(source.requests) == requests
-    assert counts(database, "v") == found == ("unavailable", "no_observation", 0)
+    assert counts(database, "v") == found == ("unavailable", "clinic_not_started", 0)
     await tick_at(gate, 12, 30)
     assert source.list_posts == 5
 

@@ -328,7 +328,7 @@ async def test_before_the_clinic_calls_the_visit_is_pending_and_sends_nothing():
     database, gate = await running_visit(source)
     created = await tick_every_minute(gate, taipei(13, 0), taipei(14, 30))
     assert created == 0 and await kinds(gate) == []
-    assert counts(database, "v") == ("unavailable", "no_observation", 0)
+    assert counts(database, "v") == ("unavailable", "clinic_not_started", 0)
 
 
 @pytest.mark.asyncio

@@ -129,10 +129,11 @@ async def test_a_page_showing_a_light_no_read_saw_change_keeps_no_observation():
 
 @pytest.mark.asyncio
 async def test_a_page_gone_blank_after_a_call_keeps_empty_result():
-    # The list shows 010 (called), then the card goes blank: never "not started".
+    # The page is blank, then shows a light it did not show before (a call), then
+    # goes blank again: never "not started".
+    blank = capture("detail_med03_before_open_2026-11-25_1245.html")
     source = TwoPageSource(
-        capture("list_med_pm_midway_2026-11-25_1500.html"),
-        capture("detail_med03_midway_2026-11-25_1500.html"),
+        capture("list_med_pm_before_open_2026-11-25_1245.html"), blank
     )
     database, gate = await gate_with_visit(source)
     await seed_ntuh_at(database, gate, "v", DAY)
@@ -143,14 +144,18 @@ async def test_a_page_gone_blank_after_a_call_keeps_empty_result():
     assert await repository.lifecycle.start(
         "v", datetime.combine(DAY, time(0, 1), TAIPEI)
     )
-    first = datetime(2026, 11, 25, 15, 0, tzinfo=TAIPEI)
-    await tick_every_minute(gate, first, first + timedelta(minutes=2))
-    source.listed = capture("list_med_pm_before_open_2026-11-25_1245.html")
-    source.detail = capture("detail_med03_before_open_2026-11-25_1245.html")
-    await tick_every_minute(
-        gate, first + timedelta(minutes=3), first + timedelta(minutes=40)
-    )
-    stored = database.connection.execute(
-        "SELECT latest_source_read_reason FROM visits WHERE id = 'v'"
-    ).fetchone()
-    assert stored[0] == "empty_result"
+
+    async def ticks(start_minute: int, minutes: int) -> str:
+        begin = datetime(2026, 11, 25, 15, 0, tzinfo=TAIPEI) + timedelta(
+            minutes=start_minute
+        )
+        await tick_every_minute(gate, begin, begin + timedelta(minutes=minutes))
+        return database.connection.execute(
+            "SELECT latest_source_read_reason FROM visits WHERE id = 'v'"
+        ).fetchone()[0]
+
+    assert await ticks(0, 5) == "clinic_not_started"
+    source.detail = capture("detail_med03_midway_2026-11-25_1500.html")
+    assert await ticks(6, 5) == "none"
+    source.detail = blank
+    assert await ticks(12, 5) == "empty_result"

@@ -17,6 +17,7 @@ from next_is_you.domain import (
     RosterQuery,
 )
 from next_is_you.ntuh_reader import SCHEDULE_PATH, FetchedPage, NtuhProgressReader
+from next_is_you import paused_service
 from next_is_you.paused_service import (
     PausedService,
     ReadEntry,
@@ -49,22 +50,9 @@ class _Readers:
         return self._reader
 
 
-class _HoldingPausedService(PausedService):
-    """A paused service that records each question and holds the entries it is given."""
-
-    def __init__(self, held: frozenset[ReadEntry] = frozenset()) -> None:
-        super().__init__(
-            LocalDurableStorage(),
-            {"NIY006_LOCAL_TEST_MODE": "1", "NIY_ENVIRONMENT": "local-test"},
-        )
-        self.held = held
-        self.asked: list[ReadEntry] = []
-
-    async def reading_stop(self, entry, source, day):
-        self.asked.append(entry)
-        if entry in self.held:
-            return await super().reading_stop(ReadEntry.SCHEDULED_PROGRESS, source, day)
-        return None
+def _hold(monkeypatch, *entries: ReadEntry) -> None:
+    """Widen the real module's held set, as #179 will; nothing is faked."""
+    monkeypatch.setattr(paused_service, "_HELD_BY_READING_STOP", frozenset(entries))
 
 
 def _check(source: FakeSource, paused: PausedService | None = None) -> ScheduleCheck:
@@ -118,12 +106,12 @@ async def test_a_refused_schedule_page_is_reported_and_records_a_reading_stop(
 
 
 @pytest.mark.asyncio
-async def test_a_refusal_of_the_picker_read_records_a_stop_and_stops_the_next_read() -> (
-    None
-):
+async def test_a_refusal_of_the_picker_read_records_a_stop_and_stops_the_next_read(
+    monkeypatch,
+) -> None:
     source = FakeSource(schedule=FetchedPage(403, ""))
-    paused = _HoldingPausedService(held=frozenset({ReadEntry.CLINIC_PICKER}))
-    check = _check(source, paused)
+    _hold(monkeypatch, ReadEntry.CLINIC_PICKER)
+    check = _check(source)
 
     first = await check.list_clinics(_roster(SCHEDULE_FIRST_VISIT), NOW)
     again = await check.list_clinics(_roster(SCHEDULE_FIRST_VISIT), NOW)
@@ -148,29 +136,6 @@ async def test_a_refused_session_check_says_nothing_and_records_a_stop() -> None
 
 
 @pytest.mark.asyncio
-async def test_each_schedule_read_asks_the_paused_service_with_its_own_entry() -> None:
-    paused = _HoldingPausedService()
-    check = _check(FakeSource(schedule=SCHEDULE_FIXTURE), paused)
-    day = SCHEDULE_FIRST_VISIT
-
-    await check.list_clinics(_roster(day), NOW)
-    await check.session_offered(_roster(day), ClinicSession.EVENING, NOW)
-    await check.match_clinic(
-        _match(ClinicSession.MORNING, day), NOW, ReadEntry.START_SCHEDULE
-    )
-    await check.match_clinic(
-        _match(ClinicSession.MORNING, day), NOW, ReadEntry.DAILY_RECHECK
-    )
-
-    assert paused.asked == [
-        ReadEntry.CLINIC_PICKER,
-        ReadEntry.SESSION_CHECK,
-        ReadEntry.START_SCHEDULE,
-        ReadEntry.DAILY_RECHECK,
-    ]
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "entry",
     [
@@ -180,9 +145,14 @@ async def test_each_schedule_read_asks_the_paused_service_with_its_own_entry() -
         ReadEntry.DAILY_RECHECK,
     ],
 )
-async def test_a_paused_hospital_gets_no_schedule_request(entry: ReadEntry) -> None:
+async def test_a_held_entry_gets_no_schedule_request_and_asks_with_its_own_entry(
+    monkeypatch, entry: ReadEntry
+) -> None:
     source = FakeSource(schedule=SCHEDULE_FIXTURE)
-    paused = _HoldingPausedService(held=frozenset({entry}))
+    paused = a_paused_service()
+    # Only this entry is held, so the read is stopped only if the module asks
+    # the paused service with this very entry.
+    _hold(monkeypatch, entry)
     day = SCHEDULE_FIRST_VISIT
     # The module holds only what it is told to hold: record the stop for the
     # source the entry reads, which is how #179 will hold these entries.

@@ -537,9 +537,9 @@ async def test_a_blank_after_the_clinic_called_is_not_a_failure_and_sends_nothin
         highest=10, numbers=((28, "checked_in"), (29, "not_checked_in"))
     )
     await tick_every_minute(gate, taipei(14, 3), taipei(20, 0))
-    # The organizer no longer sees the number of hours ago as usable.
+    # The source is no longer usable, but the highest called stays shown (#331).
     assert counts(database, "v") == ("unavailable", "empty_result", 0)
-    assert stored_number(database) is None
+    assert stored_number(database) == 10
     assert await kinds(gate) == []
 
 
@@ -648,9 +648,10 @@ async def test_a_link_that_stops_leading_to_the_clinic_falls_back_to_the_list(pa
     source.detail = page
     source.listed = page_with("026")
     await tick_at(gate, 15, 4)
-    # 26 is the list's; the wrong page's own number is never used.
+    # 26 is the list's light, not a highest called, and the wrong page's own
+    # number is never used, so no highest called is stored (#331).
     assert counts(database, "v") == ("usable", "none", 0)
-    assert stored_number(database) == 26
+    assert stored_number(database) is None
     assert await kinds(gate) == []
     # The same link is not asked for again on every read.
     details = len(source.detail_urls)
@@ -1179,3 +1180,48 @@ async def test_the_hook_refuses_fields_it_cannot_hold(progress):
     assert await gate.set_test_observation(5, True, progress) is False
     observation = await gate.hospital_reader().observe(scope(), taipei(15, 0))
     assert observation.current_number == 25
+
+
+# The highest called shown to the organizer (#331)
+
+
+@pytest.mark.asyncio
+async def test_a_highest_called_stays_stored_through_unusable_reads():
+    source = TwoPageSource(page_with("027"), progress())
+    database, gate = await running_visit(source)
+    await tick_at(gate, 14, 0)
+    source.detail = progress(current=27, highest=27)
+    await tick_at(gate, 14, 2)
+    assert stored_number(database) == 27
+    source.listed = FetchedPage(503, "")
+    source.detail = FetchedPage(503, "")
+    for minute in (4, 6, 8, 10):
+        await tick_at(gate, 14, minute)
+    assert counts(database, "v")[0] == "unavailable"
+    assert stored_number(database) == 27
+
+
+@pytest.mark.asyncio
+async def test_a_start_read_stores_the_highest_called_not_the_light():
+    source = TwoPageSource(PAGE, progress(current=25, highest=30))
+    database, gate = await gate_with_visit(source)
+    await seed_ntuh_at(database, gate, "v", DAY)
+    r = gate.hospital_reader()
+    for minute in (0, 2):
+        await r.observe(scope(), taipei(15, minute))
+    source.detail = progress(current=26, highest=31)
+    await r.observe(scope(), taipei(15, 4))
+    assert await gate.start_visit("v", taipei(15, 5).isoformat()) == {"state": "active"}
+    assert stored_number(database) == 31
+
+
+@pytest.mark.asyncio
+async def test_a_start_read_of_a_clinic_no_read_saw_change_stores_nothing():
+    source = TwoPageSource(PAGE, progress(current=25, highest=30))
+    database, gate = await gate_with_visit(source)
+    await seed_ntuh_at(database, gate, "v", DAY)
+    r = gate.hospital_reader()
+    for minute in (0, 2):
+        await r.observe(scope(), taipei(15, minute))
+    assert await gate.start_visit("v", taipei(15, 3).isoformat()) == {"state": "active"}
+    assert stored_number(database) is None

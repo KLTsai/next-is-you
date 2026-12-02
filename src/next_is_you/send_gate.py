@@ -466,7 +466,7 @@ class SystemSendGate(_DurableObjectBase):
                 visit_id,
                 after_start_read(
                     (await repository.reminder_state(visit_id)).memory,
-                    observation.current_number,
+                    observation,
                 ),
                 observed_at=observed_at,
                 now=timestamp,

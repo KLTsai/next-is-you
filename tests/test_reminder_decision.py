@@ -312,7 +312,7 @@ def test_untrusted_or_wrong_scope_read_owes_no_checked_in_reminder(scope):
 
     assert owed(decision) == ()
     assert decision.memory == ReminderMemory(70, 2)
-    assert decision.current_number is None
+    assert decision.highest_called is None
 
 
 def test_third_unusable_read_owes_one_warning_to_those_not_yet_warned(scope):
@@ -386,20 +386,41 @@ def test_valid_read_resets_the_unusable_run_and_equality_is_display_only(scope):
 
     assert owed(decision) == ()
     assert decision.memory == ReminderMemory(85, 0)
-    assert decision.current_number == 85
+    assert decision.highest_called is None
+
+
+def test_a_read_in_this_session_shows_its_highest_called(scope):
+    decision = decide(scope, observation(scope, 85, highest=27), current=state())
+
+    assert decision.highest_called == 27
+
+
+def test_a_highest_called_from_the_frozen_state_is_not_shown(scope):
+    stale = replace(observation(scope, 85, highest=27), called_in_session=False)
+
+    assert decide(scope, stale, current=state()).highest_called is None
+    assert after_page_understood(ReminderMemory(83, 0), stale).highest_called is None
 
 
 def test_an_understood_page_without_a_number_ends_the_unusable_run():
-    decision = after_page_understood(ReminderMemory(83, 2))
+    decision = after_page_understood(ReminderMemory(83, 2), None)
 
     assert decision.reminders == ()
     assert decision.memory == ReminderMemory(83, 0)
-    assert decision.current_number is None
+    assert decision.highest_called is None
 
 
-def test_a_start_read_ends_the_unusable_run_and_keeps_the_last_scheduled_number():
-    decision = after_start_read(ReminderMemory(83, 2), 84)
+def test_an_understood_page_keeps_its_highest_called_for_the_organizer(scope):
+    page = observation(scope, 85, highest=27)
+
+    assert after_page_understood(ReminderMemory(83, 0), page).highest_called == 27
+
+
+def test_a_start_read_ends_the_unusable_run_and_keeps_the_last_scheduled_number(scope):
+    decision = after_start_read(
+        ReminderMemory(83, 2), observation(scope, 84, highest=27)
+    )
 
     assert decision.reminders == ()
     assert decision.memory == ReminderMemory(83, 0)
-    assert decision.current_number == 84
+    assert decision.highest_called == 27

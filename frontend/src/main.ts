@@ -504,7 +504,7 @@ function visitCard(item: OrganizerVisit): string {
       <div><dt>院方資料來源</dt><dd>${sourceLinkMarkup(item.source_url)}</dd></div>
       <div><dt>通知對象</dt><dd>${recipientsSummary}</dd></div>
       <div><dt>最近檢查</dt><dd>${escapeHtml(formatCheckedAt(item.observation?.checked_at))}</dd></div>
-      <div><dt>院方觀察</dt><dd>${item.observation?.current_number ? `目前號碼 ${escapeHtml(String(item.observation.current_number))}` : "尚無可用的號碼觀察"}</dd></div>
+      <div><dt>院方觀察</dt><dd>${item.observation?.highest_called ? `已叫最大號 ${escapeHtml(String(item.observation.highest_called))}` : "尚無可用的號碼觀察"}</dd></div>
       <div><dt>來源狀態</dt><dd>${escapeHtml(formatSourceStatus(sourceStatus))} · ${escapeHtml(sourceReason)}</dd></div>
       <div><dt>訊息傳送結果</dt><dd>共 ${notification.count} 則；已接受 ${notification.accepted} 則；需留意 ${notification.issues} 則</dd></div>
     </dl>

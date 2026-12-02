@@ -183,7 +183,7 @@ class FakeBackend:
             {
                 "id": visit_id,
                 "state": state,
-                "observation": {"current_number": None, "checked_at": None},
+                "observation": {"highest_called": None, "checked_at": None},
                 "source_url": SOURCE_URL,
                 "source_read": {"status": "unavailable", "reason": "no_observation"},
                 "notification": {"count": 0, "accepted": 0, "issues": 0},

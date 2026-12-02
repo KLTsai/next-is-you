@@ -143,27 +143,50 @@ class Reminder:
 class ReminderDecision:
     reminders: tuple[Reminder, ...]
     memory: ReminderMemory
-    # The number a usable read showed, or None when it showed none.
-    current_number: int | None = None
+    # The highest called this session's page showed, or None when the read showed
+    # none. Storing it never clears an earlier one (`commit_reminders`).
+    highest_called: int | None = None
     # Recipients whose reminder the cap of 8 stopped.
     cap_blocked: tuple[str, ...] = ()
 
 
-def after_page_understood(memory: ReminderMemory) -> ReminderDecision:
+def session_highest_called(observation: QueueObservation | None) -> int | None:
+    """The highest called to show the organizer, or None when this read has none.
+
+    Only a page the clinic has called on in this session counts: a highest called
+    left over from the frozen state is not this session's.
+    """
+    if observation is None or observation.called_in_session is not True:
+        return None
+    return observation.highest_called_number
+
+
+def after_page_understood(
+    memory: ReminderMemory, progress: QueueObservation | None
+) -> ReminderDecision:
     """A page was read and understood but names no number: nothing is owed.
 
     It ends a run of unusable reads and leaves the last observed number as it was.
+    `progress` is the page's facts, whose highest called is kept for the organizer.
     """
-    return ReminderDecision((), ReminderMemory(memory.last_observed_number, 0))
+    return ReminderDecision(
+        (),
+        ReminderMemory(memory.last_observed_number, 0),
+        session_highest_called(progress),
+    )
 
 
-def after_start_read(memory: ReminderMemory, current_number: int) -> ReminderDecision:
+def after_start_read(
+    memory: ReminderMemory, observation: QueueObservation
+) -> ReminderDecision:
     """A visit starts on a usable read: nothing is owed and the unusable run ends.
 
     It is not a scheduled read, so the last observed number stays as it was.
     """
     return ReminderDecision(
-        (), ReminderMemory(memory.last_observed_number, 0), current_number
+        (),
+        ReminderMemory(memory.last_observed_number, 0),
+        session_highest_called(observation),
     )
 
 
@@ -221,9 +244,10 @@ def decide_reminders(
     current_number = observation.current_number
     assert current_number is not None
     next_memory = ReminderMemory(current_number, 0)
+    shown = session_highest_called(observation)
     ahead = _people_ahead(observation, patient_number)
     if ahead is None:
-        return ReminderDecision((), next_memory, current_number)
+        return ReminderDecision((), next_memory, shown)
     due = [CHECKED_IN]
     if ahead <= GETTING_CLOSE_AHEAD:
         due.append(GETTING_CLOSE)
@@ -258,7 +282,7 @@ def decide_reminders(
             )
             for kind in pending
         )
-    return ReminderDecision(tuple(owed), next_memory, current_number, tuple(blocked))
+    return ReminderDecision(tuple(owed), next_memory, shown, tuple(blocked))
 
 
 def _people_ahead(observation: QueueObservation, patient_number: int) -> int | None:

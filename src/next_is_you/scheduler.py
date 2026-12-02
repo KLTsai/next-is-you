@@ -168,7 +168,7 @@ class OutboxScheduler:
                         state = await self._visits.reminder_state(visit_id)
                         await self._visits.commit_reminders(
                             visit_id,
-                            after_page_understood(state.memory),
+                            after_page_understood(state.memory, observation.progress),
                             observed_at=_parse_time(observation.progress.observed_at),
                             now=sample_time,
                         )

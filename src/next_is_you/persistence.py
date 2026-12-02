@@ -456,7 +456,8 @@ class VisitRepository:
         rest of the decision still is. Nothing writes `superseded` any more; the
         value stays in the `outcome` CHECK and `notification_count` until #247's
         migration settles it.
-        The number the read showed (`decision.current_number`) is stored with it.
+        The highest called the read showed (`decision.highest_called`) is stored with it;
+        a read with none leaves the stored one.
         Returns the number of reminders stored.
         """
         statements: list[Statement] = []
@@ -504,13 +505,14 @@ class VisitRepository:
         statements.append(
             Statement(
                 """UPDATE visits SET near_prev_observed_number = ?,
-                    consecutive_unusable_reads = ?, near_last_current_number = ?,
+                    consecutive_unusable_reads = ?,
+                    near_last_current_number = COALESCE(?, near_last_current_number),
                     latest_observed_at = ?
                 WHERE id = ? AND state = 'active'""",
                 (
                     decision.memory.last_observed_number,
                     decision.memory.unusable_reads,
-                    decision.current_number,
+                    decision.highest_called,
                     iso_utc(observed_at),
                     visit_id,
                 ),

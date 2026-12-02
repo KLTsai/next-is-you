@@ -1305,3 +1305,48 @@ async def test_a_failed_running_visit_check_still_leaves_the_slow_alarm() -> Non
         await gate.alarm_tick("2026-09-27T13:00:00Z")
 
     assert storage.alarm == epoch_ms("2026-09-27T13:05:00Z")
+
+
+@pytest.mark.asyncio
+async def test_a_skipped_read_stores_this_sessions_highest_called_and_never_clears_it() -> (
+    None
+):
+    from next_is_you.domain import QueueObservation, ReadSkipped
+
+    database = LocalD1()
+    gate = make_gate(database)
+    await seed(gate)
+    page: dict[str, Any] = {}
+
+    class Reader:
+        async def observe(self, expected, now):
+            facts = QueueObservation(
+                expected,
+                now.isoformat(),
+                None,
+                numbers=(),
+                **page,
+            )
+            return ReadSkipped("blank_after_call", progress=facts)
+
+        async def observe_for_start(self, expected, now):
+            return await self.observe(expected, now)
+
+    gate.hospital_reader_override = Reader()
+
+    def stored() -> int | None:
+        row = database.connection.execute(
+            "SELECT near_last_current_number FROM visits WHERE id = 'v1'"
+        ).fetchone()
+        return row[0]
+
+    # A highest called left over from the frozen state is not this session's.
+    page.update(highest_called_number=30, called_in_session=False)
+    await tick(gate, "2026-09-27T13:00:00Z")
+    assert stored() is None
+    page.update(highest_called_number=27, called_in_session=True)
+    await tick(gate, "2026-09-27T13:01:00Z")
+    assert stored() == 27
+    page.update(highest_called_number=None)
+    await tick(gate, "2026-09-27T13:02:00Z")
+    assert stored() == 27

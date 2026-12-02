@@ -360,7 +360,16 @@ class RehearsalBackend:
     def hold_stop(self) -> None:
         """Put a fake LINE send in flight for the running visit: Stop has to wait."""
         self.control("line-mode", mode="wait")
-        self.control("observation", current_number=82, trustworthy=True)
+        # Patient 85 is checked in with 12 ahead, so the tick has a reminder to send.
+        self.control(
+            "observation",
+            current_number=70,
+            trustworthy=True,
+            progress={
+                "called_in_session": True,
+                "numbers": [[n, "checked_in", None] for n in range(73, 86)],
+            },
+        )
         self.page.evaluate(
             "() => { window.heldTick = fetch('/__niy006_test/alarm', { method: 'POST' }); }"
         )

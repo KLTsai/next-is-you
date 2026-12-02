@@ -144,12 +144,10 @@ def main() -> None:
                 )
                 procs = workerd_processes(pid)
                 measure(origin, page_url, "noop", 5, procs)  # warm up
-                rss_before = rss(procs)
                 first = measure(origin, page_url, case, 1, procs)  # first run
                 measure(origin, page_url, case, 2, procs)  # warm up the case
                 noop = measure(origin, page_url, "noop", reps, procs)
                 result = measure(origin, page_url, case, reps, procs)
-                rss_after = rss(procs)
             med = statistics.median(result["cpu_ms"])
             base = statistics.median(noop["cpu_ms"])
             out[f"{page}/{case}"] = {

@@ -637,6 +637,9 @@ class ScheduledClinicReader:
     async def match_clinic(self, query, now):
         return ClinicMatch(MatchKind.MATCHED)
 
+    async def offered_sessions(self, query, now):
+        return None
+
     async def observe_for_start(self, scope, now):
         return ReadSkipped("clinic_not_started")
 

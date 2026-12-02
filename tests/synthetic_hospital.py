@@ -155,6 +155,9 @@ class SyntheticNoClinicsReader:
     async def match_clinic(self, query: MatchQuery, now: datetime) -> ClinicMatch:
         return ClinicMatch(MatchKind.UNAVAILABLE, reason="timeout")
 
+    async def offered_sessions(self, query: RosterQuery, now: datetime) -> None:
+        return None
+
 
 def full_schedule_entry(
     rosters: dict[str, ClinicRoster], requests: list[str]
@@ -193,6 +196,9 @@ class SyntheticScriptedScheduleReader:
 
     async def match_clinic(self, query: MatchQuery, now: datetime) -> ClinicMatch:
         return self._match
+
+    async def offered_sessions(self, query: RosterQuery, now: datetime) -> None:
+        return None
 
 
 def scripted_schedule_entry(

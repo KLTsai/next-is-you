@@ -177,7 +177,8 @@ Also (decided in #129, 2026-11-20):
   retry around it. A clear refusal (401, 403, 451 or a challenge) ends reading the
   whole hospital until the captain clears it; a redirect ends it for the day. Start
   and the clinic picker follow the same stop. (Captain, 2026-11-22. Today the
-  reader stops one department and session for the day; #179 builds this.)
+  paused service module stops one department and session for the day, and only
+  the scheduled and Start progress reads follow it; #179 builds this.)
 - Hospitals are not contacted before reading their public pages.
 - A patient number chosen for a Staging test may belong to a real patient. Only
   the public queue is read. The number is deleted with its visit 48 hours after the visit ends;

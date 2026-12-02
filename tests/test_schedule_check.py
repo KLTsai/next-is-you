@@ -17,7 +17,6 @@ from next_is_you.domain import (
     RosterQuery,
 )
 from next_is_you.ntuh_reader import SCHEDULE_PATH, FetchedPage, NtuhProgressReader
-from next_is_you import paused_service
 from next_is_you.paused_service import (
     PausedService,
     ReadEntry,
@@ -50,9 +49,13 @@ class _Readers:
         return self._reader
 
 
-def _hold(monkeypatch, *entries: ReadEntry) -> None:
-    """Widen the real module's held set, as #179 will; nothing is faked."""
-    monkeypatch.setattr(paused_service, "_HELD_BY_READING_STOP", frozenset(entries))
+def _holding(*entries: ReadEntry) -> PausedService:
+    """The real paused service, told to hold these entries as #179 will."""
+    return PausedService(
+        LocalDurableStorage(),
+        {"NIY006_LOCAL_TEST_MODE": "1", "NIY_ENVIRONMENT": "local-test"},
+        held=frozenset(entries),
+    )
 
 
 def _check(source: FakeSource, paused: PausedService | None = None) -> ScheduleCheck:
@@ -106,12 +109,11 @@ async def test_a_refused_schedule_page_is_reported_and_records_a_reading_stop(
 
 
 @pytest.mark.asyncio
-async def test_a_refusal_of_the_picker_read_records_a_stop_and_stops_the_next_read(
-    monkeypatch,
-) -> None:
+async def test_a_refusal_of_the_picker_read_records_a_stop_and_stops_the_next_read() -> (
+    None
+):
     source = FakeSource(schedule=FetchedPage(403, ""))
-    _hold(monkeypatch, ReadEntry.CLINIC_PICKER)
-    check = _check(source)
+    check = _check(source, _holding(ReadEntry.CLINIC_PICKER))
 
     first = await check.list_clinics(_roster(SCHEDULE_FIRST_VISIT), NOW)
     again = await check.list_clinics(_roster(SCHEDULE_FIRST_VISIT), NOW)
@@ -146,13 +148,12 @@ async def test_a_refused_session_check_says_nothing_and_records_a_stop() -> None
     ],
 )
 async def test_a_held_entry_gets_no_schedule_request_and_asks_with_its_own_entry(
-    monkeypatch, entry: ReadEntry
+    entry: ReadEntry,
 ) -> None:
     source = FakeSource(schedule=SCHEDULE_FIXTURE)
-    paused = a_paused_service()
+    paused = _holding(entry)
     # Only this entry is held, so the read is stopped only if the module asks
     # the paused service with this very entry.
-    _hold(monkeypatch, entry)
     day = SCHEDULE_FIRST_VISIT
     # The module holds only what it is told to hold: record the stop for the
     # source the entry reads, which is how #179 will hold these entries.

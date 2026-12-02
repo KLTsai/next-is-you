@@ -117,10 +117,27 @@ def _skipped(skipped: ReadSkipped) -> ReadVerdict:
     ):
         if skipped.substitute_doctor:
             return _unusable(unavailable, SourceReadReason.SUBSTITUTE_DOCTOR)
+        if skipped.reason == "clinic_not_started" and _blank_page(skipped.progress):
+            return _unusable(unavailable, SourceReadReason.CLINIC_NOT_STARTED)
         return _unusable(unavailable, SourceReadReason.NO_OBSERVATION)
     if skipped.reason in ("blank_after_call", "clinic_ended"):
         return _unusable(unavailable, SourceReadReason.EMPTY_RESULT)
     return ReadVerdict(False, None, None)
+
+
+def _blank_page(progress: QueueObservation | None) -> bool:
+    """Whether a progress page was read and shows neither a light nor a highest called.
+
+    A list card carries no `numbers`, and a check-in-order clinic's light is not
+    a called number, so neither proves that the clinic has not started.
+    """
+    return (
+        progress is not None
+        and progress.numbers is not None
+        and not progress.check_in_order
+        and progress.current_number is None
+        and progress.highest_called_number is None
+    )
 
 
 def _unusable(

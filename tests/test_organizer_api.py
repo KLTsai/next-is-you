@@ -707,6 +707,7 @@ def test_the_visit_list_carries_the_visit_day_card_reasons():
                 ("unavailable", "card_not_found"),
                 ("usable", "substitute_doctor"),
                 ("invalid", "ambiguous_match"),
+                ("unavailable", "clinic_not_started"),
             ):
                 store.connection.execute(
                     "UPDATE visits SET latest_source_read_status = ?, "

@@ -335,7 +335,7 @@ async def test_before_the_clinic_calls_the_visit_is_pending_and_sends_nothing():
     database, gate = await running_visit(source)
     created = await tick_every_minute(gate, taipei(13, 0), taipei(14, 30))
     assert created == 0 and await kinds(gate) == []
-    assert counts(database, "v") == ("unavailable", "no_observation", 0)
+    assert counts(database, "v") == ("unavailable", "clinic_not_started", 0)
 
 
 @pytest.mark.asyncio
@@ -728,7 +728,7 @@ async def test_a_substitute_who_takes_the_clinic_before_it_calls_is_noticed():
     database, gate = await running_visit(source)
     await tick_at(gate, 13, 0)
     await tick_at(gate, 13, 2)
-    assert counts(database, "v")[:2] == ("unavailable", "no_observation")
+    assert counts(database, "v")[:2] == ("unavailable", "clinic_not_started")
     source.listed = with_rows(
         BLANK_LIST, of_doctor("合成醫師丙"), doctor="住院醫師(代)"
     )

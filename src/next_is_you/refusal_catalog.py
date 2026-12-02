@@ -104,6 +104,7 @@ class SourceReadReason(StrEnum):
     INVALID_DATA = "invalid_data"
     CARD_NOT_FOUND = "card_not_found"
     SUBSTITUTE_DOCTOR = "substitute_doctor"
+    CLINIC_NOT_STARTED = "clinic_not_started"
 
 
 SOURCE_READ_STATUSES: frozenset[str] = frozenset(m.value for m in SourceReadStatus)

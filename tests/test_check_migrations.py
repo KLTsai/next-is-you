@@ -191,7 +191,7 @@ def test_a_new_migration_with_a_risk_header_passes(tmp_path: Path) -> None:
 def _migrations_with_visits_check_edited(tmp_path: Path, old: str, new: str) -> Path:
     directory = tmp_path / "migrations"
     shutil.copytree(ROOT / "migrations", directory)
-    rebuild = directory / "0008_visit_day_card_reasons.sql"
+    rebuild = directory / "0010_clinic_not_started_reason.sql"
     text = rebuild.read_text(encoding="utf-8")
     assert old in text
     rebuild.write_text(text.replace(old, new, 1), encoding="utf-8")
@@ -212,7 +212,7 @@ def test_a_visits_check_with_an_unknown_source_read_reason_fails(
     tmp_path: Path,
 ) -> None:
     directory = _migrations_with_visits_check_edited(
-        tmp_path, "'substitute_doctor'))", "'substitute_doctor', 'new_reason'))"
+        tmp_path, "'clinic_not_started'))", "'clinic_not_started', 'new_reason'))"
     )
 
     with pytest.raises(SystemExit, match="unknown \\['new_reason'\\]"):

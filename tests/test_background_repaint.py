@@ -306,3 +306,26 @@ def test_dropdown_stays_open_while_a_visit_is_stopping(dist, screen):
         app.wait_for_polls(1)
         app.page.wait_for_timeout(600)
         assert dropdown.evaluate("field => field.matches(':open')")
+
+
+@pytest.mark.parametrize(
+    ("reason", "text"),
+    [
+        ("clinic_not_started", "來源暫不可用 · 還沒開始叫號"),
+        ("no_observation", "來源暫不可用 · 尚無院方觀察"),
+    ],
+)
+def test_running_visit_card_tells_why_the_source_is_unavailable(
+    dist, screen, tmp_path, reason, text
+):
+    # Local integration (#330): the card's source line for each reason.
+    with organizer(dist, screen) as app:
+        app.add_stopping_visit()
+        app.visits[0]["state"] = "active"
+        app.visits[0]["source_read"]["reason"] = reason
+        app.open()
+        line = app.page.locator("article.visit-card dd").filter(has_text="來源暫不可用")
+        expect(line).to_have_text(text)
+        app.page.locator("article.visit-card").first.screenshot(
+            path=tmp_path / f"card-{reason}.png"
+        )

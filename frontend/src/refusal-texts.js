@@ -43,6 +43,7 @@ export const SOURCE_READ_TEXTS = Object.freeze({
   invalid_data: "來源資料無效",
   card_not_found: "今天院方名單上找不到此診，系統會繼續找。請向診間確認",
   substitute_doctor: "今天由其他醫師代診，追蹤照常。請確認是否仍要前往",
+  clinic_not_started: "還沒開始叫號",
 });
 
 export const REFUSAL_TEXTS = Object.freeze({

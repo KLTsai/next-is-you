@@ -339,3 +339,31 @@ def test_the_rehearsal_seed_survives_the_rebuild_and_every_row_is_unchanged():
     # Withdrawing a recipient still takes their events with them.
     connection.execute("DELETE FROM recipients")
     assert connection.execute("SELECT COUNT(*) FROM outbound_events").fetchone() == (0,)
+
+
+def test_migration_0010_keeps_every_seeded_row_and_visit_reason():
+    # Local integration (#330): the rebuild of visits keeps both child tables.
+    connection = sqlite3.connect(":memory:")
+    connection.execute("PRAGMA foreign_keys = ON")
+    migrations = sorted((ROOT / "migrations").glob("*.sql"))
+    for migration in migrations:
+        if migration.name < "0010_":
+            connection.executescript(migration.read_text(encoding="utf-8"))
+    seed = ROOT / "scripts" / "migration-rehearsal" / "0010_seed.sql"
+    connection.executescript(seed.read_text(encoding="utf-8"))
+
+    def rows():
+        return {
+            table: connection.execute(f"SELECT * FROM {table} ORDER BY 1, 2").fetchall()
+            for table in ("recipients", "visits", "visit_recipients", "outbound_events")
+        }
+
+    before = rows()
+    assert before["visit_recipients"] and before["outbound_events"]
+    connection.executescript(
+        next(m for m in migrations if m.name.startswith("0010_")).read_text(
+            encoding="utf-8"
+        )
+    )
+    assert rows() == before
+    assert connection.execute("PRAGMA foreign_key_check").fetchall() == []

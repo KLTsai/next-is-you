@@ -126,14 +126,16 @@ class FakeSource:
     and the highest called), which keeps list and detail in step; `details`
     scripts the detail reads on their own, and a test about the two disagreeing
     uses `TwoPageSource`. An exception instance is raised, and a `FetchedPage` or
-    string is served as is. `links=False` drops the cards' detail links. A GET of
-    the dept-wide schedule page returns `schedule`, when it is set.
+    string is served as is. `links=False`, the default, drops the cards' detail
+    links, so a card is read from the list alone as when its page cannot be read;
+    `links=True` keeps them. A GET of the dept-wide schedule page returns
+    `schedule`, when it is set.
     """
 
     SESSION_COOKIES = ("ASP.NET_SessionId=synthetic", "__RequestVerificationToken_X=t")
 
     def __init__(
-        self, *script, selector=SELECTOR, schedule=None, details=None, links=True
+        self, *script, selector=SELECTOR, schedule=None, details=None, links=False
     ) -> None:
         self.script = list(script)
         self.selector = selector

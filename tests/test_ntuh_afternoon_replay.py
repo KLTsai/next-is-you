@@ -632,22 +632,24 @@ async def test_reader_follows_an_afternoon_clinic_from_before_opening_to_midway(
     )
     assert isinstance(opened, ReadSkipped)
     assert opened.reason == "clinic_not_started"
-    assert source.detail_urls == []
+    # The first read found the card and read its page (light blank, so no call);
+    # the 13:50 card is blank too.
+    assert len(source.detail_urls) == 2
 
     source.listed = capture(list_page("oph", "midway"))
     source.detail = capture("detail_oph07_midway_2026-11-25_1500.html")
     found = await r.observe_for_start(
         clinic, datetime(2026, 11, 25, 15, 0, tzinfo=taipei)
     )
+    # The card shows 015 and the page moved from its blank light to 015: a call.
     assert isinstance(found, QueueObservation)
-    assert found.current_number == 15
-    assert source.detail_urls == []
+    assert found.current_number == 15 and found.called_in_session is True
 
     read = await r.observe(clinic, datetime(2026, 11, 25, 15, 2, tzinfo=taipei))
 
-    assert [url.split("?")[1] for url in source.detail_urls] == [
+    assert {url.split("?")[1] for url in source.detail_urls} == {
         "ServiceIDSE=8148285&vHospitalCode=T0"
-    ]
+    }
     assert isinstance(read, QueueObservation)
     # The page: light 015 順號, 已叫最大號 015, 預計叫號 016 (順號) 017 (順號).
     assert read.current_number == 15

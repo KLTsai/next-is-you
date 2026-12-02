@@ -67,7 +67,7 @@ The highest patient number a clinic is known to have called. A hospital's page m
 _Avoid_: Max number, current light
 
 **Called in this session**:
-Whether a clinic has called a number since its session started. A hospital's page can keep the numbers of an earlier session, so a current light on it alone does not say so. Before the session opens, the clinic's page already exists, with a blank light and its list of patient numbers.
+Whether a clinic has called a number since its session started. A hospital's page can keep the numbers of an earlier session, so a current light on it alone does not say so; only a change on the page does. A clinic list's card number says so only when the clinic's page cannot be read. Before the session opens, the clinic's page already exists, with a blank light and its list of patient numbers.
 _Avoid_: Started, open, active
 
 **Clinic ended**:

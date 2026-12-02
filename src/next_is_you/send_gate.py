@@ -390,7 +390,7 @@ class SystemSendGate(_DurableObjectBase):
                     visit_id,
                     visit,
                     visit_date,
-                    ScheduleCheck(reader, self._paused()),
+                    self._schedule_check(reader),
                     timestamp,
                 )
                 if "error" in preflight:
@@ -492,7 +492,7 @@ class SystemSendGate(_DurableObjectBase):
         visit_id: str,
         visit: Mapping[str, Any],
         visit_date: date,
-        schedule: ScheduleCheck,
+        schedule: ScheduleCheck | None,
         timestamp: datetime,
     ) -> dict[str, Any]:
         """Pre-flight checks before Start admits a draft to monitoring.
@@ -514,6 +514,7 @@ class SystemSendGate(_DurableObjectBase):
 
         clinic_code = str(visit["clinic_code"])
 
+        assert schedule is not None  # only a registry reader reaches pre-flight
         match = await schedule.match_clinic(
             MatchQuery(
                 hospital=hospital_enum,

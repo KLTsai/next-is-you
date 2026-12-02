@@ -494,11 +494,9 @@ def test_a_running_visit_is_named_with_the_agreed_words_through_its_stop(organiz
 
 
 def test_a_running_visit_shows_the_highest_called_on_its_card(organizer):
-    if not isinstance(organizer.backend, FakeBackend):
-        pytest.skip("the stored value is set through the fake API")
     [visit] = organizer.open("active")
     expect(organizer.card(visit)).to_contain_text("尚無可用的號碼觀察")
-    organizer.backend._find(visit)["observation"]["highest_called"] = 27
+    organizer.backend.show_highest_called(visit, 27)
     organizer.page.reload()
     expect(organizer.card(visit)).to_contain_text("已叫最大號 27")
     expect(organizer.card(visit)).not_to_contain_text("尚無可用的號碼觀察")

@@ -142,3 +142,20 @@ def a_paused_service() -> PausedService:
         LocalDurableStorage(),
         {"NIY006_LOCAL_TEST_MODE": "1", "NIY_ENVIRONMENT": "local-test"},
     )
+
+
+class _OneScheduleReader:
+    """The schedule check's reader lookup, answering one reader for every hospital."""
+
+    def __init__(self, reader: Any) -> None:
+        self._reader = reader
+
+    def schedule_reader(self, hospital: str) -> Any:
+        return self._reader
+
+
+def a_schedule_check(reader: Any, paused: PausedService | None = None):
+    """The schedule check module over one scripted schedule reader."""
+    from next_is_you.schedule_check import ScheduleCheck
+
+    return ScheduleCheck(_OneScheduleReader(reader), paused or a_paused_service())

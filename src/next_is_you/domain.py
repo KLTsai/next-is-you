@@ -336,16 +336,30 @@ class HospitalReader(Protocol):
 
 
 class ScheduleReader(Protocol):
-    """A capability a FULL_SCHEDULE hospital adds: list a department's clinics.
+    """A capability a FULL_SCHEDULE hospital adds: read its clinic schedule.
 
     Only hospitals whose source exposes the day's roster implement this; the
-    rest are read through `HospitalReader` alone. It always answers with a
-    `ClinicRoster`, available or not, and never raises for an absent schedule.
+    rest are read through `HospitalReader` alone. Nothing calls it directly:
+    every caller goes through the schedule check module, which asks the paused
+    service module first and records a refusal. A schedule page the source
+    refused (401, 403, 451, a challenge) or redirected is a `SourceRefused`, an
+    outcome of its own; any other failed read is a reason on the answer. The
+    reader never raises for an absent schedule.
     """
 
-    async def list_clinics(self, query: RosterQuery, now: datetime) -> ClinicRoster: ...
+    async def list_clinics(
+        self, query: RosterQuery, now: datetime
+    ) -> ClinicRoster | SourceRefused: ...
 
-    async def match_clinic(self, query: MatchQuery, now: datetime) -> ClinicMatch:
+    async def offered_sessions(
+        self, query: RosterQuery, now: datetime
+    ) -> frozenset[ClinicSession] | SourceRefused | None:
+        """The sessions the published schedule lists that day, or `None` if it cannot say."""
+        ...
+
+    async def match_clinic(
+        self, query: MatchQuery, now: datetime
+    ) -> ClinicMatch | SourceRefused:
         """Decide whether a stored draft is on the hospital's clinic schedule.
 
         The reader owns clinic-code parsing, normalisation and its status

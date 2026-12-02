@@ -805,8 +805,8 @@ async def test_list_clinics_is_unavailable_when_a_session_is_denied() -> None:
     roster = await reader(source).list_clinics(
         RosterQuery("ntuh-main", "OPH", DAY), taipei(14, 0)
     )
-    assert not roster.available and roster.reason == "access_denied"
-    assert roster.clinics == ()
+    # A refusal is an outcome of its own, so the schedule check records the stop.
+    assert roster == SourceRefused()
     # Fails on the first session; the other two are not requested.
     assert len([r for r in source.requests if r.method == "POST"]) == 1
 
@@ -1292,6 +1292,9 @@ async def test_gate_reports_no_release_time_when_the_reader_states_none(
         async def match_clinic(self, query, now):
             return ClinicMatch(MatchKind.NOT_YET_PUBLISHED)
 
+        async def offered_sessions(self, query, now):
+            return None
+
         async def list_clinics(self, query, now):
             return ClinicRoster(
                 False,
@@ -1303,6 +1306,7 @@ async def test_gate_reports_no_release_time_when_the_reader_states_none(
     entry = dataclasses.replace(
         hospital_registry.HOSPITAL_REGISTRY["shin-kong-taipei"],
         reader_type=SyntheticReader,
+        schedule_reader_type=SyntheticReader,
         departments=(SupportedDepartment("ANY", "合成科"),),
     )
     monkeypatch.setattr(

@@ -15,7 +15,6 @@ from typing import Any, Mapping, get_args
 from next_is_you.clinic_memory import waiting_reason
 from next_is_you.domain import (
     CallKind,
-    ClinicRoster,
     ExpectedCall,
     NumberState,
     NumberStatus,
@@ -104,10 +103,6 @@ class LocalTestHospitalReader:
     async def observe_for_start(self, scope, now):
         # The test reader makes no distinction between Start and scheduled reads.
         return await self.observe(scope, now)
-
-    async def list_clinics(self, query, now):
-        # The stub has no schedule, so the picker falls back to manual entry.
-        return ClinicRoster(False, (), "no_observation")
 
 
 class LocalTestLineTransport:

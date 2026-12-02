@@ -122,6 +122,7 @@ def _full_schedule_hospital(
     return HospitalEntry(
         display_name=display_name,
         reader_type=reader_type,
+        schedule_reader_type=reader_type,
         official_link="https://synthetic-full-schedule.example/progress",
         build_reader=build_reader,
         departments=(SupportedDepartment("OPH", "眼科"),),
@@ -153,6 +154,9 @@ class SyntheticNoClinicsReader:
 
     async def match_clinic(self, query: MatchQuery, now: datetime) -> ClinicMatch:
         return ClinicMatch(MatchKind.UNAVAILABLE, reason="timeout")
+
+    async def offered_sessions(self, query: RosterQuery, now: datetime) -> None:
+        return None
 
 
 def full_schedule_entry(
@@ -192,6 +196,9 @@ class SyntheticScriptedScheduleReader:
 
     async def match_clinic(self, query: MatchQuery, now: datetime) -> ClinicMatch:
         return self._match
+
+    async def offered_sessions(self, query: RosterQuery, now: datetime) -> None:
+        return None
 
 
 def scripted_schedule_entry(

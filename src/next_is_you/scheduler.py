@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any, Awaitable, Callable, Mapping, Protocol
 
 from next_is_you.domain import (
@@ -19,7 +19,8 @@ from next_is_you.domain import (
 )
 from next_is_you.hospital_registry import clinic_name
 from next_is_you.line_messaging import LinePushResult
-from next_is_you.paused_service import PausedService, ReadEntry, ReadSource
+from next_is_you.paused_service import PausedService, ReadEntry
+from next_is_you.schedule_check import ScheduleCheck
 from next_is_you.persistence import VisitRepository
 from next_is_you.read_verdict import judge_read
 from next_is_you.reminder_decision import after_page_understood, decide_reminders
@@ -82,8 +83,10 @@ class OutboxScheduler:
         line_sender: LineSender | None,
         clock: Clock,
         paused: PausedService,
+        schedule: ScheduleCheck | None = None,
     ) -> None:
         self._paused = paused
+        self._schedule = schedule
         self._visits = repository
         self._hospital = hospital_reader
         self._line = line_sender
@@ -230,12 +233,6 @@ class OutboxScheduler:
             ReadEntry.SCHEDULED_PROGRESS, scope, lambda: hospital.observe(scope, now)
         )
 
-    async def _recheck_held(self, query: MatchQuery, today: date) -> bool:
-        """Whether a reading stop holds back this draft's daily recheck."""
-        source = ReadSource(query.hospital, query.department_code, query.session)
-        stop = await self._paused.reading_stop(ReadEntry.DAILY_RECHECK, source, today)
-        return stop is not None
-
     async def _preflight_sweep(self, now: datetime) -> tuple[int, int]:
         """Re-validate every future draft once per Taipei day.
 
@@ -247,8 +244,7 @@ class OutboxScheduler:
         has not published yet marks the draft checked today and changes nothing
         else, so it is asked again once the hospital publishes that day.
         """
-        matcher = getattr(self._hospital, "match_clinic", None)
-        if matcher is None:
+        if self._schedule is None:
             return 0, 0
         today = now.astimezone(TAIPEI).date()
         drafts = await self._visits.drafts_due_for_preflight_sweep(today)
@@ -267,10 +263,10 @@ class OutboxScheduler:
                 )
             except ValueError:
                 continue
-            if await self._recheck_held(query, today):
-                continue
             try:
-                match = await matcher(query, now)
+                match = await self._schedule.match_clinic(
+                    query, now, ReadEntry.DAILY_RECHECK
+                )
             except Exception:
                 # The sweep leaves the draft untouched on transport
                 # exceptions; the next Taipei day retries.

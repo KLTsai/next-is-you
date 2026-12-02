@@ -56,7 +56,6 @@ from next_is_you.ntuh_reader import WorkersFetcher
 from next_is_you.paused_service import (
     PausedService,
     ReadEntry,
-    ReadSource,
     env_field,
     SendInterruptionReason,
 )
@@ -67,6 +66,7 @@ from next_is_you.refusal_catalog import (
 )
 from next_is_you.read_verdict import judge_read
 from next_is_you.reminder_decision import after_start_read
+from next_is_you.schedule_check import ScheduleCheck
 from next_is_you.scheduler import LifecycleCounts, OutboxScheduler, TickPlan
 from next_is_you.persistence import OUTSIDE_SEND_RECORD, SEND_RESULT
 
@@ -386,7 +386,12 @@ class SystemSendGate(_DurableObjectBase):
                 clinic_code = str(visit["clinic_code"])
             elif isinstance(reader, RegistryHospitalReader):
                 preflight = await self._preflight_validate(
-                    repository, visit_id, visit, visit_date, reader, timestamp
+                    repository,
+                    visit_id,
+                    visit,
+                    visit_date,
+                    self._schedule_check(reader),
+                    timestamp,
                 )
                 if "error" in preflight:
                     return preflight
@@ -487,7 +492,7 @@ class SystemSendGate(_DurableObjectBase):
         visit_id: str,
         visit: Mapping[str, Any],
         visit_date: date,
-        reader: HospitalReader,
+        schedule: ScheduleCheck | None,
         timestamp: datetime,
     ) -> dict[str, Any]:
         """Pre-flight checks before Start admits a draft to monitoring.
@@ -509,17 +514,8 @@ class SystemSendGate(_DurableObjectBase):
 
         clinic_code = str(visit["clinic_code"])
 
-        if await self._reading_stopped(
-            ReadEntry.START_SCHEDULE,
-            hospital_enum,
-            str(visit["department_code"]),
-            session_enum,
-            timestamp,
-        ):
-            await repository.set_source_read(visit_id, "unavailable", "access_denied")
-            return {"error": RefusalCode.SCHEDULE_UNAVAILABLE}
-
-        match = await reader.match_clinic(
+        assert schedule is not None  # only a registry reader reaches pre-flight
+        match = await schedule.match_clinic(
             MatchQuery(
                 hospital=hospital_enum,
                 department_code=str(visit["department_code"]),
@@ -528,6 +524,7 @@ class SystemSendGate(_DurableObjectBase):
                 clinic_code=clinic_code,
             ),
             timestamp,
+            ReadEntry.START_SCHEDULE,
         )
         if match.kind is MatchKind.NOT_YET_PUBLISHED:
             # Nothing to check against yet: the draft is valid and merely
@@ -893,40 +890,20 @@ class SystemSendGate(_DurableObjectBase):
         Save and edit ask it before they store a draft. With no reader, or a
         reader that cannot say, nothing is refused.
         """
-        reader = await self._reader()
-        asker = getattr(reader, "session_offered", None)
-        if asker is None:
+        check = self._schedule_check(await self._reader())
+        if check is None:
             return None
         try:
-            if await self._reading_stopped(
-                ReadEntry.SESSION_CHECK,
-                hospital,
-                department_code,
-                ClinicSession(session),
-                _datetime(now),
-            ):
-                return None
             query = RosterQuery(
                 hospital=require_registered(hospital),
                 department_code=department_code,
                 visit_date=date.fromisoformat(visit_date),
             )
-            return await asker(query, ClinicSession(session), _datetime(now))
+            return await check.session_offered(
+                query, ClinicSession(session), _datetime(now)
+            )
         except (ValueError, TypeError):
             return None
-
-    async def _reading_stopped(
-        self,
-        entry: ReadEntry,
-        hospital: str,
-        department_code: str,
-        session: ClinicSession | None,
-        when: datetime,
-    ) -> bool:
-        """Whether a reading stop holds back this schedule read, as the module says."""
-        source = ReadSource(hospital, department_code, session)
-        day = when.astimezone(TAIPEI).date()
-        return await self._paused().reading_stop(entry, source, day) is not None
 
     async def list_clinics(
         self, hospital: str, department_code: str, visit_date: str, now: str
@@ -938,9 +915,8 @@ class SystemSendGate(_DurableObjectBase):
         manual entry. Arguments and the result stay JSON-friendly for the gate's
         RPC boundary.
         """
-        reader = await self._reader()
-        lister = getattr(reader, "list_clinics", None)
-        if lister is None:
+        check = self._schedule_check(await self._reader())
+        if check is None:
             return {"available": False, "reason": "no_observation", "clinics": []}
         try:
             query = RosterQuery(
@@ -951,11 +927,7 @@ class SystemSendGate(_DurableObjectBase):
             when = _datetime(now)
         except (ValueError, TypeError):
             return {"available": False, "reason": "invalid_data", "clinics": []}
-        if await self._reading_stopped(
-            ReadEntry.CLINIC_PICKER, hospital, department_code, None, when
-        ):
-            return {"available": False, "reason": "access_denied", "clinics": []}
-        roster: ClinicRoster = await lister(query, when)
+        roster: ClinicRoster = await check.list_clinics(query, when)
         result: dict[str, Any] = {
             "available": roster.available,
             "reason": roster.reason,
@@ -976,7 +948,7 @@ class SystemSendGate(_DurableObjectBase):
             ],
         }
         # The sessions the published schedule lists for that day, when it says.
-        sessions = await _offered_sessions(reader, query, when)
+        sessions = await check.offered_sessions(query, when)
         if sessions is not None:
             result["offered_sessions"] = sorted(s.value for s in sessions)
         # Optional fields, present only when the reader states them for a day
@@ -1043,13 +1015,26 @@ class SystemSendGate(_DurableObjectBase):
         return LinePushClient(token, self.line_transport), None
 
     def _scheduler(self, clock, line: LinePushClient | None) -> OutboxScheduler:
+        reader = self._hospital_reader()
         return OutboxScheduler(
             self._step_repository(),
-            self._hospital_reader(),
+            reader,
             line,
             clock,
             self._paused(),
+            self._schedule_check(reader),
         )
+
+    def _schedule_check(self, reader: HospitalReader | None) -> ScheduleCheck | None:
+        """The one schedule check module, over the readers the registry names.
+
+        Only the registry's reader has a clinic schedule; a local-test stub or no
+        reader has none, so the picker degrades to manual entry and Start skips
+        its pre-flight.
+        """
+        if not isinstance(reader, RegistryHospitalReader):
+            return None
+        return ScheduleCheck(reader, self._paused())
 
     async def set_test_observation(
         self,
@@ -1209,13 +1194,6 @@ class _GateStepStore(CloudflareD1Store):
         changes = await super().batch(statements)
         await self._save()
         return changes
-
-
-async def _offered_sessions(
-    reader: Any, query: RosterQuery, now: datetime
-) -> frozenset[ClinicSession] | None:
-    asker = getattr(reader, "offered_sessions", None)
-    return None if asker is None else await asker(query, now)
 
 
 _START_WAITS = frozenset(

@@ -86,9 +86,6 @@ CREATE TABLE visit_recipients (
 INSERT INTO visit_recipients (visit_id, recipient_id, selected_at)
 SELECT visit_id, recipient_id, selected_at FROM visit_recipients_keep;
 
-INSERT INTO visit_recipients (visit_id, recipient_id, selected_at)
-SELECT visit_id, recipient_id, selected_at FROM visit_recipients_keep;
-
 CREATE TABLE outbound_events (
     id TEXT PRIMARY KEY NOT NULL,
     visit_id TEXT NOT NULL REFERENCES visits(id) ON DELETE CASCADE,

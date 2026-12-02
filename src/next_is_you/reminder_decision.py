@@ -233,7 +233,9 @@ def decide_reminders(
         due.append(ALMOST_TURN)
     owed = []
     blocked = []
+    highest_called = observation.highest_called_number
     for recipient_id in recipients:
+        # `due` runs from least to most urgent, so the last pending kind is sent.
         pending = [kind for kind in due if not stored.has(recipient_id, kind)]
         if not pending:
             continue
@@ -250,7 +252,7 @@ def decide_reminders(
                     clinic=clinic,
                     patient_number=patient_number,
                     ahead=ahead,
-                    highest_called=observation.highest_called_number,
+                    highest_called=highest_called,
                 ),
                 skipped=kind != urgent,
             )

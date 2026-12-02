@@ -970,12 +970,23 @@ async def test_a_visit_started_days_ahead_reads_the_detail_page_on_its_day():
             numbers=tuple((number, "checked_in") for number in range(1, 15)),
         )
     ]
-    called = await gate.scheduled_tick(at(VISIT_DAY, 8, 44).isoformat())
-
-    assert called["events_created"] == 1
-    assert await kinds(gate) == ["checked_in"]
+    for minute, ahead in ((44, 13), (46, 8), (48, 5)):
+        source.details = [
+            progress(
+                room="合成科 03診",
+                doctor="合成醫師甲",
+                current=12,
+                highest=15,
+                numbers=tuple(
+                    (number, "checked_in") for number in range(14 - ahead, 15)
+                ),
+            )
+        ]
+        called = await gate.scheduled_tick(at(VISIT_DAY, 8, minute).isoformat())
+        assert called["events_created"] == 1
+    assert await kinds(gate) == ["checked_in", "getting_close", "almost_turn"]
     service_id = card("03 診", "合成醫師甲", "普通門診").service_id
-    assert len(source.detail_requests) == 3
+    assert len(source.detail_requests) == 5
     assert all(f"ServiceIDSE={service_id}" in r.url for r in source.detail_requests)
 
     # The link is kept only in that day's transient state, never in the database.

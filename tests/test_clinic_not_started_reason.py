@@ -13,6 +13,7 @@ import pytest
 from next_is_you.domain import ClinicScope, ClinicSession, QueueObservation, ReadSkipped
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.read_verdict import judge_read
+from next_is_you.ntuh_reader import FetchedPage
 from ntuh_captures_support import capture
 from visit_day_support import tick_every_minute
 from ntuh_reader_support import TwoPageSource, gate_with_visit, seed_ntuh_at
@@ -159,3 +160,25 @@ async def test_a_page_gone_blank_after_a_call_keeps_empty_result():
     assert await ticks(6, 5) == "none"
     source.detail = blank
     assert await ticks(12, 5) == "empty_result"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "reason"), [(503, "no_observation"), (403, "access_denied")]
+)
+async def test_a_page_that_cannot_be_read_keeps_its_existing_reason(status, reason):
+    source = TwoPageSource(FetchedPage(status, ""), FetchedPage(status, ""))
+    database, gate = await gate_with_visit(source)
+    await seed_ntuh_at(database, gate, "v", DAY)
+    database.connection.execute(
+        "UPDATE visits SET clinic_code = ?", (SCOPE.clinic_code,)
+    )
+    repository = VisitRepository(CloudflareD1Store(database))
+    assert await repository.lifecycle.start(
+        "v", datetime.combine(DAY, time(0, 1), TAIPEI)
+    )
+    await tick_every_minute(gate, NOW, NOW + timedelta(minutes=5))
+    stored = database.connection.execute(
+        "SELECT latest_source_read_reason FROM visits WHERE id = 'v'"
+    ).fetchone()
+    assert stored[0] == reason

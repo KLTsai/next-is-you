@@ -106,6 +106,7 @@ Cron Triggers and alarms still run, so the budget keeps every limit under 50%.
 | One page opening (the page, its files, four API reads) | about 10 | about 2 | 0 | about 1,000 | 0 |
 | The organizer's own actions (estimate: 20 a day, five requests each) | 100 | 20 | 0 | about 10,000 | about 60 |
 | Family pages, LINE login and webhooks (estimate) | 100 | 20 | 0 | about 1,000 | about 20 |
+| Calls into the reader Worker (estimate: 10 drafts, 10 picker loads, 20 saves and edits, 2 Starts) | about 60 | about 60 | about 1 | 0 | 0 |
 | **One environment** | **about 2,000** | **about 3,300** | **about 390** | **about 760,000** | **about 4,400** |
 | **Staging and Production together** | **about 4,000** | **about 6,600** | **about 780** | **about 1,520,000** | **about 8,800** |
 | Free limit | 100,000 | 100,000 | 13,000 | 5,000,000 | 100,000 |
@@ -146,6 +147,23 @@ Where each number comes from:
   observation and read status, plus a few for sends and actions. The Durable
   Object's own SQLite storage is tiny (alarm and digest bookkeeping) and far
   under its 5,000,000 read and 100,000 write limits.
+- **Reader Worker calls (estimate, #352).** Each call from the main Worker to the
+  reader Worker is one Durable Object request. A draft's daily recheck is one call,
+  a picker load two (the roster, then the offered sessions), a save or edit of an
+  evening visit one, a Start one: 10 + 20 + 20 + 2 = 52, rounded up to 60. The
+  Worker column counts them too, because the docs do not say whether a call into
+  another script's object also counts as a Worker request. GB-s assumes 0.1 s a
+  call. The worst case is the hospital unreadable all day without a refusal: a
+  draft that cannot be rechecked is asked again on every tick, so 10 drafts cost
+  1,440 ticks x 10 = 14,400 calls with a visit running, or 288 x 10 = 2,880 without
+  one. Both environments in that case add about 29,000, which leaves the DO
+  requests under 40% of the limit. A refusal stops the reading, and then no call
+  is made. The calls are counted in the main Worker's subrequests too, and each
+  draft is one call plus LINE's account lookup on a new object, so the platform
+  stops a tick's recheck at about 49 drafts. Nothing in the code caps it: the
+  refused calls read as no observation, the drafts left over stay unchecked, and
+  the next tick takes them. D1 queries are not the limit there, at about two for a
+  draft (`tests/test_reader_worker_free_plan.py`).
 - **Not counted.** The per-invocation Free limits (D1 queries, subrequests, CPU)
   are in the table above (#298). Requests from other applications in the same
   account, and anyone who reaches the public address (#131).

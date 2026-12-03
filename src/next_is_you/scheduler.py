@@ -240,7 +240,7 @@ class OutboxScheduler:
         schedule and branches only on the answer. A draft that is no longer
         scheduled, or that the hospital cancelled, flips `latest_source_read_*`
         to the organizer-attention signal. A transient read failure leaves the
-        draft untouched and retries on the next Taipei day. A day the hospital
+        draft untouched and unmarked, so the next tick asks again. A day the hospital
         has not published yet marks the draft checked today and changes nothing
         else, so it is asked again once the hospital publishes that day.
         """

@@ -310,9 +310,13 @@ function clinicSectionMarkup(
       .map((clinic) => `<option value="${escapeHtml(clinic.clinic_code)}" ${selectedClinic === clinic.clinic_code ? "selected" : ""}>${escapeHtml(clinic.label)}</option>`)
       .join("");
     const chosen = roster.clinics.find((clinic) => clinic.clinic_code === selectedClinic);
-    const helper = selectedDate === today
+    const rosterHelp = selectedDate === today
       ? "只列出當天該科實際看診的醫師；診間與診次自動帶入。來源吻合不代表號碼已與現場燈號核實。"
       : "只列出該日該科排班的醫師；診間與診次自動帶入。院方可能調整排班，系統每天會重新核對，按開始時也會再核對一次。";
+    // A clinic of the day did not read, so the list may lack its doctor.
+    const helper = roster.incomplete
+      ? `${rosterHelp}院方這天的門診表有門診讀不出來，名單可能少了醫師；找不到時請稍後再試。`
+      : rosterHelp;
     const detailRows = (chosen?.details ?? [])
       .map((detail) => `<div><dt>${escapeHtml(detail.label)}</dt><dd>${escapeHtml(detail.value)}</dd></div>`)
       .join("");

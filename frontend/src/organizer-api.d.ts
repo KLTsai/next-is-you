@@ -44,6 +44,9 @@ export interface ClinicRoster {
   clinics: ClinicOption[];
   // The sessions the published schedule lists for the day, when it says.
   offered_sessions?: Session[];
+  // True when a clinic of that day on the hospital's schedule did not read, so
+  // `clinics` may lack a doctor the hospital lists.
+  incomplete?: boolean;
   // Present when the day is not yet published: the last day the hospital's
   // clinic schedule covers, and when the hospital says the day will be added.
   schedule_end?: string | null;

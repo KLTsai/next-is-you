@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator, Callable, Iterable
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qsl
@@ -107,10 +108,34 @@ def page_with(current: str) -> ListRead:
     )
 
 
+class StreamedPage:
+    """A 200 response whose body streams in, as the Workers fetch API gives it.
+
+    `chunks` makes the body's chunks afresh for each request; `delay` is the
+    wait before each chunk.
+    """
+
+    def __init__(self, chunks: Callable[[], Iterable[bytes]], *, delay: float = 0):
+        self.chunks, self.delay = chunks, delay
+        self.chunks_sent = 0
+
+    def response(self) -> FetchedPage:
+        return FetchedPage(200, "", stream=self._stream())
+
+    async def _stream(self) -> AsyncIterator[bytes]:
+        for chunk in self.chunks():
+            if self.delay:
+                await asyncio.sleep(self.delay)
+            self.chunks_sent += 1
+            yield chunk
+
+
 def _page(item) -> FetchedPage:
     """A response: an exception is raised, a reader value is `served`."""
     if isinstance(item, Exception):
         raise item
+    if isinstance(item, StreamedPage):
+        return item.response()
     if isinstance(item, FetchedPage):
         return item
     return FetchedPage(200, item if isinstance(item, str) else served(item))
@@ -129,7 +154,7 @@ class FakeSource:
     string is served as is. `links=False`, the default, drops the cards' detail
     links, so a card is read from the list alone as when its page cannot be read;
     `links=True` keeps them. A GET of the dept-wide schedule page returns
-    `schedule`, when it is set.
+    `schedule`, when it is set; a `StreamedPage` streams its body.
     """
 
     SESSION_COOKIES = ("ASP.NET_SessionId=synthetic", "__RequestVerificationToken_X=t")

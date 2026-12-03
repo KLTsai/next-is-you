@@ -17,7 +17,7 @@ Fixture/mock only.
 from __future__ import annotations
 
 import itertools
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
@@ -33,7 +33,8 @@ from next_is_you.domain import (
     NumberStatus,
 )
 from next_is_you.ntuh_detail import ProgressObservation
-from next_is_you.ntuh_reader import ListRow, ScheduleRow
+from next_is_you.ntuh_reader import ListRow
+from next_is_you.ntuh_clinic_schedule import ClinicSchedule, ScheduleRow
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +55,7 @@ class DetailRead:
 
 @dataclass(frozen=True, slots=True)
 class ScheduleRead:
-    """What `parse_schedule` returns for one department schedule."""
+    """What `read_clinic_schedule` returns for one department schedule."""
 
     status: str = "ok"
     rows: tuple[ScheduleRow, ...] = ()
@@ -182,11 +183,18 @@ def _value(body: str, kind: type) -> Any:
     return value
 
 
+async def _again(first: bytes, rest: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
+    """A stream whose first chunk was already taken, whole again."""
+    yield first
+    async for chunk in rest:
+        yield chunk
+
+
 @pytest.fixture
 def serve_reader_values(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     real_list = ntuh_reader.parse_light_table
     real_detail = ntuh_reader.parse_detail_page
-    real_schedule = ntuh_reader.parse_schedule
+    real_schedule = ntuh_reader.read_clinic_schedule
 
     def light_table(html: str) -> tuple[str, list[ListRow]]:
         value = _value(html, ListRead)
@@ -196,14 +204,17 @@ def serve_reader_values(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         value = _value(html, DetailRead)
         return real_detail(html) if value is None else (value.status, value.progress)
 
-    def dept_schedule(html: str, today: date) -> tuple[str, list[ScheduleRow]]:
-        value = _value(html, ScheduleRead)
+    async def dept_schedule(
+        chunks: AsyncIterator[bytes], today: date
+    ) -> tuple[str, ClinicSchedule]:
+        first = await anext(chunks, b"")
+        value = _value(first.decode("utf-8", "replace"), ScheduleRead)
         if value is None:
-            return real_schedule(html, today)
-        return value.status, list(value.rows)
+            return await real_schedule(_again(first, chunks), today)
+        return value.status, ClinicSchedule(value.rows)
 
     monkeypatch.setattr(ntuh_reader, "parse_light_table", light_table)
     monkeypatch.setattr(ntuh_reader, "parse_detail_page", detail)
-    monkeypatch.setattr(ntuh_reader, "parse_schedule", dept_schedule)
+    monkeypatch.setattr(ntuh_reader, "read_clinic_schedule", dept_schedule)
     yield
     _SERVED.clear()

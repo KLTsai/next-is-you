@@ -259,6 +259,9 @@ class ClinicRoster:
     # hospital states one publicly; it is never estimated.
     schedule_end: date | None = None
     release_time: datetime | None = None
+    # True when a clinic of the day on the hospital's schedule could not be
+    # read, so `clinics` may lack a doctor the hospital lists.
+    incomplete: bool = False
 
 
 # The sessions whose absence from a published schedule is refused as

@@ -18,3 +18,4 @@ The repository rule "use synthetic local data" protects people: organizers, reci
 - Added 2026-11-25: a page can carry several token values, and every one is replaced by the same placeholder. The 2026-11-25 selector page and each clinic schedule page carry 3.
 - Added 2026-11-24: a clinic schedule capture over the reader's size cap is still committed. Until #188 lifts the cap, its test asserts a clean refusal, never a partial result reported as read; #188 turns that test into a complete read.
 - Added 2026-11-25: the 6.9 million figure above is the 內科 page of 2026-11-22 (439 clinics). The 2026-11-25 captures measured 內科 at 7.68 million characters with CRLF kept (485 clinics) and 外科部 at 3.95 million (251 clinics), so two committed schedule captures are over the cap (#205, #243).
+- Added 2026-12-03: #341 replaced the size cap with a streamed read, so the 內科 and 外科部 schedule captures are now read whole and their tests assert a complete read.

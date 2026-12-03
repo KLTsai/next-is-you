@@ -72,6 +72,9 @@ Staging is used by the captain alone. No family member is invited to it.
   Evidence label live provider: the captain's pre-live read (#242) of the largest
   offered clinic schedule page, with every reader invocation at or below 10 ms; and,
   deployed, a reader forced over its memory limit leaves a running tick untouched.
+  #340 (local workerd) measured the single streamed read at 25 to 48.5 ms on 眼科
+  and 81.1 to 152.5 ms on 內科, so the read needs bounded steps across alarms
+  (#346, waiting on the captain), and the 10 ms check applies to each bounded step.
 - [x] #192: an open organizer page stays within the Free plan's daily limits
   around the clock, for Staging and Production together. Evidence: PR #322,
   fixture/mock (at most 1,500 requests in 24 hours from one open page; the daily
@@ -172,7 +175,7 @@ Staging is used by the captain alone. No family member is invited to it.
   - At least one visit uses a real appointment (the captain's, or a consenting
     relative's with the captain as the only recipient; only the patient number
     is stored, and it is deleted 48 hours after the visit ends), so reminders (d)
-    and (e) of #165 are seen: 8 or fewer people ahead, and 5 or fewer people
+    and (e) of #329 are seen: 8 or fewer people ahead, and 5 or fewer people
     ahead or listed in 預計叫號. The captain chose an ophthalmology appointment
     with a different doctor (#180, 2026-11-23), and is reminded before that run
     starts.
@@ -183,7 +186,9 @@ Staging is used by the captain alone. No family member is invited to it.
     family member would understand it; wording changes from that review are made
     before Production (#136).
   - For each run, the CPU per invocation of the main Worker's calls to the clinic
-    schedule reader (picker, Start, daily recheck, evening save and edit) and of
+    schedule reader (picker, a Start before the visit day or a visit-day evening
+    Start, daily recheck, evening save and edit; a visit-day morning or afternoon
+    Start reads no schedule since #339) and of
     the scheduled reads (selector, list and detail page in one read) is read from
     Workers Logs and stays at or below 10 ms; external subrequests per invocation
     stay under 50 and D1 queries under 1,000; the day's total requests stay under

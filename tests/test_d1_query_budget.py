@@ -22,15 +22,12 @@ Larger households than the ones here still fit the budget in one tick (#278).
 
 from __future__ import annotations
 
-import contextlib
-from contextvars import ContextVar
-from dataclasses import dataclass
 from datetime import date, datetime, timezone
-from typing import Any, Awaitable, Callable, Iterator, Sequence, TypeVar
+from typing import Any, Awaitable, Callable
 
 import pytest
 
-from local_d1 import LocalD1, Prepared
+from counting_d1_support import CountingD1 as LimitedD1
 from next_is_you.domain import NumberStatus, QueueObservation
 from next_is_you.line_messaging import LinePushHttpResponse
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
@@ -42,69 +39,13 @@ QUERY_BUDGET_PER_INVOCATION = 50
 
 DAY = date(2026, 9, 27)
 NOW = datetime(2026, 9, 27, 13, 0, tzinfo=timezone.utc)
-T = TypeVar("T")
 
 
-class TooManyQueries(RuntimeError):
-    pass
-
-
-@dataclass
-class _Count:
-    queries: int = 0
-
-
-class _CountedStatement:
-    def __init__(self, database: CountingD1, inner: Prepared) -> None:
-        self.database = database
-        self.inner = inner
-
-    def bind(self, *values: Any) -> _CountedStatement:
-        return _CountedStatement(self.database, self.inner.bind(*values))
-
-    async def run(self) -> dict[str, Any]:
-        self.database.count_query()
-        return await self.inner.run()
-
-    async def all(self) -> dict[str, Any]:
-        self.database.count_query()
-        return await self.inner.all()
-
-
-class CountingD1(LocalD1):
-    """The local database, counting the queries of each invocation."""
+class CountingD1(LimitedD1):
+    """The local database, refusing queries past this repository's own budget."""
 
     def __init__(self) -> None:
-        super().__init__()
-        self._current: ContextVar[_Count | None] = ContextVar("count", default=None)
-
-    def prepare(self, sql: str) -> _CountedStatement:
-        return _CountedStatement(self, super().prepare(sql))
-
-    async def batch(self, statements: Sequence[_CountedStatement]):
-        self.count_query()
-        return await super().batch([item.inner for item in statements])
-
-    def count_query(self) -> None:
-        count = self._current.get()
-        if count is None:
-            return
-        count.queries += 1
-        if count.queries > QUERY_BUDGET_PER_INVOCATION:
-            raise TooManyQueries("Too many API requests by single Worker invocation")
-
-    @contextlib.contextmanager
-    def invocation(self) -> Iterator[_Count]:
-        count = _Count()
-        token = self._current.set(count)
-        try:
-            yield count
-        finally:
-            self._current.reset(token)
-
-    async def invoke(self, call: Awaitable[T]) -> T:
-        with self.invocation():
-            return await call
+        super().__init__(QUERY_BUDGET_PER_INVOCATION)
 
 
 class ScriptedReader:

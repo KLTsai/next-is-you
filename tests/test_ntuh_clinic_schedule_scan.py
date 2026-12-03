@@ -262,6 +262,28 @@ def test_a_doctor_name_inside_a_tag_reads_as_its_text() -> None:
     assert parse_schedule(page, TODAY) == one_pass("oph")
 
 
+def test_a_card_field_sharing_its_class_attribute_still_reads() -> None:
+    # 魏以宣's 停診 card on the 眼科 page, each field's div given one more
+    # class, as markup drift may: the clinic still reads as cancelled.
+    page = page_bytes("oph")
+    at = page.index("魏以宣 | 12 診".encode(), page.index(b"<body"))
+    while "停診".encode() not in page[at : page.index(b"</button>", at)]:
+        at = page.index("魏以宣 | 12 診".encode(), at + 1)
+    start = page.rindex(b'<button class="doctor-tag', 0, at)
+    end = page.index(b"</button>", at)
+    card = page[start:end]
+    assert card.count(b'class="first-reg"') == 1
+    drifted = (
+        card.replace(b'class="doc-name"', b'class="doc-name fw-bold"')
+        .replace(b'class="first-reg"', b'class="tag-red first-reg text-white"')
+        .replace(b'class="sub-spec"', b'class="sub-spec small"')
+    )
+    status, schedule = read_in_slices(page[:start] + drifted + page[end:], [])
+    assert (status, schedule) == one_pass("oph")
+    [row] = [r for r in schedule.rows if (r.doctor, r.status) == ("魏以宣", "停診")]
+    assert row.room == "12"
+
+
 @pytest.mark.parametrize(
     "wording", ["Please complete the CAPTCHA", "拒絕存取", "403 Forbidden"]
 )

@@ -92,10 +92,19 @@ _TAIL_BYTES = max(len(m) for m in (*_MARKERS, _PAGE_COUNT, _END, *_OPENINGS)) - 
 # The `MM/DD` after a date header; a date header shorter than this is waited for.
 _DAY_TEXT_BYTES = 64
 _MONTH_DAY_RE = re.compile(rb"\s*(\d{1,2})/(\d{1,2})\D")
-# A card field is the text of its `<div>`, tags inside it dropped.
-_DOC_NAME_FIELD = re.compile(rb'class="doc-name"[^>]*>(.*?)</div>', re.DOTALL)
-_STATUS_FIELD = re.compile(rb'class="first-reg"[^>]*>(.*?)</div>', re.DOTALL)
-_SUB_SPEC_FIELD = re.compile(rb'class="sub-spec"[^>]*>(.*?)</div>', re.DOTALL)
+# A card field is the text of the `<div>` carrying its class, tags inside it
+# dropped. The class may share the attribute with other classes.
+
+
+def _card_field(name: bytes) -> re.Pattern[bytes]:
+    return re.compile(
+        rb'class="(?:[^"]*\s)?' + name + rb'(?:\s[^"]*)?"[^>]*>(.*?)</div>', re.DOTALL
+    )
+
+
+_DOC_NAME_FIELD = _card_field(b"doc-name")
+_STATUS_FIELD = _card_field(b"first-reg")
+_SUB_SPEC_FIELD = _card_field(b"sub-spec")
 _TAG = re.compile(rb"<[^>]*>")
 # Card doc-name reads `doctor | NN 診`; the ` 診` suffix is dropped.
 _DOC_NAME_RE = re.compile(r"\s*(?P<doctor>[^|]+?)\s*\|\s*(?P<room>[^\s]+)\s*診?\s*$")

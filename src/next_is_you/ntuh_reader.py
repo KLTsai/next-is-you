@@ -501,9 +501,10 @@ class NtuhProgressReader:
         dept-wide `RegDeptSchedule` (one GET for the whole window, filtered to
         the requested date), a date past `today+14` returns
         `visit_date_out_of_schedule_window`, and a date before today returns
-        `visit_date_past`. Any read that is not a clean card list makes the
-        whole roster unavailable, so the picker falls back to manual entry
-        rather than offering a partial list.
+        `visit_date_past`. A read that is not complete makes the whole roster
+        unavailable, so the picker falls back to manual entry. When a schedule
+        card of that day does not read, the picker offers the readable clinics
+        with `incomplete=True`, since a doctor may be missing from the list.
         """
         if query.hospital != HOSPITAL_ID:
             return ClinicRoster(False, (), "scope_mismatch")

@@ -21,7 +21,7 @@ from next_is_you.domain import (
     RosterQuery,
     SourceRefused,
 )
-from next_is_you.ntuh_reader import FetchedPage, NtuhProgressReader
+from next_is_you.ntuh_reader import SCHEDULE_PATH, FetchedPage, NtuhProgressReader
 from next_is_you.paused_service import ReadEntry, ReadSource
 from next_is_you.schedule_check import ScheduleCheck
 from next_is_you.schedule_reader_client import (
@@ -392,3 +392,82 @@ async def test_a_reader_that_runs_out_of_memory_does_not_stop_a_running_visits_t
     assert calls, "the daily recheck never reached the reader"
     assert result["events_created"] == 1
     assert len((await gate.test_snapshot())["line_requests"]) == 1
+
+
+class _NoSchedulePage:
+    """The gate's own transport: any page but the clinic schedule, never the schedule."""
+
+    def __init__(self, source: FakeSource) -> None:
+        self._source = source
+
+    async def __call__(self, request):
+        assert not request.url.startswith(SCHEDULE_PATH), (
+            "the send gate fetched the clinic schedule itself"
+        )
+        return await self._source(request)
+
+
+async def _gate_over_the_binding(source: FakeSource):
+    """A gate whose only way to the schedule is the binding to the reader Worker."""
+    from ntuh_reader_support import gate_with_visit
+
+    database, gate = await gate_with_visit(source)
+    gate.ntuh_fetcher = _NoSchedulePage(source)
+    namespace = _Namespace(_reader_worker(source))
+    gate.env["SCHEDULE_READER"] = namespace
+    return database, gate, namespace
+
+
+@pytest.mark.asyncio
+async def test_start_checks_the_schedule_through_the_binding_and_never_itself() -> None:
+    from ntuh_reader_support import counts, preflight_now, seed_ntuh_at
+
+    source = FakeSource(schedule=SCHEDULE_FIXTURE)
+    database, gate, namespace = await _gate_over_the_binding(source)
+    await seed_ntuh_at(
+        database, gate, "v", SCHEDULE_FIRST_VISIT, clinic_code=CLINIC, session="morning"
+    )
+
+    result = await gate.start_visit("v", preflight_now().isoformat())
+
+    assert result == {"state": "active"}
+    assert namespace.names == [READER_NAME]
+    assert [r for r in source.requests if r.url.startswith(SCHEDULE_PATH)]
+    assert counts(database, "v")[:2] == ("unavailable", "no_observation")
+
+
+@pytest.mark.asyncio
+async def test_a_refused_start_refusal_comes_from_the_readers_answer() -> None:
+    from ntuh_reader_support import counts, preflight_now, seed_ntuh_at
+
+    source = FakeSource(schedule=SCHEDULE_FIXTURE)
+    database, gate, _ = await _gate_over_the_binding(source)
+    await seed_ntuh_at(
+        database,
+        gate,
+        "v",
+        SCHEDULE_FIRST_VISIT,
+        clinic_code="99/陌生醫師/角膜",
+        session="morning",
+    )
+
+    result = await gate.start_visit("v", preflight_now().isoformat())
+
+    assert result == {"error": "doctor_not_scheduled"}
+    assert counts(database, "v")[:2] == ("scope_mismatch", "scope_mismatch")
+
+
+@pytest.mark.asyncio
+async def test_the_evening_session_check_asks_the_binding_and_never_the_gate_itself() -> (
+    None
+):
+    source = FakeSource(schedule=SCHEDULE_FIXTURE)
+    _, gate, namespace = await _gate_over_the_binding(source)
+
+    offered = await gate.session_offered(
+        "ntuh-main", "OPH", SCHEDULE_FIRST_VISIT.isoformat(), "evening", NOW.isoformat()
+    )
+
+    assert offered in (True, False)
+    assert namespace.names == [READER_NAME]
+    assert [r for r in source.requests if r.url.startswith(SCHEDULE_PATH)]

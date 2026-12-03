@@ -19,7 +19,7 @@ import pytest
 
 import next_is_you.ntuh_reader as ntuh_reader
 from next_is_you.ntuh_reader import FetchedPage, SCHEDULE_PATH
-from next_is_you.ntuh_schedule import MAX_SCHEDULE_BYTES
+from next_is_you.ntuh_clinic_schedule import MAX_CLINIC_SCHEDULE_BYTES
 from ntuh_reader_support import (
     FakeSource,
     StreamedPage,
@@ -67,7 +67,7 @@ def too_large(page: bytes) -> StreamedPage:
 
     def chunks() -> Iterator[bytes]:
         yield from _slices(page[:end])
-        for _ in range(MAX_SCHEDULE_BYTES // SLICE + 1):
+        for _ in range(MAX_CLINIC_SCHEDULE_BYTES // SLICE + 1):
             yield b" " * SLICE
         yield page[end:]
 

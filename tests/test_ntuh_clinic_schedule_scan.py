@@ -8,6 +8,7 @@ over the whole page finds. Nothing here reaches the hospital.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import tracemalloc
 from datetime import date
@@ -16,10 +17,12 @@ from pathlib import Path
 
 import pytest
 
-from next_is_you.ntuh_schedule import (
+from next_is_you.ntuh_clinic_schedule import (
     MAX_CARRY_BYTES,
+    SLICE_BYTES,
+    read_clinic_schedule,
     ScheduleRow,
-    ScheduleScan,
+    ClinicScheduleScan,
     parse_schedule,
 )
 
@@ -45,14 +48,14 @@ def page_text(dept: str) -> str:
 
 def read_in_slices(page: bytes, cuts: list[int]) -> tuple[str, list[ScheduleRow]]:
     """Read `page` cut at `cuts`, saving the state as JSON after every slice."""
-    saved = ScheduleScan.start(TODAY).saved()
+    saved = ClinicScheduleScan(TODAY).saved()
     rows: list[ScheduleRow] = []
     for start, end in zip([0, *cuts], [*cuts, len(page)]):
-        state = ScheduleScan.restored(json.loads(json.dumps(saved)))
+        state = ClinicScheduleScan.restored(json.loads(json.dumps(saved)))
         state, found = state.feed(page[start:end])
         rows.extend(found)
         saved = state.saved()
-    status = ScheduleScan.restored(saved).result()
+    status = ClinicScheduleScan.restored(saved).result()
     return status, rows
 
 
@@ -119,7 +122,7 @@ def test_a_page_read_one_byte_at_a_time_reads_the_same() -> None:
 @pytest.mark.parametrize("dept", DEPARTMENTS)
 def test_a_step_keeps_no_more_than_its_bound_between_slices(dept: str) -> None:
     page = page_bytes(dept)
-    state = ScheduleScan.start(TODAY)
+    state = ClinicScheduleScan(TODAY)
     for start in range(0, len(page), 4096):
         state, _ = state.feed(page[start : start + 4096])
         assert len(state.carry) <= MAX_CARRY_BYTES
@@ -132,7 +135,7 @@ def test_a_step_on_the_largest_page_holds_its_slice_not_the_page() -> None:
     # the carry, against about 105 MB for the whole-page parse it replaced.
     page = page_bytes("med")
     slices = [page[start : start + 65536] for start in range(0, len(page), 65536)]
-    state = ScheduleScan.start(TODAY)
+    state = ClinicScheduleScan(TODAY)
     peaks = []
     for data in slices:
         tracemalloc.start()
@@ -212,3 +215,28 @@ def test_a_refusal_cut_by_a_slice_boundary_is_still_found(
     encoded = page.encode()
     cut = encoded.index(marker.encode()) + 3
     assert read_in_slices(encoded, [cut])[0] == reason
+
+
+def test_a_stream_of_large_chunks_is_still_read_in_bounded_slices() -> None:
+    # The runtime chooses the chunk size. Here it hands over the 7.9 MB 內科 page
+    # in four chunks of about 2 MB; the scan still holds only bounded slices,
+    # where scanning each chunk whole would hold several copies of it (8 MB).
+    page = page_bytes("med")
+    quarter = len(page) // 4 + 1
+
+    async def chunks():
+        for start in range(0, len(page), quarter):
+            yield page[start : start + quarter]
+
+    async def read():
+        tracemalloc.start()
+        status, rows = await read_clinic_schedule(chunks(), TODAY)
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        return status, rows, peak
+
+    status, rows, peak = asyncio.run(read())
+    assert (status, len(rows)) == ("ok", 485)
+    # The stream's own chunks (the one read and the next being made), the rows
+    # found (under 512 KiB), and the scan's own bound.
+    assert peak <= 2 * quarter + 512 * 1024 + 4 * SLICE_BYTES + MAX_CARRY_BYTES

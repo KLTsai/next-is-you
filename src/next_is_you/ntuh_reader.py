@@ -70,11 +70,7 @@ from next_is_you.ntuh_detail import (
     parse_detail_page,
 )
 from next_is_you.page_markers import page_status
-from next_is_you.ntuh_schedule import (
-    MAX_SCHEDULE_BYTES,
-    ScheduleRow,
-    ScheduleScan,
-)
+from next_is_you.ntuh_clinic_schedule import ScheduleRow, read_clinic_schedule
 from next_is_you.read_verdict import FRESH_MAX_AGE
 from next_is_you.storage import TAIPEI
 
@@ -391,40 +387,15 @@ def parse_request_token(html: str) -> str | None:
     return collector.token
 
 
-# A body given whole is scanned in slices of this size, as a stream would be.
-_BODY_SLICE_BYTES = 64 * 1024
-
-
-async def read_schedule(
-    chunks: AsyncIterator[bytes], today: date
-) -> tuple[str, list[ScheduleRow]]:
-    """Scan a schedule page as it streams in: `("ok", rows)` or why it is unreadable.
-
-    Only the scan's small state and the rows found are kept between chunks. A
-    page past `MAX_SCHEDULE_BYTES` stops the read there.
-    """
-    state = ScheduleScan.start(today)
-    rows: list[ScheduleRow] = []
-    async with aclosing(chunks):
-        async for chunk in chunks:
-            state, found = state.feed(chunk)
-            rows.extend(found)
-            if state.size > MAX_SCHEDULE_BYTES:
-                break
-    status = state.result()
-    return (status, rows) if status == "ok" else (status, [])
-
-
 async def _body_bytes(page: FetchedPage) -> AsyncIterator[bytes]:
-    """The page's body as bytes: its stream, or a whole body in slices."""
+    """The page's body as bytes: its stream, or a body a source gave whole."""
     if page.stream is not None:
         async with aclosing(page.stream):
             async for chunk in page.stream:
                 yield chunk
         return
     body = page.body.encode("utf-8")
-    for start in range(0, len(body), _BODY_SLICE_BYTES):
-        yield body[start : start + _BODY_SLICE_BYTES]
+    yield body
 
 
 def _norm(text: str) -> str:
@@ -799,7 +770,7 @@ class NtuhProgressReader:
         failure = _transport_failure(page, max_body_chars=None)
         if failure is not None:
             return failure["failure"][1], []
-        status, rows = await read_schedule(_body_bytes(page), today)
+        status, rows = await read_clinic_schedule(_body_bytes(page), today)
         # A challenge or denial page is the source refusing, like a 403.
         return ("access_denied" if status in {"challenge", "denied"} else status), rows
 

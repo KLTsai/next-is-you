@@ -34,7 +34,7 @@ from next_is_you.domain import (
 )
 from next_is_you.ntuh_detail import ProgressObservation
 from next_is_you.ntuh_reader import ListRow
-from next_is_you.ntuh_schedule import ScheduleRow
+from next_is_you.ntuh_clinic_schedule import ScheduleRow
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +55,7 @@ class DetailRead:
 
 @dataclass(frozen=True, slots=True)
 class ScheduleRead:
-    """What `read_schedule` returns for one department schedule."""
+    """What `read_clinic_schedule` returns for one department schedule."""
 
     status: str = "ok"
     rows: tuple[ScheduleRow, ...] = ()
@@ -194,7 +194,7 @@ async def _again(first: bytes, rest: AsyncIterator[bytes]) -> AsyncIterator[byte
 def serve_reader_values(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     real_list = ntuh_reader.parse_light_table
     real_detail = ntuh_reader.parse_detail_page
-    real_schedule = ntuh_reader.read_schedule
+    real_schedule = ntuh_reader.read_clinic_schedule
 
     def light_table(html: str) -> tuple[str, list[ListRow]]:
         value = _value(html, ListRead)
@@ -215,6 +215,6 @@ def serve_reader_values(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
     monkeypatch.setattr(ntuh_reader, "parse_light_table", light_table)
     monkeypatch.setattr(ntuh_reader, "parse_detail_page", detail)
-    monkeypatch.setattr(ntuh_reader, "read_schedule", dept_schedule)
+    monkeypatch.setattr(ntuh_reader, "read_clinic_schedule", dept_schedule)
     yield
     _SERVED.clear()

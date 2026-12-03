@@ -40,7 +40,7 @@ from next_is_you.ntuh_reader import (
     PageRequest,
     schedule_url,
 )
-from next_is_you.ntuh_schedule import ScheduleRow, parse_schedule
+from next_is_you.ntuh_clinic_schedule import ScheduleRow, parse_schedule
 from send_gate_support import LocalDurableStorage
 
 CAPTURES = Path(__file__).parent / "fixtures" / "hospitals" / "ntuh_captures"
@@ -291,6 +291,10 @@ LARGE_PAGES = {
 }
 
 
+# 11/26 on each page: 內科 42 cards, 2 of them 停診; 外科部 24 cards, 1 停診.
+RUNNING_ON_11_26 = {"med": 40, "surg": 23}
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("dept", sorted(LARGE_PAGES))
 async def test_a_large_page_gives_its_whole_roster(dept: str) -> None:
@@ -301,9 +305,7 @@ async def test_a_large_page_gives_its_whole_roster(dept: str) -> None:
     )
     assert [r.url for r in source.requests] == [schedule_url(code)]
     assert roster.available
-    day = PAGE_DAYS.index(card.visit_date)
-    running = [r for r in read(dept)[1] if r.visit_date == card.visit_date]
-    assert len(running) == CLINICS_PER_DAY[dept][day]
+    assert len(roster.clinics) == RUNNING_ON_11_26[dept]
     assert (card.room, card.doctor, card.session) in {
         (c.room, c.doctor, c.session) for c in roster.clinics
     }

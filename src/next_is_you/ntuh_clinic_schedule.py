@@ -6,11 +6,12 @@ About 85% of the page is each card's modal dialog, which the reader never uses,
 and much of the rest is white space (#188). So the scan keeps only the date
 headers, the session headers and the cards, and passes everything between them
 without decoding or keeping it. No step holds the page: a step's memory is a
-few copies of its own slice (the slice, its lowercased form searched for refusal
-wording, the slice joined to the carry) plus the carry, at most
-`MAX_CARRY_BYTES` of markup cut off at the previous slice's end (#341).
+few copies of its own slice of at most `SLICE_BYTES` (the slice, its lowercased
+form searched for refusal wording, the slice joined to the carry) plus the
+carry, at most `MAX_CARRY_BYTES` of markup cut off at the previous slice's end
+(#341).
 
-The scan is resumable. `ScheduleScan` is the whole state between two slices, a
+The scan is resumable. `ClinicScheduleScan` is the whole state between two slices, a
 few small values and that carry, and `saved()` turns it into plain JSON values,
 so the read can stop after any slice and continue in a later invocation from
 what was saved (#346). Each slice returns the cards found in it, so a caller
@@ -27,6 +28,8 @@ denial wording anywhere in the page's bytes answers as that page instead.
 from __future__ import annotations
 
 import base64
+from collections.abc import AsyncIterator
+from contextlib import aclosing
 import html
 import re
 from dataclasses import dataclass, replace
@@ -45,7 +48,9 @@ SCHEDULE_SESSION_TEXT = {
 # The page is refused as unreadable past this many bytes. 內科, the largest
 # offered page, was 7.9 MB on 2026-11-25 (485 clinics); this leaves it room to
 # double. It bounds the read's work, not its memory, which streaming bounds.
-MAX_SCHEDULE_BYTES = 16_000_000
+MAX_CLINIC_SCHEDULE_BYTES = 16_000_000
+# The most bytes one step scans: a stream's chunks are cut to this size.
+SLICE_BYTES = 64 * 1024
 # The most bytes a step keeps past its slice: an unfinished card, date or
 # session header. A card was at most 1,984 bytes on the five #205 captures.
 MAX_CARRY_BYTES = 16 * 1024
@@ -110,8 +115,12 @@ class ScheduleRow:
 
 
 @dataclass(frozen=True, slots=True)
-class ScheduleScan:
-    """Where a streamed read of one schedule page stands between two slices."""
+class ClinicScheduleScan:
+    """Where a streamed read of one schedule page stands between two slices.
+
+    A read begins as `ClinicScheduleScan(today)`; `today` resolves the page's
+    `MM/DD` dates.
+    """
 
     today: date
     # Unread bytes cut off at the last slice's end: an unfinished card or header,
@@ -129,12 +138,7 @@ class ScheduleScan:
     # Set once the page cannot be read whole; later slices find no more cards.
     failed: bool = False
 
-    @classmethod
-    def start(cls, today: date) -> ScheduleScan:
-        """A read about to begin. `today` resolves the page's `MM/DD` dates."""
-        return cls(today)
-
-    def feed(self, data: bytes) -> tuple[ScheduleScan, list[ScheduleRow]]:
+    def feed(self, data: bytes) -> tuple[ClinicScheduleScan, list[ScheduleRow]]:
         """Scan the next slice of the page: the state after it and its cards."""
         size = self.size + len(data)
         window = self.tail + data
@@ -150,7 +154,7 @@ class ScheduleScan:
             ended=self.ended or _END in window,
             marker=marker,
         )
-        if state.failed or size > MAX_SCHEDULE_BYTES:
+        if state.failed or size > MAX_CLINIC_SCHEDULE_BYTES:
             return replace(state, carry=b"", failed=True), []
         return state._cards(self.carry + data)
 
@@ -188,7 +192,7 @@ class ScheduleScan:
         }
 
     @classmethod
-    def restored(cls, saved: dict[str, object]) -> ScheduleScan:
+    def restored(cls, saved: dict[str, object]) -> ClinicScheduleScan:
         """The state `saved()` gave."""
         visit_date, session = saved["visit_date"], saved["session"]
         return cls(
@@ -205,7 +209,7 @@ class ScheduleScan:
             failed=bool(saved["failed"]),
         )
 
-    def _cards(self, buffer: bytes) -> tuple[ScheduleScan, list[ScheduleRow]]:
+    def _cards(self, buffer: bytes) -> tuple[ClinicScheduleScan, list[ScheduleRow]]:
         """Read every whole header and card in `buffer`; carry the unfinished rest."""
         rows: list[ScheduleRow] = []
         visit_date, session = self.visit_date, self.session
@@ -272,7 +276,7 @@ class ScheduleScan:
             rows,
         )
 
-    def _failure(self) -> ScheduleScan:
+    def _failure(self) -> ClinicScheduleScan:
         return replace(self, carry=b"", failed=True)
 
 
@@ -282,7 +286,36 @@ def parse_schedule(page: str, today: date) -> tuple[str, list[ScheduleRow]]:
     `today` resolves the day-column `MM/DD` to a full date; use the Taipei date
     the caller is working against (the one that opens the picker's window).
     """
-    state, rows = ScheduleScan.start(today).feed(page.encode("utf-8"))
+    state, rows = ClinicScheduleScan(today).feed(page.encode("utf-8"))
+    return _outcome(state, rows)
+
+
+async def read_clinic_schedule(
+    chunks: AsyncIterator[bytes], today: date
+) -> tuple[str, list[ScheduleRow]]:
+    """Scan a schedule page as it streams in: `("ok", rows)` or why it is unreadable.
+
+    However large the chunks arrive, each is scanned in slices of at most
+    `SLICE_BYTES`, so a step's memory stays within its bound. Only the scan's
+    small state and the rows found are kept between slices. A page past
+    `MAX_CLINIC_SCHEDULE_BYTES` stops the read there.
+    """
+    state = ClinicScheduleScan(today)
+    rows: list[ScheduleRow] = []
+    async with aclosing(chunks):
+        async for chunk in chunks:
+            for start in range(0, len(chunk), SLICE_BYTES):
+                state, found = state.feed(chunk[start : start + SLICE_BYTES])
+                rows.extend(found)
+            if state.size > MAX_CLINIC_SCHEDULE_BYTES:
+                break
+    return _outcome(state, rows)
+
+
+def _outcome(
+    state: ClinicScheduleScan, rows: list[ScheduleRow]
+) -> tuple[str, list[ScheduleRow]]:
+    """The read's status, with its rows only when the page was read whole."""
     status = state.result()
     return (status, rows) if status == "ok" else (status, [])
 

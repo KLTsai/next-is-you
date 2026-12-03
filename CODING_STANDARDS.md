@@ -45,11 +45,11 @@ Replace D1, the Durable Object storage, LINE, hospital HTTP, the clock and rando
 
 Each system edge has one fake, defined in a shared test helper module (such as `tests/local_d1.py` or `tests/conftest.py`) and used everywhere. Extend that fake when a test needs more of it.
 
-- Reader doubles: `tests/test_reader_protocols.py` finds every class under `tests/` that defines a `HospitalReader` or `ScheduleReader` method and checks it against the Protocol, so a new double needs no registration. A double that implements only part on purpose is listed once, with its reason, in `PARTIAL_DOUBLES` in `tests/reader_conformance.py`.
 - Why: copies drift apart, so two tests of the same behaviour can disagree about what D1 does.
 - Scope: `tests/`.
 - Kind: judgement.
 - Check: `scripts/check_test_hygiene.py` fails when a test imports from a `test_*` module, so a shared helper has to live in a helper module.
+- Check: `tests/test_reader_protocols.py` holds every reader double to `HospitalReader` or `ScheduleReader`. A double that implements only part on purpose is listed, with its reason, in `PARTIAL_DOUBLES` in `tests/reader_conformance.py`.
 - History: an in-memory D1 stand-in was redefined in about ten test modules until #276 gathered it into `tests/local_d1.py`.
 
 ## Modules

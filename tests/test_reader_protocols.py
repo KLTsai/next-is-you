@@ -59,10 +59,12 @@ def test_every_real_reader_has_what_the_protocols_declare() -> None:
 def test_every_test_double_has_what_its_protocol_declares() -> None:
     problems = []
     for double in find_doubles():
-        if double.key in PARTIAL_DOUBLES:
-            continue
         for protocol in protocols_for(double.methods):
-            problems += mismatches(double.key, double.methods, protocol)
+            found = mismatches(double.key, double.methods, protocol)
+            if double.key in PARTIAL_DOUBLES:
+                # A partial double may omit methods, but what it defines must match.
+                found = [message for message in found if " is missing " not in message]
+            problems += found
     assert not problems, (
         "\n".join(problems) + "\nComplete the double, or list it in PARTIAL_DOUBLES in "
         "tests/reader_conformance.py with the reason it implements only part."

@@ -48,11 +48,7 @@ def protocol_methods(protocol: type) -> dict[str, Signature]:
     for name, member in vars(protocol).items():
         if name.startswith("_") or not inspect.isfunction(member):
             continue
-        parameters = tuple(
-            (parameter.name, parameter.kind.name)
-            for parameter in list(inspect.signature(member).parameters.values())[1:]
-        )
-        methods[name] = Signature(inspect.iscoroutinefunction(member), parameters)
+        methods[name] = signature_of(member)
     return methods
 
 
@@ -93,7 +89,9 @@ def find_doubles(root: Path = TESTS) -> list[Double]:
     for path in sorted(root.glob("*.py")):
         tree = ast.parse(path.read_text(), filename=str(path))
         for node in ast.walk(tree):
-            if not isinstance(node, ast.ClassDef) or node.bases:
+            if not isinstance(node, ast.ClassDef) or any(
+                not (isinstance(b, ast.Name) and b.id == "object") for b in node.bases
+            ):
                 continue
             methods = {
                 item.name: _ast_signature(item)

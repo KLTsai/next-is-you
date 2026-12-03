@@ -23,7 +23,7 @@ from next_is_you.paused_service import (
     ReadSource,
 )
 from next_is_you.scheduler import OutboxScheduler
-from send_gate_support import LocalDurableStorage, a_paused_service
+from send_gate_support import LocalDurableStorage, a_paused_service, a_schedule_check
 
 from next_is_you.persistence import (
     CloudflareD1Store,
@@ -171,12 +171,14 @@ def _scheduler(
     reader: FakeRosterReader,
     paused: PausedService | None = None,
 ) -> OutboxScheduler:
+    paused = paused or a_paused_service()
     return OutboxScheduler(
         repository,
-        reader,
+        None,
         None,
         lambda: taipei(2026, 11, 9),
-        paused or a_paused_service(),
+        paused,
+        a_schedule_check(reader, paused),
     )
 
 

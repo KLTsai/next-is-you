@@ -17,6 +17,7 @@ from local_d1 import LocalD1
 from next_is_you import hospital_registry
 from next_is_you.domain import ReadFailed, ReadSkipped
 from next_is_you.persistence import CloudflareD1Store, Statement, VisitRepository
+from next_is_you.schedule_check import ScheduleCheck
 from next_is_you.scheduler import OutboxScheduler
 from synthetic_hospital import (
     SYNTHETIC_ID,
@@ -153,8 +154,14 @@ async def test_the_daily_sweep_leaves_current_number_only_drafts_unflagged() -> 
     reader = hospital_registry.RegistryHospitalReader(
         hospital_registry.ReaderDeps(storage=LocalDurableStorage(), fetch=source)
     )
+    paused = a_paused_service()
     scheduler = OutboxScheduler(
-        repository, reader, None, lambda: NOW, a_paused_service()
+        repository,
+        reader,
+        None,
+        lambda: NOW,
+        paused,
+        ScheduleCheck(reader, paused),
     )
 
     await scheduler.prepare_tick(NOW)
@@ -208,8 +215,9 @@ async def test_start_names_a_refused_read_by_whether_the_clinic_is_open(
 
 
 @pytest.mark.asyncio
-async def test_the_registry_answers_not_applicable_for_a_hospital_without_a_schedule():
+async def test_the_schedule_check_answers_not_applicable_for_a_hospital_without_a_schedule():
     from next_is_you.domain import ClinicSession, MatchKind, MatchQuery
+    from next_is_you.paused_service import ReadEntry
 
     reader = hospital_registry.RegistryHospitalReader(
         hospital_registry.ReaderDeps(
@@ -219,26 +227,28 @@ async def test_the_registry_answers_not_applicable_for_a_hospital_without_a_sche
     query = MatchQuery(
         SYNTHETIC_ID, "OPH", TODAY + timedelta(days=3), ClinicSession.MORNING, CLINIC
     )
-    match = await reader.match_clinic(query, NOW)
+    match = await ScheduleCheck(reader, a_paused_service()).match_clinic(
+        query, NOW, ReadEntry.START_SCHEDULE
+    )
     assert match.kind is MatchKind.NOT_APPLICABLE
     assert match.kind is not MatchKind.UNAVAILABLE
 
 
 @pytest.mark.asyncio
 async def test_the_sweep_needs_no_registry_entry_to_skip_a_not_applicable_draft():
-    from next_is_you.domain import ClinicMatch, MatchKind
-
-    class Matcher:
-        async def match_clinic(self, query, now):
-            return ClinicMatch(MatchKind.NOT_APPLICABLE)
-
     database = LocalD1()
     repository = await seed(database, TODAY + timedelta(days=3))
-    # An unregistered hospital id: only the reader's answer may decide.
+    # An unregistered hospital id: the schedule check answers without a reader.
     database.connection.execute("PRAGMA foreign_keys = OFF")
     database.connection.execute("UPDATE visits SET hospital = 'unregistered-x'")
+    paused = a_paused_service()
+
+    class NoReaders:
+        def schedule_reader(self, hospital):
+            raise AssertionError("no reader is asked for an unregistered hospital")
+
     scheduler = OutboxScheduler(
-        repository, Matcher(), None, lambda: NOW, a_paused_service()
+        repository, None, None, lambda: NOW, paused, ScheduleCheck(NoReaders(), paused)
     )
 
     await scheduler.prepare_tick(NOW)

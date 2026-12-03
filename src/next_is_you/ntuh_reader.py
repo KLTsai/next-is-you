@@ -686,7 +686,9 @@ class NtuhProgressReader:
     ) -> QueueObservation | ReadSkipped | ReadFailed | SourceRefused:
         return await self._read(scope, now, for_start=True)
 
-    async def list_clinics(self, query: RosterQuery, now: datetime) -> ClinicRoster:
+    async def list_clinics(
+        self, query: RosterQuery, now: datetime
+    ) -> ClinicRoster | SourceRefused:
         """List the department's clinics for the setup picker.
 
         Dispatches on `visit_date`: today reads the live light-table (one POST
@@ -705,7 +707,8 @@ class NtuhProgressReader:
             return ClinicRoster(False, (), "visit_date_past")
         days_ahead = (query.visit_date - today).days
         if days_ahead == 0:
-            return await self._list_today_roster(query.department_code)
+            roster = await self._list_today_roster(query.department_code)
+            return SourceRefused() if _is_refusal(roster.reason) else roster
         if days_ahead > SCHEDULE_LOOKAHEAD_DAYS:
             # NTUH states its rule: schedule from midnight 14 days before
             # consultation, so a day opens at 00:00 Taipei 14 days earlier.
@@ -717,7 +720,8 @@ class NtuhProgressReader:
                 schedule_end=schedule_end,
                 release_time=release_time,
             )
-        return await self._list_future_schedule(query, today, now)
+        roster = await self._list_future_schedule(query, today, now)
+        return SourceRefused() if _is_refusal(roster.reason) else roster
 
     async def _future_schedule_rows(
         self, department_code: str, today: date, memo_at: datetime | None = None
@@ -756,7 +760,7 @@ class NtuhProgressReader:
 
     async def offered_sessions(
         self, query: RosterQuery, now: datetime
-    ) -> frozenset[ClinicSession] | None:
+    ) -> frozenset[ClinicSession] | SourceRefused | None:
         """The sessions NTUH's published schedule lists for the department and date.
 
         Cancelled rows count: the schedule lists the clinic. `None` when the
@@ -771,9 +775,13 @@ class NtuhProgressReader:
         status, rows = await self._future_schedule_rows(
             query.department_code, today, memo_at=now
         )
+        if _is_refusal(status):
+            return SourceRefused()
         return _listed_sessions(rows, query.visit_date) if status == "ok" else None
 
-    async def match_clinic(self, query: MatchQuery, now: datetime) -> ClinicMatch:
+    async def match_clinic(
+        self, query: MatchQuery, now: datetime
+    ) -> ClinicMatch | SourceRefused:
         """Decide whether a stored draft is on NTUH's clinic schedule.
 
         Matches on (session, room, doctor) and ignores the clinic type, because
@@ -800,11 +808,17 @@ class NtuhProgressReader:
             return ClinicMatch(MatchKind.UNAVAILABLE, reason="invalid_data")
         # One schedule read answers both "is the session offered" and, on a
         # future day, "is the clinic on it". Today's clinic is matched on the
-        # live light table below, so a failed schedule read only skips the
-        # session check there.
-        status, rows = await self._future_schedule_rows(
-            query.department_code, today, memo_at=now
-        )
+        # live light table below, and only an evening session can be refused as
+        # unlisted, so a visit-day morning or afternoon Start asks the schedule
+        # nothing. A failed schedule read on the visit day only skips the
+        # session check.
+        status, rows = "ok", []
+        if days_ahead > 0 or query.session in SESSIONS_REFUSED_WHEN_UNLISTED:
+            status, rows = await self._future_schedule_rows(
+                query.department_code, today, memo_at=now
+            )
+            if _is_refusal(status):
+                return SourceRefused()
         offered = _listed_sessions(rows, query.visit_date) if status == "ok" else None
         if (
             offered is not None
@@ -822,6 +836,8 @@ class NtuhProgressReader:
 
         if days_ahead == 0:
             roster = await self._list_today_roster(query.department_code)
+            if _is_refusal(roster.reason):
+                return SourceRefused()
             if not roster.available:
                 return ClinicMatch(MatchKind.UNAVAILABLE, reason=roster.reason)
             # The same identification the visit-day read uses, so Start and the
@@ -953,7 +969,9 @@ class NtuhProgressReader:
         failure = _transport_failure(page, max_body_chars=MAX_SCHEDULE_BODY_CHARS)
         if failure is not None:
             return failure["failure"][1], []
-        return parse_schedule(page.body, today)
+        status, rows = parse_schedule(page.body, today)
+        # A challenge or denial page is the source refusing, like a 403.
+        return ("access_denied" if status in {"challenge", "denied"} else status), rows
 
     async def _fetch_session_rows(
         self, department_code: str, session: ClinicSession
@@ -1691,6 +1709,11 @@ def _transport_failure(
     if page.status != 200 or len(page.body) > max_body_chars:
         return _failed("invalid", "schema_drift")
     return None
+
+
+def _is_refusal(reason: str) -> bool:
+    """Whether a failed schedule read's reason is the source refusing the page."""
+    return reason == "access_denied"
 
 
 def _failed(status: str, reason: str, *, blocked: bool = False) -> dict[str, Any]:

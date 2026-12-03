@@ -167,12 +167,17 @@ Also (decided in #129, 2026-11-20):
   at the cadence its reader states (NTUH: every 2 minutes,
   `docs/NTUH-READER.md`). On the visit day, scheduled reads of a clinic begin one
   hour before its session's published start; Start on the visit day still reads
-  whatever the hour (captain, 2026-11-22, #181). Read the clinic schedule once a
-  Taipei day for the clinics of drafts and running visits whose day has not come
-  (the daily recheck, `GLOSSARY.md`), and while an organizer picks a clinic. Count
-  the rate across every live environment together, not per environment.
-  (Captain decision, 2026-11-21. The scheduler rechecks drafts today; running
-  visits join the recheck with #130.)
+  whatever the hour (captain, 2026-11-22, #181). Read the clinic schedule for the
+  clinics of drafts and running visits whose day has not come (the daily recheck,
+  `GLOSSARY.md`), while an organizer picks a clinic, at Start, and when an
+  evening draft is saved or edited (#183). A daily recheck that reads the
+  schedule successfully does not read it again that Taipei day; a failed one
+  retries 30 minutes later, then hourly, at most 5 times that day (#188,
+  decision 4). Count the rate across every live environment together, not per
+  environment. (Captain decision, 2026-11-21. Today the scheduler rechecks drafts
+  only, and a failed recheck is not recorded, so it reads the schedule again on
+  every tick until a read succeeds; #188 builds the bounded retries. Running
+  visits join the recheck with #148.)
 - On a challenge, block or error page, stop reading that hospital and do not
   retry around it. A clear refusal (401, 403, 451 or a challenge) ends reading the
   whole hospital until the captain clears it; a redirect ends it for the day. Start

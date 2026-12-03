@@ -46,11 +46,11 @@ def test_every_real_reader_has_what_the_protocols_declare() -> None:
     for name, reader_type in REAL_READERS.items():
         methods = _methods_of(reader_type)
         problems += mismatches(name, methods, HospitalReader)
-        # A reader that offers a clinic schedule offers all of it. The local test
+        # A reader that offers a clinic schedule offers all of it. The registry hands
+        # out schedule readers through `schedule_reader`, and the local test
         # reader only offers `list_clinics`, so the gate falls back to manual entry.
         if name != "LocalTestHospitalReader" and (
-            name == "RegistryHospitalReader"
-            or {"list_clinics", "match_clinic"} & methods.keys()
+            {"list_clinics", "match_clinic"} & methods.keys()
         ):
             problems += mismatches(name, methods, ScheduleReader)
     assert not problems, "\n".join(problems)

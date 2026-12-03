@@ -290,7 +290,10 @@ minute, about a second after the previous one. The watchdog ran over once (12
 ms). That is harmless because it only calls `ensure_alarm()`, and it now runs
 every 5 minutes instead of every minute. One extra Cron fired at 16:47, right
 after the deploy, before the new `*/5` schedule took effect. A tick that is not
-live reads no hospital, so these figures still say nothing about a read.
+live reads no hospital, so these figures still say nothing about a read. They
+also predate PR #333 (#250): since then a list read that finds a card also reads
+the card's detail page in the same read (up to 3 requests), and the tick's CPU
+has not been measured since. #242 re-measures it.
 
 **Verdict for #163: go, with conditions.**
 

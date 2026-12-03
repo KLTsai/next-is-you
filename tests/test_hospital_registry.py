@@ -3,7 +3,9 @@ from datetime import date, datetime, timezone
 import pytest
 
 from next_is_you import hospital_registry
-from send_gate_support import LocalDurableStorage
+from send_gate_support import LocalDurableStorage, a_paused_service
+from next_is_you.paused_service import ReadEntry
+from next_is_you.schedule_check import ScheduleCheck
 from next_is_you.domain import (
     ClinicMatch,
     ClinicOption,
@@ -60,6 +62,9 @@ class _RecordingReader:
     async def match_clinic(self, query, now):
         return ClinicMatch(MatchKind.UNAVAILABLE, reason="no_observation")
 
+    async def offered_sessions(self, query, now):
+        return None
+
     async def list_clinics(self, query, now):
         self.calls.append(("roster", query.hospital))
         return ClinicRoster(
@@ -78,6 +83,10 @@ class _RecordingReader:
 
 
 OFFICIAL = "https://hospital.example/progress"
+
+
+def _check(readers) -> ScheduleCheck:
+    return ScheduleCheck(readers, a_paused_service())
 
 
 class _CurrentOnlyReader:
@@ -130,6 +139,7 @@ async def test_dispatches_by_hospital_and_builds_the_reader_once(monkeypatch) ->
                 "Test General",
                 _FullReader,
                 OFFICIAL,
+                schedule_reader_type=_FullReader,
                 build_reader=build,
                 departments=OPH,
             )
@@ -184,7 +194,7 @@ async def test_current_number_only_tier_still_reads(monkeypatch) -> None:
     assert isinstance(observed, QueueObservation)
     # No schedule to list even though the hospital reads: the picker uses manual
     # entry, so the roster is reported unavailable rather than routed.
-    roster = await dispatcher.list_clinics(
+    roster = await _check(dispatcher).list_clinics(
         RosterQuery("shin-kong-taipei", "OPH", date(2026, 9, 27)), NOW
     )
     assert roster == ClinicRoster(False, (), "unsupported")
@@ -201,13 +211,14 @@ async def test_roster_is_routed_to_a_full_schedule_reader(monkeypatch) -> None:
                 "Test General",
                 _FullReader,
                 OFFICIAL,
+                schedule_reader_type=_RecordingReader,
                 build_reader=lambda _deps: reader,
                 departments=OPH,
             )
         },
     )
     dispatcher = RegistryHospitalReader(ReaderDeps(storage=object(), fetch=object()))
-    roster = await dispatcher.list_clinics(
+    roster = await _check(dispatcher).list_clinics(
         RosterQuery("ntuh-main", "OPH", date(2026, 9, 27)), NOW
     )
     assert roster.available and len(roster.clinics) == 1
@@ -217,7 +228,7 @@ async def test_roster_is_routed_to_a_full_schedule_reader(monkeypatch) -> None:
 @pytest.mark.asyncio
 async def test_roster_for_an_unsupported_hospital_is_unavailable() -> None:
     dispatcher = RegistryHospitalReader(ReaderDeps(storage=object(), fetch=object()))
-    roster = await dispatcher.list_clinics(
+    roster = await _check(dispatcher).list_clinics(
         RosterQuery("shin-kong-taipei", "OPH", date(2026, 9, 27)), NOW
     )
     assert roster == ClinicRoster(False, (), "unsupported")
@@ -229,9 +240,11 @@ async def test_roster_for_an_unsupported_hospital_is_unavailable() -> None:
 def test_capability_is_derived_from_the_reader_type() -> None:
     # fixture/mock: no reader means unsupported.
     assert HospitalEntry("A", None, OFFICIAL).capability is SourceCapability.UNSUPPORTED
-    # A reader that can list a clinic schedule means full schedule.
+    # An entry that names a schedule reader means full schedule.
     assert (
-        HospitalEntry("B", _FullReader, OFFICIAL).capability
+        HospitalEntry(
+            "B", _FullReader, OFFICIAL, schedule_reader_type=_FullReader
+        ).capability
         is SourceCapability.FULL_SCHEDULE
     )
     # Otherwise current number only.
@@ -241,11 +254,12 @@ def test_capability_is_derived_from_the_reader_type() -> None:
     )
 
 
-def test_a_reader_that_lists_but_cannot_match_is_not_full_schedule() -> None:
-    # Start and the sweep need match_clinic; a half-implemented reader must not
-    # be offered as full schedule and then fail every Start.
+def test_a_reader_with_a_schedule_method_but_no_named_schedule_reader_is_current_number_only() -> (
+    None
+):
+    # The entry names the schedule reader; nothing probes a reader's methods.
     assert (
-        HospitalEntry("E", _ListOnlyReader, OFFICIAL).capability
+        HospitalEntry("E", _FullReader, OFFICIAL).capability
         is SourceCapability.CURRENT_NUMBER_ONLY
     )
 
@@ -261,7 +275,13 @@ def test_capability_is_known_without_building_a_reader() -> None:
     def explode(_deps):
         raise AssertionError("reader must not be built to learn capability")
 
-    entry = HospitalEntry("D", _FullReader, OFFICIAL, build_reader=explode)
+    entry = HospitalEntry(
+        "D",
+        _FullReader,
+        OFFICIAL,
+        schedule_reader_type=_FullReader,
+        build_reader=explode,
+    )
     assert entry.capability is SourceCapability.FULL_SCHEDULE
 
 
@@ -284,7 +304,7 @@ async def test_retired_hospital_derives_unsupported_and_fails_closed(
     unavailable = ReadFailed("unavailable", "no_observation")
     assert await dispatcher.observe(_scope(), NOW) == unavailable
     assert await dispatcher.observe_for_start(_scope(), NOW) == unavailable
-    roster = await dispatcher.list_clinics(
+    roster = await _check(dispatcher).list_clinics(
         RosterQuery("ntuh-main", "OPH", date(2026, 9, 27)), NOW
     )
     assert roster == ClinicRoster(False, (), "unsupported")
@@ -361,10 +381,7 @@ class TestRegistryContract:
         entry = hospital_registry.HOSPITAL_REGISTRY[hospital]
         if entry.reader_type is None:
             expected = SourceCapability.UNSUPPORTED
-        elif all(
-            callable(getattr(entry.reader_type, name, None))
-            for name in ("list_clinics", "match_clinic")
-        ):
+        elif entry.schedule_reader_type is not None:
             expected = SourceCapability.FULL_SCHEDULE
         else:
             expected = SourceCapability.CURRENT_NUMBER_ONLY
@@ -482,6 +499,7 @@ def _registry_with(monkeypatch, reader, departments=OPH) -> RegistryHospitalRead
                 "Test General",
                 _FullReader,
                 OFFICIAL,
+                schedule_reader_type=_RecordingReader,
                 build_reader=lambda _deps: reader,
                 departments=departments,
             )
@@ -504,7 +522,7 @@ async def test_the_registry_answers_whether_a_session_is_offered_from_the_schedu
 ) -> None:
     dispatcher = _registry_with(monkeypatch, _SessionsReader(listed))
     query = RosterQuery("ntuh-main", "OPH", date(2026, 9, 28))
-    assert await dispatcher.session_offered(query, session, NOW) is expected
+    assert await _check(dispatcher).session_offered(query, session, NOW) is expected
 
 
 @pytest.mark.asyncio
@@ -519,14 +537,15 @@ async def test_a_department_the_registry_does_not_declare_is_not_offered(
     assert await dispatcher.observe(other, NOW) == ReadFailed(
         "scope_mismatch", "scope_mismatch"
     )
-    assert await dispatcher.list_clinics(
+    assert await _check(dispatcher).list_clinics(
         RosterQuery("ntuh-main", "MED", date(2026, 9, 27)), NOW
     ) == ClinicRoster(False, (), "scope_mismatch")
-    match = await dispatcher.match_clinic(
+    match = await _check(dispatcher).match_clinic(
         MatchQuery(
             "ntuh-main", "MED", date(2026, 9, 27), ClinicSession.MORNING, "11/Wang/x"
         ),
         NOW,
+        ReadEntry.START_SCHEDULE,
     )
     assert match == ClinicMatch(MatchKind.UNAVAILABLE, reason="scope_mismatch")
 

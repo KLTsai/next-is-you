@@ -448,7 +448,7 @@ def create_app(
                     "session": str(row["clinic_session"]),
                     "state": state,
                     "observation": {
-                        "current_number": row["near_last_current_number"],
+                        "highest_called": row["near_last_current_number"],
                         "checked_at": row["latest_observed_at"],
                     },
                     "source_read": {

@@ -183,7 +183,7 @@ class FakeBackend:
             {
                 "id": visit_id,
                 "state": state,
-                "observation": {"current_number": None, "checked_at": None},
+                "observation": {"highest_called": None, "checked_at": None},
                 "source_url": SOURCE_URL,
                 "source_read": {"status": "unavailable", "reason": "no_observation"},
                 "notification": {"count": 0, "accepted": 0, "issues": 0},
@@ -225,6 +225,10 @@ class FakeBackend:
 
     def set_source_readable(self, readable: bool) -> None:
         self.source_readable = readable
+
+    def show_highest_called(self, visit_id: str, number: int) -> None:
+        """The visit has read a page whose highest called is `number`."""
+        self._find(visit_id)["observation"]["highest_called"] = number
 
     def hold_stop(self) -> None:
         """The running visit has a send in flight: Stop leaves it stopping."""
@@ -356,6 +360,23 @@ class RehearsalBackend:
             current_number=70 if readable else None,
             trustworthy=readable,
         )
+
+    def show_highest_called(self, visit_id: str, number: int) -> None:
+        """A scheduled read of the visit sees a page whose highest called is `number`."""
+        self.control(
+            "observation",
+            current_number=number,
+            trustworthy=True,
+            progress={
+                "called_in_session": True,
+                "highest_called_number": number,
+                "numbers": [[number, "in_consultation", None]],
+            },
+        )
+        visit_day_noon = datetime.fromisoformat(visit_day()).replace(
+            hour=4, tzinfo=timezone.utc
+        )
+        self.control("tick", now=visit_day_noon.isoformat())
 
     def hold_stop(self) -> None:
         """Put a fake LINE send in flight for the running visit: Stop has to wait."""

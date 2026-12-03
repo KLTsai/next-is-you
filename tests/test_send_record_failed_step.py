@@ -637,6 +637,9 @@ class ScheduledClinicReader:
     async def match_clinic(self, query, now):
         return ClinicMatch(MatchKind.MATCHED)
 
+    async def offered_sessions(self, query, now):
+        return None
+
     async def observe_for_start(self, scope, now):
         return ReadSkipped("clinic_not_started")
 
@@ -654,6 +657,7 @@ def use_scheduled_hospital(monkeypatch, gate: SystemSendGate) -> None:
         hospital_registry.HospitalEntry(
             display_name="合成醫院（僅供測試）",
             reader_type=ScheduledClinicReader,
+            schedule_reader_type=ScheduledClinicReader,
             official_link="https://synthetic-hospital.example/progress",
             departments=(SupportedDepartment("SYN", "合成科"),),
         ),

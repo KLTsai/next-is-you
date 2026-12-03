@@ -133,9 +133,16 @@ def may_change_send_interruption(actor: Actor) -> bool:
 
 
 class PausedService:
-    def __init__(self, storage: DurableStorage, env: Any) -> None:
+    def __init__(
+        self,
+        storage: DurableStorage,
+        env: Any,
+        held: frozenset[ReadEntry] = _HELD_BY_READING_STOP,
+    ) -> None:
         self._storage = storage
         self._env = env
+        # The read entries a reading stop holds back; today's rule by default.
+        self._held = held
 
     @property
     def live(self) -> bool:
@@ -185,7 +192,7 @@ class PausedService:
         self, entry: ReadEntry, source: ReadSource, day: date
     ) -> ReadingStop | None:
         """The reading stop that holds back this read entry, or None to read."""
-        if entry not in _HELD_BY_READING_STOP:
+        if entry not in self._held:
             return None
         recorded = (await self._reading_stops()).get(source.stop_key(day))
         if recorded is None:
@@ -228,6 +235,21 @@ class PausedService:
             await self.stop_reading(
                 source, scope.visit_date, ReadingStopReason.ACCESS_DENIED
             )
+        return result
+
+    async def read_schedule(
+        self,
+        entry: ReadEntry,
+        source: ReadSource,
+        day: date,
+        read: Callable[[], Awaitable[_Read]],
+    ) -> _Read | SourceRefused:
+        """Run a schedule read unless a stop holds it, and record a refusal it reports."""
+        if await self.reading_stop(entry, source, day) is not None:
+            return SourceRefused()
+        result = await read()
+        if isinstance(result, SourceRefused):
+            await self.stop_reading(source, day, ReadingStopReason.ACCESS_DENIED)
         return result
 
     async def _reading_stops(self) -> dict[str, Any]:

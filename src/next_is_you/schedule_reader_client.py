@@ -11,6 +11,7 @@ exception into the send gate, so a running visit's tick goes on.
 from __future__ import annotations
 
 from datetime import datetime
+from collections.abc import Callable
 from typing import Any
 
 from next_is_you import schedule_wire as wire
@@ -41,35 +42,52 @@ class ReaderWorkerSchedule:
     async def list_clinics(
         self, query: RosterQuery, now: datetime
     ) -> ClinicRoster | SourceRefused:
-        answer = await self._ask(wire.LIST_CLINICS, query, now)
-        if answer is None:
-            return ClinicRoster(False, (), _NO_OBSERVATION)
-        return wire.decode_roster(answer)
+        return await self._ask(
+            wire.LIST_CLINICS,
+            query,
+            now,
+            wire.decode_roster,
+            ClinicRoster(False, (), _NO_OBSERVATION),
+        )
 
     async def offered_sessions(
         self, query: RosterQuery, now: datetime
     ) -> frozenset[ClinicSession] | SourceRefused | None:
-        answer = await self._ask(wire.OFFERED_SESSIONS, query, now)
-        return None if answer is None else wire.decode_sessions(answer)
+        return await self._ask(
+            wire.OFFERED_SESSIONS, query, now, wire.decode_sessions, None
+        )
 
     async def match_clinic(
         self, query: MatchQuery, now: datetime
     ) -> ClinicMatch | SourceRefused:
-        answer = await self._ask(wire.MATCH_CLINIC, query, now)
-        if answer is None:
-            return ClinicMatch(MatchKind.UNAVAILABLE, reason=_NO_OBSERVATION)
-        return wire.decode_match(answer)
+        return await self._ask(
+            wire.MATCH_CLINIC,
+            query,
+            now,
+            wire.decode_match,
+            ClinicMatch(MatchKind.UNAVAILABLE, reason=_NO_OBSERVATION),
+        )
 
     async def _ask(
-        self, operation: str, query: RosterQuery | MatchQuery, now: datetime
-    ) -> str | None:
+        self,
+        operation: str,
+        query: RosterQuery | MatchQuery,
+        now: datetime,
+        decode: Callable[[str], Any],
+        no_observation: Any,
+    ) -> Any:
+        """The decoded answer, or `no_observation` when the reader cannot give one.
+
+        The call and the decoding are both inside the guard: a reader on another
+        version may answer in a shape this one cannot read.
+        """
         try:
             answer = str(
                 await self._stub.read_rpc(wire.encode_request(operation, query, now))
             )
-            return None if wire.is_unsupported(answer) else answer
+            return no_observation if wire.is_unsupported(answer) else decode(answer)
         except Exception:
-            return None
+            return no_observation
 
 
 class ReaderWorkerReaders:

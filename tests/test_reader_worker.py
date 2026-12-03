@@ -241,3 +241,14 @@ async def test_the_gate_reads_the_schedule_through_the_binding_and_never_itself(
     assert roster["available"] and roster["clinics"]
     assert namespace.names == [READER_NAME]
     assert [r for r in source.requests if "Schedule" in r.url]
+
+
+@pytest.mark.asyncio
+async def test_an_answer_this_version_cannot_read_is_no_observation() -> None:
+    class Newer:
+        async def read_rpc(self, request_json: str) -> str:
+            return json.dumps({"kind": "a_kind_from_the_future"})
+
+    assert await ReaderWorkerSchedule(Newer()).match_clinic(
+        _match(), NOW
+    ) == ClinicMatch(MatchKind.UNAVAILABLE, reason="no_observation")

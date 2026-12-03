@@ -1,0 +1,81 @@
+"""The Durable Object the reader Worker runs: the clinic schedule read (ADR 0008).
+
+It lives in its own Worker, apart from `SystemSendGate`, so a CPU or memory
+overrun here, or a deploy of this Worker, cannot reach a running visit's read or
+its LINE sends. It has no D1 binding and writes nothing to D1. It answers with
+the match result and with a refusal as a refusal; the main Worker records the
+draft's source status and the reading stop. It does not ask the paused service
+module either: the main Worker did, before it called.
+
+One object serves every call, so the reader and its 60 s memo outlive a call.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from next_is_you import schedule_wire as wire
+from next_is_you.domain import RosterQuery
+from next_is_you.hospital_registry import (
+    ReaderDeps,
+    RegistryHospitalReader,
+    require_registered,
+)
+from next_is_you.ntuh_reader import Fetcher, WorkersFetcher
+
+try:
+    from workers import DurableObject as _DurableObjectBase
+except ModuleNotFoundError as error:
+    if error.name != "js":
+        raise
+
+    class _DurableObjectBase:
+        def __init__(self, ctx: Any, env: Any) -> None:
+            self.ctx = ctx
+            self.env = env
+
+
+class ClinicScheduleReader(_DurableObjectBase):
+    """Reads a hospital's clinic schedule for the main Worker, one call at a time."""
+
+    # The transport to the hospital; a test replaces it with a scripted source.
+    fetcher: Fetcher = WorkersFetcher()
+
+    def __init__(self, ctx: Any, env: Any) -> None:
+        super().__init__(ctx, env)
+        self._registry: RegistryHospitalReader | None = None
+
+    async def read_rpc(self, request_json: str) -> str:
+        """Answer one `ScheduleReader` operation, as a JSON string (`schedule_wire`)."""
+        try:
+            operation, query, now = wire.decode_request(request_json)
+        except (KeyError, ValueError, TypeError):
+            return _dump(wire.UNSUPPORTED)
+        try:
+            hospital = require_registered(query.hospital)
+        except Exception:  # an id this version does not know
+            return _dump(wire.UNSUPPORTED)
+        reader = self._reader().schedule_reader(hospital)
+        if reader is None:
+            return _dump(wire.UNSUPPORTED)
+        if operation == wire.MATCH_CLINIC:
+            result = await reader.match_clinic(query, now)  # type: ignore[arg-type]
+        elif operation == wire.OFFERED_SESSIONS:
+            assert isinstance(query, RosterQuery)
+            result = await reader.offered_sessions(query, now)
+        else:
+            assert isinstance(query, RosterQuery)
+            result = await reader.list_clinics(query, now)
+        return wire.encode_answer(result)
+
+    def _reader(self) -> RegistryHospitalReader:
+        if self._registry is None:
+            self._registry = RegistryHospitalReader(
+                ReaderDeps(storage=self.ctx.storage, fetch=self.fetcher)
+            )
+        return self._registry
+
+
+def _dump(body: dict[str, Any]) -> str:
+    return json.dumps(body)

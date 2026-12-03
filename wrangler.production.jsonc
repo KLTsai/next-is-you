@@ -24,6 +24,11 @@
 			{
 				"name": "SEND_GATE",
 				"class_name": "SystemSendGate"
+			},
+			{
+				"name": "SCHEDULE_READER",
+				"class_name": "ClinicScheduleReader",
+				"script_name": "next-is-you-held-reader"
 			}
 		]
 	},

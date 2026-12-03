@@ -1,0 +1,189 @@
+"""The words the main Worker and the reader Worker say to each other (ADR 0008).
+
+The binding carries one JSON string each way, as the send gate's other RPC does,
+so nothing but a string crosses the Worker boundary. A request names one
+operation of `ScheduleReader` and its query; an answer is the operation's result,
+or `{"refused": true}` for a schedule page the source refused or redirected, so
+the main Worker, which owns the reading stop, can tell a refusal from a read
+that merely failed.
+
+The two Workers deploy apart and can run different versions for a while, so
+this format only grows: a field is added with a default and never renamed,
+retyped or dropped. A reader that gets an operation or a field it does not know
+answers `{"unsupported": true}` and the client reads that as no observation.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import date, datetime
+from typing import Any
+
+from next_is_you.domain import (
+    ClinicMatch,
+    ClinicOption,
+    ClinicRoster,
+    ClinicSession,
+    MatchKind,
+    MatchQuery,
+    RosterQuery,
+    SourceRefused,
+)
+
+LIST_CLINICS = "list_clinics"
+OFFERED_SESSIONS = "offered_sessions"
+MATCH_CLINIC = "match_clinic"
+OPERATIONS = frozenset((LIST_CLINICS, OFFERED_SESSIONS, MATCH_CLINIC))
+
+REFUSED = {"refused": True}
+UNSUPPORTED = {"unsupported": True}
+
+
+def encode_request(
+    operation: str, query: RosterQuery | MatchQuery, now: datetime
+) -> str:
+    body: dict[str, Any] = {
+        "operation": operation,
+        "hospital": query.hospital,
+        "department_code": query.department_code,
+        "visit_date": query.visit_date.isoformat(),
+        "now": now.isoformat(),
+    }
+    if isinstance(query, MatchQuery):
+        body["session"] = query.session.value
+        body["clinic_code"] = query.clinic_code
+    return json.dumps(body, separators=(",", ":"))
+
+
+def decode_request(text: str) -> tuple[str, RosterQuery | MatchQuery, datetime]:
+    body = json.loads(text)
+    operation = str(body["operation"])
+    if operation not in OPERATIONS:
+        raise ValueError(f"unknown operation {operation!r}")
+    visit_date = date.fromisoformat(str(body["visit_date"]))
+    now = datetime.fromisoformat(str(body["now"]))
+    if operation == MATCH_CLINIC:
+        query: RosterQuery | MatchQuery = MatchQuery(
+            hospital=str(body["hospital"]),
+            department_code=str(body["department_code"]),
+            visit_date=visit_date,
+            session=ClinicSession(str(body["session"])),
+            clinic_code=str(body["clinic_code"]),
+        )
+    else:
+        query = RosterQuery(
+            hospital=str(body["hospital"]),
+            department_code=str(body["department_code"]),
+            visit_date=visit_date,
+        )
+    return operation, query, now
+
+
+def encode_answer(
+    result: ClinicRoster
+    | ClinicMatch
+    | frozenset[ClinicSession]
+    | SourceRefused
+    | None,
+) -> str:
+    if isinstance(result, SourceRefused):
+        return json.dumps(REFUSED)
+    if isinstance(result, ClinicRoster):
+        body: dict[str, Any] = {
+            "available": result.available,
+            "reason": result.reason,
+            "clinics": [
+                {
+                    "session": c.session.value,
+                    "room": c.room,
+                    "doctor": c.doctor,
+                    "clinic_type": c.clinic_type,
+                    "clinic_code": c.clinic_code,
+                    "label": c.label,
+                    "details": [list(pair) for pair in c.details],
+                }
+                for c in result.clinics
+            ],
+            "schedule_end": _iso(result.schedule_end),
+            "release_time": _iso(result.release_time),
+            "incomplete": result.incomplete,
+        }
+    elif isinstance(result, ClinicMatch):
+        body = {
+            "kind": result.kind.value,
+            "clinic_code": result.clinic_code,
+            "reason": result.reason,
+            "schedule_end": _iso(result.schedule_end),
+            "release_time": _iso(result.release_time),
+            "substitute_doctor": result.substitute_doctor,
+        }
+    elif result is None:
+        body = {"sessions": None}
+    else:
+        body = {"sessions": sorted(s.value for s in result)}
+    return json.dumps(body, separators=(",", ":"))
+
+
+def decode_roster(text: str) -> ClinicRoster | SourceRefused:
+    body = json.loads(text)
+    if body.get("refused"):
+        return SourceRefused()
+    return ClinicRoster(
+        available=bool(body["available"]),
+        clinics=tuple(
+            ClinicOption(
+                session=ClinicSession(c["session"]),
+                room=c["room"],
+                doctor=c["doctor"],
+                clinic_type=c["clinic_type"],
+                clinic_code=c["clinic_code"],
+                label=c.get("label", ""),
+                details=tuple((str(k), str(v)) for k, v in c.get("details", ())),
+            )
+            for c in body["clinics"]
+        ),
+        reason=str(body["reason"]),
+        schedule_end=_date(body.get("schedule_end")),
+        release_time=_datetime(body.get("release_time")),
+        incomplete=bool(body.get("incomplete", False)),
+    )
+
+
+def decode_match(text: str) -> ClinicMatch | SourceRefused:
+    body = json.loads(text)
+    if body.get("refused"):
+        return SourceRefused()
+    return ClinicMatch(
+        kind=MatchKind(body["kind"]),
+        clinic_code=str(body.get("clinic_code", "")),
+        reason=str(body.get("reason", "")),
+        schedule_end=_date(body.get("schedule_end")),
+        release_time=_datetime(body.get("release_time")),
+        substitute_doctor=bool(body.get("substitute_doctor", False)),
+    )
+
+
+def decode_sessions(text: str) -> frozenset[ClinicSession] | SourceRefused | None:
+    body = json.loads(text)
+    if body.get("refused"):
+        return SourceRefused()
+    sessions = body.get("sessions")
+    if sessions is None:
+        return None
+    return frozenset(ClinicSession(s) for s in sessions)
+
+
+def is_unsupported(text: str) -> bool:
+    return bool(json.loads(text).get("unsupported"))
+
+
+def _iso(value: date | datetime | None) -> str | None:
+    return None if value is None else value.isoformat()
+
+
+def _date(value: str | None) -> date | None:
+    return None if value is None else date.fromisoformat(value)
+
+
+def _datetime(value: str | None) -> datetime | None:
+    return None if value is None else datetime.fromisoformat(value)

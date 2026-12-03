@@ -1,0 +1,394 @@
+"""The clinic schedule read in its own reader Worker (#342, ADR 0008).
+
+Fixture/mock evidence. The binding is a fake namespace over a real
+`ClinicScheduleReader`, so a call crosses the same JSON string boundary the
+Durable Object binding does, and the hospital is a scripted source.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import timedelta
+
+import pytest
+
+from next_is_you import schedule_wire as wire
+from next_is_you.domain import (
+    ClinicMatch,
+    ClinicSession,
+    MatchKind,
+    MatchQuery,
+    RosterQuery,
+    SourceRefused,
+)
+from next_is_you.ntuh_reader import FetchedPage, NtuhProgressReader
+from next_is_you.paused_service import ReadEntry, ReadSource
+from next_is_you.schedule_check import ScheduleCheck
+from next_is_you.schedule_reader_client import (
+    READER_NAME,
+    ReaderWorkerReaders,
+    ReaderWorkerSchedule,
+)
+from next_is_you.schedule_reader_worker import ClinicScheduleReader
+from ntuh_reader_support import (
+    SCHEDULE_FIRST_VISIT,
+    SCHEDULE_FIXTURE,
+    FakeSource,
+    taipei,
+)
+from ntuh_reads import schedule
+from send_gate_support import LocalContext, LocalDurableStorage, a_paused_service
+
+pytestmark = pytest.mark.usefixtures("serve_reader_values")
+
+NOW = taipei(14, 0).replace(month=11, day=9)
+CLINIC = "03/合成醫師甲/角膜"
+
+
+class _Namespace:
+    """A Durable Object namespace: one named object, shared by every caller."""
+
+    def __init__(self, stub) -> None:
+        self.stub = stub
+        self.names: list[str] = []
+
+    def getByName(self, name: str):
+        self.names.append(name)
+        return self.stub
+
+
+def _reader_worker(source: FakeSource) -> ClinicScheduleReader:
+    """The reader Worker's object: no D1, only its own Durable Object storage."""
+    worker = ClinicScheduleReader(LocalContext(LocalDurableStorage()), {})
+    worker.fetcher = source
+    return worker
+
+
+def _roster(day=SCHEDULE_FIRST_VISIT) -> RosterQuery:
+    return RosterQuery("ntuh-main", "OPH", day)
+
+
+def _match(day=SCHEDULE_FIRST_VISIT) -> MatchQuery:
+    return MatchQuery("ntuh-main", "OPH", day, ClinicSession.MORNING, CLINIC)
+
+
+def _client(source: FakeSource) -> tuple[ReaderWorkerSchedule, _Namespace]:
+    namespace = _Namespace(_reader_worker(source))
+    readers = ReaderWorkerReaders(namespace)
+    reader = readers.schedule_reader("ntuh-main")
+    assert isinstance(reader, ReaderWorkerSchedule)
+    return reader, namespace
+
+
+@pytest.mark.asyncio
+async def test_each_operation_answers_as_the_in_process_reader_does() -> None:
+    client, _ = _client(FakeSource(schedule=SCHEDULE_FIXTURE))
+    direct = NtuhProgressReader(
+        LocalDurableStorage(), FakeSource(schedule=SCHEDULE_FIXTURE)
+    )
+
+    assert await client.match_clinic(_match(), NOW) == await direct.match_clinic(
+        _match(), NOW
+    )
+    assert await client.list_clinics(_roster(), NOW) == await direct.list_clinics(
+        _roster(), NOW
+    )
+    assert await client.offered_sessions(
+        _roster(), NOW
+    ) == await direct.offered_sessions(_roster(), NOW)
+
+
+@pytest.mark.asyncio
+async def test_the_reader_is_one_named_object_whose_memo_outlives_a_call() -> None:
+    source = FakeSource(schedule=SCHEDULE_FIXTURE)
+    client, namespace = _client(source)
+
+    await client.match_clinic(_match(), NOW)
+    await client.offered_sessions(_roster(), NOW + timedelta(seconds=30))
+
+    assert namespace.names == [READER_NAME]
+    assert len([r for r in source.requests if "Schedule" in r.url]) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "page",
+    [
+        FetchedPage(401, ""),
+        FetchedPage(403, ""),
+        FetchedPage(451, ""),
+        FetchedPage(302, ""),
+    ],
+    ids=["401", "403", "451", "redirect"],
+)
+async def test_a_refusal_crosses_the_binding_as_a_refusal(page) -> None:
+    client, _ = _client(FakeSource(schedule=page))
+
+    assert isinstance(await client.match_clinic(_match(), NOW), SourceRefused)
+    assert isinstance(
+        await client.list_clinics(_roster(), NOW + timedelta(minutes=5)), SourceRefused
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_main_worker_records_the_stop_from_the_readers_refusal() -> None:
+    paused = a_paused_service()
+    client, _ = _client(FakeSource(schedule=FetchedPage(403, "")))
+
+    class Readers:
+        def schedule_reader(self, hospital):
+            return client
+
+    match = await ScheduleCheck(Readers(), paused).match_clinic(
+        _match(), NOW, ReadEntry.DAILY_RECHECK
+    )
+
+    assert match == ClinicMatch(MatchKind.UNAVAILABLE, reason="access_denied")
+    source = ReadSource("ntuh-main", "OPH", ClinicSession.MORNING)
+    assert await paused.reading_stop(ReadEntry.SCHEDULED_PROGRESS, source, NOW.date())
+
+
+@pytest.mark.asyncio
+async def test_a_reader_that_fails_is_no_observation_and_never_raises_into_the_caller() -> (
+    None
+):
+    class Overrun:
+        async def read_rpc(self, request_json: str) -> str:
+            raise MemoryError("Worker exceeded memory limit")
+
+    client = ReaderWorkerSchedule(Overrun())
+
+    assert await client.match_clinic(_match(), NOW) == ClinicMatch(
+        MatchKind.UNAVAILABLE, reason="no_observation"
+    )
+    roster = await client.list_clinics(_roster(), NOW)
+    assert not roster.available and roster.reason == "no_observation"
+    assert await client.offered_sessions(_roster(), NOW) is None
+
+
+@pytest.mark.asyncio
+async def test_a_reader_that_does_not_know_the_operation_is_no_observation() -> None:
+    class Older:
+        async def read_rpc(self, request_json: str) -> str:
+            return json.dumps(wire.UNSUPPORTED)
+
+    assert await ReaderWorkerSchedule(Older()).match_clinic(
+        _match(), NOW
+    ) == ClinicMatch(MatchKind.UNAVAILABLE, reason="no_observation")
+
+
+@pytest.mark.asyncio
+async def test_a_request_the_reader_cannot_decode_is_unsupported_not_a_crash() -> None:
+    worker = _reader_worker(FakeSource())
+
+    for text in ("not json", json.dumps({"operation": "list_doctors"}), "{}"):
+        assert json.loads(await worker.read_rpc(text)) == wire.UNSUPPORTED
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_page_is_a_reason_not_a_refusal() -> None:
+    client, _ = _client(FakeSource(schedule=schedule(status="unreadable")))
+
+    match = await client.match_clinic(_match(), NOW)
+
+    assert isinstance(match, ClinicMatch) and match.kind is MatchKind.UNAVAILABLE
+
+
+def test_the_wire_keeps_every_field_of_a_match_and_a_roster() -> None:
+    from datetime import date
+
+    match = ClinicMatch(
+        MatchKind.NOT_YET_PUBLISHED,
+        clinic_code=CLINIC,
+        reason="",
+        schedule_end=date(2026, 11, 20),
+        release_time=NOW,
+        substitute_doctor=True,
+    )
+
+    assert wire.decode_match(wire.encode_answer(match)) == match
+
+
+@pytest.mark.asyncio
+async def test_the_gate_reads_the_schedule_through_the_binding_and_never_itself() -> (
+    None
+):
+    from local_d1 import LocalD1
+    from next_is_you.send_gate import SystemSendGate
+
+    class NoRead:
+        async def __call__(self, request):
+            raise AssertionError("the send gate fetched a page itself")
+
+    source = FakeSource(schedule=SCHEDULE_FIXTURE)
+    namespace = _Namespace(_reader_worker(source))
+    gate = SystemSendGate(
+        LocalContext(LocalDurableStorage()),
+        {
+            "DB": LocalD1(),
+            "NIY006_LOCAL_TEST_MODE": "1",
+            "NIY_ENVIRONMENT": "local-test",
+            "NTUH_READER_ENABLED": "1",
+            "SCHEDULE_READER": namespace,
+        },
+    )
+    gate.ntuh_fetcher = NoRead()
+
+    roster = await gate.list_clinics(
+        "ntuh-main", "OPH", "2026-11-10", "2026-11-09T06:00:00Z"
+    )
+
+    assert roster["available"] and roster["clinics"]
+    assert namespace.names == [READER_NAME]
+    assert [r for r in source.requests if "Schedule" in r.url]
+
+
+@pytest.mark.asyncio
+async def test_an_answer_this_version_cannot_read_is_no_observation() -> None:
+    class Newer:
+        async def read_rpc(self, request_json: str) -> str:
+            return json.dumps({"kind": "a_kind_from_the_future"})
+
+    assert await ReaderWorkerSchedule(Newer()).match_clinic(
+        _match(), NOW
+    ) == ClinicMatch(MatchKind.UNAVAILABLE, reason="no_observation")
+
+
+async def _draft(database, visit_id: str, clinic_code: str, visit_day, now):
+    from next_is_you.persistence import CloudflareD1Store, VisitRepository
+
+    repository = VisitRepository(CloudflareD1Store(database))
+    await repository.create_draft(
+        visit_id=visit_id,
+        hospital="ntuh-main",
+        visit_day=visit_day,
+        department_code="OPH",
+        clinic_code=clinic_code,
+        clinic_session="morning",
+        patient_number=42,
+        now=now,
+    )
+    return repository
+
+
+def _source_read(database, visit_id: str) -> tuple[str, str]:
+    row = database.connection.execute(
+        "SELECT latest_source_read_status, latest_source_read_reason"
+        " FROM visits WHERE id = ?",
+        (visit_id,),
+    ).fetchone()
+    return str(row[0]), str(row[1])
+
+
+@pytest.mark.asyncio
+async def test_the_main_worker_records_the_source_status_from_the_readers_answer() -> (
+    None
+):
+    from local_d1 import LocalD1
+    from next_is_you.scheduler import OutboxScheduler
+
+    database = LocalD1()
+    repository = await _draft(
+        database, "v-gone", "99/合成醫師Z/角膜", SCHEDULE_FIRST_VISIT, NOW
+    )
+    paused = a_paused_service()
+    check = ScheduleCheck(
+        ReaderWorkerReaders(
+            _Namespace(_reader_worker(FakeSource(schedule=SCHEDULE_FIXTURE)))
+        ),
+        paused,
+    )
+
+    plan = await OutboxScheduler(
+        repository, None, None, lambda: NOW, paused, check
+    ).prepare_tick(NOW)
+
+    assert plan.drafts_scope_mismatch == 1
+    assert _source_read(database, "v-gone") == ("scope_mismatch", "scope_mismatch")
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_over_the_binding_leaves_the_draft_and_stops_the_reading() -> (
+    None
+):
+    from local_d1 import LocalD1
+    from next_is_you.scheduler import OutboxScheduler
+
+    database = LocalD1()
+    repository = await _draft(database, "v-held", CLINIC, SCHEDULE_FIRST_VISIT, NOW)
+    paused = a_paused_service()
+    check = ScheduleCheck(
+        ReaderWorkerReaders(
+            _Namespace(_reader_worker(FakeSource(schedule=FetchedPage(403, ""))))
+        ),
+        paused,
+    )
+    before = _source_read(database, "v-held")
+
+    plan = await OutboxScheduler(
+        repository, None, None, lambda: NOW, paused, check
+    ).prepare_tick(NOW)
+
+    assert plan.drafts_scope_mismatch == 0
+    assert _source_read(database, "v-held") == before
+    source = ReadSource("ntuh-main", "OPH", ClinicSession.MORNING)
+    assert await paused.reading_stop(ReadEntry.SCHEDULED_PROGRESS, source, NOW.date())
+
+
+@pytest.mark.asyncio
+async def test_a_reader_that_runs_out_of_memory_does_not_stop_a_running_visits_tick(
+    monkeypatch,
+) -> None:
+    from local_d1 import LocalD1
+    from send_gate_support import Clock, make_gate, seed, set_checked_in
+
+    calls: list[str] = []
+
+    class Overrun:
+        async def read_rpc(self, request_json: str) -> str:
+            calls.append(request_json)
+            raise MemoryError("Worker exceeded memory limit")
+
+    class Namespace:
+        def getByName(self, name):
+            return Overrun()
+
+    from datetime import date, datetime, timezone
+
+    from next_is_you.hospital_registry import ReaderDeps, RegistryHospitalReader
+    from next_is_you.local_test_runtime import LocalTestHospitalReader
+
+    database = LocalD1()
+    gate = make_gate(database)
+    gate.env["SCHEDULE_READER"] = Namespace()
+    stub = LocalTestHospitalReader(gate.ctx.storage)
+
+    class ScriptedRegistry(RegistryHospitalReader):
+        """The registry's schedule side, with the running visit read from the stub."""
+
+        async def observe(self, scope, now):
+            return await stub.observe(scope, now)
+
+        async def observe_for_start(self, scope, now):
+            return await stub.observe_for_start(scope, now)
+
+    gate.hospital_reader_override = ScriptedRegistry(
+        ReaderDeps(storage=gate.ctx.storage, fetch=None)
+    )
+    Clock("2026-09-27T13:00:00Z").freeze_gate(monkeypatch)
+    await seed(gate)
+    await set_checked_in(gate, 12)
+    # A draft for tomorrow is due for the daily recheck, which runs first in the tick.
+    await _draft(
+        database,
+        "v-draft",
+        CLINIC,
+        date(2026, 9, 28),
+        datetime(2026, 9, 27, 13, 0, tzinfo=timezone.utc),
+    )
+
+    result = await gate.scheduled_tick("2026-09-27T13:00:00Z")
+
+    assert calls, "the daily recheck never reached the reader"
+    assert result["events_created"] == 1
+    assert len((await gate.test_snapshot())["line_requests"]) == 1

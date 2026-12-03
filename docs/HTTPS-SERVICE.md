@@ -337,6 +337,33 @@ same URL in `LINE_LOGIN_REDIRECT_URI`, with no query, fragment or trailing slash
 The Worker rejects invalid callbacks and callbacks for a different request origin.
 Keep the Worker name and account subdomain fixed; renaming either changes the URL.
 
+## Two Workers per environment: which one to open (#342)
+
+The clinic schedule is read in its own Worker, the reader Worker, so a memory or
+CPU overrun there cannot reach a running visit's read or its LINE sends
+([ADR 0008](adr/0008-clinic-schedule-reader-runs-in-its-own-worker.md)). Each
+environment has two:
+
+| Environment | Main Worker | Reader Worker | Reader config |
+| --- | --- | --- | --- |
+| Staging | `next-is-you-staging` | `next-is-you-staging-reader` | `reader-worker.staging.jsonc` |
+| Production | `next-is-you-held` | `next-is-you-held-reader` | `reader-worker.production.jsonc` |
+
+The reader Worker has no public route, no D1 database and no live switch. The main
+Worker reaches it through its `SCHEDULE_READER` Durable Object binding
+(`script_name`), asks the paused service module first, and records every source
+status and reading stop itself. CI deploys the reader first, so the binding
+always names a Worker that exists; the two may run different versions for a
+while, so the messages between them only grow (`schedule_wire.py`).
+
+| Symptom | Open |
+| --- | --- |
+| A clinic picker, Start, evening save or daily recheck says the schedule could not be read (`no_observation`, `unavailable`) | The reader Worker's logs first: a memory or CPU exceeded error is there. The main Worker shows only that the call failed. |
+| A reminder was late or missing, a tick did not run, a send failed | The main Worker (`SystemSendGate`). The reader Worker is not on that path. |
+| The schedule page was refused (`access_denied`) or a reading stop is set | The main Worker: it records the stop. The reader only reports the refusal. |
+| A deploy of one Worker looks wrong | The Worker that deployed. A reader deploy resets only the reader's object, a main deploy only the main Worker's. |
+| The captain's usage page | Both Workers count against the same account (`usage.yml`). |
+
 ## Local proof before any remote action
 
 Install the locked dependencies using the [README developer guidance](../README.md#for-developers).

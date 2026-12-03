@@ -25,6 +25,9 @@ from workflow_steps_support import argv, runs
 ROOT = Path(__file__).resolve().parents[1]
 CONFIGS = sorted(ROOT.glob("wrangler*.jsonc"))
 DEPLOYED = ("wrangler.staging.jsonc", "wrangler.production.jsonc")
+# The reader Worker has no vars and no live switch (ADR 0008): the main Worker
+# decides whether a read happens at all.
+READER_DEPLOYED = ("reader-worker.staging.jsonc", "reader-worker.production.jsonc")
 LIVE = "NIY_LIVE"
 
 
@@ -98,11 +101,11 @@ def test_deploys_take_vars_from_the_committed_config_only() -> None:
         for where, step in all_steps()
         if runs(step, "pywrangler", "deploy")
     ]
-    assert len(deploys) == len(DEPLOYED)
+    assert len(deploys) == len(DEPLOYED) + len(READER_DEPLOYED)
     configs = set()
     for where, step in deploys:
         tokens = argv(step)
         assert not [t for t in tokens if t.startswith("--var")], where
         assert "--config" in tokens, where
         configs.add(tokens[tokens.index("--config") + 1])
-    assert configs == set(DEPLOYED)
+    assert configs == set(DEPLOYED) | set(READER_DEPLOYED)

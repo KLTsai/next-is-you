@@ -224,7 +224,8 @@ def test_every_deploy_runs_the_live_check_before_deploying(environment):
         if runs(step, "d1", "migrations", "apply") or runs(step, "pywrangler", "deploy")
     ]
     assert len(checks) == 1
-    assert len(changes) == 2
+    # The migrations, the reader Worker and the main Worker (ADR 0008).
+    assert len(changes) == 3
     assert checks[0] < min(changes)
     # Without pipefail, piping the check into tee would hide a refusal.
     assert steps[checks[0]].get("shell") == "bash"

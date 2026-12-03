@@ -1,0 +1,20 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "next-is-you-held-reader",
+	"main": "src/reader_worker.py",
+	"compatibility_date": "2026-09-25",
+	"compatibility_flags": [
+		"python_workers"
+	],
+	"exports": {
+		"ClinicScheduleReader": {
+			"type": "durable-object",
+			"storage": "sqlite"
+		}
+	},
+	"observability": {
+		"enabled": true
+	},
+	"workers_dev": false,
+	"preview_urls": false
+}

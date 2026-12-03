@@ -17,13 +17,15 @@ from pathlib import Path
 
 import pytest
 
+from next_is_you.domain import ClinicSession
 from next_is_you.ntuh_clinic_schedule import (
     MAX_CARRY_BYTES,
     SLICE_BYTES,
-    read_clinic_schedule,
-    ScheduleRow,
+    ClinicSchedule,
     ClinicScheduleScan,
+    ScheduleRow,
     parse_schedule,
+    read_clinic_schedule,
 )
 
 CAPTURES = Path(__file__).parent / "fixtures" / "hospitals" / "ntuh_captures"
@@ -46,7 +48,7 @@ def page_text(dept: str) -> str:
     return page_bytes(dept).decode("utf-8")
 
 
-def read_in_slices(page: bytes, cuts: list[int]) -> tuple[str, list[ScheduleRow]]:
+def read_in_slices(page: bytes, cuts: list[int]) -> tuple[str, ClinicSchedule]:
     """Read `page` cut at `cuts`, saving the state as JSON after every slice."""
     saved = ClinicScheduleScan(TODAY).saved()
     rows: list[ScheduleRow] = []
@@ -55,21 +57,20 @@ def read_in_slices(page: bytes, cuts: list[int]) -> tuple[str, list[ScheduleRow]
         state, found = state.feed(page[start:end])
         rows.extend(found)
         saved = state.saved()
-    status = ClinicScheduleScan.restored(saved).result()
-    return status, rows
+    return ClinicScheduleScan.restored(saved).finish(rows)
 
 
 @cache
-def one_pass(dept: str) -> tuple[str, tuple[ScheduleRow, ...]]:
-    status, rows = parse_schedule(page_text(dept), TODAY)
-    return status, tuple(rows)
+def one_pass(dept: str) -> tuple[str, ClinicSchedule]:
+    return parse_schedule(page_text(dept), TODAY)
 
 
 @pytest.mark.parametrize("dept", DEPARTMENTS)
 def test_one_pass_reads_every_clinic_on_the_page(dept: str) -> None:
-    status, rows = one_pass(dept)
+    status, schedule = one_pass(dept)
     assert status == "ok"
-    assert len(rows) == CLINICS_ON_PAGE[dept]
+    assert len(schedule.rows) == CLINICS_ON_PAGE[dept]
+    assert schedule.unreadable == frozenset()
 
 
 @pytest.mark.parametrize("dept", DEPARTMENTS)
@@ -79,8 +80,7 @@ def test_a_read_in_slices_finds_what_one_pass_finds(
 ) -> None:
     page = page_bytes(dept)
     cuts = list(range(slice_bytes, len(page), slice_bytes))
-    status, rows = read_in_slices(page, cuts)
-    assert (status, tuple(rows)) == one_pass(dept)
+    assert read_in_slices(page, cuts) == one_pass(dept)
 
 
 # Places on the 眼科 page a slice boundary may cut, each by the bytes it cuts
@@ -102,12 +102,8 @@ BOUNDARIES = {
 def test_every_boundary_inside_a_marker_reads_the_same(cut_through: bytes) -> None:
     page = page_bytes("oph")
     at = page.index(cut_through)
-    expected = one_pass("oph")
     for offset in range(len(cut_through) + 1):
-        assert read_in_slices(page, [at + offset]) == (
-            expected[0],
-            list(expected[1]),
-        ), offset
+        assert read_in_slices(page, [at + offset]) == one_pass("oph"), offset
 
 
 def test_a_page_read_one_byte_at_a_time_reads_the_same() -> None:
@@ -115,8 +111,7 @@ def test_a_page_read_one_byte_at_a_time_reads_the_same() -> None:
     page = page_bytes("oph")
     last_card = page.rindex(b'<button class="doctor-tag')
     cuts = [*range(65536, last_card, 65536), *range(last_card, len(page))]
-    status, rows = read_in_slices(page, cuts)
-    assert (status, tuple(rows)) == one_pass("oph")
+    assert read_in_slices(page, cuts) == one_pass("oph")
 
 
 @pytest.mark.parametrize("dept", DEPARTMENTS)
@@ -191,7 +186,10 @@ INCOMPLETE = {
 @pytest.mark.parametrize("broken", INCOMPLETE.values(), ids=INCOMPLETE.keys())
 def test_an_incomplete_page_is_unreadable(broken) -> None:
     assert one_pass("oph")[0] == "ok"
-    assert parse_schedule(broken(page_text("oph")), TODAY) == ("schema_drift", [])
+    assert parse_schedule(broken(page_text("oph")), TODAY) == (
+        "schema_drift",
+        ClinicSchedule(),
+    )
 
 
 def test_a_card_left_open_past_the_carry_bound_is_unreadable() -> None:
@@ -199,7 +197,86 @@ def test_a_card_left_open_past_the_carry_bound_is_unreadable() -> None:
     at = page.index(b"</button>", page.index(b'<button class="doctor-tag'))
     broken = page[:at] + b" " * 2 * MAX_CARRY_BYTES + page[at:]
     cuts = list(range(4096, len(broken), 4096))
-    assert read_in_slices(broken, cuts) == ("schema_drift", [])
+    assert read_in_slices(broken, cuts) == ("schema_drift", ClinicSchedule())
+
+
+# 蔡紫薰's only card on the 眼科 page: 11/26, afternoon.
+ONE_CARD = '<div class="doc-name">蔡紫薰 | 01 診</div>'
+ONE_CARD_SLOT = (date(2026, 11, 26), ClinicSession.AFTERNOON)
+
+# A card whose doctor or room cannot be read, each way it can happen.
+UNREADABLE_CARDS = {
+    "no bar between doctor and room": '<div class="doc-name">蔡紫薰 01 診</div>',
+    "no doctor name": '<div class="name">蔡紫薰 | 01 診</div>',
+    "doctor name not UTF-8": '<div class="doc-name">\udcff | 01 診</div>',
+}
+
+
+def _with_card(page: str, card: str) -> bytes:
+    assert page.count(ONE_CARD) == 1
+    return page.replace(ONE_CARD, card).encode("utf-8", "surrogateescape")
+
+
+@pytest.mark.parametrize("card", UNREADABLE_CARDS.values(), ids=UNREADABLE_CARDS.keys())
+def test_a_card_that_does_not_read_leaves_the_other_clinics_readable(
+    card: str,
+) -> None:
+    # Only the clinics of that card's day and session are in doubt: a clinic
+    # missing there may be on it, so it is never read as not scheduled.
+    status, schedule = read_in_slices(_with_card(page_text("oph"), card), [])
+    assert status == "ok"
+    assert schedule.unreadable == frozenset({ONE_CARD_SLOT})
+    expected = [r for r in one_pass("oph")[1].rows if r.doctor != "蔡紫薰"]
+    assert list(schedule.rows) == expected
+
+
+def test_a_card_that_does_not_read_is_kept_across_saved_slices() -> None:
+    page = _with_card(page_text("oph"), UNREADABLE_CARDS["no doctor name"])
+    cuts = list(range(1009, len(page), 1009))
+    assert read_in_slices(page, cuts) == read_in_slices(page, [])
+
+
+def test_a_page_where_no_card_reads_is_unreadable() -> None:
+    page = page_text("oph").replace('class="doc-name"', 'class="name"')
+    assert parse_schedule(page, TODAY) == ("schema_drift", ClinicSchedule())
+
+
+def test_a_card_without_its_specialty_line_still_reads() -> None:
+    page = page_bytes("oph")
+    at = page.index(ONE_CARD.encode())
+    start = page.index(b'<div class="sub-spec"', at)
+    end = page.index(b"</div>", start) + len(b"</div>")
+    status, schedule = parse_schedule(
+        (page[:start] + page[end:]).decode("utf-8"), TODAY
+    )
+    assert status == "ok"
+    [row] = [r for r in schedule.rows if r.doctor == "蔡紫薰"]
+    assert (row.room, row.clinic_type, row.department) == ("01", "", "")
+    assert len(schedule.rows) == CLINICS_ON_PAGE["oph"]
+
+
+def test_a_doctor_name_inside_a_tag_reads_as_its_text() -> None:
+    page = page_text("oph").replace(
+        ONE_CARD, '<div class="doc-name"><span>蔡紫薰</span> | 01 診</div>'
+    )
+    assert parse_schedule(page, TODAY) == one_pass("oph")
+
+
+@pytest.mark.parametrize(
+    "wording", ["Please complete the CAPTCHA", "拒絕存取", "403 Forbidden"]
+)
+def test_refusal_wording_on_a_whole_schedule_page_is_not_a_refusal(
+    wording: str,
+) -> None:
+    # A refusal page replaces the schedule; a page read whole is the schedule,
+    # whatever its script or text says. The wording is kept for the log.
+    page = page_text("oph")
+    at = len(page) // 2
+    page = page[:at] + f"<p>{wording}</p>" + page[at:]
+    status, schedule = parse_schedule(page, TODAY)
+    assert (status, schedule.rows) == ("ok", one_pass("oph")[1].rows)
+    assert schedule.refusal_wording in {"challenge", "denied"}
+    assert one_pass("oph")[1].refusal_wording is None
 
 
 @pytest.mark.parametrize(
@@ -209,12 +286,13 @@ def test_a_card_left_open_past_the_carry_bound_is_unreadable() -> None:
 def test_a_refusal_cut_by_a_slice_boundary_is_still_found(
     marker: str, reason: str
 ) -> None:
-    page = page_text("oph")
+    # A refusal page is not a whole schedule: here, one cut off before its end.
+    page = _without_end(page_text("oph"))
     at = len(page) // 2
     page = page[:at] + f"<p>{marker}</p>" + page[at:]
     encoded = page.encode()
     cut = encoded.index(marker.encode()) + 3
-    assert read_in_slices(encoded, [cut])[0] == reason
+    assert read_in_slices(encoded, [cut]) == (reason, ClinicSchedule())
 
 
 def test_a_stream_of_large_chunks_is_still_read_in_bounded_slices() -> None:
@@ -230,13 +308,13 @@ def test_a_stream_of_large_chunks_is_still_read_in_bounded_slices() -> None:
 
     async def read():
         tracemalloc.start()
-        status, rows = await read_clinic_schedule(chunks(), TODAY)
+        status, schedule = await read_clinic_schedule(chunks(), TODAY)
         peak = tracemalloc.get_traced_memory()[1]
         tracemalloc.stop()
-        return status, rows, peak
+        return status, schedule, peak
 
-    status, rows, peak = asyncio.run(read())
-    assert (status, len(rows)) == ("ok", 485)
+    status, schedule, peak = asyncio.run(read())
+    assert (status, len(schedule.rows)) == ("ok", 485)
     # The stream's own chunks (the one read and the next being made), the rows
     # found (under 512 KiB), and the scan's own bound.
     assert peak <= 2 * quarter + 512 * 1024 + 4 * SLICE_BYTES + MAX_CARRY_BYTES

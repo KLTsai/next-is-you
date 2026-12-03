@@ -951,6 +951,10 @@ class SystemSendGate(_DurableObjectBase):
         sessions = await check.offered_sessions(query, when)
         if sessions is not None:
             result["offered_sessions"] = sorted(s.value for s in sessions)
+        # Present only when a clinic of that day did not read, so the list may
+        # lack a doctor the hospital lists.
+        if roster.incomplete:
+            result["incomplete"] = True
         # Optional fields, present only when the reader states them for a day
         # the hospital has not published yet.
         if roster.schedule_end is not None:

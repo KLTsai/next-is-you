@@ -34,7 +34,7 @@ from next_is_you.domain import (
 )
 from next_is_you.ntuh_detail import ProgressObservation
 from next_is_you.ntuh_reader import ListRow
-from next_is_you.ntuh_clinic_schedule import ScheduleRow
+from next_is_you.ntuh_clinic_schedule import ClinicSchedule, ScheduleRow
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,12 +206,12 @@ def serve_reader_values(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
     async def dept_schedule(
         chunks: AsyncIterator[bytes], today: date
-    ) -> tuple[str, list[ScheduleRow]]:
+    ) -> tuple[str, ClinicSchedule]:
         first = await anext(chunks, b"")
         value = _value(first.decode("utf-8", "replace"), ScheduleRead)
         if value is None:
             return await real_schedule(_again(first, chunks), today)
-        return value.status, list(value.rows)
+        return value.status, ClinicSchedule(value.rows)
 
     monkeypatch.setattr(ntuh_reader, "parse_light_table", light_table)
     monkeypatch.setattr(ntuh_reader, "parse_detail_page", detail)

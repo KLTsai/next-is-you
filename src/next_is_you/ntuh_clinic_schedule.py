@@ -18,11 +18,19 @@ what was saved (#346). Each slice returns the cards found in it, so a caller
 keeps them apart from the state.
 
 A read is complete or it is unreadable (#188 decision 3). It is complete only
-when the page's end marker (`</html>`) was seen, every card read into a row, and
-the number of rows equals the page's own count: the `doctor-tag` class occurs
-on every card and on three legend entries (all five #205 captures). Anything
-else is `schema_drift`, and the caller changes nothing on it. A challenge or
-denial wording anywhere in the page's bytes answers as that page instead.
+when the page's end marker (`</html>`) was seen, every date and session header
+read, and the number of cards equals the page's own count: the `doctor-tag`
+class occurs on every card and on three legend entries (all five #205
+captures). Anything else is `schema_drift`, and the caller changes nothing on
+it. A card whose doctor or room does not read leaves the rest of the page
+readable: its day and session are kept as unreadable, so a clinic missing there
+is never taken as not scheduled (#341). A page where no card reads is
+`schema_drift`.
+
+A challenge or refusal page replaces the schedule, so challenge or denial
+wording counts only on a page that is not complete. A complete page is the
+schedule whatever its script or text says; the wording is kept on the result
+for the log.
 """
 
 from __future__ import annotations
@@ -34,6 +42,7 @@ import html
 import re
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
+from typing import cast
 
 from next_is_you.domain import ClinicSession
 from next_is_you.page_markers import page_status
@@ -83,9 +92,11 @@ _TAIL_BYTES = max(len(m) for m in (*_MARKERS, _PAGE_COUNT, _END, *_OPENINGS)) - 
 # The `MM/DD` after a date header; a date header shorter than this is waited for.
 _DAY_TEXT_BYTES = 64
 _MONTH_DAY_RE = re.compile(rb"\s*(\d{1,2})/(\d{1,2})\D")
-_DOC_NAME_FIELD = re.compile(rb'<div class="doc-name">([^<]*)<')
-_STATUS_FIELD = re.compile(rb'class="first-reg"[^>]*>([^<]*)<')
-_SUB_SPEC_FIELD = re.compile(rb'class="sub-spec"[^>]*>([^<]*)<')
+# A card field is the text of its `<div>`, tags inside it dropped.
+_DOC_NAME_FIELD = re.compile(rb'class="doc-name"[^>]*>(.*?)</div>', re.DOTALL)
+_STATUS_FIELD = re.compile(rb'class="first-reg"[^>]*>(.*?)</div>', re.DOTALL)
+_SUB_SPEC_FIELD = re.compile(rb'class="sub-spec"[^>]*>(.*?)</div>', re.DOTALL)
+_TAG = re.compile(rb"<[^>]*>")
 # Card doc-name reads `doctor | NN 診`; the ` 診` suffix is dropped.
 _DOC_NAME_RE = re.compile(r"\s*(?P<doctor>[^|]+?)\s*\|\s*(?P<room>[^\s]+)\s*診?\s*$")
 
@@ -114,6 +125,22 @@ class ScheduleRow:
     department: str = ""
 
 
+# A day and session of the schedule.
+Slot = tuple[date, ClinicSession]
+
+
+@dataclass(frozen=True, slots=True)
+class ClinicSchedule:
+    """What a complete read of the page found."""
+
+    rows: tuple[ScheduleRow, ...] = ()
+    # The day and session of each card whose doctor or room did not read. A
+    # clinic missing from `rows` there may be on that card.
+    unreadable: frozenset[Slot] = frozenset()
+    # `challenge` or `denied` when such wording was on the page all the same.
+    refusal_wording: str | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class ClinicScheduleScan:
     """Where a streamed read of one schedule page stands between two slices.
@@ -132,6 +159,9 @@ class ClinicScheduleScan:
     session: ClinicSession | None = None
     size: int = 0
     rows: int = 0
+    # Cards that did not read, and each day and session they were on, once.
+    skipped: int = 0
+    unreadable: tuple[Slot, ...] = ()
     page_count: int = 0
     ended: bool = False
     marker: str | None = None
@@ -161,19 +191,31 @@ class ClinicScheduleScan:
     def result(self) -> str:
         """`ok` when the page was read whole, else why not, once the page ended.
 
-        `challenge` or `denied` for a check or refusal page, `schema_drift` for
-        a page cut off, too large, or with a card that does not read or a count
-        that does not match.
+        `challenge` or `denied` for an incomplete page with that wording,
+        `schema_drift` for any other page cut off, too large, with a header
+        that does not read, no card that reads, or a count that does not match.
         """
-        if self.marker is not None:
-            return self.marker
         complete = (
             not self.failed
             and self.ended
             and self.rows > 0
-            and self.rows == self.page_count - LEGEND_DOCTOR_TAGS
+            and self.rows + self.skipped == self.page_count - LEGEND_DOCTOR_TAGS
         )
-        return "ok" if complete else "schema_drift"
+        if complete:
+            return "ok"
+        return self.marker or "schema_drift"
+
+    def finish(self, rows: list[ScheduleRow]) -> tuple[str, ClinicSchedule]:
+        """The read's status, with what it found only when the page read whole.
+
+        `rows` are the cards every slice returned, in order.
+        """
+        status = self.result()
+        if status != "ok":
+            return status, ClinicSchedule()
+        return status, ClinicSchedule(
+            tuple(rows), frozenset(self.unreadable), self.marker
+        )
 
     def saved(self) -> dict[str, object]:
         """The state as plain JSON values, for a later step to continue from."""
@@ -185,6 +227,10 @@ class ClinicScheduleScan:
             "session": self.session.value if self.session else None,
             "size": self.size,
             "rows": self.rows,
+            "skipped": self.skipped,
+            "unreadable": [
+                [day.isoformat(), session.value] for day, session in self.unreadable
+            ],
             "page_count": self.page_count,
             "ended": self.ended,
             "marker": self.marker,
@@ -203,6 +249,11 @@ class ClinicScheduleScan:
             session=ClinicSession(str(session)) if session else None,
             size=int(str(saved["size"])),
             rows=int(str(saved["rows"])),
+            skipped=int(str(saved["skipped"])),
+            unreadable=tuple(
+                (date.fromisoformat(day), ClinicSession(session))
+                for day, session in cast(list[list[str]], saved["unreadable"])
+            ),
             page_count=int(str(saved["page_count"])),
             ended=bool(saved["ended"]),
             marker=str(saved["marker"]) if saved["marker"] else None,
@@ -212,6 +263,7 @@ class ClinicScheduleScan:
     def _cards(self, buffer: bytes) -> tuple[ClinicScheduleScan, list[ScheduleRow]]:
         """Read every whole header and card in `buffer`; carry the unfinished rest."""
         rows: list[ScheduleRow] = []
+        skipped: list[Slot] = []
         visit_date, session = self.visit_date, self.session
         position = 0
         # Each opening's next place, found again only once passed, so a slice is
@@ -238,10 +290,13 @@ class ClinicScheduleScan:
                 if end < 0:
                     position = at
                     break
+                if visit_date is None or session is None:
+                    return self._failure(), rows
                 row = _card_row(buffer[body:end], visit_date, session)
                 if row is None:
-                    return self._failure(), rows
-                rows.append(row)
+                    skipped.append((visit_date, session))
+                else:
+                    rows.append(row)
                 position = end + len(_CARD_CLOSE)
             elif opening is _SESSION_OPEN:
                 end = buffer.find(_SESSION_CLOSE, body)
@@ -272,6 +327,9 @@ class ClinicScheduleScan:
                 visit_date=visit_date,
                 session=session,
                 rows=self.rows + len(rows),
+                skipped=self.skipped + len(skipped),
+                unreadable=self.unreadable
+                + tuple(s for s in dict.fromkeys(skipped) if s not in self.unreadable),
             ),
             rows,
         )
@@ -280,20 +338,20 @@ class ClinicScheduleScan:
         return replace(self, carry=b"", failed=True)
 
 
-def parse_schedule(page: str, today: date) -> tuple[str, list[ScheduleRow]]:
-    """Return `("ok", rows)` or why the whole page cannot be read.
+def parse_schedule(page: str, today: date) -> tuple[str, ClinicSchedule]:
+    """Return `("ok", schedule)` or why the whole page cannot be read.
 
     `today` resolves the day-column `MM/DD` to a full date; use the Taipei date
     the caller is working against (the one that opens the picker's window).
     """
     state, rows = ClinicScheduleScan(today).feed(page.encode("utf-8"))
-    return _outcome(state, rows)
+    return state.finish(rows)
 
 
 async def read_clinic_schedule(
     chunks: AsyncIterator[bytes], today: date
-) -> tuple[str, list[ScheduleRow]]:
-    """Scan a schedule page as it streams in: `("ok", rows)` or why it is unreadable.
+) -> tuple[str, ClinicSchedule]:
+    """Scan a schedule page as it streams in: `("ok", schedule)` or why not.
 
     However large the chunks arrive, each is scanned in slices of at most
     `SLICE_BYTES`, so a step's memory stays within its bound. Only the scan's
@@ -309,15 +367,7 @@ async def read_clinic_schedule(
                 rows.extend(found)
             if state.size > MAX_CLINIC_SCHEDULE_BYTES:
                 break
-    return _outcome(state, rows)
-
-
-def _outcome(
-    state: ClinicScheduleScan, rows: list[ScheduleRow]
-) -> tuple[str, list[ScheduleRow]]:
-    """The read's status, with its rows only when the page was read whole."""
-    status = state.result()
-    return (status, rows) if status == "ok" else (status, [])
+    return state.finish(rows)
 
 
 def _marker(lowered: bytes, tail: int) -> str | None:
@@ -358,14 +408,15 @@ def _resolve_schedule_date(month: int, day: int, today: date) -> date | None:
 
 
 def _card_row(
-    card: bytes, visit_date: date | None, session: ClinicSession | None
+    card: bytes, visit_date: date, session: ClinicSession
 ) -> ScheduleRow | None:
-    """The card's row, or `None` when it does not read whole."""
-    if visit_date is None or session is None:
-        return None
+    """The card's row, or `None` when its doctor and room do not read.
+
+    The status tag and the specialty line are optional, as on the page.
+    """
     doc_name = _field(_DOC_NAME_FIELD, card)
-    sub_spec = _field(_SUB_SPEC_FIELD, card)
-    status = _field(_STATUS_FIELD, card) if _STATUS_FIELD.search(card) else ""
+    sub_spec = _field(_SUB_SPEC_FIELD, card, absent="")
+    status = _field(_STATUS_FIELD, card, absent="")
     if doc_name is None or sub_spec is None or status is None:
         return None
     match = _DOC_NAME_RE.match(doc_name)
@@ -383,6 +434,11 @@ def _card_row(
     )
 
 
-def _field(pattern: re.Pattern[bytes], card: bytes) -> str | None:
+def _field(
+    pattern: re.Pattern[bytes], card: bytes, absent: str | None = None
+) -> str | None:
+    """The field's text, `absent` when the card has none, `None` if it does not read."""
     match = pattern.search(card)
-    return _text(match.group(1)) if match is not None else None
+    if match is None:
+        return absent
+    return _text(_TAG.sub(b"", match.group(1)))

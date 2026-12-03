@@ -424,7 +424,7 @@ class OrganizerPage:
         self._poll_number = 0
         self._failing: dict[tuple[str, str], int] = {}
         self._held: dict[tuple[str, str], list] = {}
-        self._published_day = False
+        self._published_day: dict | None = None
         page.clock.install()
         page.add_init_script(
             """window.scrollTrail = [];
@@ -467,7 +467,7 @@ class OrganizerPage:
             route.fulfill(
                 status=200,
                 content_type="application/json",
-                body=json.dumps(PUBLISHED_DAY),
+                body=json.dumps(self._published_day),
             )
             return
         if (method, path) == ("GET", "/api/organizer/visits"):
@@ -504,8 +504,12 @@ class OrganizerPage:
     def count_sent(self, method: str, path: str) -> int:
         return sum(self._matches((method, path), *item) for item in self.sent)
 
-    def publish_the_day(self) -> None:
-        self._published_day = True
+    def publish_the_day(self, *, incomplete: bool = False) -> None:
+        """Answer the clinic picker with `PUBLISHED_DAY`; `incomplete` says a
+        clinic of the day did not read."""
+        self._published_day = (
+            {**PUBLISHED_DAY, "incomplete": True} if incomplete else PUBLISHED_DAY
+        )
 
     # Pages and repaints
 

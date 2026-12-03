@@ -335,6 +335,10 @@ DOCTOR_HELP = (
     "院方可能調整排班，系統每天會重新核對，按開始時也會再核對一次。"
 )
 
+INCOMPLETE_DAY_HELP = (
+    "院方這天的門診表有門診讀不出來，名單可能少了醫師；找不到時請稍後再試。"
+)
+
 
 def expect_named(field, name, description):
     """The field is called by its visible name alone; its helper and any shown
@@ -406,6 +410,16 @@ def test_the_published_doctor_field_is_named_by_its_name_alone(organizer):
     expect(error).to_have_text("請選擇醫師。")
     # The error describes the field after its helper, never names it.
     expect_named(doctors, "醫師 / 診間", f"{DOCTOR_HELP} 請選擇醫師。")
+
+
+def test_a_doctor_list_with_a_clinic_that_did_not_read_says_it_may_lack_one(
+    organizer,
+):
+    organizer.publish_the_day(incomplete=True)
+    organizer.open("stopped")
+    organizer.field("date").fill(visit_day())
+    doctors = organizer.field("clinic_code")
+    expect_named(doctors, "醫師 / 診間", f"{DOCTOR_HELP}{INCOMPLETE_DAY_HELP}")
 
 
 PAST_DATE_ERROR = "看診日期已過，請選擇今天或之後的日期。"

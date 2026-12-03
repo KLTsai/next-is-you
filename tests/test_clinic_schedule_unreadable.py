@@ -178,6 +178,7 @@ async def test_the_picker_on_a_readable_page_lists_the_clinics() -> None:
     assert answer["available"]
     # 11/26 on the 眼科 page: 13 cards, one of them 停診.
     assert len(answer["clinics"]) == 12
+    assert "incomplete" not in answer
 
 
 @pytest.mark.asyncio
@@ -213,6 +214,51 @@ async def test_the_session_check_on_an_unreadable_page_refuses_nothing(
     )
     assert offered is None
     assert _schedule_reads(source) == 1
+
+
+def _card_unreadable(page: bytes) -> bytes:
+    """The page with the draft's own card on 11/26 unreadable: no bar between
+    doctor and room. The rest of the page reads."""
+    card = '<div class="doc-name">侯鈞賀 | 06 診</div>'.encode()
+    assert page.index(card) < page.index(
+        b'<div class="date" style="text-align:center">11/27'
+    )
+    return page.replace(card, '<div class="doc-name">侯鈞賀 06 診</div>'.encode(), 1)
+
+
+@pytest.mark.asyncio
+async def test_start_with_the_draft_s_card_unreadable_keeps_the_draft() -> None:
+    # The clinic may be on that card: never "the doctor is not scheduled" (#341).
+    source = FakeSource(schedule=readable(_card_unreadable(_page())))
+    database, gate, repository = await _draft(source)
+    assert await gate.start_visit("d1", NOW.isoformat()) == {
+        "error": "schedule_unavailable"
+    }
+    visit = await repository.get_visit("d1")
+    assert (visit["state"], visit["clinic_code"]) == ("draft", CLINIC)
+    assert counts(database, "d1")[:2] == ("unavailable", "schema_drift")
+
+
+@pytest.mark.asyncio
+async def test_the_daily_recheck_with_the_draft_s_card_unreadable_leaves_it() -> None:
+    source = FakeSource(schedule=readable(_card_unreadable(_page())))
+    database, gate, repository = await _draft(source)
+    before = await repository.get_visit("d1")
+    await gate.scheduled_tick(NOW.isoformat())
+    assert await repository.get_visit("d1") == before
+
+
+@pytest.mark.asyncio
+async def test_the_picker_with_one_card_unreadable_lists_the_rest_and_says_so() -> None:
+    _, gate, _ = await _draft(FakeSource(schedule=readable(_card_unreadable(_page()))))
+    answer = await gate.list_clinics("ntuh-main", "OPH", "2026-11-26", NOW.isoformat())
+    assert answer["available"] and answer["incomplete"] is True
+    assert len(answer["clinics"]) == 11
+    assert "侯鈞賀" not in {c["doctor"] for c in answer["clinics"] if c["room"] == "06"}
+    readable_day = await gate.list_clinics(
+        "ntuh-main", "OPH", "2026-11-27", NOW.isoformat()
+    )
+    assert readable_day["available"] and "incomplete" not in readable_day
 
 
 # The daily recheck runs first in the alarm that reads running visits and sends

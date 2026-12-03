@@ -66,8 +66,9 @@ def now() -> str:
 
 
 def visit_day() -> str:
-    """Tomorrow in UTC, as the rehearsal tests use: today or later in Taipei."""
-    return (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()
+    """Tomorrow in Taipei: always a future day there, whatever the UTC date."""
+    taipei = timezone(timedelta(hours=8))
+    return (datetime.now(taipei) + timedelta(days=1)).date().isoformat()
 
 
 def lapsing_day() -> str:

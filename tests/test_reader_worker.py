@@ -353,27 +353,38 @@ async def test_a_reader_that_runs_out_of_memory_does_not_stop_a_running_visits_t
         def getByName(self, name):
             return Overrun()
 
+    from datetime import date, datetime, timezone
+
+    from next_is_you.hospital_registry import ReaderDeps, RegistryHospitalReader
+    from next_is_you.local_test_runtime import LocalTestHospitalReader
+
     database = LocalD1()
     gate = make_gate(database)
-    clock = Clock("2026-09-27T13:00:00Z")
-    clock.freeze_gate(monkeypatch)
+    gate.env["SCHEDULE_READER"] = Namespace()
+    stub = LocalTestHospitalReader(gate.ctx.storage)
+
+    class ScriptedRegistry(RegistryHospitalReader):
+        """The registry's schedule side, with the running visit read from the stub."""
+
+        async def observe(self, scope, now):
+            return await stub.observe(scope, now)
+
+        async def observe_for_start(self, scope, now):
+            return await stub.observe_for_start(scope, now)
+
+    gate.hospital_reader_override = ScriptedRegistry(
+        ReaderDeps(storage=gate.ctx.storage, fetch=None)
+    )
+    Clock("2026-09-27T13:00:00Z").freeze_gate(monkeypatch)
     await seed(gate)
     await set_checked_in(gate, 12)
     # A draft for tomorrow is due for the daily recheck, which runs first in the tick.
-    from datetime import date, datetime, timezone
-
     await _draft(
         database,
         "v-draft",
         CLINIC,
         date(2026, 9, 28),
         datetime(2026, 9, 27, 13, 0, tzinfo=timezone.utc),
-    )
-    paused = gate._paused()
-    monkeypatch.setattr(
-        gate,
-        "_schedule_check",
-        lambda reader: ScheduleCheck(ReaderWorkerReaders(Namespace()), paused),
     )
 
     result = await gate.scheduled_tick("2026-09-27T13:00:00Z")

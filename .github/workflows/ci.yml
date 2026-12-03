@@ -347,6 +347,10 @@ jobs:
         run: npm run build
       - name: Apply D1 migrations (staging)
         run: uv run python -m pywrangler d1 migrations apply next-is-you-staging --remote --config wrangler.staging.jsonc
+      # The reader Worker goes first: the main Worker's binding names it, and the
+      # two can run different versions for a while (ADR 0008).
+      - name: Deploy reader Worker (staging)
+        run: uv run python -m pywrangler deploy --config reader-worker.staging.jsonc
       - name: Deploy Worker (staging)
         run: uv run python -m pywrangler deploy --config wrangler.staging.jsonc --keep-vars
       - name: Record deployment summary

@@ -66,7 +66,11 @@ from next_is_you.refusal_catalog import (
 )
 from next_is_you.read_verdict import judge_read
 from next_is_you.reminder_decision import after_start_read
-from next_is_you.schedule_check import ScheduleCheck
+from next_is_you.schedule_check import ScheduleCheck, ScheduleReaders
+from next_is_you.schedule_reader_client import (
+    BINDING as SCHEDULE_READER_BINDING,
+    ReaderWorkerReaders,
+)
 from next_is_you.scheduler import LifecycleCounts, OutboxScheduler, TickPlan
 from next_is_you.persistence import OUTSIDE_SEND_RECORD, SEND_RESULT
 
@@ -1034,11 +1038,17 @@ class SystemSendGate(_DurableObjectBase):
 
         Only the registry's reader has a clinic schedule; a local-test stub or no
         reader has none, so the picker degrades to manual entry and Start skips
-        its pre-flight.
+        its pre-flight. With the `SCHEDULE_READER` binding the read happens in the
+        reader Worker; without it (local runs and tests) in this process.
         """
         if not isinstance(reader, RegistryHospitalReader):
             return None
-        return ScheduleCheck(reader, self._paused())
+        readers: ScheduleReaders = reader
+        namespace = env_field(self.env, SCHEDULE_READER_BINDING)
+        if namespace is not None:
+            # Deployed: the schedule is read in the reader Worker (ADR 0008), never here.
+            readers = ReaderWorkerReaders(namespace)
+        return ScheduleCheck(readers, self._paused())
 
     async def set_test_observation(
         self,

@@ -20,6 +20,7 @@ from next_is_you.domain import HospitalReader, ScheduleReader
 from next_is_you.hospital_registry import HOSPITAL_REGISTRY, RegistryHospitalReader
 from next_is_you.local_test_runtime import LocalTestHospitalReader
 from next_is_you.ntuh_reader import NtuhProgressReader
+from next_is_you.schedule_reader_client import ReaderWorkerSchedule
 
 
 def _methods_of(reader_type: type):
@@ -53,6 +54,15 @@ def test_every_real_reader_has_what_the_protocols_declare() -> None:
             {"list_clinics", "match_clinic"} & methods.keys()
         ):
             problems += mismatches(name, methods, ScheduleReader)
+    assert not problems, "\n".join(problems)
+
+
+def test_the_reader_worker_client_has_what_the_schedule_reader_protocol_declares() -> (
+    None
+):
+    problems = mismatches(
+        "ReaderWorkerSchedule", _methods_of(ReaderWorkerSchedule), ScheduleReader
+    )
     assert not problems, "\n".join(problems)
 
 

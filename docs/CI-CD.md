@@ -120,8 +120,11 @@ scope` job and the `Staging order` job, and it deploys `github.sha`, the pushed 
 head. Re-running an earlier run therefore returns staging to that earlier
 commit. The job first runs `scripts/delivery_state.py live-check staging`, which
 refuses a commit older than staging's first live commit (#237), then builds,
-applies the staging D1 migrations, and runs
-`pywrangler deploy --config wrangler.staging.jsonc --keep-vars`. `pywrangler`
+applies the staging D1 migrations, deploys the reader Worker with
+`pywrangler deploy --config reader-worker.staging.jsonc` (first, because the main
+Worker's binding names it, ADR 0008), and then runs
+`pywrangler deploy --config wrangler.staging.jsonc --keep-vars`. Promote does the
+same in production with `reader-worker.production.jsonc`. `pywrangler`
 runs the `wrangler` that the commit's `package.json` pins, installed by
 `npm ci`; change that pin in a pull request to move to a newer release. The job
 uses the `staging` environment, so GitHub records a deployment

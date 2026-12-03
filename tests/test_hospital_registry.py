@@ -62,6 +62,9 @@ class _RecordingReader:
     async def match_clinic(self, query, now):
         return ClinicMatch(MatchKind.UNAVAILABLE, reason="no_observation")
 
+    async def offered_sessions(self, query, now):
+        return None
+
     async def list_clinics(self, query, now):
         self.calls.append(("roster", query.hospital))
         return ClinicRoster(

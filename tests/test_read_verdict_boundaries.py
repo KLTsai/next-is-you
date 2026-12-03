@@ -23,11 +23,11 @@ OBSERVED_AT = "2026-09-27T10:00:00+00:00"
 class ReadObservedAtTen:
     """A hospital whose every read says it was observed at 10:00:00."""
 
-    async def observe(self, expected, now):
-        return QueueObservation(expected, OBSERVED_AT, 70, trustworthy_current=True)
+    async def observe(self, scope, now):
+        return QueueObservation(scope, OBSERVED_AT, 70, trustworthy_current=True)
 
-    async def observe_for_start(self, expected, now):
-        return await self.observe(expected, now)
+    async def observe_for_start(self, scope, now):
+        return await self.observe(scope, now)
 
 
 async def _draft_started_at(when: str, reader=None):
@@ -98,13 +98,13 @@ class TrustedWithNumber:
     def __init__(self, number):
         self.number = number
 
-    async def observe(self, expected, now):
+    async def observe(self, scope, now):
         return QueueObservation(
-            expected, now.isoformat(), self.number, trustworthy_current=True
+            scope, now.isoformat(), self.number, trustworthy_current=True
         )
 
-    async def observe_for_start(self, expected, now):
-        return await self.observe(expected, now)
+    async def observe_for_start(self, scope, now):
+        return await self.observe(scope, now)
 
 
 @pytest.mark.asyncio
@@ -124,10 +124,10 @@ class FailsWith:
     def __init__(self, status):
         self.failure = ReadFailed(status, "no_observation")
 
-    async def observe(self, expected, now):
+    async def observe(self, scope, now):
         return self.failure
 
-    async def observe_for_start(self, expected, now):
+    async def observe_for_start(self, scope, now):
         return self.failure
 
 

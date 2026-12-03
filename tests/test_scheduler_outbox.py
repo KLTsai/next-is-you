@@ -933,22 +933,22 @@ async def test_start_gate_requires_fresh_exact_trusted_observation_and_freezes_r
     assert await gate.stop_visit("draft-start", timestamp.isoformat()) == "stopped"
 
     class MismatchedReader:
-        async def observe(self, expected, now):
+        async def observe(self, scope, now):
             wrong = ClinicScope(
-                expected.hospital,
-                expected.visit_date,
-                expected.department_code,
+                scope.hospital,
+                scope.visit_date,
+                scope.department_code,
                 "OTHER",
-                expected.session,
-                expected.doctor_code,
-                expected.room_code,
+                scope.session,
+                scope.doctor_code,
+                scope.room_code,
             )
             return QueueObservation(
                 wrong, now.isoformat(), 70, trustworthy_current=True
             )
 
-        async def observe_for_start(self, expected, now):
-            return await self.observe(expected, now)
+        async def observe_for_start(self, scope, now):
+            return await self.observe(scope, now)
 
     gate.hospital_reader_override = MismatchedReader()
     await repository.create_draft(
@@ -968,16 +968,16 @@ async def test_start_gate_requires_fresh_exact_trusted_observation_and_freezes_r
     assert (await repository.get_visit("draft-mismatch"))["state"] == "draft"
 
     class StaleReader:
-        async def observe(self, expected, now):
+        async def observe(self, scope, now):
             return QueueObservation(
-                expected,
+                scope,
                 (now - timedelta(minutes=3)).isoformat(),
                 70,
                 trustworthy_current=True,
             )
 
-        async def observe_for_start(self, expected, now):
-            return await self.observe(expected, now)
+        async def observe_for_start(self, scope, now):
+            return await self.observe(scope, now)
 
     gate.hospital_reader_override = StaleReader()
     await repository.create_draft(

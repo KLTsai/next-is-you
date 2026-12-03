@@ -20,6 +20,7 @@ A `script_name` binding, not a service binding or a stateless RPC entrypoint, be
 - The captain has two Workers per environment to look at. `docs/HTTPS-SERVICE.md` says which one to open for which symptom. Account-wide usage (`usage.yml`) covers both without changes.
 - The live switch stays on the main Worker only. The reader has no public route and is reached only through the binding.
 - Moving the class back into the main Worker later is possible but takes a Durable Object transfer across several deploys.
+- (2026-12-03, #346) The read's bounded steps are not driven only by the reader's own alarm. Start and the clinic picker drive them from the organizer page, one step per request through the main Worker, outside `SystemSendGate`'s lock; only the daily recheck steps by alarm. Driving the steps inside Start's request would hold that lock, and stall a running visit's tick, for the whole read.
 - Whether the isolation holds is checked on Staging by forcing the reader over its memory limit while a `SystemSendGate` tick runs (#188).
 
 Research: `research/cloudflare-free-plan-separate-worker-2026-11-25.md`, `research/cloudflare-do-concurrency-2026-11-24.md`.

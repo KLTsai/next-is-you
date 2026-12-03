@@ -252,3 +252,132 @@ async def test_an_answer_this_version_cannot_read_is_no_observation() -> None:
     assert await ReaderWorkerSchedule(Newer()).match_clinic(
         _match(), NOW
     ) == ClinicMatch(MatchKind.UNAVAILABLE, reason="no_observation")
+
+
+async def _draft(database, visit_id: str, clinic_code: str, visit_day, now):
+    from next_is_you.persistence import CloudflareD1Store, VisitRepository
+
+    repository = VisitRepository(CloudflareD1Store(database))
+    await repository.create_draft(
+        visit_id=visit_id,
+        hospital="ntuh-main",
+        visit_day=visit_day,
+        department_code="OPH",
+        clinic_code=clinic_code,
+        clinic_session="morning",
+        patient_number=42,
+        now=now,
+    )
+    return repository
+
+
+def _source_read(database, visit_id: str) -> tuple[str, str]:
+    row = database.connection.execute(
+        "SELECT latest_source_read_status, latest_source_read_reason"
+        " FROM visits WHERE id = ?",
+        (visit_id,),
+    ).fetchone()
+    return str(row[0]), str(row[1])
+
+
+@pytest.mark.asyncio
+async def test_the_main_worker_records_the_source_status_from_the_readers_answer() -> (
+    None
+):
+    from local_d1 import LocalD1
+    from next_is_you.scheduler import OutboxScheduler
+
+    database = LocalD1()
+    repository = await _draft(
+        database, "v-gone", "99/合成醫師Z/角膜", SCHEDULE_FIRST_VISIT, NOW
+    )
+    paused = a_paused_service()
+    check = ScheduleCheck(
+        ReaderWorkerReaders(
+            _Namespace(_reader_worker(FakeSource(schedule=SCHEDULE_FIXTURE)))
+        ),
+        paused,
+    )
+
+    plan = await OutboxScheduler(
+        repository, None, None, lambda: NOW, paused, check
+    ).prepare_tick(NOW)
+
+    assert plan.drafts_scope_mismatch == 1
+    assert _source_read(database, "v-gone") == ("scope_mismatch", "scope_mismatch")
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_over_the_binding_leaves_the_draft_and_stops_the_reading() -> (
+    None
+):
+    from local_d1 import LocalD1
+    from next_is_you.scheduler import OutboxScheduler
+
+    database = LocalD1()
+    repository = await _draft(database, "v-held", CLINIC, SCHEDULE_FIRST_VISIT, NOW)
+    paused = a_paused_service()
+    check = ScheduleCheck(
+        ReaderWorkerReaders(
+            _Namespace(_reader_worker(FakeSource(schedule=FetchedPage(403, ""))))
+        ),
+        paused,
+    )
+    before = _source_read(database, "v-held")
+
+    plan = await OutboxScheduler(
+        repository, None, None, lambda: NOW, paused, check
+    ).prepare_tick(NOW)
+
+    assert plan.drafts_scope_mismatch == 0
+    assert _source_read(database, "v-held") == before
+    source = ReadSource("ntuh-main", "OPH", ClinicSession.MORNING)
+    assert await paused.reading_stop(ReadEntry.SCHEDULED_PROGRESS, source, NOW.date())
+
+
+@pytest.mark.asyncio
+async def test_a_reader_that_runs_out_of_memory_does_not_stop_a_running_visits_tick(
+    monkeypatch,
+) -> None:
+    from local_d1 import LocalD1
+    from send_gate_support import Clock, make_gate, seed, set_checked_in
+
+    calls: list[str] = []
+
+    class Overrun:
+        async def read_rpc(self, request_json: str) -> str:
+            calls.append(request_json)
+            raise MemoryError("Worker exceeded memory limit")
+
+    class Namespace:
+        def getByName(self, name):
+            return Overrun()
+
+    database = LocalD1()
+    gate = make_gate(database)
+    clock = Clock("2026-09-27T13:00:00Z")
+    clock.freeze_gate(monkeypatch)
+    await seed(gate)
+    await set_checked_in(gate, 12)
+    # A draft for tomorrow is due for the daily recheck, which runs first in the tick.
+    from datetime import date, datetime, timezone
+
+    await _draft(
+        database,
+        "v-draft",
+        CLINIC,
+        date(2026, 9, 28),
+        datetime(2026, 9, 27, 13, 0, tzinfo=timezone.utc),
+    )
+    paused = gate._paused()
+    monkeypatch.setattr(
+        gate,
+        "_schedule_check",
+        lambda reader: ScheduleCheck(ReaderWorkerReaders(Namespace()), paused),
+    )
+
+    result = await gate.scheduled_tick("2026-09-27T13:00:00Z")
+
+    assert calls, "the daily recheck never reached the reader"
+    assert result["events_created"] == 1
+    assert len((await gate.test_snapshot())["line_requests"]) == 1

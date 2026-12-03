@@ -40,7 +40,8 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
-from typing import Any, Awaitable, Callable, Mapping, Protocol
+from contextlib import aclosing
+from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Protocol
 from urllib.parse import parse_qs, urlencode, urlparse
 
 from next_is_you.clinic_memory import ClinicMemory, PageFacts
@@ -69,6 +70,11 @@ from next_is_you.ntuh_detail import (
     parse_detail_page,
 )
 from next_is_you.page_markers import page_status
+from next_is_you.ntuh_schedule import (
+    MAX_SCHEDULE_BYTES,
+    ScheduleRow,
+    ScheduleScan,
+)
 from next_is_you.read_verdict import FRESH_MAX_AGE
 from next_is_you.storage import TAIPEI
 
@@ -133,9 +139,6 @@ RETRY_BACKOFF = (timedelta(minutes=1), timedelta(minutes=2), timedelta(minutes=4
 RETRY_AFTER_CAP = timedelta(minutes=10)
 REQUEST_TIMEOUT_SECONDS = 10
 MAX_BODY_CHARS = 2_000_000
-# The dept-wide schedule page is larger than the per-session light table (the
-# 2026-11-03 OPH showAll capture was 2.2 MB), so it carries its own ceiling.
-MAX_SCHEDULE_BODY_CHARS = 3_500_000
 STATE_KEY = "ntuh_reader_state"
 USER_AGENT = "next-is-you/1.0 (family-internal, non-commercial; one read per 2-3 min)"
 
@@ -155,24 +158,12 @@ _TOKEN_FIELD = "__RequestVerificationToken"
 _TRANSIENT_STATUSES = {408, 429}
 _DENIED_STATUSES = {401, 403, 451}
 
-# `RegDeptSchedule` session header text (left of the clinic cards). Any other
-# string makes the session unparseable and the schedule read fails closed.
-SCHEDULE_SESSION_TEXT = {
-    "上午門診": ClinicSession.MORNING,
-    "下午門診": ClinicSession.AFTERNOON,
-    "夜間門診": ClinicSession.EVENING,
-}
 # A doctor-tag whose status marker is one of these means the clinic will not
 # run on that day. Other markers (`額滿`, `已逾當日掛號時間`, `代診不續掛`,
 # `代診可續掛`, `僅存本院初診`, `本院初診`, `本科初診`, `本科複診`,
 # `18:00開放`) only restrict REGISTRATION; a patient who already has a number
 # still has a clinic, so the roster keeps those rows.
 _SCHEDULE_CANCELLED_STATUSES = frozenset(("停診", "颱風停診"))
-# `MM/DD` as rendered in the day-column header; a date more than seven days
-# behind today rolls to next year so Dec→Jan edges stay correct.
-_MONTH_DAY_RE = re.compile(r"\s*(\d{1,2})/(\d{1,2})")
-# Card doc-name reads `doctor | NN 診`; the ` 診` suffix is dropped.
-_DOC_NAME_RE = re.compile(r"\s*(?P<doctor>[^|]+?)\s*\|\s*(?P<room>[^\s]+)\s*診?\s*$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,6 +172,8 @@ class PageRequest:
     method: str = "GET"
     headers: tuple[tuple[str, str], ...] = ()
     body: str | None = None
+    # Ask for the body as a stream of bytes (`FetchedPage.stream`), never as text.
+    stream: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,6 +183,9 @@ class FetchedPage:
     retry_after: int | None = None
     # `name=value` pairs taken from the response's Set-Cookie headers.
     cookies: tuple[str, ...] = ()
+    # The body's bytes as they arrive, for a request that asked to stream. A
+    # source that has the whole body already may give `body` instead.
+    stream: AsyncIterator[bytes] | None = None
 
 
 Fetcher = Callable[[PageRequest], Awaitable[FetchedPage]]
@@ -220,30 +216,6 @@ class ListRow:
     # `ServiceIDSE` of the card's detail-page link: one per card per day. Kept
     # only in the reader's transient state for that day, never in the database.
     service_id: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class ScheduleRow:
-    """One (date, session, room, doctor) slot the dept schedule publishes.
-
-    `clinic_type` is the schedule-side 診別 (`角膜`, `網膜`, `教學門診` ...)
-    which uses a different vocabulary from the today-side light-table
-    `clinic_type` (`醫師約診`, `特別門診` ...). Pre-flight validation matches on
-    `(visit_date, session, room, doctor)` only, and the visit-day read finds
-    the card by room and doctor too (`_identify`). A same-day Start may update
-    the stored clinic code to the matched card's code; scheduled reads do not
-    depend on that update.
-    """
-
-    visit_date: date
-    session: ClinicSession
-    room: str
-    doctor: str
-    clinic_type: str
-    status: str
-    # The department or specialty text before the `|` in `.sub-spec`
-    # (`一般眼科 | 角膜`); empty when the card shows none.
-    department: str = ""
 
 
 _SESSION_NAMES = {
@@ -292,20 +264,6 @@ def schedule_url(department_code: str) -> str:
             }
         )
     }"
-
-
-def _resolve_schedule_date(month: int, day: int, today: date) -> date | None:
-    """`MM/DD` on the day-column has no year; roll Dec→Jan forward from today."""
-    try:
-        candidate = date(today.year, month, day)
-    except ValueError:
-        return None
-    if candidate < today - timedelta(days=7):
-        try:
-            return date(today.year + 1, month, day)
-        except ValueError:
-            return None
-    return candidate
 
 
 class _LightTableCollector(HTMLParser):
@@ -408,171 +366,6 @@ def parse_light_table(html: str) -> tuple[str, list[ListRow]]:
     return "ok", rows
 
 
-class _ScheduleCollector(HTMLParser):
-    """Walk `RegDeptSchedule` in document order and emit one row per card.
-
-    Day blocks appear in chronological order; each day block has one or more
-    session blocks (`上午門診` / `下午門診` / `夜間門診`), each with its own
-    doctor-tag buttons. The current date and session are tracked as we walk,
-    so a button inherits whichever date and session block it is nested under.
-    """
-
-    def __init__(self, today: date) -> None:
-        super().__init__(convert_charrefs=True)
-        self._today = today
-        self.rows: list[ScheduleRow] = []
-        self.text: list[str] = []
-        self._current_date: date | None = None
-        self._current_session: ClinicSession | None = None
-        # A stack of (kind, depth) frames; `kind` names the text we are
-        # collecting into (`day_date`, `session`, `doc_name`, `status`,
-        # `sub_spec`), `depth` is the open-tag depth when the frame started.
-        # The frame is popped once endtag brings depth back below its start.
-        self._frames: list[tuple[str, int]] = []
-        self._depth = 0
-        self._in_button = 0
-        self._card: dict[str, str] = {}
-        self._buffers: dict[str, list[str]] = {
-            "day_date": [],
-            "session": [],
-            "doc_name": [],
-            "status": [],
-            "sub_spec": [],
-        }
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag in _VOID_ELEMENTS:
-            return
-        self._depth += 1
-        # Some rows carry two `class="..."` attributes on the same tag (the
-        # live page's own markup is invalid). Union them instead of letting
-        # the second clobber the first.
-        classes: set[str] = set()
-        style = ""
-        for name, value in attrs:
-            if value is None:
-                continue
-            if name == "class":
-                classes.update(value.split())
-            elif name == "style":
-                style = value
-
-        # Day-column date: `<div class="date" style="text-align:center">`. The
-        # inline style disambiguates it from the session header, which also
-        # uses the `date` class on a `<span>`.
-        if tag == "div" and "date" in classes and "text-align:center" in style:
-            self._frames.append(("day_date", self._depth))
-            self._buffers["day_date"] = []
-            return
-        # Session header: `<span class="me-2 date">上午門診</span>`.
-        if tag == "span" and "me-2" in classes and "date" in classes:
-            self._frames.append(("session", self._depth))
-            self._buffers["session"] = []
-            return
-        # Clinic card button.
-        if tag == "button" and "doctor-tag" in classes:
-            self._in_button = self._depth
-            self._card = {"status": ""}
-            return
-        if self._in_button == 0:
-            return
-        # Fields inside a card button.
-        if "doc-name" in classes:
-            self._frames.append(("doc_name", self._depth))
-            self._buffers["doc_name"] = []
-            return
-        if "first-reg" in classes:
-            self._frames.append(("status", self._depth))
-            self._buffers["status"] = []
-            return
-        if "sub-spec" in classes:
-            self._frames.append(("sub_spec", self._depth))
-            self._buffers["sub_spec"] = []
-            return
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag in _VOID_ELEMENTS:
-            return
-        depth = self._depth
-        self._depth = max(0, self._depth - 1)
-        # Close any frames that end at or above this depth.
-        while self._frames and self._frames[-1][1] >= depth:
-            kind, _ = self._frames.pop()
-            self._on_frame_end(kind)
-        if self._in_button and depth <= self._in_button:
-            self._on_button_end()
-            self._in_button = 0
-
-    def handle_data(self, data: str) -> None:
-        self.text.append(data)
-        if not self._frames:
-            return
-        kind = self._frames[-1][0]
-        self._buffers[kind].append(data)
-
-    def _on_frame_end(self, kind: str) -> None:
-        text = "".join(self._buffers[kind]).strip()
-        if kind == "day_date":
-            match = _MONTH_DAY_RE.match(text)
-            if match is not None:
-                resolved = _resolve_schedule_date(
-                    int(match.group(1)), int(match.group(2)), self._today
-                )
-                if resolved is not None:
-                    self._current_date = resolved
-        elif kind == "session":
-            self._current_session = SCHEDULE_SESSION_TEXT.get(text)
-        elif self._in_button:
-            if kind == "doc_name":
-                self._card["doc_name"] = text
-            elif kind == "status":
-                self._card["status"] = text
-            elif kind == "sub_spec":
-                self._card["sub_spec"] = text
-
-    def _on_button_end(self) -> None:
-        doc_name = self._card.get("doc_name", "").strip()
-        match = _DOC_NAME_RE.match(doc_name)
-        if match is None or self._current_date is None or self._current_session is None:
-            return
-        sub_spec = self._card.get("sub_spec", "")
-        clinic_type = (
-            sub_spec.split("|")[-1].strip() if "|" in sub_spec else sub_spec.strip()
-        )
-        department = sub_spec.split("|")[0].strip() if "|" in sub_spec else ""
-        self.rows.append(
-            ScheduleRow(
-                visit_date=self._current_date,
-                session=self._current_session,
-                room=match.group("room"),
-                doctor=match.group("doctor"),
-                clinic_type=clinic_type,
-                status=self._card.get("status", ""),
-                department=department,
-            )
-        )
-
-
-def parse_schedule(html: str, today: date) -> tuple[str, list[ScheduleRow]]:
-    """Return `("ok", rows)` or a page-level failure reason for the schedule.
-
-    `today` resolves the day-column `MM/DD` to a full date; use the Taipei date
-    the caller is working against (the one that opens the picker's window).
-    """
-    collector = _ScheduleCollector(today)
-    try:
-        collector.feed(html)
-        collector.close()
-    except (ValueError, AssertionError):
-        return "schema_drift", []
-    marker = page_status(" ".join(collector.text).casefold())
-    if marker is not None:
-        return marker, []
-    if not collector.rows:
-        return "schema_drift", []
-    return "ok", collector.rows
-
-
 class _TokenCollector(HTMLParser):
     """Read the first anti-forgery token the selector page renders."""
 
@@ -596,6 +389,42 @@ def parse_request_token(html: str) -> str | None:
     except (ValueError, AssertionError):
         return None
     return collector.token
+
+
+# A body given whole is scanned in slices of this size, as a stream would be.
+_BODY_SLICE_BYTES = 64 * 1024
+
+
+async def read_schedule(
+    chunks: AsyncIterator[bytes], today: date
+) -> tuple[str, list[ScheduleRow]]:
+    """Scan a schedule page as it streams in: `("ok", rows)` or why it is unreadable.
+
+    Only the scan's small state and the rows found are kept between chunks. A
+    page past `MAX_SCHEDULE_BYTES` stops the read there.
+    """
+    state = ScheduleScan.start(today)
+    rows: list[ScheduleRow] = []
+    async with aclosing(chunks):
+        async for chunk in chunks:
+            state, found = state.feed(chunk)
+            rows.extend(found)
+            if state.size > MAX_SCHEDULE_BYTES:
+                break
+    status = state.result()
+    return (status, rows) if status == "ok" else (status, [])
+
+
+async def _body_bytes(page: FetchedPage) -> AsyncIterator[bytes]:
+    """The page's body as bytes: its stream, or a whole body in slices."""
+    if page.stream is not None:
+        async with aclosing(page.stream):
+            async for chunk in page.stream:
+                yield chunk
+        return
+    body = page.body.encode("utf-8")
+    for start in range(0, len(body), _BODY_SLICE_BYTES):
+        yield body[start : start + _BODY_SLICE_BYTES]
 
 
 def _norm(text: str) -> str:
@@ -959,17 +788,18 @@ class NtuhProgressReader:
     async def _fetch_schedule_rows(
         self, department_code: str, today: date
     ) -> tuple[str, list[ScheduleRow]]:
-        """One GET of the dept-wide 14-day schedule, parsed into rows."""
+        """One GET of the dept-wide 14-day schedule, read as it streams in."""
         page = await self._fetch(
             PageRequest(
                 schedule_url(department_code),
                 headers=_headers({"Cookie": f"{LANGUAGE_COOKIE}={UI_LANGUAGE}"}),
+                stream=True,
             )
         )
-        failure = _transport_failure(page, max_body_chars=MAX_SCHEDULE_BODY_CHARS)
+        failure = _transport_failure(page, max_body_chars=None)
         if failure is not None:
             return failure["failure"][1], []
-        status, rows = parse_schedule(page.body, today)
+        status, rows = await read_schedule(_body_bytes(page), today)
         # A challenge or denial page is the source refusing, like a 403.
         return ("access_denied" if status in {"challenge", "denied"} else status), rows
 
@@ -1691,8 +1521,9 @@ def _cookie_header(cookies: tuple[str, ...]) -> str:
 
 
 def _transport_failure(
-    page: FetchedPage, *, max_body_chars: int = MAX_BODY_CHARS
+    page: FetchedPage, *, max_body_chars: int | None = MAX_BODY_CHARS
 ) -> dict[str, Any] | None:
+    """Why a response cannot be read, or `None`. `None` as the limit: no size check."""
     if page.status in _DENIED_STATUSES or 300 <= page.status < 400:
         return _failed("unavailable", "access_denied", blocked=True)
     if page.status in _TRANSIENT_STATUSES or page.status >= 500:
@@ -1706,7 +1537,9 @@ def _transport_failure(
         else:
             result["outage"] = True
         return result
-    if page.status != 200 or len(page.body) > max_body_chars:
+    if page.status != 200 or (
+        max_body_chars is not None and len(page.body) > max_body_chars
+    ):
         return _failed("invalid", "schema_drift")
     return None
 
@@ -1802,12 +1635,38 @@ class WorkersFetcher:
             request.url, to_js(options, dict_converter=Object.fromEntries)
         )
         retry_after = parse_retry_after(response.headers.get("Retry-After"))
+        status = int(response.status)
+        if request.stream:
+            return FetchedPage(
+                status=status,
+                body="",
+                retry_after=retry_after,
+                cookies=_set_cookies(response.headers),
+                stream=_response_bytes(response) if status == 200 else None,
+            )
         return FetchedPage(
-            status=int(response.status),
-            body=str(await response.text()) if int(response.status) == 200 else "",
+            status=status,
+            body=str(await response.text()) if status == 200 else "",
             retry_after=retry_after,
             cookies=_set_cookies(response.headers),
         )
+
+
+async def _response_bytes(response: Any) -> AsyncIterator[bytes]:
+    """A JavaScript response body, chunk by chunk, cancelled if left unfinished."""
+    if response.body is None:
+        return
+    reader = response.body.getReader()
+    done = False
+    try:
+        while not done:
+            result = await reader.read()
+            done = bool(result.done)
+            if not done:
+                yield result.value.to_bytes()
+    finally:
+        if not done:
+            await reader.cancel()
 
 
 def _set_cookies(headers: Any) -> tuple[str, ...]:

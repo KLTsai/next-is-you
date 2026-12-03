@@ -1,0 +1,214 @@
+"""The resumable clinic schedule scan over real NTUH pages (#341, ADR 0006).
+
+Fixture/mock evidence. The pages are the five #205 captures of 2026-11-25. A
+read in slices saves its state as JSON after every slice and continues from
+what was saved, as the bounded steps of #346 will, and must find what one pass
+over the whole page finds. Nothing here reaches the hospital.
+"""
+
+from __future__ import annotations
+
+import json
+import tracemalloc
+from datetime import date
+from functools import cache
+from pathlib import Path
+
+import pytest
+
+from next_is_you.ntuh_schedule import (
+    MAX_CARRY_BYTES,
+    ScheduleRow,
+    ScheduleScan,
+    parse_schedule,
+)
+
+CAPTURES = Path(__file__).parent / "fixtures" / "hospitals" / "ntuh_captures"
+TODAY = date(2026, 11, 25)
+DEPARTMENTS = ("med", "surg", "oph", "orth", "neur")
+# Clinics on each page, counted by hand: `grep -o '<button class="doctor-tag'`.
+CLINICS_ON_PAGE = {"med": 485, "surg": 251, "oph": 136, "orth": 126, "neur": 115}
+
+
+@cache
+def page_bytes(dept: str) -> bytes:
+    """A capture's bytes as served: CRLF kept, the header comment dropped."""
+    raw = (CAPTURES / f"schedule_{dept}_2026-11-25_1015.html").read_bytes()
+    header, page = raw.split(b"\r\n", 1)
+    assert header.startswith(b"<!-- Captured 2026-11-25 ")
+    return page
+
+
+def page_text(dept: str) -> str:
+    return page_bytes(dept).decode("utf-8")
+
+
+def read_in_slices(page: bytes, cuts: list[int]) -> tuple[str, list[ScheduleRow]]:
+    """Read `page` cut at `cuts`, saving the state as JSON after every slice."""
+    saved = ScheduleScan.start(TODAY).saved()
+    rows: list[ScheduleRow] = []
+    for start, end in zip([0, *cuts], [*cuts, len(page)]):
+        state = ScheduleScan.restored(json.loads(json.dumps(saved)))
+        state, found = state.feed(page[start:end])
+        rows.extend(found)
+        saved = state.saved()
+    status = ScheduleScan.restored(saved).result()
+    return status, rows
+
+
+@cache
+def one_pass(dept: str) -> tuple[str, tuple[ScheduleRow, ...]]:
+    status, rows = parse_schedule(page_text(dept), TODAY)
+    return status, tuple(rows)
+
+
+@pytest.mark.parametrize("dept", DEPARTMENTS)
+def test_one_pass_reads_every_clinic_on_the_page(dept: str) -> None:
+    status, rows = one_pass(dept)
+    assert status == "ok"
+    assert len(rows) == CLINICS_ON_PAGE[dept]
+
+
+@pytest.mark.parametrize("dept", DEPARTMENTS)
+@pytest.mark.parametrize("slice_bytes", [1009, 4096, 65536])
+def test_a_read_in_slices_finds_what_one_pass_finds(
+    dept: str, slice_bytes: int
+) -> None:
+    page = page_bytes(dept)
+    cuts = list(range(slice_bytes, len(page), slice_bytes))
+    status, rows = read_in_slices(page, cuts)
+    assert (status, tuple(rows)) == one_pass(dept)
+
+
+# Places on the 眼科 page a slice boundary may cut, each by the bytes it cuts
+# through: a three-byte character of a doctor's name, the card's `doctor-tag`
+# class, the modal that follows the card, the card's end, a date header, a
+# session header and the page's end marker.
+BOUNDARIES = {
+    "multi-byte character": "楊中美".encode(),
+    "doctor-tag": b'<button class="doctor-tag',
+    "modal delimiter": b'<div class="modal modal-lg fade"',
+    "card end": b"</button>",
+    "date header": b'<div class="date" style="text-align:center">11/26',
+    "session header": '<span class="me-2 date">下午門診</span>'.encode(),
+    "end marker": b"</html>",
+}
+
+
+@pytest.mark.parametrize("cut_through", BOUNDARIES.values(), ids=BOUNDARIES.keys())
+def test_every_boundary_inside_a_marker_reads_the_same(cut_through: bytes) -> None:
+    page = page_bytes("oph")
+    at = page.index(cut_through)
+    expected = one_pass("oph")
+    for offset in range(len(cut_through) + 1):
+        assert read_in_slices(page, [at + offset]) == (
+            expected[0],
+            list(expected[1]),
+        ), offset
+
+
+def test_a_page_read_one_byte_at_a_time_reads_the_same() -> None:
+    # The page's last card, its modal and the end marker, one byte per slice.
+    page = page_bytes("oph")
+    last_card = page.rindex(b'<button class="doctor-tag')
+    cuts = [*range(65536, last_card, 65536), *range(last_card, len(page))]
+    status, rows = read_in_slices(page, cuts)
+    assert (status, tuple(rows)) == one_pass("oph")
+
+
+@pytest.mark.parametrize("dept", DEPARTMENTS)
+def test_a_step_keeps_no_more_than_its_bound_between_slices(dept: str) -> None:
+    page = page_bytes(dept)
+    state = ScheduleScan.start(TODAY)
+    for start in range(0, len(page), 4096):
+        state, _ = state.feed(page[start : start + 4096])
+        assert len(state.carry) <= MAX_CARRY_BYTES
+        assert len(json.dumps(state.saved())) <= 2 * MAX_CARRY_BYTES
+    assert state.result() == "ok"
+
+
+def test_a_step_on_the_largest_page_holds_its_slice_not_the_page() -> None:
+    # 內科, 7.9 MB: no step holds more than a few copies of its 64 KiB slice and
+    # the carry, against about 105 MB for the whole-page parse it replaced.
+    page = page_bytes("med")
+    slices = [page[start : start + 65536] for start in range(0, len(page), 65536)]
+    state = ScheduleScan.start(TODAY)
+    peaks = []
+    for data in slices:
+        tracemalloc.start()
+        state, _ = state.feed(data)
+        peaks.append(tracemalloc.get_traced_memory()[1])
+        tracemalloc.stop()
+    assert state.result() == "ok"
+    assert max(peaks) <= 4 * 65536 + MAX_CARRY_BYTES
+
+
+# A page is complete only when it ends, every card reads and the count matches.
+def _without_end(page: str) -> str:
+    return page[: page.index("</html>")]
+
+
+def _one_card_more_counted(page: str) -> str:
+    # One more `doctor-tag` than clinics: the page's own count says a card is
+    # missing.
+    legend = '<div class="doctor-tag">'
+    assert legend in page
+    return page.replace(legend, legend + "</div>" + legend, 1)
+
+
+def _cut_in_half(page: str) -> str:
+    return page[: len(page) // 2]
+
+
+def _unknown_session(page: str) -> str:
+    return page.replace(
+        '<span class="me-2 date">下午門診</span>',
+        '<span class="me-2 date">晚上</span>',
+        1,
+    )
+
+
+def _unreadable_date(page: str) -> str:
+    return page.replace(
+        '<div class="date" style="text-align:center">11/26',
+        '<div class="date" style="text-align:center">明天',
+        1,
+    )
+
+
+INCOMPLETE = {
+    "no end marker": _without_end,
+    "cut off mid-page": _cut_in_half,
+    "count does not match": _one_card_more_counted,
+    "unknown session header": _unknown_session,
+    "unreadable date": _unreadable_date,
+}
+
+
+@pytest.mark.parametrize("broken", INCOMPLETE.values(), ids=INCOMPLETE.keys())
+def test_an_incomplete_page_is_unreadable(broken) -> None:
+    assert one_pass("oph")[0] == "ok"
+    assert parse_schedule(broken(page_text("oph")), TODAY) == ("schema_drift", [])
+
+
+def test_a_card_left_open_past_the_carry_bound_is_unreadable() -> None:
+    page = page_bytes("oph")
+    at = page.index(b"</button>", page.index(b'<button class="doctor-tag'))
+    broken = page[:at] + b" " * 2 * MAX_CARRY_BYTES + page[at:]
+    cuts = list(range(4096, len(broken), 4096))
+    assert read_in_slices(broken, cuts) == ("schema_drift", [])
+
+
+@pytest.mark.parametrize(
+    ("marker", "reason"),
+    [("Please complete the CAPTCHA", "challenge"), ("拒絕存取", "denied")],
+)
+def test_a_refusal_cut_by_a_slice_boundary_is_still_found(
+    marker: str, reason: str
+) -> None:
+    page = page_text("oph")
+    at = len(page) // 2
+    page = page[:at] + f"<p>{marker}</p>" + page[at:]
+    encoded = page.encode()
+    cut = encoded.index(marker.encode()) + 3
+    assert read_in_slices(encoded, [cut])[0] == reason

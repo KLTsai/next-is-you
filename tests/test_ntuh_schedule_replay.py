@@ -34,15 +34,13 @@ from next_is_you.domain import (
     RosterQuery,
 )
 from next_is_you.ntuh_reader import (
-    MAX_SCHEDULE_BODY_CHARS,
     SCHEDULE_PATH,
     FetchedPage,
     NtuhProgressReader,
     PageRequest,
-    ScheduleRow,
-    parse_schedule,
     schedule_url,
 )
+from next_is_you.ntuh_schedule import ScheduleRow, parse_schedule
 from send_gate_support import LocalDurableStorage
 
 CAPTURES = Path(__file__).parent / "fixtures" / "hospitals" / "ntuh_captures"
@@ -55,16 +53,19 @@ MORNING = ClinicSession.MORNING
 AFTERNOON = ClinicSession.AFTERNOON
 EVENING = ClinicSession.EVENING
 
-# Clinics on each page within the reader's size cap, counted by hand (see the
-# module docstring). `grep -o '<div class="doc-name">' <page> | wc -l`, one
-# doctor name per card, gives the same numbers.
-CLINICS_ON_PAGE = {"orth": 126, "oph": 136, "neur": 115}
+# Clinics on each page, counted by hand (see the module docstring).
+# `grep -o '<div class="doc-name">' <page> | wc -l`, one doctor name per card,
+# gives the same numbers. 內科 and 外科部 were over the reader's old 3.5 M
+# character cap and refused until #341.
+CLINICS_ON_PAGE = {"med": 485, "surg": 251, "orth": 126, "oph": 136, "neur": 115}
 
 # The second count: the cards under each of the page's 11 date columns (the
 # page lists weekdays only, 11/25 to 12/9), counted between one
 # `<div class="date" style="text-align:center">` and the next. Each sums to the
 # page count above.
 CLINICS_PER_DAY = {
+    "med": (44, 42, 44, 41, 49, 44, 43, 43, 41, 50, 44),
+    "surg": (24, 24, 20, 21, 25, 24, 23, 19, 21, 26, 24),
     "orth": (11, 13, 13, 12, 10, 11, 12, 12, 12, 9, 11),
     "oph": (12, 13, 12, 12, 14, 11, 12, 12, 12, 14, 12),
     "neur": (10, 9, 12, 10, 11, 11, 9, 12, 10, 11, 10),
@@ -168,8 +169,7 @@ def read(dept: str) -> tuple[str, tuple[ScheduleRow, ...]]:
 
 
 @pytest.mark.parametrize("dept", sorted(CLINICS_ON_PAGE))
-def test_a_page_within_the_cap_reads_every_clinic(dept: str) -> None:
-    assert len(schedule_page(dept)) <= MAX_SCHEDULE_BODY_CHARS
+def test_every_offered_page_reads_every_clinic(dept: str) -> None:
     status, rows = read(dept)
     assert status == "ok"
     assert len(rows) == CLINICS_ON_PAGE[dept]
@@ -198,11 +198,14 @@ def test_rows_keep_page_order_across_days_and_sessions() -> None:
 
 
 def test_status_tags_are_kept_verbatim() -> None:
-    # Tags found on cards of the three pages: 額滿, 停診, 僅存本院初診 and
-    # 本科複診. 颱風停診 is on no card on any of the five pages; the page shows
-    # it only in its legend, which is not a clinic.
-    found = {r.status for dept in CLINICS_ON_PAGE for r in read(dept)[1]}
+    # Tags found on cards of the 骨科, 眼科 and 神經部 pages: 額滿, 停診,
+    # 僅存本院初診 and 本科複診; 內科 and 外科部 add 代診可續掛 and 本科初診.
+    # 颱風停診 is on no card on any of the five pages; the page shows it only
+    # in its legend, which is not a clinic.
+    found = {r.status for dept in ("orth", "oph", "neur") for r in read(dept)[1]}
     assert found == {"", "額滿", "停診", "僅存本院初診", "本科複診"}
+    larger = {r.status for dept in ("med", "surg") for r in read(dept)[1]}
+    assert larger - found == {"代診可續掛", "本科初診"}
     assert "颱風停診" in schedule_page("orth")
     # The legend's tags are no clinic; 停診 cards on the 骨科 page: 3.
     _, rows = read("orth")
@@ -278,41 +281,38 @@ async def test_the_picker_offers_every_running_clinic_of_a_real_page() -> None:
     )
 
 
-# Over the reader's size cap. Until #188 lifts the cap these pages must be
-# refused as unreadable, never read in part; #188 turns these tests into a
-# complete read. The reader serves 眼科 only today, so the department gate is
-# opened for the test to drive the real page through the production path.
-OVER_CAP = {
-    # A card on each page, so a read would have found the clinic.
+# 內科 and 外科部 were over the reader's old size cap and refused as unreadable;
+# since #341 the streamed read reads them whole. The reader serves 眼科 only
+# today, so the department gate is not involved: the reader is driven directly.
+LARGE_PAGES = {
+    # A card on each page, read off the page.
     "med": ("MED", row(11, 26, MORNING, "01", "吳卓鍇", "心臟血管科 | 普通門診")),
     "surg": ("SURG", row(11, 26, MORNING, "03", "林孟暐", "胸腔外科 | 胸腔外科")),
 }
 
 
-@pytest.mark.parametrize("dept", sorted(OVER_CAP))
-def test_a_page_over_the_cap_is_on_the_page_but_too_large(dept: str) -> None:
-    assert len(schedule_page(dept)) > MAX_SCHEDULE_BODY_CHARS
-    assert OVER_CAP[dept][1].doctor in schedule_page(dept)
-
-
 @pytest.mark.asyncio
-@pytest.mark.parametrize("dept", sorted(OVER_CAP))
-async def test_a_page_over_the_cap_gives_no_roster(dept: str) -> None:
-    code, _ = OVER_CAP[dept]
+@pytest.mark.parametrize("dept", sorted(LARGE_PAGES))
+async def test_a_large_page_gives_its_whole_roster(dept: str) -> None:
+    code, card = LARGE_PAGES[dept]
     picker, source = reader(schedule_page(dept))
     roster = await picker.list_clinics(
-        RosterQuery("ntuh-main", code, date(2026, 11, 26)), NOW
+        RosterQuery("ntuh-main", code, card.visit_date), NOW
     )
     assert [r.url for r in source.requests] == [schedule_url(code)]
-    assert not roster.available
-    assert roster.clinics == ()
-    assert roster.reason == "schema_drift"
+    assert roster.available
+    day = PAGE_DAYS.index(card.visit_date)
+    running = [r for r in read(dept)[1] if r.visit_date == card.visit_date]
+    assert len(running) == CLINICS_PER_DAY[dept][day]
+    assert (card.room, card.doctor, card.session) in {
+        (c.room, c.doctor, c.session) for c in roster.clinics
+    }
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("dept", sorted(OVER_CAP))
-async def test_a_page_over_the_cap_matches_nothing(dept: str) -> None:
-    code, card = OVER_CAP[dept]
+@pytest.mark.parametrize("dept", sorted(LARGE_PAGES))
+async def test_a_large_page_matches_its_clinic(dept: str) -> None:
+    code, card = LARGE_PAGES[dept]
     picker, source = reader(schedule_page(dept))
     match = await picker.match_clinic(
         MatchQuery(
@@ -325,7 +325,9 @@ async def test_a_page_over_the_cap_matches_nothing(dept: str) -> None:
         NOW,
     )
     assert [r.url for r in source.requests] == [schedule_url(code)]
-    assert match == ClinicMatch(MatchKind.UNAVAILABLE, reason="schema_drift")
+    assert match == ClinicMatch(
+        MatchKind.MATCHED, f"{card.room}/{card.doctor}/{card.clinic_type}"
+    )
 
 
 # No capture has an evening clinic (#183). SYNTHETIC: the real 眼科 page with every
@@ -391,17 +393,15 @@ async def test_an_evening_draft_is_not_offered_on_a_page_with_no_evening_block()
 
 
 @pytest.mark.parametrize("session_text", ["下午門診", "夜間門診"])
-def test_a_card_that_does_not_parse_is_left_out_the_same_way_in_any_session(
+def test_a_card_that_does_not_read_makes_the_page_unreadable_in_any_session(
     session_text: str,
 ) -> None:
+    # A clinic left out would read as "not scheduled" (#188 decision 3).
     page = schedule_page("oph").replace("下午門診", session_text)
     assert '<div class="doc-name">總醫師 | 09 診</div>' in page
     broken = page.replace(
         '<div class="doc-name">總醫師 | 09 診</div>',
         '<div class="doc-name">總醫師 09 診</div>',
     )
-    status, whole = parse_schedule(page, TODAY)
-    assert parse_schedule(broken, TODAY) == (
-        status,
-        [r for r in whole if (r.room, r.doctor) != ("09", "總醫師")],
-    )
+    assert parse_schedule(page, TODAY)[0] == "ok"
+    assert parse_schedule(broken, TODAY) == ("schema_drift", [])

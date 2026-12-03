@@ -48,8 +48,7 @@ Each system edge has one fake, defined in a shared test helper module (such as `
 - Why: copies drift apart, so two tests of the same behaviour can disagree about what D1 does.
 - Scope: `tests/`.
 - Kind: judgement.
-- Check: `scripts/check_test_hygiene.py` fails when a test imports from a `test_*` module, so a shared helper has to live in a helper module.
-- Check: `tests/test_reader_protocols.py` holds every reader double to `HospitalReader` or `ScheduleReader`. A double that implements only part on purpose is listed, with its reason, in `PARTIAL_DOUBLES` in `tests/reader_conformance.py`.
+- Check: `scripts/check_test_hygiene.py` fails when a test imports from a `test_*` module, so a shared helper has to live in a helper module. `tests/test_reader_protocols.py` holds every reader double to its Protocol; a double that implements only part on purpose is listed, with its reason, in `PARTIAL_DOUBLES` in `tests/reader_conformance.py`.
 - History: an in-memory D1 stand-in was redefined in about ten test modules until #276 gathered it into `tests/local_d1.py`.
 
 ## Modules

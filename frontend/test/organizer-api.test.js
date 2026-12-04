@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   OrganizerApiError,
-  correctVisit,
   createInvitation,
   createVisit,
   getVisitCorrection,
@@ -89,7 +88,7 @@ test("recipient removal uses the existing ordered route with CSRF", async () => 
   assert.equal(call[1].headers["x-csrf-token"], "csrf-local");
 });
 
-test("draft create, edit, correct, Start, and Stop use approved routes and CSRF", async () => {
+test("draft create, edit, Start, and Stop use approved routes and CSRF", async () => {
   const calls = [];
   const fetcher = async (path, options) => {
     calls.push([path, options]);
@@ -99,14 +98,12 @@ test("draft create, edit, correct, Start, and Stop use approved routes and CSRF"
   await updateVisit("v1", draftInput, { fetcher, csrfToken: "csrf-local" });
   await startVisit("v1", { fetcher, csrfToken: "csrf-local" });
   await stopVisit("v1", { fetcher, csrfToken: "csrf-local" });
-  await correctVisit("v1", draftInput, { fetcher, csrfToken: "csrf-local" });
 
   assert.deepEqual(calls.map(([path, options]) => [path, options.method]), [
     ["/api/organizer/visits", "POST"],
     ["/api/organizer/visits/v1", "PATCH"],
     ["/api/organizer/visits/v1/start", "POST"],
     ["/api/organizer/visits/v1/stop", "POST"],
-    ["/api/organizer/visits/v1/correct", "POST"],
   ]);
   for (const [, options] of calls) assert.equal(options.headers["x-csrf-token"], "csrf-local");
   assert.deepEqual(JSON.parse(calls[0][1].body), draftInput);

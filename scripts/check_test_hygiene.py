@@ -1,7 +1,8 @@
-"""Fail when a test reaches into private code or imports another test module.
+"""Fail when a test reaches into private code, imports a test module or takes a UTC day.
 
-CODING_STANDARDS.md rule 1 (assert through the public interface) and rule 4 (one
-shared fake per edge) have a mechanical part. A test module under tests/ must:
+CODING_STANDARDS.md rule 1 (assert through the public interface), rule 4 (one
+shared fake per edge) and rule 9 (take every day from Taipei time) have a
+mechanical part. A test module under tests/ must:
 
 1. use no single-underscore name from another module: no `from m import _x`,
    no `obj._x` on something the module did not define, no

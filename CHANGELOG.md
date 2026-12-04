@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.7.0](https://github.com/KLTsai/next-is-you/compare/v0.6.0...v0.7.0) (2026-12-04)
+
+
+### Features
+
+* read a whole clinic schedule page by streaming past its modal markup ([#351](https://github.com/KLTsai/next-is-you/issues/351)) ([869133d](https://github.com/KLTsai/next-is-you/commit/869133db25d07c5f667b1190af727e8dfe1eb1c2))
+* remind checked-in patients by people ahead and drop the near reminder ([#335](https://github.com/KLTsai/next-is-you/issues/335)) ([c54cb52](https://github.com/KLTsai/next-is-you/commit/c54cb52057b7c01bc36b6f4974b5e73ce3c569d8))
+* show 還沒開始叫號 on the card when the clinic has not started ([#330](https://github.com/KLTsai/next-is-you/issues/330)) ([#336](https://github.com/KLTsai/next-is-you/issues/336)) ([0c412b2](https://github.com/KLTsai/next-is-you/commit/0c412b208e5a71f969fcad5c25eb9ddb0eda8cd9))
+* store the highest called and show it on the card ([#331](https://github.com/KLTsai/next-is-you/issues/331)) ([#338](https://github.com/KLTsai/next-is-you/issues/338)) ([9c6630c](https://github.com/KLTsai/next-is-you/commit/9c6630cd3aac8f4a7281a0b5157257cbeda87502))
+
 ## [0.6.0](https://github.com/KLTsai/next-is-you/compare/v0.5.1...v0.6.0) (2026-12-01)
 
 

@@ -124,7 +124,8 @@ applies the staging D1 migrations, deploys the reader Worker with
 `pywrangler deploy --config reader-worker.staging.jsonc` (first, because the main
 Worker's binding names it, ADR 0008), and then runs
 `pywrangler deploy --config wrangler.staging.jsonc --keep-vars`. Promote does the
-same in production with `reader-worker.production.jsonc`. `pywrangler`
+same in production with `reader-worker.production.jsonc`, skipping the reader
+deploy when the promoted version has no such file (before 0.7.0). `pywrangler`
 runs the `wrangler` that the commit's `package.json` pins, installed by
 `npm ci`; change that pin in a pull request to move to a newer release. The job
 uses the `staging` environment, so GitHub records a deployment
@@ -857,6 +858,10 @@ listed, read them, and roll back only if the earlier code works with those
 changes in place. If it does not, leave production where it is and fix
 forward: write a forward migration or a code fix and release it as a new
 version.
+
+Rolling back below 0.7.0 deploys only the main Worker: those versions have no
+reader Worker config, so the deploy skips it. `next-is-you-held-reader` stays
+deployed and unbound, which is harmless.
 
 Promote can return production to a version only while that version's pipeline
 run can still be re-run, because that is the only way staging comes to show it.

@@ -265,7 +265,7 @@ class VisitRepository:
     ) -> str:
         """Fingerprint D1 state that can affect future sends or sent-event dedupe.
 
-        Ended visits stay in it, though an ended visit is final and
+        Ended visits stay in it, though they are final and
         sends nothing more (ADR 0009, #359): a change to one outside the gate is
         still the sign of a restore or an edit that sending should stop for.
         Retention already bounds it, because a finished visit and its events are

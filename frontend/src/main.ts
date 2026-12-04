@@ -22,7 +22,7 @@ import type {
   Recipient,
   VisitInput,
 } from "./organizer-api.js";
-import { canRequestStart, endReasonText, formatSourceStatus, formatVisitState, sendInterruptionNotice, visitStatusKey } from "./visit-state.js";
+import { canRequestStart, endReasonSentence, endReasonText, formatSourceStatus, formatVisitState, sendInterruptionNotice, visitStatusKey } from "./visit-state.js";
 import { sourceLinkMarkup } from "./source-link.js";
 import { clinicCodePreview, hasUnsavedChanges, SETUP_FIELDS, setupFormErrors } from "./setup-form.js";
 import { projectDashboardVisits } from "./dashboard-projection.js";
@@ -42,7 +42,9 @@ const sessionNames: Record<OrganizerVisit["session"], string> = {
   evening: "晚診",
 };
 // One sentence for the Stop confirmation and the card of a visit the organizer stopped.
-const ORGANIZER_STOPPED_TEXT = endReasonText({ state: "ended", end_reason: "organizer_stopped" } as OrganizerVisit) ?? "";
+const ORGANIZER_STOPPED_TEXT = endReasonSentence("organizer_stopped");
+
+const canRemoveRecipientsOf = (item: OrganizerVisit) => ["active", "ended"].includes(item.state);
 
 let recipients: Recipient[] = [];
 let visits: OrganizerVisit[] = [];
@@ -476,7 +478,7 @@ function visitCard(item: OrganizerVisit): string {
   const displayStateKey = pendingStop ? "stopping" : stateKey;
   const pendingStart = pendingStarts.has(item.id);
   const interruptionNotice = sendInterruptionNotice(item, sendingInterrupted);
-  const canRemoveRecipients = ["active", "ended"].includes(item.state);
+  const canRemoveRecipients = canRemoveRecipientsOf(item);
   const cannotRemoveLastRecipient = canRemoveRecipients && item.recipients.length === 1;
   const recipientsSummary = item.recipients.length
     ? `<div><ul class="recipient-summary">${item.recipients.map((recipient) => {
@@ -1068,7 +1070,7 @@ function bindActions(): void {
     const visitId = button.dataset.removeVisit;
     const recipientId = button.dataset.removeRecipient;
     const item = visits.find((visit) => visit.id === visitId);
-    if (!visitId || !recipientId || !item || !["active", "ended"].includes(item.state)
+    if (!visitId || !recipientId || !item || !canRemoveRecipientsOf(item)
       || item.recipients.length <= 1) return;
     if (blockNavigationWithUnsavedChanges()) return;
     const removalKey = `${visitId}\u0000${recipientId}`;

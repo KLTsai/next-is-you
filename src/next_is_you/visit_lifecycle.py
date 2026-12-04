@@ -24,17 +24,10 @@ STOPPING = "stopping"
 ENDED = "ended"
 STATES = (DRAFT, ACTIVE, STOPPING, ENDED)
 
-# Why a visit ended (ADR 0009). Only the first two have a writer today; the rest
-# are in the schema's CHECK so #169, #138 and #244 need no migration.
+# Why a visit ended (ADR 0009). Only these two have a writer today; the other
+# three are in the schema's CHECK so #169, #138 and #244 need no migration.
 ORGANIZER_STOPPED = "organizer_stopped"
 DAY_OVER = "day_over"
-END_REASONS = (
-    ORGANIZER_STOPPED,
-    DAY_OVER,
-    "number_left_list",
-    "clinic_quiet",
-    "recipients_removed",
-)
 
 # A running visit holds the one running slot and keeps the tick coming.
 RUNNING_STATES = (ACTIVE, STOPPING)
@@ -261,8 +254,7 @@ class VisitLifecycle:
         """The end step: the only statement that ends a visit.
 
         It sets the state, the end reason, the ended clock and the 48-hour
-        deletion time. What
-        every end must also do belongs here.
+        deletion time. What every end must also do belongs here.
         """
         waiting = f" AND {_NO_SEND_IN_FLIGHT}" if ending.waits_for_sends else ""
         return Statement(

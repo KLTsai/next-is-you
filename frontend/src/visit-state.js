@@ -21,8 +21,11 @@ const END_REASON_TEXTS = Object.freeze({
   organizer_stopped: "已停止追蹤，不會再發新的 LINE 通知。",
   day_over: "看診日期已過",
 });
+export function endReasonSentence(reason) {
+  return END_REASON_TEXTS[reason] ?? "這筆追蹤已結束。";
+}
 export function endReasonText(visit) {
-  return visit?.state === "ended" ? END_REASON_TEXTS[visit.end_reason] ?? "這筆追蹤已結束。" : null;
+  return visit?.state === "ended" ? endReasonSentence(visit.end_reason) : null;
 }
 
 export function formatVisitState(state) {

@@ -55,16 +55,6 @@ def _expected_after(name: str, rows: list[dict], migration: str) -> list[dict]:
     return rows
 
 
-def _same_rows(old_rows: list[dict], new_rows: list[dict]) -> bool:
-    """Equal as rows, whatever order the columns come in."""
-    return old_rows == new_rows or (
-        len(old_rows) == len(new_rows)
-        and all(
-            dict(old) == dict(new) for old, new in zip(old_rows, new_rows, strict=True)
-        )
-    )
-
-
 def compare(before: list[dict], after: list[dict], migration: str) -> list[str]:
     if len(before) != len(SECTIONS) or len(after) != len(SECTIONS):
         return [f"expected {len(SECTIONS)} result sets from snapshot.sql"]
@@ -81,8 +71,7 @@ def compare(before: list[dict], after: list[dict], migration: str) -> list[str]:
         elif name == "foreign_key_check":
             if new_rows:
                 problems.append(f"foreign key violations after: {new_rows}")
-        elif not _same_rows(_expected_after(name, old_rows, migration), new_rows):
-            old_rows = _expected_after(name, old_rows, migration)
+        elif (old_rows := _expected_after(name, old_rows, migration)) != new_rows:
             missing = [row for row in old_rows if row not in new_rows]
             problems.append(
                 f"{name}: {len(missing)} row(s) missing or changed, "

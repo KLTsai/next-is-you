@@ -519,6 +519,20 @@ def test_a_day_over_visit_shows_its_own_sentence(organizer):
     expect(organizer.card(visit).get_by_role("status")).to_have_text("看診日期已過")
 
 
+def test_stop_on_a_visit_the_day_already_ended_names_the_day_over(organizer):
+    # The rehearsal Worker cannot move time, so only the fake backend has one.
+    if not isinstance(organizer.backend, FakeBackend):
+        pytest.skip("a day-over visit needs a backend that can seed one")
+    [visit] = organizer.open("active")
+    organizer.backend.end_day_over_before_stop(visit)
+
+    organizer.press(organizer.stop_button(visit))
+
+    expect(organizer.state(visit)).to_have_text("已結束")
+    expect(organizer.page.locator("#app > .message")).to_have_text("看診日期已過")
+    expect(organizer.card(visit).get_by_role("status")).to_have_text("看診日期已過")
+
+
 def test_a_running_visit_shows_the_highest_called_on_its_card(organizer):
     [visit] = organizer.open("active")
     expect(organizer.card(visit)).to_contain_text("尚無可用的號碼觀察")

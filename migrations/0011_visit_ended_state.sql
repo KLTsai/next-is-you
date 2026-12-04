@@ -24,6 +24,13 @@
 -- dropped, and recreated after visits with their definitions as 0010 left them
 -- (every index and trigger), then refilled with every row.
 -- Needs a Staging rehearsal before Promote (docs/CI-CD.md).
+--
+-- Send gate ledger: the scheduler ledger digest covers the visit state and
+-- ended_at, which this migration rewrites, so the digest the send gate stored
+-- before it no longer matches once any non-draft visit exists. Promote 0011
+-- only while no non-draft visit exists. If sending is held with a ledger
+-- mismatch anyway, the captain recovers with the existing reconciliation
+-- resume (POST /api/organizer/scheduler/resume, docs/CI-CD.md).
 
 CREATE TABLE visit_recipients_keep AS SELECT * FROM visit_recipients;
 CREATE TABLE outbound_events_keep AS SELECT * FROM outbound_events;

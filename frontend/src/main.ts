@@ -41,9 +41,6 @@ const sessionNames: Record<OrganizerVisit["session"], string> = {
   afternoon: "午診",
   evening: "晚診",
 };
-// One sentence for the Stop confirmation and the card of a visit the organizer stopped.
-const ORGANIZER_STOPPED_TEXT = endReasonSentence("organizer_stopped");
-
 const canRemoveRecipientsOf = (item: OrganizerVisit) => ["active", "ended"].includes(item.state);
 
 let recipients: Recipient[] = [];
@@ -1051,18 +1048,24 @@ function bindActions(): void {
     pendingStops.add(id);
     clearActionOutcome();
     renderDashboard();
+    let ended = false;
     try {
       const result = await stopVisit(id);
       visits = visits.map((visit) => visit.id === id
         ? { ...visit, state: result.state }
         : visit);
-      message = result.state === "ended" ? ORGANIZER_STOPPED_TEXT : "停止請求已送出，正在等候關閉確認。";
+      ended = result.state === "ended";
+      if (!ended) message = "停止請求已送出，正在等候關閉確認。";
     } catch (error) {
       message = errorText(error);
     } finally {
       pendingStops.delete(id);
       visitsPoller.stopPressed();
       await loadDashboard();
+    }
+    if (ended && authorized) {
+      message = endReasonSentence(visits.find((visit) => visit.id === id)?.end_reason);
+      renderDashboard();
     }
   }));
 

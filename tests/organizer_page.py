@@ -88,6 +88,7 @@ class FakeBackend:
         self.source_readable = True
         self.stop_settles = True
         self.sending_interrupted = False
+        self.day_over_before_stop: str | None = None
 
     def open(self, page) -> None:
         page.goto(self.origin)
@@ -170,6 +171,11 @@ class FakeBackend:
             visit["state"] = "active"
             return 200, {"state": "active"}
         if action == "stop":
+            if self.day_over_before_stop == visit["id"]:
+                visit["state"] = "ended"
+                visit["end_reason"] = "day_over"
+            if visit["state"] == "ended":
+                return 200, {"state": "ended"}
             visit["state"] = "ended" if self.stop_settles else "stopping"
             if visit["state"] == "ended":
                 visit["end_reason"] = "organizer_stopped"
@@ -233,6 +239,10 @@ class FakeBackend:
     def start_elsewhere(self, visit_id: str) -> None:
         """The draft is started from somewhere other than this page."""
         self._find(visit_id)["state"] = "active"
+
+    def end_day_over_before_stop(self, visit_id: str) -> None:
+        """The scheduler ends the visit at 23:59, just before the next Stop arrives."""
+        self.day_over_before_stop = visit_id
 
     def set_source_readable(self, readable: bool) -> None:
         self.source_readable = readable
@@ -365,6 +375,10 @@ class RehearsalBackend:
         if state != "active":
             assert self._stop(visit_id) == state
         return visit_id
+
+    def end_day_over_before_stop(self, visit_id: str) -> None:
+        """The scheduler ends the visit at 23:59, just before the next Stop arrives."""
+        self.day_over_before_stop = visit_id
 
     def set_source_readable(self, readable: bool) -> None:
         self.control(

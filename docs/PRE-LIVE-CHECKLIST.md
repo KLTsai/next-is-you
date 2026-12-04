@@ -76,8 +76,10 @@ Staging is used by the captain alone. No family member is invited to it.
   Staging is not live and the reader's hospital URL is fixed, so no synthetic page
   can reach it (#352).
   #340 (local workerd) measured the single streamed read at 25 to 48.5 ms on 眼科
-  and 81.1 to 152.5 ms on 內科, so the read needs bounded steps across alarms
-  (#346, waiting on the captain), and the 10 ms check applies to each bounded step.
+  and 81.1 to 152.5 ms on 內科, so the read needs bounded steps (#346, decided
+  2026-12-03: the organizer page drives each step for Start and the picker, an
+  alarm drives the daily recheck), and the 10 ms check applies to each bounded step
+  and to the main Worker's request for one page-driven step.
 - [x] #192: an open organizer page stays within the Free plan's daily limits
   around the clock, for Staging and Production together. Evidence: PR #322,
   fixture/mock (at most 1,500 requests in 24 hours from one open page; the daily

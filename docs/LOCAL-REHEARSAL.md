@@ -202,11 +202,9 @@ withdrawal and recovery holds remain covered by the existing regression tests;
 you need not provoke these faults or generate new data every manual run.
 
 After 23:59 Taipei time on the appointment date, the next scheduled run expires
-an Active reminder and sends no further notices. Before automatic cleanup, choose
-**修正後重新啟動** on that expired reminder, update its date or appointment details,
-and save. It returns to **已儲存草稿** as the same reminder; use
-**重新檢查並開始** to recheck the source before it can become **追蹤中**
-again. Correction by itself must not add another reminder event. Confirmed
+an Active reminder and sends no further notices. An expired reminder is final:
+its card offers no correction and no restart, and following the clinic again
+means setting up a new reminder. Confirmed
 **停止追蹤** ends monitoring and all later notifications; a notice already in
 flight may settle before Stop is confirmed. After the first successful start,
 existing recipients can be removed from the reminder card, but the frozen roster

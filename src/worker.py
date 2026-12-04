@@ -650,38 +650,6 @@ def create_app(
         state = await gate.stop_visit(visit_id, iso_utc(_now(request)))
         return _stop_answer(state)
 
-    @app.post("/api/organizer/visits/{visit_id}/correct")
-    async def correct_organizer_visit(visit_id: str, request: Request) -> Response:
-        _, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
-        if denied:
-            return denied
-        parsed = _draft_input(await _organizer_body(request))
-        if isinstance(parsed, Response):
-            return parsed
-        gate = _send_gate(request)
-        if gate is None:
-            return _api_error("service_unavailable", 503)
-        refused = await _session_refusal(request, parsed)
-        if refused is not None:
-            return refused
-        rpc_request = json.dumps(
-            {
-                "visit_id": visit_id,
-                "hospital": parsed["hospital"],
-                "visit_day": parsed["visit_day"].isoformat(),
-                "department_code": parsed["department_code"],
-                "clinic_code": parsed["clinic_code"],
-                "clinic_session": parsed["clinic_session"],
-                "patient_number": parsed["patient_number"],
-                "recipient_ids": list(parsed["recipient_ids"]),
-            },
-            separators=(",", ":"),
-        )
-        corrected = await gate.correct_stopped_visit_rpc(rpc_request)
-        if not corrected:
-            return _api_error("invalid_lifecycle_state", 409)
-        return JSONResponse({"id": visit_id, "state": "draft"})
-
     @app.post("/api/recipient/opt-in")
     async def opt_in_recipient(request: Request) -> Response:
         actor, denied = await _authorized(
@@ -962,14 +930,6 @@ def create_app(
             return JSONResponse(await gate.alarm_tick())
         if operation == "snapshot":
             return JSONResponse(await gate.test_snapshot())
-        if operation == "correct-watch":
-            corrected = await gate.correct_test_watch(
-                str(body["visit_id"]),
-                str(body["visit_day"]),
-                int(body["patient_number"]),
-                str(body["now"]),
-            )
-            return JSONResponse({"corrected": corrected})
         if operation == "restore-shaped":
             return JSONResponse({"restored": await gate.restore_test_state()})
         return Response(status_code=404)

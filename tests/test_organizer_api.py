@@ -78,9 +78,6 @@ class Gate:
     async def stop_visit(self, visit_id: str, _now: str):
         return "stopped" if visit_id == "existing" else None
 
-    async def correct_stopped_visit(self, *_args, **_kwargs):
-        return False
-
 
 def make_client():
     store = LocalStore()
@@ -544,15 +541,12 @@ def test_unknown_hospital_id_is_rejected_on_every_accepting_path_with_no_write()
             update = await http.patch(
                 f"/api/organizer/visits/{visit_id}", json=bad, headers=headers
             )
-            correct = await http.post(
-                f"/api/organizer/visits/{visit_id}/correct", json=bad, headers=headers
-            )
             clinics = await http.get(
                 f"/api/organizer/hospitals/{UNKNOWN_HOSPITAL}/clinics",
                 params={"department": "OPH", "date": "2026-09-29"},
             )
 
-            for response in (create, update, correct, clinics):
+            for response in (create, update, clinics):
                 assert response.status_code == 400
                 assert response.json() == {"error": {"code": "invalid_request"}}
             assert _visit_rows(store) == before
@@ -586,13 +580,8 @@ def test_unsupported_hospital_is_refused_on_every_draft_path_with_no_write():
             update = await http.patch(
                 f"/api/organizer/visits/{visit_id}", json=unsupported, headers=headers
             )
-            correct = await http.post(
-                f"/api/organizer/visits/{visit_id}/correct",
-                json=unsupported,
-                headers=headers,
-            )
 
-            for response in (create, update, correct):
+            for response in (create, update):
                 assert response.status_code == 400
                 assert response.json() == {"error": {"code": "hospital_unsupported"}}
             assert _visit_rows(store) == before
@@ -725,7 +714,7 @@ def test_the_visit_list_carries_the_visit_day_card_reasons():
     asyncio.run(scenario())
 
 
-def test_a_session_the_schedule_does_not_list_is_refused_on_save_edit_and_correct():
+def test_a_session_the_schedule_does_not_list_is_refused_on_save_and_edit():
     async def scenario():
         store, http = make_client()
         try:
@@ -744,11 +733,8 @@ def test_a_session_the_schedule_does_not_list_is_refused_on_save_edit_and_correc
             update = await http.patch(
                 f"/api/organizer/visits/{visit_id}", json=body, headers=headers
             )
-            correct = await http.post(
-                f"/api/organizer/visits/{visit_id}/correct", json=body, headers=headers
-            )
 
-            for response in (create, update, correct):
+            for response in (create, update):
                 assert response.status_code == 409
                 assert response.json() == {"error": {"code": "session_not_offered"}}
             assert _visit_rows(store) == before

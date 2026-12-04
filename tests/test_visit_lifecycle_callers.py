@@ -69,30 +69,6 @@ async def visit_in(
     return database, gate, repository
 
 
-CORRECTION = {
-    "hospital": "ntuh-main",
-    "date": "2026-09-27",
-    "department_code": "OPH",
-    "clinic_code": "SYN-2",
-    "session": "afternoon",
-    "patient_number": 86,
-    "recipient_ids": ["r1"],
-}
-
-
-async def correct(gate: SystemSendGate) -> bool:
-    return await gate.correct_stopped_visit(
-        "v1",
-        hospital="ntuh-main",
-        visit_day=NOW.date(),
-        department_code="OPH",
-        clinic_code="SYN-2",
-        clinic_session="afternoon",
-        patient_number=86,
-        recipient_ids=("r1",),
-    )
-
-
 # One definition of what each state allows
 
 
@@ -135,25 +111,31 @@ async def test_the_gate_and_the_removal_route_follow_the_removal_rule(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("changed", [False, True])
-async def test_the_gate_and_the_correction_routes_follow_the_reopen_rule(
-    monkeypatch, changed: bool
-) -> None:
-    _, gate, _ = await visit_in("expired")
-    route_database, route_gate, _ = await visit_in("expired")
-    http, headers = await organizer(route_database, route_gate)
-    if changed:
-        monkeypatch.setattr(visit_lifecycle, "CORRECTION_REOPENS_FROM", ("stopped",))
+@pytest.mark.parametrize("state", ["stopped", "expired"])
+async def test_an_ended_visit_is_never_reopened_for_correction(state: str) -> None:
+    database, gate, _ = await visit_in(state)
+    http, headers = await organizer(database, gate)
+    before = database.connection.execute("SELECT * FROM visits").fetchall()
+    body = {
+        "hospital": "ntuh-main",
+        "date": "2026-09-27",
+        "department_code": "OPH",
+        "clinic_code": "SYN-2",
+        "session": "afternoon",
+        "patient_number": 86,
+        "recipient_ids": ["r1"],
+    }
 
-    from_gate = await correct(gate)
     read = await http.get("/api/organizer/visits/v1/correction", headers=headers)
-    written = await http.post(
-        "/api/organizer/visits/v1/correct", headers=headers, json=CORRECTION
+    saved = await http.patch("/api/organizer/visits/v1", headers=headers, json=body)
+    corrected = await http.post(
+        "/api/organizer/visits/v1/correct", headers=headers, json=body
     )
 
-    assert from_gate is not changed
-    assert read.status_code == (409 if changed else 200)
-    assert written.status_code == (409 if changed else 200)
+    assert read.status_code == 409
+    assert saved.status_code == 409
+    assert corrected.status_code in (404, 405)
+    assert database.connection.execute("SELECT * FROM visits").fetchall() == before
 
 
 @pytest.mark.asyncio

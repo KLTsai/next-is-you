@@ -265,10 +265,11 @@ class VisitRepository:
     ) -> str:
         """Fingerprint D1 state that can affect future sends or sent-event dedupe.
 
-        Stopped and expired visits stay in it: a correction reopens them with
-        their event history, which then decides what is a duplicate. Retention
-        already bounds it, because a finished visit and its events are deleted
-        48 hours after it ends (#170).
+        Stopped and expired visits stay in it, though an ended visit is final and
+        sends nothing more (ADR 0009, #359): a change to one outside the gate is
+        still the sign of a restore or an edit that sending should stop for.
+        Retention already bounds it, because a finished visit and its events are
+        deleted 48 hours after it ends (#170).
 
         The gate computes it several times for each send, so its three reads go
         as one batch, which D1 counts as one query.

@@ -235,21 +235,6 @@ async def test_no_reminder_is_sent_while_the_page_is_blank_after_a_call() -> Non
 
 
 @pytest.mark.asyncio
-async def test_a_corrected_watch_does_not_repeat_what_was_sent() -> None:
-    database = LocalD1()
-    gate = make_gate(database)
-    await seed(gate)
-    await set_checked_in(gate, 12)
-
-    assert (await tick(gate))["events_created"] == 1
-
-    assert await gate.correct_test_watch("v1", "2026-09-27", 86, "2026-09-27T13:02:00Z")
-    await set_checked_in(gate, 12, patient=86)
-    assert (await tick(gate, "2026-09-27T13:03:00Z"))["events_created"] == 0
-    assert await outcomes_of(database, "checked_in") == ("accepted",)
-
-
-@pytest.mark.asyncio
 async def test_unusable_reads_do_not_change_the_previous_observed_number() -> None:
     database = LocalD1()
     gate = make_gate(database)
@@ -1038,37 +1023,6 @@ async def test_start_fails_closed_without_explicit_local_test_observation_source
 
 
 @pytest.mark.asyncio
-async def test_organizer_correction_keeps_logical_id_and_alert_cap() -> None:
-    database = LocalD1()
-    gate = make_gate(database)
-    await seed(gate, visit_day="2026-09-29", now="2026-09-28T12:00:00Z")
-    await set_checked_in(gate, 12)
-    await tick(gate, "2026-09-28T12:00:00Z")
-    assert await reminder_count(database) == 1
-    assert await gate.stop_visit("v1", "2026-09-28T12:01:00Z") == "stopped"
-
-    assert await gate.correct_stopped_visit(
-        "v1",
-        hospital="ntuh-main",
-        visit_day=datetime(2026, 9, 29).date(),
-        department_code="SYN",
-        clinic_code="SYN-2",
-        clinic_session="afternoon",
-        patient_number=86,
-        recipient_ids=("r1",),
-    )
-    assert await gate.start_visit("v1", "2026-09-28T12:02:00Z") == {"state": "active"}
-    await tick(gate, "2026-09-28T12:03:00Z")
-    assert (
-        database.connection.execute(
-            "SELECT COUNT(*) FROM visits WHERE id = 'v1'"
-        ).fetchone()[0]
-        == 1
-    )
-    assert await reminder_count(database) == 1
-
-
-@pytest.mark.asyncio
 async def test_a_ledger_mismatch_is_reported_as_a_send_interruption() -> None:
     database = LocalD1()
     gate = make_gate(database)
@@ -1266,8 +1220,8 @@ async def test_a_change_to_a_finished_visits_history_still_holds_sending() -> No
     database = LocalD1()
     gate = await finished_visit_with_history(database)
 
-    # A correction reopens a finished visit with this history as its dedupe, so
-    # a restore that rewinds it must still be caught.
+    # An ended visit sends nothing more, but a change to its history outside the
+    # gate is still the sign of a restore, so it is caught.
     database.connection.execute("DELETE FROM outbound_events WHERE visit_id = 'done'")
     result = await tick(gate, "2026-09-27T13:02:00Z")
 

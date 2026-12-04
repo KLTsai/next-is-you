@@ -62,7 +62,6 @@ h3 { margin-bottom: 0; font-size: 1.05rem; }
 .recipient-list { display: grid; gap: 8px; }
 .recipient-choice { display: flex; align-items: center; gap: 10px; min-height: 44px; border: 1px solid var(--line); border-radius: 9px; padding: 8px 11px; cursor: pointer; }
 .recipient-choice input { width: 18px; height: 18px; }
-.recipient-note { margin: 12px 0 0; color: var(--muted); font-size: .84rem; line-height: 1.55; }
 .empty-inline { margin: 0; color: var(--muted); font-size: .9rem; }
 .invitation-link { margin: 18px 0 0; }
 .invitation-link label { display: block; margin-bottom: 8px; color: #42544a; font-size: .88rem; font-weight: 750; }

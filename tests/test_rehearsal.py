@@ -1,12 +1,10 @@
 from __future__ import annotations
 
 import json
-import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-import pytest
 from playwright.sync_api import expect, sync_playwright
 
 from screens import PHONE
@@ -248,89 +246,14 @@ def test_rehearsal_stop_shows_stopping_while_fake_line_request_is_in_flight(
             browser.close()
 
 
-def test_rehearsal_stopped_correction_cannot_add_recipients(tmp_path, screen):
-    day = taipei_day(1).isoformat()
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        context = browser.new_context(**screen)
-        context.route(
-            "**/*",
-            lambda route: (
-                route.continue_()
-                if route.request.url.startswith(origin + "/")
-                else route.abort()
-            ),
-        )
-        page = context.new_page()
-        try:
-            with rehearsal(tmp_path) as origin:
-                control(
-                    page,
-                    origin,
-                    "seed",
-                    {
-                        "visit_id": "rehearsal-other",
-                        "recipient_id": "rehearsal-other-recipient",
-                        "visit_day": day,
-                        "patient_number": 85,
-                        "now": datetime.now(timezone.utc).isoformat(),
-                    },
-                )
-                control(
-                    page,
-                    origin,
-                    "stop",
-                    {
-                        "visit_id": "rehearsal-other",
-                        "now": datetime.now(timezone.utc).isoformat(),
-                    },
-                )
-                control(
-                    page,
-                    origin,
-                    "seed",
-                    {
-                        "visit_id": "rehearsal-no-add",
-                        "recipient_id": "rehearsal-selected-recipient",
-                        "visit_day": day,
-                        "patient_number": 85,
-                        "now": datetime.now(timezone.utc).isoformat(),
-                    },
-                )
-                page.goto(origin)
-                page.get_by_role("button", name="本機合成測試登入").click()
-                stopped_card = page.locator(
-                    '[aria-labelledby="visit-rehearsal-no-add"]'
-                )
-                page.locator('[data-stop="rehearsal-no-add"]').click()
-                expect(stopped_card).to_contain_text("看診號碼")
-                expect(stopped_card).to_contain_text("85")
-                page.locator('[data-correct="rehearsal-no-add"]').click()
-                expect(
-                    page.get_by_role("heading", name="修正已停止的追蹤")
-                ).to_be_visible(timeout=15000)
-                choices = page.locator('#visit-form input[name="recipient_ids"]')
-                expect(choices).to_have_count(1)
-                expect(choices).to_have_value("rehearsal-selected-recipient")
-                expect(choices).to_be_checked()
-                expect(page.locator("#visit-form")).to_contain_text("不能新增通知對象")
-        finally:
-            context.close()
-            browser.close()
-
-
-def test_rehearsal_expired_reminder_can_be_corrected_and_restarted_without_duplicate_alert(
+def test_rehearsal_expired_reminder_offers_no_correction(
     tmp_path,
     screen,
 ):
     day = taipei_day(1).isoformat()
-    next_day = (datetime.fromisoformat(day) + timedelta(days=1)).date().isoformat()
     expired_at = datetime.fromisoformat(day).replace(tzinfo=timezone.utc) + timedelta(
         hours=16
     )
-    next_day_cutoff = datetime.fromisoformat(next_day).replace(
-        tzinfo=timezone.utc
-    ) + timedelta(hours=15, minutes=59)
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         context = browser.new_context(**screen)
@@ -383,92 +306,9 @@ def test_rehearsal_expired_reminder_can_be_corrected_and_restarted_without_dupli
                 expect(card.locator(".state")).to_have_text("已結束", timeout=15000)
                 expect(card).to_contain_text("看診號碼")
                 expect(card).to_contain_text("85")
-                expect(card).to_contain_text("可重新檢查並啟動")
-                correction = card.locator('[data-correct="rehearsal-expired-restart"]')
-                expect(correction).to_be_visible()
-                correction.click()
-                expect(
-                    page.get_by_role("heading", name="修正已結束的追蹤")
-                ).to_be_visible(timeout=15000)
-                expect(page.locator('input[name="date"]')).to_have_value(
-                    day, timeout=15000
-                )
-                page.locator('input[name="date"]').fill(next_day)
-                page.get_by_role("button", name="儲存修正並回到草稿").click()
-                expect(page.get_by_role("heading", name="已儲存草稿 1")).to_be_visible(
-                    timeout=30000
-                )
-                page.get_by_role("button", name="展開草稿").click()
-                expect(page.locator("#saved-drafts-list")).to_be_visible(timeout=15000)
-                draft = page.locator(
-                    '#saved-drafts-list [aria-labelledby="visit-rehearsal-expired-restart"]'
-                )
-                expect(draft).to_be_visible()
-                expect(draft).to_contain_text("看診號碼")
-                expect(draft).to_contain_text("85")
-                visits = page.evaluate(
-                    "async () => (await fetch('/api/organizer/visits')).json()"
-                )["visits"]
-                corrected = next(
-                    visit
-                    for visit in visits
-                    if visit["id"] == "rehearsal-expired-restart"
-                )
-                assert corrected["state"] == "draft"
-                assert corrected["date"] == next_day
-                assert corrected["patient_number"] == 85
-                control(
-                    page,
-                    origin,
-                    "observation",
-                    CHECKED_IN_OBSERVATION,
-                )
-                draft.locator('[data-start="rehearsal-expired-restart"]').click()
-                active = page.locator(
-                    '[aria-labelledby="visit-rehearsal-expired-restart"]'
-                )
-                expect(active.locator(".state")).to_have_text("追蹤中")
-                expect(active).to_contain_text("看診號碼")
-                expect(active).to_contain_text("85")
-                assert page.request.post(origin + "/__niy006_test/alarm").ok
-                restarted = control(page, origin, "snapshot")
-                assert restarted["events"] == first["events"]
-                assert restarted["line_requests"] == first["line_requests"]
-                visits = page.evaluate(
-                    "async () => (await fetch('/api/organizer/visits')).json()"
-                )["visits"]
-                active_api = next(
-                    visit
-                    for visit in visits
-                    if visit["id"] == "rehearsal-expired-restart"
-                )
-                assert active_api["state"] == "active"
-                assert active_api["date"] == next_day
-                control(
-                    page,
-                    origin,
-                    "tick",
-                    {"now": (next_day_cutoff + timedelta(minutes=1)).isoformat()},
-                )
-                page.get_by_role("button", name="重新整理").click()
-                expect(active.locator(".state")).to_have_text("已結束")
-                assert control(page, origin, "snapshot") == restarted
-                control(
-                    page,
-                    origin,
-                    "tick",
-                    {"now": (next_day_cutoff + timedelta(hours=48)).isoformat()},
-                )
-                page.get_by_role("button", name="重新整理").click()
-                expect(
-                    page.get_by_role("heading", name="目前沒有進行中的叫號追蹤")
-                ).to_be_visible()
-                remaining = page.evaluate(
-                    "async () => (await fetch('/api/organizer/visits')).json()"
-                )["visits"]
-                assert not any(
-                    visit["id"] == "rehearsal-expired-restart" for visit in remaining
-                )
+                expect(card.locator("[data-correct]")).to_have_count(0)
+                expect(card).not_to_contain_text("可重新檢查並啟動")
+                expect(page.get_by_text("修正已結束的追蹤")).to_have_count(0)
         finally:
             context.close()
             browser.close()
@@ -515,9 +355,9 @@ def test_rehearsal_ui_retains_drafts_and_deduplicates_after_process_restart(
                 page.get_by_role("button", name="本機合成測試登入").click()
                 expect(page.locator("#visit-form")).to_be_visible()
                 page.locator('[data-stop="rehearsal-setup"]').click()
-                expect(page.locator('[data-correct="rehearsal-setup"]')).to_be_visible(
-                    timeout=15000
-                )
+                expect(
+                    page.locator('[aria-labelledby="visit-rehearsal-setup"] .state')
+                ).to_have_text("已停止", timeout=15000)
                 page.locator("input[name=date]").fill(day)
                 page.locator("input[name=clinic_code]").wait_for()
                 page.locator("input[name=patient_number]").fill("85")
@@ -627,10 +467,10 @@ def test_rehearsal_ui_retains_drafts_and_deduplicates_after_process_restart(
                     assert page.request.post(origin + "/__niy006_test/alarm").ok
                 assert control(page, origin, "snapshot") == first
                 page.locator(f'[data-stop="{visit_id}"]').click()
-                expect(page.locator(f'[data-correct="{visit_id}"]')).to_be_visible(
-                    timeout=15000
+                stopped_card = page.locator(f'[aria-labelledby="visit-{visit_id}"]')
+                expect(stopped_card.locator(".state")).to_have_text(
+                    "已停止", timeout=15000
                 )
-                stopped_card = page.locator(f'article:has([data-correct="{visit_id}"])')
                 expect(stopped_card).to_contain_text("看診號碼")
                 expect(stopped_card).to_contain_text("86")
                 assert page.request.post(origin + "/__niy006_test/alarm").ok
@@ -647,29 +487,7 @@ def test_rehearsal_ui_retains_drafts_and_deduplicates_after_process_restart(
             browser.close()
 
 
-# The correct response reaches Fetch.requestPaused only after the worker
-# answers. Injected latency longer than a fixed short wait keeps a wait that
-# gives up early from passing on a fast machine (#262).
-SLOW_RESPONSE_MS = 6000
-# Bounds a hang, not the expected wait: the loop leaves as soon as the response
-# is paused. 30 s is Playwright's own default action timeout.
-PAUSED_RESPONSE_DEADLINE_S = 30
-
-
-def set_network_latency(cdp, latency_ms: int) -> None:
-    cdp.send("Network.enable")
-    cdp.send(
-        "Network.emulateNetworkConditions",
-        {
-            "offline": False,
-            "latency": latency_ms,
-            "downloadThroughput": -1,
-            "uploadThroughput": -1,
-        },
-    )
-
-
-def test_rehearsal_promotes_started_drafts_and_returns_corrected_reminders_to_drafts(
+def test_rehearsal_promotes_started_drafts_to_running_reminders_and_stops_them(
     tmp_path,
     screen,
 ):
@@ -710,8 +528,10 @@ def test_rehearsal_promotes_started_drafts_and_returns_corrected_reminders_to_dr
                 page.get_by_role("button", name="本機合成測試登入").click()
                 page.locator('[data-stop="rehearsal-transition-setup"]').click()
                 expect(
-                    page.locator('[data-correct="rehearsal-transition-setup"]')
-                ).to_be_visible(timeout=15000)
+                    page.locator(
+                        '[aria-labelledby="visit-rehearsal-transition-setup"] .state'
+                    )
+                ).to_have_text("已停止", timeout=15000)
                 page.locator("input[name=date]").fill(day)
                 page.locator("input[name=clinic_code]").wait_for()
                 page.locator("input[name=patient_number]").fill("88")
@@ -759,161 +579,15 @@ def test_rehearsal_promotes_started_drafts_and_returns_corrected_reminders_to_dr
                 assert started["patient_number"] == 88
 
                 active_card.locator(f'[data-stop="{draft_id}"]').click()
-                expect(page.locator(f'[data-correct="{draft_id}"]')).to_be_visible(
-                    timeout=15000
-                )
-                page.locator(f'[data-correct="{draft_id}"]').click()
-                expect(
-                    page.get_by_role("heading", name="修正已停止的追蹤")
-                ).to_be_visible(timeout=15000)
-                page.locator("input[name=patient_number]").fill("89")
-                page.locator("input[name=clinic_code]").fill(
-                    "SYN-CORRECTED 診/合成醫師乙/門診約診"
-                )
-                assert page.locator("input[name=patient_number]").input_value() == "89"
-                assert (
-                    page.locator('select[name="department_code"]').input_value()
-                    == "OPH"
-                )
-                assert (
-                    page.locator("input[name=clinic_code]").input_value()
-                    == "SYN-CORRECTED 診/合成醫師乙/門診約診"
-                )
-                failed_corrections = []
-
-                def reject_correction(route):
-                    payload = route.request.post_data_json
-                    payload["date"] = "not-a-date"
-                    response = route.fetch(post_data=payload)
-                    failed_corrections.append(response.status)
-                    route.fulfill(response=response)
-
-                page.route("**/api/organizer/visits/*/correct", reject_correction)
-                page.get_by_role("button", name="儲存修正並回到草稿").click()
-                expect(
-                    page.get_by_text(
-                        "資料不完整或格式不正確，請檢查後再試。", exact=True
-                    )
-                ).to_be_visible()
-                assert failed_corrections == [400]
-                assert page.locator("input[name=patient_number]").input_value() == "89"
-                assert not page.locator("#visit-form button[type=submit]").is_disabled()
-                stopped_visits = page.evaluate(
-                    "async () => (await fetch('/api/organizer/visits')).json()"
-                )["visits"]
-                stopped_api = next(
-                    visit for visit in stopped_visits if visit["id"] == draft_id
-                )
-                assert stopped_api["state"] == "stopped"
-                assert stopped_api["patient_number"] == 88
-                page.unroute("**/api/organizer/visits/*/correct", reject_correction)
-                cdp = context.new_cdp_session(page)
-                paused_responses = []
-                cdp.on(
-                    "Fetch.requestPaused", lambda event: paused_responses.append(event)
-                )
-                cdp.send(
-                    "Fetch.enable",
-                    {
-                        "patterns": [
-                            {
-                                "urlPattern": "*/api/organizer/visits/*/correct",
-                                "requestStage": "Response",
-                            }
-                        ]
-                    },
-                )
-                try:
-                    set_network_latency(cdp, SLOW_RESPONSE_MS)
-                    page.get_by_role("button", name="儲存修正並回到草稿").click()
-                    # The response is the condition. A loaded machine or a slow
-                    # reply delays it, so the deadline only bounds a hang.
-                    deadline = time.monotonic() + PAUSED_RESPONSE_DEADLINE_S
-                    while not paused_responses and time.monotonic() < deadline:
-                        page.wait_for_timeout(100)
-                    set_network_latency(cdp, 0)
-                    assert len(paused_responses) == 1, paused_responses
-                    assert paused_responses[0]["responseStatusCode"] == 200
-                    pending_submit = page.locator("#visit-form button[type=submit]")
-                    assert pending_submit.is_disabled(), "save button stayed enabled"
-                    assert (
-                        page.get_by_role("status")
-                        .filter(has_text="正在儲存修正")
-                        .is_visible()
-                    ), "pending save status was not shown"
-                    corrected_visits = page.evaluate(
-                        "async () => (await fetch('/api/organizer/visits')).json()"
-                    )["visits"]
-                    corrected_api = next(
-                        visit for visit in corrected_visits if visit["id"] == draft_id
-                    )
-                    assert corrected_api["department_code"] == "OPH"
-
-                    def fail_dashboard_refresh(route):
-                        route.fulfill(
-                            status=503,
-                            content_type="application/json",
-                            body='{"error":{"code":"service_unavailable"}}',
-                        )
-
-                    page.route("**/api/organizer/visits", fail_dashboard_refresh)
-                    cdp.send(
-                        "Fetch.continueResponse",
-                        {"requestId": paused_responses[0]["requestId"]},
-                    )
-                finally:
-                    set_network_latency(cdp, 0)
-                    for paused in paused_responses:
-                        try:
-                            cdp.send(
-                                "Fetch.continueResponse",
-                                {"requestId": paused["requestId"]},
-                            )
-                        except Exception:
-                            pass
-                    cdp.send("Fetch.disable")
-                    cdp.detach()
-
-                expect(
-                    page.get_by_text(
-                        "修正已儲存為草稿。請在已儲存草稿按「重新檢查並開始」。",
-                        exact=True,
-                    )
-                ).to_be_visible()
-                expect(
-                    page.get_by_text(
-                        "草稿已儲存，但清單更新失敗。請重新整理確認狀態。", exact=True
-                    )
-                ).to_be_visible()
-                expect(page.get_by_role("heading", name="已儲存草稿 0")).to_be_visible()
-                page.unroute("**/api/organizer/visits", fail_dashboard_refresh)
-                page.get_by_role("button", name="重新整理").click()
-                expect(page.get_by_role("heading", name="已儲存草稿 1")).to_be_visible(
-                    timeout=15000
-                )
-                corrected_draft = page.locator(
-                    f'#saved-drafts-list article[aria-labelledby="visit-{draft_id}"]'
-                )
-                expect(corrected_draft).to_be_visible()
-                expect(corrected_draft).to_contain_text("SYN-CORRECTED")
-                expect(corrected_draft).to_contain_text("合成醫師乙")
-                expect(corrected_draft).to_contain_text("看診號碼")
-                expect(corrected_draft).to_contain_text("89")
-                expect(
-                    page.locator(
-                        f'.visits:not(.saved-drafts) article[aria-labelledby="visit-{draft_id}"]'
-                    )
-                ).to_have_count(0)
+                stopped = page.locator(f'[aria-labelledby="visit-{draft_id}"]')
+                expect(stopped.locator(".state")).to_have_text("已停止", timeout=15000)
+                expect(stopped.locator("[data-correct]")).to_have_count(0)
                 visits = page.evaluate(
                     "async () => (await fetch('/api/organizer/visits')).json()"
                 )["visits"]
-                corrected = next(visit for visit in visits if visit["id"] == draft_id)
-                assert corrected["state"] == "draft"
-                assert corrected["department_code"] == "OPH"
-                assert (
-                    corrected["clinic_code"] == "SYN-CORRECTED 診/合成醫師乙/門診約診"
-                )
-                assert corrected["patient_number"] == 89
+                ended = next(visit for visit in visits if visit["id"] == draft_id)
+                assert ended["state"] == "stopped"
+                assert ended["patient_number"] == 88
         finally:
             context.close()
             browser.close()
@@ -961,8 +635,10 @@ def test_rehearsal_failed_start_explains_reason_on_the_draft_card_and_aligns_fie
                 expect(page.locator("#visit-form")).to_be_visible()
                 page.locator('[data-stop="rehearsal-failure-setup"]').click()
                 expect(
-                    page.locator('[data-correct="rehearsal-failure-setup"]')
-                ).to_be_visible(timeout=15000)
+                    page.locator(
+                        '[aria-labelledby="visit-rehearsal-failure-setup"] .state'
+                    )
+                ).to_have_text("已停止", timeout=15000)
 
                 # Department and date share the first cascading row on a wide screen
                 # and stack on a phone; either way they stay aligned.
@@ -1030,84 +706,6 @@ def test_rehearsal_failed_start_explains_reason_on_the_draft_card_and_aligns_fie
                 draft.locator("[data-start]").click()
                 expect(page.get_by_role("heading", name="已儲存草稿 0")).to_be_visible(
                     timeout=15000
-                )
-        finally:
-            context.close()
-            browser.close()
-
-
-@pytest.mark.parametrize(
-    "scenario", ["settled", "fill_during_load", "click_during_load"]
-)
-def test_correction_save_vs_roster_latency(tmp_path, scenario, screen):
-    day = taipei_day(1).isoformat()
-    next_day = (datetime.fromisoformat(day) + timedelta(days=1)).date().isoformat()
-    expired_at = datetime.fromisoformat(day).replace(tzinfo=timezone.utc) + timedelta(
-        hours=16
-    )
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        context = browser.new_context(**screen)
-        context.route(
-            "**/*",
-            lambda r: (
-                r.continue_() if r.request.url.startswith(origin + "/") else r.abort()
-            ),
-        )
-        page = context.new_page()
-        held, hold = [], {"on": True}
-        page.route(
-            "**/clinics?**", lambda r: held.append(r) if hold["on"] else r.continue_()
-        )
-
-        def release():
-            hold["on"] = False
-            while held:
-                held.pop().continue_()
-
-        try:
-            with rehearsal(tmp_path) as origin:
-                control(
-                    page,
-                    origin,
-                    "seed",
-                    {
-                        "visit_id": "rehearsal-expired-restart",
-                        "recipient_id": "rehearsal-expired-recipient",
-                        "visit_day": day,
-                        "patient_number": 85,
-                        "now": datetime.now(timezone.utc).isoformat(),
-                    },
-                )
-                page.goto(origin)
-                page.get_by_role("button", name="本機合成測試登入").click()
-                control(page, origin, "tick", {"now": expired_at.isoformat()})
-                page.get_by_role("button", name="重新整理").click()
-                card = page.locator(
-                    '[aria-labelledby="visit-rehearsal-expired-restart"]'
-                )
-                expect(card.locator(".state")).to_have_text("已結束")
-                card.locator('[data-correct="rehearsal-expired-restart"]').click()
-                expect(
-                    page.get_by_role("heading", name="修正已結束的追蹤")
-                ).to_be_visible()
-                expect(page.locator('input[name="date"]')).to_have_value(day)
-                clinic = page.locator('#visit-form [name="clinic_code"]')
-                session = page.locator('#visit-form [name="session"]')
-                save = page.get_by_role("button", name="儲存修正並回到草稿")
-                if scenario in ("settled", "click_during_load"):
-                    release()
-                    expect(clinic).to_have_value("SYN-1")
-                    hold["on"] = True
-                page.locator('input[name="date"]').fill(next_day)
-                if scenario == "click_during_load":
-                    expect(save).to_be_disabled(timeout=3000)
-                release()
-                expect(clinic).to_have_value("SYN-1")
-                expect(session).to_have_value("afternoon")
-                save.click()
-                expect(page.get_by_role("heading", name="已儲存草稿 1")).to_be_visible(
-                    timeout=10000
                 )
         finally:
             context.close()

@@ -858,6 +858,10 @@ changes in place. If it does not, leave production where it is and fix
 forward: write a forward migration or a code fix and release it as a new
 version.
 
+Rolling back below 0.7.0 deploys only the main Worker: those versions have no
+reader Worker config, so the deploy skips it. `next-is-you-held-reader` stays
+deployed and unbound, which is harmless.
+
 Promote can return production to a version only while that version's pipeline
 run can still be re-run, because that is the only way staging comes to show it.
 Two things put a version out of reach:

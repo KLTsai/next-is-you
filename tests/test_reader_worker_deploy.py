@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -80,3 +81,56 @@ def test_ci_deploys_the_reader_before_the_main_worker(environment: str) -> None:
     ]
 
     assert configs == [reader, main]
+
+
+def _run_reader_step(tmp_path: Path, *, with_config: bool) -> tuple[str, str]:
+    """Run the production reader step in a checkout with a fake `uv`."""
+    step = next(
+        s
+        for s in job_steps(ENVIRONMENTS["production"][2], "deploy")
+        if s.get("name") == "Deploy reader Worker"
+    )
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "uv.log"
+    fake = bin_dir / "uv"
+    fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\n', encoding="utf-8")
+    fake.chmod(0o755)
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    if with_config:
+        (checkout / "reader-worker.production.jsonc").write_text("{}")
+    result = subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        cwd=checkout,
+        env={"PATH": f"{bin_dir}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return (log.read_text() if log.exists() else ""), result.stdout
+
+
+def test_promote_skips_the_reader_deploy_for_a_version_without_a_reader_config(
+    tmp_path: Path,
+) -> None:
+    deployed, said = _run_reader_step(tmp_path, with_config=False)
+
+    assert deployed == ""
+    assert "skipping the reader Worker deploy" in said
+
+
+def test_promote_deploys_the_reader_for_a_version_with_a_reader_config(
+    tmp_path: Path,
+) -> None:
+    deployed, _ = _run_reader_step(tmp_path, with_config=True)
+
+    assert deployed.split() == [
+        "run",
+        "python",
+        "-m",
+        "pywrangler",
+        "deploy",
+        "--config",
+        "reader-worker.production.jsonc",
+    ]

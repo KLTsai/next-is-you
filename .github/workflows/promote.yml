@@ -133,8 +133,15 @@ jobs:
         run: uv run python -m pywrangler d1 migrations apply next-is-you-production --remote --config wrangler.production.jsonc
       # The reader Worker goes first: the main Worker's binding names it, and the
       # two can run different versions for a while (ADR 0008).
+      # A version from before the reader Worker (v0.6.0 and earlier) has no
+      # reader config; it is promoted or rolled back to without one (#357).
       - name: Deploy reader Worker
-        run: uv run python -m pywrangler deploy --config reader-worker.production.jsonc
+        run: |
+          if [ -f reader-worker.production.jsonc ]; then
+            uv run python -m pywrangler deploy --config reader-worker.production.jsonc
+          else
+            echo "No reader-worker.production.jsonc in this version: skipping the reader Worker deploy."
+          fi
       - name: Deploy Worker
         run: uv run python -m pywrangler deploy --config wrangler.production.jsonc --keep-vars
       # Runs only when every step above succeeded, so a failed deployment

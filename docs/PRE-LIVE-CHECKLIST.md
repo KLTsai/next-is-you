@@ -70,8 +70,11 @@ Staging is used by the captain alone. No family member is invited to it.
   size limit, for the picker, Start and the daily recheck. The reader runs in its
   own Worker ([ADR 0008](adr/0008-clinic-schedule-reader-runs-in-its-own-worker.md)).
   Evidence label live provider: the captain's pre-live read (#242) of the largest
-  offered clinic schedule page, with every reader invocation at or below 10 ms; and,
-  deployed, a reader forced over its memory limit leaves a running tick untouched.
+  offered clinic schedule page, with every reader invocation at or below 10 ms.
+  A reader forced over its memory limit leaves a running tick untouched: fixture/mock
+  (#342, #355). Its deployed check was waived by the captain on 2026-12-04, because
+  Staging is not live and the reader's hospital URL is fixed, so no synthetic page
+  can reach it (#352).
   #340 (local workerd) measured the single streamed read at 25 to 48.5 ms on 眼科
   and 81.1 to 152.5 ms on 內科, so the read needs bounded steps across alarms
   (#346, waiting on the captain), and the 10 ms check applies to each bounded step.

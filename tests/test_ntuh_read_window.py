@@ -138,5 +138,5 @@ async def test_a_visit_whose_clinic_never_called_ends_at_the_end_of_the_day():
     database, gate = await running_visit(source)
     await tick_every_minute(gate, taipei(12, 30), taipei(23, 59))
     (state,) = database.connection.execute("SELECT state FROM visits").fetchone()
-    assert state == "expired"
+    assert state == "ended"
     assert await kinds(gate) == []

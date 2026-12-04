@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { projectDashboardVisits } from "../src/dashboard-projection.js";
 
-const states = ["draft", "active", "stopping", "stopped", "expired"];
+const states = ["draft", "active", "stopping", "ended"];
 const visits = states.map((state, index) => ({
   id: `visit-${index}`,
   state,
@@ -19,11 +19,11 @@ const visits = states.map((state, index) => ({
 
 test("reminder list count includes retained states, excludes drafts, and stays total when states collapse", () => {
   const expanded = projectDashboardVisits(visits);
-  const collapsed = projectDashboardVisits(visits, ["active", "stopping", "stopped", "expired"]);
+  const collapsed = projectDashboardVisits(visits, ["active", "stopping", "ended"]);
 
   assert.equal(expanded.drafts.length, 1);
-  assert.equal(expanded.reminderCount, 4);
-  assert.deepEqual(expanded.reminders.map(({ state }) => state), ["active", "stopping", "stopped", "expired"]);
+  assert.equal(expanded.reminderCount, 3);
+  assert.deepEqual(expanded.reminders.map(({ state }) => state), ["active", "stopping", "ended"]);
   assert.equal(collapsed.visibleReminders.length, 0);
-  assert.equal(collapsed.reminderCount, 4);
+  assert.equal(collapsed.reminderCount, 3);
 });

@@ -148,7 +148,8 @@ def test_a_hidden_page_sends_nothing_and_polls_at_once_when_shown_again(organize
         jump(organizer, POLL_JUMP_MS)
     assert len(organizer.sent) == before
     # The stop finished while the page was hidden.
-    organizer.backend.visits[0]["state"] = "stopped"
+    organizer.backend.visits[0]["state"] = "ended"
+    organizer.backend.visits[0]["end_reason"] = "organizer_stopped"
     hide_the_page(organizer, False)
     expect(organizer.state(visit)).to_have_text("已停止")
     assert polls(organizer) >= 1
@@ -165,7 +166,8 @@ def test_a_failed_poll_shows_the_notice_the_waits_go_on_and_the_next_success_cle
         expect(organizer.state(visit)).to_have_text("停止中")
         expect_next_poll_after(organizer, 4000)
         organizer.expect_status(OUT_OF_DATE_TEXT)
-    organizer.backend.visits[0]["state"] = "stopped"
+    organizer.backend.visits[0]["state"] = "ended"
+    organizer.backend.visits[0]["end_reason"] = "organizer_stopped"
     expect_next_poll_after(organizer, 8000)
     organizer.expect_status_gone(OUT_OF_DATE_TEXT)
     expect(organizer.state(visit)).to_have_text("已停止")
@@ -207,7 +209,8 @@ def test_shown_again_while_typing_chinese_keeps_the_text_and_the_caret(organizer
     label.fill("媽媽")
     label.evaluate("field => field.setSelectionRange(1, 1)")
     hide_the_page(organizer, True)
-    organizer.backend.visits[0]["state"] = "stopped"
+    organizer.backend.visits[0]["state"] = "ended"
+    organizer.backend.visits[0]["end_reason"] = "organizer_stopped"
     hide_the_page(organizer, False)
     assert polls(organizer) >= 1
     expect(label).to_have_value("媽媽")

@@ -15,12 +15,20 @@ from next_is_you import visit_lifecycle
 from next_is_you.persistence import VisitRepository
 from visit_states import SEEDED_AT, add_draft, move_draft_to, send_in_flight
 
-STATES = ("draft", "active", "stopping", "stopped", "expired")
+STATES = ("draft", "active", "stopping", "ended")
 NOW = datetime(2026, 9, 27, 1, 0, tzinfo=timezone.utc)
 # 23:59 Asia/Taipei on the seeded visit day, and 48 hours after it.
 CUTOFF = datetime(2026, 9, 27, 15, 59, tzinfo=timezone.utc)
 DUE = datetime(2026, 9, 29, 15, 59, tzinfo=timezone.utc)
 SECOND = timedelta(seconds=1)
+# state, end reason, ended-at and deletion time of the two ends that exist today.
+STOPPED_END = (
+    "ended",
+    "organizer_stopped",
+    "2026-09-27T01:00:00Z",
+    "2026-09-29T01:00:00Z",
+)
+DAY_OVER_END = ("ended", "day_over", "2026-09-27T15:59:00Z", "2026-09-29T15:59:00Z")
 
 
 def others(*allowed: str) -> list[str]:
@@ -28,12 +36,15 @@ def others(*allowed: str) -> list[str]:
 
 
 async def visit_in(
-    state: str, *, recipient_ids: tuple[str, ...] = ("r1",)
+    state: str,
+    *,
+    recipient_ids: tuple[str, ...] = ("r1",),
+    end_reason: str = "organizer_stopped",
 ) -> tuple[LocalStore, VisitRepository]:
     store = LocalStore()
     repository = VisitRepository(store)
     await add_draft(store, recipient_ids=recipient_ids)
-    await move_draft_to(repository, state)
+    await move_draft_to(repository, state, end_reason=end_reason)
     return store, repository
 
 
@@ -50,9 +61,9 @@ def visit(store: LocalStore) -> dict:
     return dict(row) if row is not None else {}
 
 
-def ended(store: LocalStore) -> tuple[str, str | None, str | None]:
+def ended(store: LocalStore) -> tuple[str, str | None, str | None, str | None]:
     row = visit(store)
-    return row["state"], row["stopped_at"], row["delete_after"]
+    return row["state"], row["end_reason"], row["ended_at"], row["delete_after"]
 
 
 def settle(store: LocalStore) -> None:
@@ -113,9 +124,9 @@ async def test_stop_ends_a_running_visit_with_no_send_in_flight() -> None:
     store, repository = await visit_in("active")
 
     assert visit_lifecycle.can_stop("active")
-    assert await repository.lifecycle.stop("v1", NOW) == "stopped"
+    assert await repository.lifecycle.stop("v1", NOW) == "ended"
 
-    assert ended(store) == ("stopped", "2026-09-27T01:00:00Z", "2026-09-29T01:00:00Z")
+    assert ended(store) == STOPPED_END
 
 
 @pytest.mark.asyncio
@@ -125,7 +136,7 @@ async def test_stop_with_a_send_in_flight_waits_in_stopping() -> None:
 
     assert await repository.lifecycle.stop("v1", NOW) == "stopping"
 
-    assert ended(store) == ("stopping", None, None)
+    assert ended(store) == ("stopping", None, None, None)
 
 
 @pytest.mark.asyncio
@@ -134,9 +145,9 @@ async def test_stop_again_on_a_stopping_visit_ends_it_once_the_send_settled() ->
     settle(store)
 
     assert visit_lifecycle.can_stop("stopping")
-    assert await repository.lifecycle.stop("v1", NOW) == "stopped"
+    assert await repository.lifecycle.stop("v1", NOW) == "ended"
 
-    assert ended(store) == ("stopped", "2026-09-27T01:00:00Z", "2026-09-29T01:00:00Z")
+    assert ended(store) == STOPPED_END
 
 
 @pytest.mark.asyncio
@@ -150,26 +161,36 @@ async def test_stop_again_with_the_send_still_in_flight_writes_nothing() -> None
 
 
 @pytest.mark.asyncio
-async def test_a_repeated_stop_answers_stopped_and_writes_nothing() -> None:
-    store, repository = await visit_in("stopped")
+async def test_a_repeated_stop_answers_ended_and_writes_nothing() -> None:
+    store, repository = await visit_in("ended")
     before = stored(store)
 
-    assert visit_lifecycle.can_stop("stopped")
-    assert await repository.lifecycle.stop("v1", NOW) == "stopped"
+    assert visit_lifecycle.can_stop("ended")
+    assert await repository.lifecycle.stop("v1", NOW) == "ended"
 
     assert stored(store) == before
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("state", ["draft", "expired"])
-async def test_stop_is_refused_and_writes_nothing(state: str) -> None:
-    store, repository = await visit_in(state)
+async def test_stop_of_a_draft_is_refused_and_writes_nothing() -> None:
+    store, repository = await visit_in("draft")
     before = stored(store)
 
-    assert not visit_lifecycle.can_stop(state)
-    assert await repository.lifecycle.stop("v1", NOW) == state
+    assert not visit_lifecycle.can_stop("draft")
+    assert await repository.lifecycle.stop("v1", NOW) == "draft"
 
     assert stored(store) == before
+
+
+@pytest.mark.asyncio
+async def test_stop_of_a_day_over_visit_answers_ended_and_keeps_its_reason() -> None:
+    store, repository = await visit_in("ended", end_reason="day_over")
+    before = stored(store)
+
+    assert await repository.lifecycle.stop("v1", NOW) == "ended"
+
+    assert stored(store) == before
+    assert visit(store)["end_reason"] == "day_over"
 
 
 @pytest.mark.asyncio
@@ -199,11 +220,11 @@ async def test_stop_during_a_send_closes_the_visit_to_new_sends(state: str) -> N
 
     assert await repository.lifecycle.request_stop_during_send("v1")
 
-    assert ended(store) == ("stopping", None, None)
+    assert ended(store) == ("stopping", None, None, None)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("state", ["draft", "active", "stopped", "expired"])
+@pytest.mark.parametrize("state", ["draft", "active", "ended"])
 async def test_stop_during_a_send_is_refused_without_one_and_writes_nothing(
     state: str,
 ) -> None:
@@ -225,7 +246,7 @@ async def test_finalizing_a_stop_ends_the_visit_once_its_send_settles() -> None:
 
     assert await repository.lifecycle.finalize_stops(NOW) == 1
 
-    assert ended(store) == ("stopped", "2026-09-27T01:00:00Z", "2026-09-29T01:00:00Z")
+    assert ended(store) == STOPPED_END
 
 
 @pytest.mark.asyncio
@@ -261,7 +282,7 @@ async def test_the_day_over_end_starts_at_the_cutoff() -> None:
 
     assert await repository.lifecycle.end_day_over_visits(CUTOFF) == 1
 
-    assert ended(store) == ("expired", "2026-09-27T15:59:00Z", "2026-09-29T15:59:00Z")
+    assert ended(store) == DAY_OVER_END
 
 
 @pytest.mark.asyncio
@@ -271,7 +292,7 @@ async def test_a_day_over_end_found_late_counts_from_the_visit_days_cutoff() -> 
     late = CUTOFF + timedelta(days=1)
     assert await repository.lifecycle.end_day_over_visits(late) == 1
 
-    assert ended(store) == ("expired", "2026-09-27T15:59:00Z", "2026-09-29T15:59:00Z")
+    assert ended(store) == DAY_OVER_END
 
 
 @pytest.mark.asyncio
@@ -356,9 +377,11 @@ async def test_a_refused_removal_state_writes_nothing(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("state", ["stopped", "expired"])
-async def test_an_ended_visit_is_deleted_once_its_48_hours_run_out(state: str) -> None:
-    store, repository = await visit_in(state)
+@pytest.mark.parametrize("end_reason", ["organizer_stopped", "day_over"])
+async def test_an_ended_visit_is_deleted_once_its_48_hours_run_out(
+    end_reason: str,
+) -> None:
+    store, repository = await visit_in("ended", end_reason=end_reason)
     due = datetime.fromisoformat(visit(store)["delete_after"])
     before = stored(store)
     assert await repository.lifecycle.delete_expired_visits(due - SECOND) == 0
@@ -428,7 +451,7 @@ async def test_the_draft_deletion_never_takes_a_started_visit(state: str) -> Non
 async def test_a_stop_rule_without_active_leaves_a_running_visit(monkeypatch) -> None:
     store, repository = await visit_in("active")
     before = stored(store)
-    monkeypatch.setattr(visit_lifecycle, "STOP_ACCEPTS", ("stopping", "stopped"))
+    monkeypatch.setattr(visit_lifecycle, "STOP_ACCEPTS", ("stopping", "ended"))
 
     assert await repository.lifecycle.stop("v1", NOW) == "active"
 

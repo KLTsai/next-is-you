@@ -45,7 +45,7 @@ async def stopped_visit_and_expired_draft(
     environment could hold after a restore of rehearsal data."""
     rehearsal = make_gate(database, storage)
     await seed(rehearsal)
-    assert await rehearsal.stop_visit("v1", STOPPED_AT) == "stopped"
+    assert await rehearsal.stop_visit("v1", STOPPED_AT) == "ended"
     await insert_expired_draft(database)
 
 

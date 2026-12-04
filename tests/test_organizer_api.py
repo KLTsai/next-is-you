@@ -76,7 +76,7 @@ class Gate:
         return scripted.get(visit_id, {"error": "observation_unavailable"})
 
     async def stop_visit(self, visit_id: str, _now: str):
-        return "stopped" if visit_id == "existing" else None
+        return "ended" if visit_id == "existing" else None
 
 
 def make_client():

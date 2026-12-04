@@ -103,7 +103,7 @@ async def test_start_succeeds_after_the_running_visit_is_stopped():
     now = preflight_now().isoformat()
     assert await gate.start_visit("draft", now) == REFUSED
 
-    assert await gate.stop_visit("running", now) == "stopped"
+    assert await gate.stop_visit("running", now) == "ended"
     result = await gate.start_visit("draft", now)
 
     assert result == {"state": "active"}

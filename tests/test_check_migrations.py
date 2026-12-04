@@ -191,7 +191,7 @@ def test_a_new_migration_with_a_risk_header_passes(tmp_path: Path) -> None:
 def _migrations_with_visits_check_edited(tmp_path: Path, old: str, new: str) -> Path:
     directory = tmp_path / "migrations"
     shutil.copytree(ROOT / "migrations", directory)
-    rebuild = directory / "0010_clinic_not_started_reason.sql"
+    rebuild = directory / "0011_visit_ended_state.sql"
     text = rebuild.read_text(encoding="utf-8")
     assert old in text
     rebuild.write_text(text.replace(old, new, 1), encoding="utf-8")

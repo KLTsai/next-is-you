@@ -58,6 +58,8 @@ async def organizer(
 
 async def visit_in(
     state: str,
+    *,
+    end_reason: str = "organizer_stopped",
 ) -> tuple[LocalD1, SystemSendGate, VisitRepository]:
     """A visit of two recipients, with the gate holding its send record."""
     database = LocalD1()
@@ -65,7 +67,7 @@ async def visit_in(
     store = LocalStore(database)
     repository = VisitRepository(store)
     await add_draft(store, recipient_ids=("r1", "r2"))
-    await move_draft_to(repository, state)
+    await move_draft_to(repository, state, end_reason=end_reason)
     return database, gate, repository
 
 
@@ -77,7 +79,7 @@ async def visit_in(
 async def test_the_gate_and_the_stop_routes_follow_the_stop_rule(
     monkeypatch, changed: bool
 ) -> None:
-    database, gate, _ = await visit_in("stopped")
+    database, gate, _ = await visit_in("ended")
     http, headers = await organizer(database, gate)
     if changed:
         monkeypatch.setattr(visit_lifecycle, "STOP_ACCEPTS", ("active", "stopping"))
@@ -88,7 +90,7 @@ async def test_the_gate_and_the_stop_routes_follow_the_stop_rule(
         for path in ("/api/organizer/visits/v1/stop", "/api/visits/v1/stop")
     ]
 
-    assert from_gate == ("invalid_lifecycle_state" if changed else "stopped")
+    assert from_gate == ("invalid_lifecycle_state" if changed else "ended")
     assert [answer.status_code for answer in answers] == [409 if changed else 200] * 2
 
 
@@ -111,9 +113,9 @@ async def test_the_gate_and_the_removal_route_follow_the_removal_rule(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("state", ["stopped", "expired"])
-async def test_an_ended_visit_is_never_reopened_for_correction(state: str) -> None:
-    database, gate, _ = await visit_in(state)
+@pytest.mark.parametrize("end_reason", ["organizer_stopped", "day_over"])
+async def test_an_ended_visit_is_never_reopened_for_correction(end_reason: str) -> None:
+    database, gate, _ = await visit_in("ended", end_reason=end_reason)
     http, headers = await organizer(database, gate)
     before = database.connection.execute("SELECT * FROM visits").fetchall()
     body = {
@@ -177,9 +179,9 @@ async def running_visit() -> tuple[LocalD1, LocalDurableStorage, SystemSendGate]
     return database, storage, gate
 
 
-def end_of(database: LocalD1) -> tuple[str, str, str]:
+def end_of(database: LocalD1) -> tuple[str, ...]:
     row = database.connection.execute(
-        "SELECT state, stopped_at, delete_after FROM visits WHERE id = 'v1'"
+        "SELECT state, end_reason, ended_at, delete_after FROM visits WHERE id = 'v1'"
     ).fetchone()
     return tuple(row)
 
@@ -203,10 +205,11 @@ async def assert_send_record_is_saved(
 async def test_a_stop_ends_through_the_end_step() -> None:
     database, storage, gate = await running_visit()
 
-    assert await gate.stop_visit("v1", BEFORE_CUTOFF) == "stopped"
+    assert await gate.stop_visit("v1", BEFORE_CUTOFF) == "ended"
 
     assert end_of(database) == (
-        "stopped",
+        "ended",
+        "organizer_stopped",
         "2026-09-27T13:00:00Z",
         "2026-09-29T13:00:00Z",
     )
@@ -227,7 +230,8 @@ async def test_a_stop_during_a_send_ends_through_the_end_step_once_it_settles() 
 
     assert result["held"] is False
     assert end_of(database) == (
-        "stopped",
+        "ended",
+        "organizer_stopped",
         "2026-09-27T13:00:00Z",
         "2026-09-29T13:00:00Z",
     )
@@ -267,7 +271,8 @@ async def test_every_day_over_call_site_ends_through_the_end_step(site: str) -> 
     assert result["requests_started"] == 0
     assert (result["visits_expired"], result["closed"]) == (expired, closed)
     assert end_of(database) == (
-        "expired",
+        "ended",
+        "day_over",
         "2026-09-27T15:59:00Z",
         "2026-09-29T15:59:00Z",
     )

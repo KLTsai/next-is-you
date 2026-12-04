@@ -116,8 +116,8 @@ def test_withdrawing_recipient_cascades_identity_linked_events(database):
         "VALUES ('r1', 'line-subject-1', 'Family A', '2026-09-27T09:00:00+08:00', '2026-09-27T09:00:00+08:00')"
     )
     database.execute(
-        "INSERT INTO visits (id, hospital, visit_date, department_code, clinic_code, clinic_session, patient_number, state, created_at) "
-        "VALUES ('v1', 'ntuh-main', '2026-09-27', 'MED', 'MED-101', 'afternoon', 85, 'stopped', '2026-09-27T09:00:00+08:00')"
+        "INSERT INTO visits (id, hospital, visit_date, department_code, clinic_code, clinic_session, patient_number, state, end_reason, created_at) "
+        "VALUES ('v1', 'ntuh-main', '2026-09-27', 'MED', 'MED-101', 'afternoon', 85, 'ended', 'organizer_stopped', '2026-09-27T09:00:00+08:00')"
     )
     database.execute(
         "INSERT INTO visit_recipients (visit_id, recipient_id, selected_at) "

@@ -269,10 +269,10 @@ async def test_stop_after_start_behaves_as_it_does_for_any_hospital() -> None:
 
     stopped = await gate.stop_visit("v", NOW.isoformat())
 
-    assert stopped == "stopped"
-    assert row(database)[0] == "stopped"
+    assert stopped == "ended"
+    assert row(database)[0] == "ended"
     # Stopping reads nothing from the hospital and messages nobody.
     assert source.requests == requests_after_start
     assert event_count(database) == 0
     # Stop is idempotent, as for every hospital.
-    assert await gate.stop_visit("v", NOW.isoformat()) == "stopped"
+    assert await gate.stop_visit("v", NOW.isoformat()) == "ended"

@@ -454,8 +454,8 @@ async def test_restarted_invocation_recovers_inflight_and_reuses_retry_key() -> 
     ("when", "expected_requests", "expected_state"),
     [
         ("2026-09-27T15:58:59Z", 1, "active"),
-        ("2026-09-27T15:59:00Z", 0, "expired"),
-        ("2026-09-27T15:59:01Z", 0, "expired"),
+        ("2026-09-27T15:59:00Z", 0, "ended"),
+        ("2026-09-27T15:59:01Z", 0, "ended"),
     ],
 )
 async def test_taipei_cutoff_blocks_new_request_at_and_after_boundary(
@@ -510,7 +510,7 @@ async def test_stop_transitions_to_stopping_during_active_request_and_blocks_lat
         database.connection.execute(
             "SELECT state FROM visits WHERE id = 'v1'"
         ).fetchone()[0]
-        == "stopped"
+        == "ended"
     )
     assert (await tick(gate, "2026-09-27T13:02:00Z"))["held"] is False
     assert len((await gate.test_snapshot())["line_requests"]) == 1
@@ -698,7 +698,7 @@ async def test_close_wins_ordering_and_no_request_begins_after_close() -> None:
     await seed(gate)
     await set_checked_in(gate, 12)
 
-    assert await gate.stop_visit("v1", "2026-09-27T13:00:00Z") == "stopped"
+    assert await gate.stop_visit("v1", "2026-09-27T13:00:00Z") == "ended"
     await tick(gate, "2026-09-27T13:01:00Z")
     snapshot = await gate.test_snapshot()
     assert snapshot["line_requests"] == []
@@ -837,7 +837,7 @@ async def test_cutoff_rechecked_after_durable_pre_request_work() -> None:
         database.connection.execute(
             "SELECT state FROM visits WHERE id = 'v1'"
         ).fetchone()[0]
-        == "expired"
+        == "ended"
     )
 
 
@@ -915,7 +915,7 @@ async def test_start_gate_requires_fresh_exact_trusted_observation_and_freezes_r
     visit = await repository.get_visit("draft-start")
     assert visit["state"] == "active" and visit["roster_frozen"] == 1
     # Only one visit runs at a time (#172): free the slot for the next Start.
-    assert await gate.stop_visit("draft-start", timestamp.isoformat()) == "stopped"
+    assert await gate.stop_visit("draft-start", timestamp.isoformat()) == "ended"
 
     class MismatchedReader:
         async def observe(self, scope, now):
@@ -1211,7 +1211,7 @@ async def finished_visit_with_history(database: LocalD1) -> SystemSendGate:
     await set_checked_in(gate, 12)
     await tick(gate, "2026-09-27T13:00:00Z")
     assert await reminder_count(database, "done") == 1
-    assert await gate.stop_visit("done", "2026-09-27T13:01:00Z") == "stopped"
+    assert await gate.stop_visit("done", "2026-09-27T13:01:00Z") == "ended"
     return gate
 
 
@@ -1235,7 +1235,9 @@ async def test_a_finished_visit_restored_to_active_still_holds_sending() -> None
     gate = await finished_visit_with_history(database)
 
     # A D1 restore brings the visit back: it could send again, so it is caught.
-    database.connection.execute("UPDATE visits SET state = 'active' WHERE id = 'done'")
+    database.connection.execute(
+        "UPDATE visits SET state = 'active', end_reason = NULL WHERE id = 'done'"
+    )
     result = await tick(gate, "2026-09-27T13:02:00Z")
 
     assert result["held"] is True

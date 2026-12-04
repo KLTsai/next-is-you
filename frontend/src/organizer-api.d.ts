@@ -1,7 +1,8 @@
 export type Hospital = string;
 export type Session = "morning" | "afternoon" | "evening";
 export type SourceCapability = "full_schedule" | "current_number_only" | "unsupported";
-export type VisitState = "draft" | "active" | "stopping" | "stopped" | "expired";
+export type EndReason = "organizer_stopped" | "day_over" | "number_left_list" | "clinic_quiet" | "recipients_removed";
+export type VisitState = "draft" | "active" | "stopping" | "ended";
 
 export interface SupportedDepartment {
   code: string;
@@ -68,6 +69,7 @@ export interface OrganizerVisit {
   clinic_code: string;
   session: "morning" | "afternoon" | "evening";
   state: VisitState;
+  end_reason?: EndReason | null;
   patient_number?: number;
   observation: { highest_called: number | null; checked_at: string | null };
   source_read: { status: SourceReadStatus; reason: SourceReadReason };
@@ -103,7 +105,7 @@ export function getVisitCorrection(id: string, options?: object): Promise<{ pati
 export function createVisit(input: VisitInput, options?: object): Promise<{ id: string; state: "draft" }>;
 export function updateVisit(id: string, input: VisitInput, options?: object): Promise<{ id: string; state: "draft" }>;
 export function startVisit(id: string, options?: object): Promise<{ state: "active" }>;
-export function stopVisit(id: string, options?: object): Promise<{ state: "stopping" | "stopped" }>;
+export function stopVisit(id: string, options?: object): Promise<{ state: "stopping" | "ended" }>;
 export function removeVisitRecipient(visitId: string, recipientId: string, options?: object): Promise<null>;
 export function createInvitation(memberLabel: string, options?: object): Promise<{ invitation_url: string; expires_at: string }>;
 export function withdrawMember(recipientId: string, options?: object): Promise<null>;

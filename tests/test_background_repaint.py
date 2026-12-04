@@ -216,7 +216,8 @@ def test_calendar_stays_open_when_the_visit_finishes_stopping(dist, screen):
         app.add_stopping_visit()
         app.open()
         app.open_calendar()
-        app.visits[0]["state"] = "stopped"
+        app.visits[0]["state"] = "ended"
+        app.visits[0]["end_reason"] = "organizer_stopped"
         app.wait_for_polls(1)
         app.page.wait_for_timeout(600)
         assert app.calendar_is_open()
@@ -290,7 +291,8 @@ def test_visit_that_finishes_stopping_is_shown_without_a_reload(dist, screen):
         app.add_stopping_visit()
         app.open()
         expect(app.page.get_by_text("已停止")).to_have_count(0)
-        app.visits[0]["state"] = "stopped"
+        app.visits[0]["state"] = "ended"
+        app.visits[0]["end_reason"] = "organizer_stopped"
         app.wait_for_polls(1)
         expect(app.page.get_by_text("已停止").first).to_be_visible()
 
@@ -302,7 +304,8 @@ def test_dropdown_stays_open_while_a_visit_is_stopping(dist, screen):
         dropdown = app.page.locator('#visit-form select[name="department_code"]')
         dropdown.click()
         assert dropdown.evaluate("field => field.matches(':open')")
-        app.visits[0]["state"] = "stopped"
+        app.visits[0]["state"] = "ended"
+        app.visits[0]["end_reason"] = "organizer_stopped"
         app.wait_for_polls(1)
         app.page.wait_for_timeout(600)
         assert dropdown.evaluate("field => field.matches(':open')")

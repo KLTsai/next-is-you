@@ -26,6 +26,35 @@ SECTIONS = (
 )
 
 
+ENDED_MIGRATION = "0011_visit_ended_state.sql"
+_END_REASON = {"stopped": "organizer_stopped", "expired": "day_over"}
+
+
+def _expected_after(name: str, rows: list[dict], migration: str) -> list[dict]:
+    """The rows a table should hold after `migration`, from its rows before.
+
+    Every migration keeps rows as they were, except 0011 (#360), which merges
+    `stopped` and `expired` into `ended` and renames `stopped_at`.
+    """
+    if migration != ENDED_MIGRATION:
+        return rows
+    if name == "visits":
+        expected = []
+        for row in rows:
+            row = dict(row)
+            if "stopped_at" in row:
+                row["ended_at"] = row.pop("stopped_at")
+            reason = _END_REASON.get(row.get("state"))
+            row["end_reason"] = reason
+            if reason:
+                row["state"] = "ended"
+            expected.append(row)
+        return expected
+    if name == "outbound_events":
+        return [{**row, "cancel_cause": None} for row in rows]
+    return rows
+
+
 def compare(before: list[dict], after: list[dict], migration: str) -> list[str]:
     if len(before) != len(SECTIONS) or len(after) != len(SECTIONS):
         return [f"expected {len(SECTIONS)} result sets from snapshot.sql"]
@@ -42,7 +71,7 @@ def compare(before: list[dict], after: list[dict], migration: str) -> list[str]:
         elif name == "foreign_key_check":
             if new_rows:
                 problems.append(f"foreign key violations after: {new_rows}")
-        elif old_rows != new_rows:
+        elif (old_rows := _expected_after(name, old_rows, migration)) != new_rows:
             missing = [row for row in old_rows if row not in new_rows]
             problems.append(
                 f"{name}: {len(missing)} row(s) missing or changed, "

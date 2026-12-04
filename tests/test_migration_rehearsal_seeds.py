@@ -13,11 +13,13 @@ SEEDS = ROOT / "scripts" / "migration-rehearsal"
 TABLES = ("recipients", "visits", "visit_recipients", "outbound_events")
 
 
-def _database():
+def _database(before="9999"):
+    """A database migrated up to, not including, the migration numbered `before`."""
     connection = sqlite3.connect(":memory:")
     connection.execute("PRAGMA foreign_keys = ON")
     for migration in MIGRATIONS:
-        connection.executescript(migration.read_text(encoding="utf-8"))
+        if migration.name[:4] < before:
+            connection.executescript(migration.read_text(encoding="utf-8"))
     return connection
 
 
@@ -25,9 +27,24 @@ def _seed(connection, name):
     connection.executescript((SEEDS / f"{name}_seed.sql").read_text(encoding="utf-8"))
 
 
-def _rows(connection):
+ID_COLUMN = {
+    "recipients": "id",
+    "visits": "id",
+    "visit_recipients": "visit_id",
+    "outbound_events": "id",
+}
+
+
+def _rows(connection, *, rehearsal):
+    """Every row of the rehearsal's own ids, or of every other id."""
+    test = "GLOB" if rehearsal else "NOT GLOB"
     return {
-        table: sorted(connection.execute(f"SELECT * FROM {table}").fetchall(), key=repr)
+        table: sorted(
+            connection.execute(
+                f"SELECT * FROM {table} WHERE {ID_COLUMN[table]} {test} 'rehearsal-*'"
+            ).fetchall(),
+            key=repr,
+        )
         for table in TABLES
     }
 
@@ -61,25 +78,34 @@ def _insert_real_rows(connection):
 
 
 def _rows_seeded_alone(name):
-    connection = _database()
+    # Each seed targets the schema its migration starts from.
+    connection = _database(before=name)
     _seed(connection, name)
-    return _rows(connection)
+    return _rows(connection, rehearsal=True)
 
 
 def test_each_seed_replaces_earlier_rehearsal_rows_and_keeps_real_ones():
-    connection = _database()
-    _insert_real_rows(connection)
-    real = _rows(connection)
-
-    # Every seed in order, then an older one over a newer one's rows, as when
-    # a migration is rehearsed again after a later rehearsal.
     names = sorted(
         seed.name.removesuffix("_seed.sql") for seed in SEEDS.glob("*_seed.sql")
     )
-    for name in [*names, names[-2]]:
+    # One database walks through every migration, as Staging does: each seed
+    # runs on the schema its migration starts from, over the rehearsal rows the
+    # earlier seeds left and the migrations carried forward.
+    connection = _database(before=names[0])
+    _insert_real_rows(connection)
+    real = _rows(connection, rehearsal=False)
+    pending = [m for m in MIGRATIONS if m.name[:4] >= names[0]]
+    for name in names:
+        while pending[0].name[:4] < name:
+            connection.executescript(pending.pop(0).read_text(encoding="utf-8"))
         _seed(connection, name)
-        seeded = _rows_seeded_alone(name)
-        assert _rows(connection) == {
-            table: sorted(real[table] + seeded[table], key=repr) for table in TABLES
-        }, name
+        assert _rows(connection, rehearsal=True) == _rows_seeded_alone(name), name
+        assert _rows(connection, rehearsal=False) == real, name
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+        # Seeding the same migration again changes nothing.
+        _seed(connection, name)
+        assert _rows(connection, rehearsal=True) == _rows_seeded_alone(name), name
+        # The real rows move through the migrations like any other row.
+        assert pending[0].name[:4] == name
+        connection.executescript(pending.pop(0).read_text(encoding="utf-8"))
+        real = _rows(connection, rehearsal=False)

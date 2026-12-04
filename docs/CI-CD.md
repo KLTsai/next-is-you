@@ -708,6 +708,15 @@ shape first, remove the old one in a later version.
 Migrations `0001` to `0007` were applied before this rule and stay as they are.
 Do not edit an applied migration, not even to add comments.
 
+A migration that rewrites what the send gate's scheduler ledger digest covers
+(the non-draft visits and their state columns) leaves the digest stored in the
+Durable Object out of step, and the next tick holds sending with a ledger
+mismatch. `0011` is one: Promote it only while production holds no non-draft
+visit. If sending is held with a ledger mismatch anyway, the captain checks the
+visits and releases the hold with the existing reconciliation resume
+(`POST /api/organizer/scheduler/resume` with `{"reconciled":true}`, see
+[Stop, failure recovery and rollback](HTTPS-SERVICE.md#stop-failure-recovery-and-rollback)).
+
 ### Staging rehearsal
 
 For a migration whose class needs one. Staging holds only synthetic data, so the

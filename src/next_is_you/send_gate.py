@@ -19,7 +19,7 @@ from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.storage import TAIPEI, Statement
 from next_is_you.visit_lifecycle import (
     ACTIVE,
-    STOPPED,
+    ENDED,
     STOPPING,
     can_start,
     can_stop,
@@ -230,7 +230,7 @@ class SystemSendGate(_DurableObjectBase):
         A refusal code the catalog does not list raises.
         """
         answer = await self._stop_visit(visit_id, _datetime(now))
-        if answer is None or answer in {STOPPING, STOPPED}:
+        if answer is None or answer in {STOPPING, ENDED}:
             return answer
         return RefusalCode(answer).value
 

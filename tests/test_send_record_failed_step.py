@@ -52,11 +52,11 @@ PAST_CUTOFF = "2026-09-27T16:00:00Z"
 
 # Statements, named by what they do. Matched with whitespace collapsed.
 FIND_STOPPING = "SELECT id FROM visits WHERE state = 'stopping'"
-FINISH_STOP = "UPDATE visits SET state = 'stopped'"
+FINISH_STOP = "UPDATE visits SET state = 'ended'"
 FIND_DAY_OVER = "SELECT id, visit_date FROM visits WHERE state = 'active'"
 ERASE_WITHDRAWN = "DELETE FROM recipients WHERE active = 0 AND consented_at IS NOT NULL"
 ERASE_PENDING = "DELETE FROM recipients WHERE active = 0 AND consented_at IS NULL"
-DELETE_ENDED = "DELETE FROM visits WHERE state IN ('stopped', 'expired')"
+DELETE_ENDED = "DELETE FROM visits WHERE state = 'ended'"
 ACTIVE_ROWS = "SELECT v.*, r.id AS recipient_id"
 EVENT_KINDS = "SELECT recipient_id, event_kind, outcome FROM outbound_events"
 RETRYABLE_FOR_VISIT = "SELECT e.*, r.line_subject FROM outbound_events"
@@ -237,7 +237,7 @@ async def test_tick_fails_after_finishing_a_stop() -> None:
 
     await failing_tick(database, gate, FIND_DAY_OVER, LATER)
 
-    assert database.state() == "stopped"
+    assert database.state() == "ended"
     await assert_not_interrupted(gate)
 
 
@@ -247,7 +247,7 @@ async def test_tick_fails_after_ending_a_visit_whose_day_is_over() -> None:
 
     await failing_tick(database, gate, ERASE_WITHDRAWN, CUTOFF)
 
-    assert database.state() == "expired"
+    assert database.state() == "ended"
     await assert_not_interrupted(gate, PAST_CUTOFF)
 
 
@@ -265,7 +265,7 @@ async def test_tick_fails_after_erasing_settled_withdrawals() -> None:
 @pytest.mark.asyncio
 async def test_tick_fails_after_deleting_an_ended_visit() -> None:
     database, gate = await running()
-    assert await gate.stop_visit("v1", LATER) == "stopped"
+    assert await gate.stop_visit("v1", LATER) == "ended"
 
     await failing_tick(database, gate, ACTIVE_ROWS, "2026-09-29T13:01:00Z")
 
@@ -318,7 +318,7 @@ async def test_tick_fails_after_ending_a_visit_between_reads(monkeypatch) -> Non
 
     await failing_tick(database, gate, EVENT_KINDS, None)
 
-    assert database.state("v1") == "expired"
+    assert database.state("v1") == "ended"
     await assert_not_interrupted(gate, PAST_CUTOFF)
 
 
@@ -341,7 +341,7 @@ async def test_tick_fails_after_ending_a_visit_instead_of_sending(monkeypatch) -
     with contextlib.suppress(StorageFailed):
         await gate.scheduled_tick(None)
 
-    assert database.state() == "expired"
+    assert database.state() == "ended"
     assert await sent(gate) == []
     await assert_not_interrupted(gate, PAST_CUTOFF)
 
@@ -368,7 +368,7 @@ async def test_tick_fails_while_abandoning_an_attempt_at_the_cutoff(
 
     await failing_tick(database, gate, ABORT_ATTEMPT, None)
 
-    assert database.state() == "expired"
+    assert database.state() == "ended"
     assert await sent(gate) == []
     await assert_not_interrupted(gate, PAST_CUTOFF)
 
@@ -475,9 +475,9 @@ async def test_stop_fails_after_closing_the_visit(fragment: str) -> None:
 
     await failing_request(database, gate, fragment, "/api/organizer/visits/v1/stop")
 
-    assert database.state() in {"stopping", "stopped"}
+    assert database.state() in {"stopping", "ended"}
     await assert_not_interrupted(gate)
-    assert database.state() == "stopped"
+    assert database.state() == "ended"
     assert await sent(gate) == []
 
 
@@ -662,7 +662,7 @@ async def test_start_fails_after_starting_the_visit(
     monkeypatch, changes: dict[str, str], fragment: str
 ) -> None:
     database, gate = await running()
-    assert await gate.stop_visit("v1", NOW) == "stopped"
+    assert await gate.stop_visit("v1", NOW) == "ended"
     if "hospital" in changes:
         use_scheduled_hospital(monkeypatch, gate)
     async with organizer(database, gate) as http:
@@ -730,7 +730,7 @@ async def test_outside_change_before_an_organizer_action_interrupts() -> None:
 @pytest.mark.asyncio
 async def test_outside_change_before_a_start_refuses_it_and_interrupts() -> None:
     database, gate = await running()
-    assert await gate.stop_visit("v1", NOW) == "stopped"
+    assert await gate.stop_visit("v1", NOW) == "ended"
     async with organizer(database, gate) as http:
         visit_id = await create_draft(http, database)
         database.sql(CHANGE)

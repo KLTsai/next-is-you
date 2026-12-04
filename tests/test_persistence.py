@@ -140,9 +140,10 @@ async def test_stop_waits_for_inflight_send_before_terminal_retention_clock() ->
     )
     assert await repo.lifecycle.finalize_stops(at("2026-09-27T01:02:00Z")) == 1
     visit = store.connection.execute(
-        "SELECT state, delete_after FROM visits WHERE id = 'v1'"
+        "SELECT state, end_reason, delete_after FROM visits WHERE id = 'v1'"
     ).fetchone()
-    assert visit["state"] == "stopped"
+    assert visit["state"] == "ended"
+    assert visit["end_reason"] == "organizer_stopped"
     assert visit["delete_after"] == "2026-09-29T01:02:00Z"
     assert await repo.lifecycle.delete_expired_visits(at("2026-09-29T01:01:59Z")) == 0
     assert await repo.lifecycle.delete_expired_visits(at("2026-09-29T01:02:00Z")) == 1
@@ -161,10 +162,11 @@ async def test_cutoff_is_based_on_taipei_2359_and_retains_terminal_data_48_hours
     assert await repo.lifecycle.end_day_over_visits(at("2026-09-27T15:58:00Z")) == 0
     assert await repo.lifecycle.end_day_over_visits(at("2026-09-27T16:00:00Z")) == 1
     visit = store.connection.execute(
-        "SELECT state, stopped_at, delete_after FROM visits WHERE id = 'v1'"
+        "SELECT state, end_reason, ended_at, delete_after FROM visits WHERE id = 'v1'"
     ).fetchone()
-    assert visit["state"] == "expired"
-    assert visit["stopped_at"] == "2026-09-27T15:59:00Z"
+    assert visit["state"] == "ended"
+    assert visit["end_reason"] == "day_over"
+    assert visit["ended_at"] == "2026-09-27T15:59:00Z"
     assert visit["delete_after"] == "2026-09-29T15:59:00Z"
 
     assert await repo.lifecycle.delete_expired_visits(at("2026-09-29T15:58:59Z")) == 0

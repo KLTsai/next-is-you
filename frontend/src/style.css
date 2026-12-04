@@ -100,7 +100,7 @@ h3 { margin-bottom: 0; font-size: 1.05rem; }
 .state-draft { color: #72551d; background: #fff1cf; }
 .state-active { color: #205c43; background: #e0f2e6; }
 .state-stopping { color: #7b4e16; background: #fff0dc; }
-.state-stopped, .state-terminal { color: #58645d; background: #ecf0ed; }
+.state-terminal { color: #58645d; background: #ecf0ed; }
 .details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 25px; margin: 22px 0 0; }
 .details > div { min-width: 0; border-top: 1px solid #edf1ee; padding: 13px 0; }
 .details dt { margin-bottom: 5px; color: #718077; font-size: .78rem; font-weight: 700; }

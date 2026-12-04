@@ -92,7 +92,7 @@ test("draft create, edit, Start, and Stop use approved routes and CSRF", async (
   const calls = [];
   const fetcher = async (path, options) => {
     calls.push([path, options]);
-    return response(path.endsWith("/start") ? { state: "active" } : path.endsWith("/stop") ? { state: "stopped" } : { id: "v1", state: "draft" }, path === "/api/organizer/visits" ? 201 : 200);
+    return response(path.endsWith("/start") ? { state: "active" } : path.endsWith("/stop") ? { state: "ended" } : { id: "v1", state: "draft" }, path === "/api/organizer/visits" ? 201 : 200);
   };
   await createVisit(draftInput, { fetcher, csrfToken: "csrf-local" });
   await updateVisit("v1", draftInput, { fetcher, csrfToken: "csrf-local" });

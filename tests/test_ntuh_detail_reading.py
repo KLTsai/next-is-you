@@ -1053,7 +1053,7 @@ async def test_a_failing_cleanup_never_stops_the_tick(monkeypatch, capsys):
     monkeypatch.setattr("next_is_you.send_gate.forget_other_days", boom)
     await gate.scheduled_tick((taipei(0, 1) + timedelta(days=1)).isoformat())
     state = database.connection.execute("SELECT state FROM visits").fetchone()[0]
-    assert state == "expired"
+    assert state == "ended"
     assert "forget_other_days_failed" in capsys.readouterr().out
 
 

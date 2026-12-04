@@ -140,7 +140,7 @@ class VisitRepository:
         return await self._store.fetch_all(
             Statement(
                 """SELECT v.id, v.hospital, v.visit_date, v.department_code, v.clinic_code,
-                v.clinic_session, v.patient_number, v.state, v.near_last_current_number, v.latest_observed_at,
+                v.clinic_session, v.patient_number, v.state, v.end_reason, v.near_last_current_number, v.latest_observed_at,
                 v.latest_source_read_status, v.latest_source_read_reason,
                 vr.recipient_id, r.display_name,
                 SUM(CASE WHEN e.outcome NOT IN ('superseded', 'skipped') THEN 1 ELSE 0 END) AS notification_count,
@@ -265,7 +265,7 @@ class VisitRepository:
     ) -> str:
         """Fingerprint D1 state that can affect future sends or sent-event dedupe.
 
-        Stopped and expired visits stay in it, though an ended visit is final and
+        Ended visits stay in it, though an ended visit is final and
         sends nothing more (ADR 0009, #359): a change to one outside the gate is
         still the sign of a restore or an edit that sending should stop for.
         Retention already bounds it, because a finished visit and its events are
@@ -279,7 +279,7 @@ class VisitRepository:
                 clinic_session, doctor_code, room_code, patient_number, state,
                 roster_frozen, consecutive_unusable_reads, near_last_current_number,
                 near_prev_observed_number, latest_observed_at, started_at,
-                stopped_at, delete_after
+                end_reason, ended_at, delete_after
             FROM visits WHERE state != '{visit_lifecycle.DRAFT}' ORDER BY id"""
         )
         recipient_statement = Statement(

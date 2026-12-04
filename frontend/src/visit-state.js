@@ -1,12 +1,11 @@
-export const VISIT_STATES = Object.freeze(["draft", "active", "stopping", "stopped", "expired"]);
+export const VISIT_STATES = Object.freeze(["draft", "active", "stopping", "ended"]);
 export const SOURCE_STATUSES = Object.freeze(["usable", "unavailable", "stale", "untrusted", "scope_mismatch", "invalid"]);
 
 const STATE_LABELS = Object.freeze({
   draft: "草稿",
   active: "追蹤中",
   stopping: "停止中",
-  stopped: "已停止",
-  expired: "已結束",
+  ended: "已結束",
 });
 const SOURCE_LABELS = Object.freeze({
   usable: "資料已核對",
@@ -16,6 +15,16 @@ const SOURCE_LABELS = Object.freeze({
   scope_mismatch: "診次資料不相符",
   invalid: "資料格式無效",
 });
+// What the organizer's page says about a visit that has ended. #363 moves these
+// sentences into the catalog; the reasons no code ends a visit with yet have none.
+const END_REASON_TEXTS = Object.freeze({
+  organizer_stopped: "已停止追蹤，不會再發新的 LINE 通知。",
+  day_over: "看診日期已過",
+});
+export function endReasonText(visit) {
+  return visit?.state === "ended" ? END_REASON_TEXTS[visit.end_reason] ?? "這筆追蹤已結束。" : null;
+}
+
 export function formatVisitState(state) {
   return STATE_LABELS[state] ?? "狀態未知";
 }
@@ -26,7 +35,7 @@ export function formatSourceStatus(status) {
 
 export function visitStatusKey(visit) {
   if (visit?.state === "draft" && visit.source_read?.status !== "usable") return "source-unavailable";
-  if (visit?.state === "expired") return "terminal";
+  if (visit?.state === "ended") return "terminal";
   return visit?.state ?? "terminal";
 }
 

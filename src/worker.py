@@ -447,6 +447,7 @@ def create_app(
                     "clinic_code": str(row["clinic_code"]),
                     "session": str(row["clinic_session"]),
                     "state": state,
+                    "end_reason": row["end_reason"],
                     "observation": {
                         "highest_called": row["near_last_current_number"],
                         "checked_at": row["latest_observed_at"],

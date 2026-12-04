@@ -170,7 +170,9 @@ class FakeBackend:
             visit["state"] = "active"
             return 200, {"state": "active"}
         if action == "stop":
-            visit["state"] = "stopped" if self.stop_settles else "stopping"
+            visit["state"] = "ended" if self.stop_settles else "stopping"
+            if visit["state"] == "ended":
+                visit["end_reason"] = "organizer_stopped"
             return 200, {"state": visit["state"]}
         raise NotImplementedError(f"{method} {path}")
 
@@ -178,12 +180,19 @@ class FakeBackend:
         return next((item for item in self.visits if item["id"] == visit_id), None)
 
     def _add(
-        self, visit_id: str, state: str, *, recipient_ids: list[str], **body
+        self,
+        visit_id: str,
+        state: str,
+        *,
+        recipient_ids: list[str],
+        end_reason: str | None = None,
+        **body,
     ) -> None:
         self.visits.append(
             {
                 "id": visit_id,
                 "state": state,
+                "end_reason": end_reason,
                 "observation": {"highest_called": None, "checked_at": None},
                 "source_url": SOURCE_URL,
                 "source_read": {"status": "unavailable", "reason": "no_observation"},
@@ -196,11 +205,12 @@ class FakeBackend:
             }
         )
 
-    def add_visit(self, state: str) -> str:
+    def add_visit(self, state: str, end_reason: str = "organizer_stopped") -> str:
         visit_id = next_id()
         self._add(
             visit_id,
             state,
+            end_reason=end_reason if state == "ended" else None,
             hospital="synthetic",
             date=visit_day(),
             department_code="SYN",
@@ -239,7 +249,8 @@ class FakeBackend:
         self.stop_settles = True
         for visit in self.visits:
             if visit["state"] == "stopping":
-                visit["state"] = "stopped"
+                visit["state"] = "ended"
+                visit["end_reason"] = "organizer_stopped"
 
 
 class RehearsalBackend:
@@ -262,7 +273,7 @@ class RehearsalBackend:
         self.control("line-mode", mode="accepted")
         self.set_source_readable(True)
         # A fresh dataset has no consented recipient; a seeded visit brings one.
-        self.add_visit("stopped")
+        self.add_visit("ended")
         page.goto(self.origin)
         page.get_by_role("button", name="本機合成測試登入").click()
         expect(page.locator("#visit-form")).to_be_visible()
@@ -274,7 +285,7 @@ class RehearsalBackend:
         self.settle_stop()
         for visit in self._call("GET", "/api/organizer/visits")["visits"]:
             if visit["state"] == "active":
-                assert self._stop(visit["id"]) == "stopped"
+                assert self._stop(visit["id"]) == "ended"
 
     def answer(self, route, edit=None) -> None:
         if not route.request.url.startswith(self.origin + "/"):

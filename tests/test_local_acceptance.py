@@ -218,7 +218,7 @@ def test_local_http_acceptance_journey() -> None:
                 f"/api/organizer/visits/{visit_id}/stop", headers=headers
             )
             assert stopped.status_code == 200
-            assert stopped.json() == {"state": "stopped"}
+            assert stopped.json() == {"state": "ended"}
             await http.post(
                 "/__niy006_test/observation",
                 json=CHECKED_IN_OBSERVATION,

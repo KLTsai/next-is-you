@@ -63,7 +63,7 @@ def test_a_missing_child_row_fails() -> None:
 
 def test_a_changed_value_fails() -> None:
     after = copy.deepcopy(AFTER)
-    after[3]["results"][0]["state"] = "stopped"
+    after[3]["results"][0]["state"] = "draft"
 
     problems = rehearsal_compare.compare(BEFORE, after, REHEARSED)
 
@@ -78,4 +78,33 @@ def test_a_foreign_key_violation_fails() -> None:
 
     assert problems == [
         "foreign key violations after: [{'table': 'visit_recipients', 'parent': 'visits'}]"
+    ]
+
+
+def test_the_ended_state_migration_passes_with_its_expected_row_changes() -> None:
+    migration = "0011_visit_ended_state.sql"
+    before = _snapshot(["0010_clinic_not_started_reason.sql"])
+    after = _snapshot(["0010_clinic_not_started_reason.sql", migration])
+    before[3]["results"] = [
+        {"id": "v1", "state": "stopped", "stopped_at": "T1"},
+        {"id": "v2", "state": "expired", "stopped_at": "T2"},
+        {"id": "v3", "state": "active", "stopped_at": None},
+    ]
+    after[3]["results"] = [
+        {
+            "id": "v1",
+            "state": "ended",
+            "end_reason": "organizer_stopped",
+            "ended_at": "T1",
+        },
+        {"id": "v2", "state": "ended", "end_reason": "day_over", "ended_at": "T2"},
+        {"id": "v3", "state": "active", "end_reason": None, "ended_at": None},
+    ]
+    after[5]["results"] = [{"id": "rehearsal-e-near-01", "cancel_cause": None}]
+
+    assert rehearsal_compare.compare(before, after, migration) == []
+
+    after[3]["results"][1]["end_reason"] = "organizer_stopped"
+    assert rehearsal_compare.compare(before, after, migration) == [
+        "visits: 1 row(s) missing or changed, +0 in count"
     ]

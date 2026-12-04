@@ -124,11 +124,13 @@ async def move_draft_to(
     recipient_id: str = "r1",
     visit_day: date = VISIT_DAY,
     now: datetime = SEEDED_AT,
+    end_reason: str = "organizer_stopped",
 ) -> None:
     """Take a draft to `state`. `stopping` leaves one send in flight.
 
-    `expired` ends every active visit whose day is over by `visit_day`'s cutoff,
-    so reach it before another visit of that day is started.
+    `ended` is reached for `end_reason`, the organizer's Stop or `day_over`. The
+    day-over end ends every active visit whose day is over by `visit_day`'s
+    cutoff, so reach it before another visit of that day is started.
     """
     lifecycle = repository.lifecycle
     if state == "draft":
@@ -137,9 +139,10 @@ async def move_draft_to(
     if state == "stopping":
         await send_in_flight(repository, visit_id, recipient_id=recipient_id, now=now)
         assert await lifecycle.stop(visit_id, now) == "stopping"
-    elif state == "stopped":
-        assert await lifecycle.stop(visit_id, now) == "stopped"
-    elif state == "expired":
+    elif state == "ended" and end_reason == "organizer_stopped":
+        assert await lifecycle.stop(visit_id, now) == "ended"
+    elif state == "ended":
+        assert end_reason == "day_over", end_reason
         assert await lifecycle.end_day_over_visits(visit_cutoff(visit_day)) == 1
     else:
         assert state == "active", state

@@ -21,18 +21,28 @@ from next_is_you.storage import TAIPEI, SqlStore, Statement, iso_utc
 DRAFT = "draft"
 ACTIVE = "active"
 STOPPING = "stopping"
-STOPPED = "stopped"
-EXPIRED = "expired"
-STATES = (DRAFT, ACTIVE, STOPPING, STOPPED, EXPIRED)
+ENDED = "ended"
+STATES = (DRAFT, ACTIVE, STOPPING, ENDED)
+
+# Why a visit ended (ADR 0009). Only the first two have a writer today; the rest
+# are in the schema's CHECK so #169, #138 and #244 need no migration.
+ORGANIZER_STOPPED = "organizer_stopped"
+DAY_OVER = "day_over"
+END_REASONS = (
+    ORGANIZER_STOPPED,
+    DAY_OVER,
+    "number_left_list",
+    "clinic_quiet",
+    "recipients_removed",
+)
 
 # A running visit holds the one running slot and keeps the tick coming.
 RUNNING_STATES = (ACTIVE, STOPPING)
-ENDED_STATES = (STOPPED, EXPIRED)
 
 # The states each action is accepted in.
 START_FROM = (DRAFT,)
-# A Stop on a stopped visit changes nothing and is answered with its state.
-STOP_ACCEPTS = (ACTIVE, STOPPING, STOPPED)
+# A Stop on an ended visit changes nothing and is answered with its state.
+STOP_ACCEPTS = (ACTIVE, STOPPING, ENDED)
 RECIPIENT_REMOVAL_FROM = STATES
 
 # How long a visit's data is kept after it ends, or a draft after its day ends.
@@ -41,15 +51,15 @@ RETENTION = timedelta(hours=48)
 
 @dataclass(frozen=True, slots=True)
 class _Ending:
-    """One way a visit ends: from which state, into which, and whether it waits."""
+    """One way a visit ends: from which state, why, and whether it waits."""
 
     from_state: str
-    to_state: str
+    reason: str
     waits_for_sends: bool
 
 
-_FINALIZED_STOP = _Ending(STOPPING, STOPPED, waits_for_sends=True)
-_DAY_OVER = _Ending(ACTIVE, EXPIRED, waits_for_sends=False)
+_FINALIZED_STOP = _Ending(STOPPING, ORGANIZER_STOPPED, waits_for_sends=True)
+_DAY_OVER = _Ending(ACTIVE, DAY_OVER, waits_for_sends=False)
 
 _NO_SEND_IN_FLIGHT = """NOT EXISTS (
     SELECT 1 FROM outbound_events
@@ -114,7 +124,7 @@ class VisitLifecycle:
             Statement(
                 f"""UPDATE visits
                 SET state = '{ACTIVE}', roster_frozen = 1,
-                    started_at = COALESCE(started_at, ?), stopped_at = NULL,
+                    started_at = COALESCE(started_at, ?), ended_at = NULL,
                     delete_after = NULL, draft_expires_at = NULL
                 WHERE id = ? AND state IN {sql_states(START_FROM)}
                 AND EXISTS (
@@ -241,7 +251,7 @@ class VisitLifecycle:
         return await self._store.execute(
             Statement(
                 f"""DELETE FROM visits
-                WHERE state IN {sql_states(ENDED_STATES)} AND delete_after <= ?
+                WHERE state = '{ENDED}' AND delete_after <= ?
                 AND {_NO_SEND_IN_FLIGHT}""",
                 (iso_utc(now),),
             )
@@ -250,13 +260,15 @@ class VisitLifecycle:
     def _end(self, ending: _Ending, visit_id: str, ended_at: datetime) -> Statement:
         """The end step: the only statement that ends a visit.
 
-        It sets the state, the ended clock and the 48-hour deletion time. What
+        It sets the state, the end reason, the ended clock and the 48-hour
+        deletion time. What
         every end must also do belongs here.
         """
         waiting = f" AND {_NO_SEND_IN_FLIGHT}" if ending.waits_for_sends else ""
         return Statement(
             f"""UPDATE visits
-            SET state = '{ending.to_state}', stopped_at = ?, delete_after = ?
+            SET state = '{ENDED}', end_reason = '{ending.reason}', ended_at = ?,
+                delete_after = ?
             WHERE id = ? AND state = '{ending.from_state}'{waiting}""",
             (iso_utc(ended_at), iso_utc(terminal_expiry(ended_at)), visit_id),
         )

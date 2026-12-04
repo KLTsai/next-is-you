@@ -234,7 +234,8 @@ def test_rehearsal_stop_shows_stopping_while_fake_line_request_is_in_flight(
                     for visit in visits
                     if visit["id"] == "rehearsal-stop-in-flight"
                 )
-                assert stopped["state"] == "stopped"
+                assert stopped["state"] == "ended"
+                assert stopped["end_reason"] == "organizer_stopped"
                 snapshot = control(page, origin, "snapshot")
                 assert not snapshot["held"]
                 assert len(snapshot["events"]) == len(snapshot["line_requests"]) == 1
@@ -304,6 +305,7 @@ def test_rehearsal_expired_reminder_offers_no_correction(
                     '[aria-labelledby="visit-rehearsal-expired-restart"]'
                 )
                 expect(card.locator(".state")).to_have_text("已結束", timeout=15000)
+                expect(card).to_contain_text("看診日期已過")
                 expect(card).to_contain_text("看診號碼")
                 expect(card).to_contain_text("85")
                 expect(card.locator("[data-correct]")).to_have_count(0)
@@ -481,7 +483,8 @@ def test_rehearsal_ui_retains_drafts_and_deduplicates_after_process_restart(
                     "async () => (await fetch('/api/organizer/visits')).json()"
                 )["visits"]
                 saved = next(v for v in visits if v["id"] == visit_id)
-                assert saved["state"] == "stopped"
+                assert saved["state"] == "ended"
+                assert saved["end_reason"] == "organizer_stopped"
                 assert saved["patient_number"] == 86
                 assert saved["date"] == day
         finally:
@@ -588,7 +591,8 @@ def test_rehearsal_promotes_started_drafts_to_running_reminders_and_stops_them(
                     "async () => (await fetch('/api/organizer/visits')).json()"
                 )["visits"]
                 ended = next(visit for visit in visits if visit["id"] == draft_id)
-                assert ended["state"] == "stopped"
+                assert ended["state"] == "ended"
+                assert ended["end_reason"] == "organizer_stopped"
                 assert ended["patient_number"] == 88
         finally:
             context.close()

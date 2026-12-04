@@ -113,8 +113,8 @@ async def test_a_stop_refused_as_held_answers_503(route: str) -> None:
 async def test_a_stopped_visit_answers_stopped(route: str) -> None:
     database, gate = await running()
 
-    assert await stop(database, gate, route) == (200, {"state": "stopped"})
-    assert state(database) == "stopped"
+    assert await stop(database, gate, route) == (200, {"state": "ended"})
+    assert state(database) == "ended"
 
 
 @pytest.mark.asyncio

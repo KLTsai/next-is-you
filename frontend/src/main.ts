@@ -22,7 +22,7 @@ import type {
   Recipient,
   VisitInput,
 } from "./organizer-api.js";
-import { canRequestStart, formatSourceStatus, formatVisitState, sendInterruptionNotice, visitStatusKey } from "./visit-state.js";
+import { canRequestStart, endReasonText, formatSourceStatus, formatVisitState, sendInterruptionNotice, visitStatusKey } from "./visit-state.js";
 import { sourceLinkMarkup } from "./source-link.js";
 import { clinicCodePreview, hasUnsavedChanges, SETUP_FIELDS, setupFormErrors } from "./setup-form.js";
 import { projectDashboardVisits } from "./dashboard-projection.js";
@@ -41,8 +41,8 @@ const sessionNames: Record<OrganizerVisit["session"], string> = {
   afternoon: "午診",
   evening: "晚診",
 };
-// One sentence for the Stop confirmation and the stopped card.
-const ORGANIZER_STOPPED_TEXT = "已停止追蹤，不會再發新的 LINE 通知。";
+// One sentence for the Stop confirmation and the card of a visit the organizer stopped.
+const ORGANIZER_STOPPED_TEXT = endReasonText({ state: "ended", end_reason: "organizer_stopped" } as OrganizerVisit) ?? "";
 
 let recipients: Recipient[] = [];
 let visits: OrganizerVisit[] = [];
@@ -476,7 +476,7 @@ function visitCard(item: OrganizerVisit): string {
   const displayStateKey = pendingStop ? "stopping" : stateKey;
   const pendingStart = pendingStarts.has(item.id);
   const interruptionNotice = sendInterruptionNotice(item, sendingInterrupted);
-  const canRemoveRecipients = ["active", "stopped", "expired"].includes(item.state);
+  const canRemoveRecipients = ["active", "ended"].includes(item.state);
   const cannotRemoveLastRecipient = canRemoveRecipients && item.recipients.length === 1;
   const recipientsSummary = item.recipients.length
     ? `<div><ul class="recipient-summary">${item.recipients.map((recipient) => {
@@ -493,7 +493,7 @@ function visitCard(item: OrganizerVisit): string {
     ? `<div><dt>看診號碼</dt><dd>${escapeHtml(String(item.patient_number))}</dd></div>`
     : "";
   return `<article class="visit-card" aria-labelledby="visit-${escapeHtml(item.id)}">
-    <div class="visit-heading"><div><p class="eyebrow">${escapeHtml(hospitalDisplayName(item.hospital))}</p><h3 id="visit-${escapeHtml(item.id)}">${escapeHtml(item.date)} · ${escapeHtml(item.department_code)} · ${escapeHtml(item.clinic_code)}</h3><p class="visit-session">${escapeHtml(sessionNames[item.session])}（${escapeHtml(item.session)}）</p></div><span class="state state-${displayStateKey}">${pendingStop ? "停止中" : stateKey === "source-unavailable" ? "來源暫不可用 · 草稿" : stateKey === "terminal" ? "已結束" : formatVisitState(item.state)}</span></div>
+    <div class="visit-heading"><div><p class="eyebrow">${escapeHtml(hospitalDisplayName(item.hospital))}</p><h3 id="visit-${escapeHtml(item.id)}">${escapeHtml(item.date)} · ${escapeHtml(item.department_code)} · ${escapeHtml(item.clinic_code)}</h3><p class="visit-session">${escapeHtml(sessionNames[item.session])}（${escapeHtml(item.session)}）</p></div><span class="state state-${displayStateKey}">${pendingStop ? "停止中" : stateKey === "source-unavailable" ? "來源暫不可用 · 草稿" : stateKey === "terminal" ? (item.end_reason === "organizer_stopped" ? "已停止" : "已結束") : formatVisitState(item.state)}</span></div>
     <dl class="details">
       <div><dt>科別・診間・診次</dt><dd>${escapeHtml(item.department_code)}・${escapeHtml(item.clinic_code)}・${escapeHtml(item.session)}</dd></div>
       ${patientNumberRow}
@@ -507,8 +507,7 @@ function visitCard(item: OrganizerVisit): string {
     ${active ? `<div class="stop-row"><div><p>${pendingStop ? "停止請求處理中…" : "追蹤中。停止確認後，系統會停止後續檢查與通知。"}</p><small>停止完成前，狀態仍以服務回覆為準。</small></div><div class="stop-action"><button class="stop-button" type="button" data-stop="${escapeHtml(item.id)}" aria-describedby="stop-hint-${escapeHtml(item.id)}" ${pendingStop ? "disabled" : ""}>${pendingStop ? "停止中" : "停止追蹤"}</button><small id="stop-hint-${escapeHtml(item.id)}">看完診或不需要時按，停止後無法恢復。</small></div></div>` : ""}
     ${interruptionNotice ? `<p class="inline-state send-interruption" role="status">${escapeHtml(interruptionNotice)}</p>` : ""}
     ${item.state === "stopping" ? `<p class="inline-state" role="status">停止已送出，正在等候關閉確認。</p>` : ""}
-    ${item.state === "stopped" ? `<p class="inline-state" role="status">${ORGANIZER_STOPPED_TEXT}</p>` : ""}
-    ${item.state === "expired" ? `<p class="inline-state" role="status">這筆追蹤已結束。</p>` : ""}
+    ${item.state === "ended" ? `<p class="inline-state" role="status">${escapeHtml(endReasonText(item) ?? "")}</p>` : ""}
     ${pendingStart ? `<p class="inline-state" role="status">正在檢查可信院方觀察…</p>` : ""}
     ${startFailures.has(item.id) && !pendingStart && item.state === "draft" ? `<p class="inline-state inline-error" role="alert">${escapeHtml(startFailures.get(item.id)?.text ?? "")}${runningVisitLink(item)}</p>` : ""}
     <div class="visit-actions">
@@ -1055,7 +1054,7 @@ function bindActions(): void {
       visits = visits.map((visit) => visit.id === id
         ? { ...visit, state: result.state }
         : visit);
-      message = result.state === "stopped" ? ORGANIZER_STOPPED_TEXT : "停止請求已送出，正在等候關閉確認。";
+      message = result.state === "ended" ? ORGANIZER_STOPPED_TEXT : "停止請求已送出，正在等候關閉確認。";
     } catch (error) {
       message = errorText(error);
     } finally {
@@ -1069,7 +1068,7 @@ function bindActions(): void {
     const visitId = button.dataset.removeVisit;
     const recipientId = button.dataset.removeRecipient;
     const item = visits.find((visit) => visit.id === visitId);
-    if (!visitId || !recipientId || !item || !["active", "stopped", "expired"].includes(item.state)
+    if (!visitId || !recipientId || !item || !["active", "ended"].includes(item.state)
       || item.recipients.length <= 1) return;
     if (blockNavigationWithUnsavedChanges()) return;
     const removalKey = `${visitId}\u0000${recipientId}`;

@@ -163,7 +163,7 @@ def open_with_field(organizer, name, published=False):
     if published:
         organizer.publish_the_day()
     # Stopped visits make the page long enough to scroll any field off screen.
-    organizer.open("stopped", "stopped", "stopped", "stopping")
+    organizer.open("ended", "ended", "ended", "stopping")
     organizer.field("date").fill(visit_day())
     organizer.field("clinic_code").wait_for()
     return organizer.field(name)
@@ -287,7 +287,7 @@ def test_a_doctor_chosen_from_the_published_clinics_survives_repaints(organizer)
 
 
 def test_the_note_before_the_day_is_chosen_stands_apart_from_the_next_field(organizer):
-    organizer.open("stopped")
+    organizer.open("ended")
     form = organizer.page.locator("#visit-form")
     note = form.get_by_text("請先選擇科別與看診日期。", exact=True)
     expect(note).to_be_visible()
@@ -297,7 +297,7 @@ def test_the_note_before_the_day_is_chosen_stands_apart_from_the_next_field(orga
 
 
 def test_the_official_source_link_looks_the_same_on_the_form_as_on_a_card(organizer):
-    [visit] = organizer.open("stopped")
+    [visit] = organizer.open("ended")
     organizer.field("date").fill(visit_day())
     expect(organizer.field("clinic_code")).to_be_visible()
     name = "開啟院方官方來源（新分頁）"
@@ -354,7 +354,7 @@ def press_field_name(organizer, name, field):
 
 
 def test_the_typed_clinic_and_number_fields_are_named_by_their_names_alone(organizer):
-    organizer.open("stopped")
+    organizer.open("ended")
     number = organizer.field("patient_number")
     expect_named(number, "看診號碼", PATIENT_NUMBER_HELP)
     organizer.field("date").fill(visit_day())
@@ -371,7 +371,7 @@ PAST_DATE_TEXT = "看診日期已過，請選擇今天或之後的日期。"
 
 
 def test_a_submitted_past_date_says_it_is_past_once(organizer):
-    organizer.open("stopped")
+    organizer.open("ended")
     form = organizer.page.locator("#visit-form")
     sentence = form.get_by_text(PAST_DATE_TEXT, exact=True)
     organizer.field("date").fill(lapsing_day())
@@ -416,7 +416,7 @@ def test_a_doctor_list_with_a_clinic_that_did_not_read_says_it_may_lack_one(
     organizer,
 ):
     organizer.publish_the_day(incomplete=True)
-    organizer.open("stopped")
+    organizer.open("ended")
     organizer.field("date").fill(visit_day())
     doctors = organizer.field("clinic_code")
     expect_named(doctors, "醫師 / 診間", f"{DOCTOR_HELP}{INCOMPLETE_DAY_HELP}")
@@ -428,7 +428,7 @@ PAST_DATE_ERROR = "看診日期已過，請選擇今天或之後的日期。"
 def test_the_department_date_and_session_fields_are_named_by_their_names_alone(
     organizer,
 ):
-    organizer.open("stopped")
+    organizer.open("ended")
     department = organizer.field("department_code")
     date = organizer.field("date")
     expect(department).to_have_accessible_name("科別")
@@ -459,7 +459,7 @@ def test_the_department_date_and_session_fields_are_named_by_their_names_alone(
 
 
 def test_saving_a_draft_shows_the_result_and_keeps_the_scroll_position(organizer):
-    organizer.open("stopped")
+    organizer.open("ended")
     drafts = organizer.page.locator("#saved-drafts-list article")
     before = drafts.count()
     organizer.fill_visit_form()
@@ -474,7 +474,7 @@ def test_saving_a_draft_shows_the_result_and_keeps_the_scroll_position(organizer
 
 
 def test_starting_a_visit_shows_the_result_and_keeps_the_scroll_position(organizer):
-    [draft, _] = organizer.open("draft", "stopped")
+    [draft, _] = organizer.open("draft", "ended")
     organizer.press(organizer.button("展開草稿"))
     with organizer.keeps_scroll_position(organizer.start_button(draft)) as start:
         organizer.press(start)
@@ -507,6 +507,18 @@ def test_a_running_visit_is_named_with_the_agreed_words_through_its_stop(organiz
     expect(organizer.card(visit).get_by_role("status")).to_have_text(STOPPED_TEXT)
 
 
+def test_a_day_over_visit_shows_its_own_sentence(organizer):
+    # The rehearsal Worker cannot move time, so only the fake backend has one.
+    if not isinstance(organizer.backend, FakeBackend):
+        pytest.skip("a day-over visit needs a backend that can seed one")
+    organizer.backend.open(organizer.page)
+    visit = organizer.backend.add_visit("ended", "day_over")
+    organizer.press(organizer.button("重新整理"))
+
+    expect(organizer.state(visit)).to_have_text("已結束")
+    expect(organizer.card(visit).get_by_role("status")).to_have_text("看診日期已過")
+
+
 def test_a_running_visit_shows_the_highest_called_on_its_card(organizer):
     [visit] = organizer.open("active")
     expect(organizer.card(visit)).to_contain_text("尚無可用的號碼觀察")
@@ -517,7 +529,7 @@ def test_a_running_visit_shows_the_highest_called_on_its_card(organizer):
 
 
 def test_creating_an_invitation_shows_the_link_and_keeps_the_scroll_position(organizer):
-    organizer.open("stopped")
+    organizer.open("ended")
     organizer.field("member_label").fill("媽媽")
     with organizer.keeps_scroll_position(organizer.button("邀請家人")) as invite:
         organizer.press(invite)
@@ -611,7 +623,7 @@ def expect_start_refusal_without_its_card(organizer, day, text):
 
 
 def test_starting_a_draft_that_was_deleted_meanwhile_says_why(organizer):
-    organizer.open("stopped")
+    organizer.open("ended")
     draft = organizer.backend.add_lapsing_draft()
     organizer.press(organizer.button("重新整理"))
     organizer.press(organizer.button("展開草稿"))
@@ -643,7 +655,7 @@ def test_starting_a_draft_that_was_started_meanwhile_says_why(organizer):
 
 
 def test_a_failed_refresh_says_so_and_the_next_refresh_works(organizer):
-    [visit] = organizer.open("stopped")
+    [visit] = organizer.open("ended")
     entered = organizer.enter_everything()
     service = organizer.page.locator("#service-status")
     with organizer.failing("GET", "/api/organizer/visits"):
@@ -661,7 +673,7 @@ def test_a_failed_refresh_says_so_and_the_next_refresh_works(organizer):
 
 
 def test_a_failed_invitation_says_so_and_the_next_invitation_works(organizer):
-    organizer.open("stopped")
+    organizer.open("ended")
     entered = organizer.enter_everything()
     invite = organizer.button("邀請家人")
     with organizer.failing("POST", "/invitations"):
@@ -678,7 +690,7 @@ def test_a_failed_invitation_says_so_and_the_next_invitation_works(organizer):
 
 
 def test_a_failed_save_says_so_and_the_next_save_works(organizer):
-    organizer.open("stopped")
+    organizer.open("ended")
     entered = organizer.enter_everything()
     with organizer.failing("POST", "/api/organizer/visits"):
         organizer.press(organizer.button("建立草稿"))
@@ -694,7 +706,7 @@ def test_a_failed_save_says_so_and_the_next_save_works(organizer):
 
 
 def test_an_ended_visit_offers_no_correction(organizer):
-    [visit] = organizer.open("stopped")
+    [visit] = organizer.open("ended")
     card = organizer.card(visit)
 
     expect(organizer.card(visit)).to_be_visible()
@@ -710,7 +722,7 @@ def test_only_a_running_visit_says_its_last_recipient_keeps_it_going(organizer):
     # explains why its last recipient stays.
     # The expired case is in test_rehearsal_expired_reminder_offers_no_correction.
     hint = "至少保留一位通知對象，才能繼續追蹤或日後重新啟動。"
-    stopped, running = organizer.open("stopped", "active")
+    stopped, running = organizer.open("ended", "active")
 
     expect(organizer.card(running)).to_contain_text(hint)
     expect(organizer.card(stopped)).not_to_contain_text(hint)
@@ -744,7 +756,7 @@ def test_stopping_a_running_visit_follows_it_until_it_has_stopped(organizer):
 
 
 def test_the_recipient_list_adds_no_divider_inside_its_field(organizer):
-    [visit] = organizer.open("stopped")
+    [visit] = organizer.open("ended")
     wrapper = organizer.card(visit).locator(".recipient-summary").locator("xpath=..")
 
     expect(wrapper).to_have_css("border-top-width", "0px")
@@ -754,7 +766,7 @@ def test_the_recipient_list_adds_no_divider_inside_its_field(organizer):
 def test_typed_clinic_entry_offers_only_the_sessions_the_hospital_offers(organizer):
     # No published day: the clinic is typed. The catalog names early and
     # afternoon only; an evening needs the published schedule to list it (#183).
-    organizer.open("stopped")
+    organizer.open("ended")
     organizer.field("date").fill(visit_day())
     organizer.field("clinic_code").wait_for()
     choices = organizer.field("session").locator("option")

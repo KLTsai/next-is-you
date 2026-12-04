@@ -224,7 +224,7 @@ async def test_a_tick_with_a_stop_pressed_during_a_send_stays_within_the_limit()
 
     assert pressed == ["stopping"]
     assert result["accepted"] == 1
-    assert home.column("SELECT state FROM visits") == ["stopped"]
+    assert home.column("SELECT state FROM visits") == ["ended"]
     await home.assert_still_sending()
 
 

@@ -24,6 +24,8 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import expect
 
+from taipei_time import taipei_day
+
 RECIPIENT_ID = "synthetic-recipient"
 CLINIC = "SYN-1 診/合成醫師甲/門診約診"
 UNREADABLE_SOURCE_TEXT = "目前沒有可用的可信院方觀察，維持草稿。"
@@ -67,14 +69,12 @@ def now() -> str:
 
 def visit_day() -> str:
     """Tomorrow in Taipei: always a future day there, whatever the UTC date."""
-    taipei = timezone(timedelta(hours=8))
-    return (datetime.now(taipei) + timedelta(days=1)).date().isoformat()
+    return taipei_day(1).isoformat()
 
 
 def lapsing_day() -> str:
     """Two days ago in Taipei: a draft of that day is deleted from 23:59 today."""
-    taipei = timezone(timedelta(hours=8))
-    return (datetime.now(taipei) - timedelta(days=2)).date().isoformat()
+    return taipei_day(-2).isoformat()
 
 
 class FakeBackend:

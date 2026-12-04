@@ -89,6 +89,36 @@ def test_each_violation_cites_its_own_rule(tmp_path):
     assert imported[0].endswith("(CODING_STANDARDS.md rule 4)")
 
 
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "datetime.now(timezone.utc).date()",
+        "(datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()",
+        "datetime.now(tz=timezone.utc).date()",
+        "datetime.now(UTC).date()",
+        "datetime.utcnow().date()",
+    ],
+)
+def test_a_day_taken_from_the_utc_clock_fails(tmp_path, expression):
+    errors = run(tmp_path, f"def test_a():\n    day = {expression}\n")
+
+    assert len(errors) == 1
+    assert errors[0].endswith("(CODING_STANDARDS.md rule 9)")
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "datetime.now(timezone.utc) + timedelta(days=1)",
+        "datetime.now(timezone.utc).isoformat()",
+        "(datetime.now(TAIPEI) + timedelta(days=1)).date()",
+        "taipei_day(1)",
+    ],
+)
+def test_a_utc_instant_and_a_taipei_day_pass(tmp_path, expression):
+    assert run(tmp_path, f"def test_a():\n    value = {expression}\n") == []
+
+
 def test_dunder_names_and_a_helper_module_import_pass(tmp_path):
     source = (
         "from local_d1 import LocalD1\n"

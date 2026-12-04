@@ -87,3 +87,15 @@ When new behaviour has an interface of its own, put it in a new module rather th
 - Scope: `src/`, `scripts/`, `frontend/src/`.
 - Kind: judgement.
 - History: `ntuh_reader.py` (about 1,750 lines), `send_gate.py` and `worker.py` each pass 1,200 lines.
+
+## Time
+
+### 9. Take every day from Taipei time
+
+A day in a test, such as the visit day or "tomorrow", comes from `tests/taipei_time.py`. A test never takes a day from the UTC clock (`datetime.now(timezone.utc)...date()`). An instant may be UTC, for a tick time or a timestamp; only the day is Taipei's.
+
+- Why: every supported hospital is in Taiwan and the app decides what today is in Taipei time. Between 00:00 and 08:00 in Taipei the UTC date is still yesterday's, so a UTC "tomorrow" is the app's today and the page shows its visit-day wording.
+- Scope: `tests/`.
+- Kind: hard.
+- Check: `scripts/check_test_hygiene.py` (run by `npm run lint`) fails on `.date()` taken from `datetime.now(timezone.utc)`, `datetime.now(UTC)` or `datetime.utcnow()`.
+- History: `visit_day()` in `tests/organizer_page.py` used UTC, so two organizer page tests failed on every CI run from 00:00 to 08:00 Taipei time (#355).

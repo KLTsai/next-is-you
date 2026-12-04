@@ -10,6 +10,7 @@ import pytest
 from playwright.sync_api import expect, sync_playwright
 
 from screens import PHONE
+from taipei_time import taipei_day
 from rehearsal_support import rehearsal
 
 # Patient 85 is checked in with 12 checked-in numbers below it, so a usable read
@@ -58,7 +59,7 @@ def test_rehearsal_empty_dashboard_keeps_the_running_section_visible(tmp_path, s
 
 
 def test_rehearsal_started_reminder_keeps_its_last_recipient(tmp_path, screen):
-    day = (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()
+    day = taipei_day(1).isoformat()
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         context = browser.new_context(**screen)
@@ -142,7 +143,7 @@ def test_rehearsal_started_reminder_keeps_its_last_recipient(tmp_path, screen):
 def test_rehearsal_stop_shows_stopping_while_fake_line_request_is_in_flight(
     tmp_path, screen
 ):
-    day = (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()
+    day = taipei_day(1).isoformat()
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         context = browser.new_context(**screen)
@@ -248,7 +249,7 @@ def test_rehearsal_stop_shows_stopping_while_fake_line_request_is_in_flight(
 
 
 def test_rehearsal_stopped_correction_cannot_add_recipients(tmp_path, screen):
-    day = (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()
+    day = taipei_day(1).isoformat()
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         context = browser.new_context(**screen)
@@ -322,7 +323,7 @@ def test_rehearsal_expired_reminder_can_be_corrected_and_restarted_without_dupli
     tmp_path,
     screen,
 ):
-    day = (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()
+    day = taipei_day(1).isoformat()
     next_day = (datetime.fromisoformat(day) + timedelta(days=1)).date().isoformat()
     expired_at = datetime.fromisoformat(day).replace(tzinfo=timezone.utc) + timedelta(
         hours=16
@@ -476,7 +477,7 @@ def test_rehearsal_expired_reminder_can_be_corrected_and_restarted_without_dupli
 def test_rehearsal_ui_retains_drafts_and_deduplicates_after_process_restart(
     tmp_path, screen
 ):
-    day = (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()
+    day = taipei_day(1).isoformat()
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         context = browser.new_context(**screen)
@@ -672,7 +673,7 @@ def test_rehearsal_promotes_started_drafts_and_returns_corrected_reminders_to_dr
     tmp_path,
     screen,
 ):
-    day = (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()
+    day = taipei_day(1).isoformat()
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         context = browser.new_context(**screen)
@@ -922,7 +923,7 @@ def test_rehearsal_failed_start_explains_reason_on_the_draft_card_and_aligns_fie
     tmp_path,
     screen,
 ):
-    day = (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()
+    day = taipei_day(1).isoformat()
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         context = browser.new_context(**screen)
@@ -1039,7 +1040,7 @@ def test_rehearsal_failed_start_explains_reason_on_the_draft_card_and_aligns_fie
     "scenario", ["settled", "fill_during_load", "click_during_load"]
 )
 def test_correction_save_vs_roster_latency(tmp_path, scenario, screen):
-    day = (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()
+    day = taipei_day(1).isoformat()
     next_day = (datetime.fromisoformat(day) + timedelta(days=1)).date().isoformat()
     expired_at = datetime.fromisoformat(day).replace(tzinfo=timezone.utc) + timedelta(
         hours=16
@@ -1118,7 +1119,7 @@ def test_setup_form_shows_the_readers_label_and_the_chosen_clinics_details(
 ):
     # Local integration: the real page and backend, with the clinics request
     # answered in the browser because local test mode does not run the reader.
-    day = (datetime.now(timezone.utc) + timedelta(days=2)).date().isoformat()
+    day = taipei_day(2).isoformat()
     roster = {
         "available": True,
         "reason": "ok",

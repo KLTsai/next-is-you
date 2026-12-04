@@ -8,6 +8,9 @@ shared fake per edge) have a mechanical part. A test module under tests/ must:
    `monkeypatch.setattr(target, "_x", ...)`. Dunder names are exempt.
 2. import nothing from a module named `test_*`. Shared helpers live in helper
    modules such as tests/local_d1.py or tests/conftest.py.
+3. take no day from a UTC clock: `datetime.now(timezone.utc)...date()` is rule 9.
+   Every supported hospital is in Taiwan, so a day is a Taipei day
+   (`taipei_time.taipei_day`). A UTC instant is fine; only a day taken from it is not.
 
 scripts/test_hygiene_allowlist.txt records each violation that predates this
 check, one `path::name` per line. A violation missing from the list fails, and so
@@ -89,8 +92,35 @@ def _string_target_name(call: ast.Call) -> str | None:
     return None
 
 
+def _is_utc_now(node: ast.AST) -> bool:
+    """`datetime.now(timezone.utc)`, `datetime.now(UTC)` or `datetime.utcnow()`."""
+    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+        return False
+    if node.func.attr == "utcnow":
+        return True
+    if node.func.attr != "now":
+        return False
+    zone = node.args[0] if node.args else None
+    for keyword in node.keywords:
+        if keyword.arg == "tz":
+            zone = keyword.value
+    return (isinstance(zone, ast.Attribute) and zone.attr == "utc") or (
+        isinstance(zone, ast.Name) and zone.id == "UTC"
+    )
+
+
+def _utc_day(node: ast.Call) -> bool:
+    """A `.date()` call on an expression built from the UTC clock."""
+    func = node.func
+    return (
+        isinstance(func, ast.Attribute)
+        and func.attr == "date"
+        and any(_is_utc_now(inner) for inner in ast.walk(func.value))
+    )
+
+
 def violations_in(source: str) -> list[tuple[int, str, str]]:
-    """(line, name, kind) for each rule 1 or rule 2 violation in one module."""
+    """(line, name, kind) for each rule 1, rule 4 or rule 9 violation in one module."""
     tree = ast.parse(source)
     own = _defined_here(tree)
     found: list[tuple[int, str, str]] = []
@@ -125,6 +155,8 @@ def violations_in(source: str) -> list[tuple[int, str, str]]:
             if not from_self and node.attr not in own:
                 private(node.lineno, node.attr)
         elif isinstance(node, ast.Call):
+            if _utc_day(node):
+                found.append((node.lineno, "date", "utc-day"))
             name = _string_target_name(node)
             if name is not None and name not in own:
                 private(node.lineno, name)
@@ -157,6 +189,9 @@ def check(tests_dir: Path, allowlist: Path, root: Path) -> list[str]:
             if kind == "test-import":
                 why = f"imports from the test module {name}; move the shared helper to a helper module"
                 rule = "rule 4"
+            elif kind == "utc-day":
+                why = "takes a day from the UTC clock; use taipei_time.taipei_day, since every hospital is in Taiwan"
+                rule = "rule 9"
             else:
                 why = (
                     f"uses the private name {name}; assert through the public interface"

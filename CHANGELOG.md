@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.0](https://github.com/KLTsai/next-is-you/compare/v0.7.0...v0.8.0) (2026-12-04)
+
+
+### Features
+
+* end a visit in one ended state with its end reason and ended-at ([#375](https://github.com/KLTsai/next-is-you/issues/375)) ([b238841](https://github.com/KLTsai/next-is-you/commit/b238841a7e0440f40e3e66d62bb488676449f805))
+* never reopen an ended visit for correction ([#373](https://github.com/KLTsai/next-is-you/issues/373)) ([008103b](https://github.com/KLTsai/next-is-you/commit/008103bebfc525e9f4438dbd45ffe0e49e2c74db))
+
 ## [0.7.0](https://github.com/KLTsai/next-is-you/compare/v0.6.0...v0.7.0) (2026-12-04)
 
 

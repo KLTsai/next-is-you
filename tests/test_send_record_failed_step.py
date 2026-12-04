@@ -74,7 +74,6 @@ REMOVE_FROM_VISIT = "DELETE FROM visit_recipients"
 CHECK_REMOVED_EVENTS = "AND recipient_id = ? AND outcome = 'in_flight'"
 STORE_READ = "UPDATE visits SET near_prev_observed_number = ?"
 STORE_VERDICT = "UPDATE visits SET latest_source_read_status"
-CORRECT_CLINIC = "UPDATE visits SET hospital = ?"
 DIGEST_READ = "FROM visits WHERE state != 'draft' ORDER BY id"
 
 
@@ -261,28 +260,6 @@ async def test_tick_fails_after_erasing_settled_withdrawals() -> None:
 
     assert database.connection.execute("SELECT * FROM recipients").fetchall() == []
     await assert_not_interrupted(gate)
-
-
-@pytest.mark.asyncio
-async def test_tick_fails_after_deleting_an_expired_draft_that_had_sends() -> None:
-    database, gate = await running()
-    await gate.scheduled_tick(NOW)
-    assert await gate.stop_visit("v1", LATER) == "stopped"
-    assert await gate.correct_stopped_visit(
-        "v1",
-        hospital="ntuh-main",
-        visit_day=_at(NOW).date(),
-        department_code="SYN",
-        clinic_code="SYN-1",
-        clinic_session="afternoon",
-        patient_number=85,
-        recipient_ids=("r1",),
-    )
-
-    await failing_tick(database, gate, DELETE_ENDED, "2026-09-29T15:59:00Z")
-
-    assert database.connection.execute("SELECT * FROM visits").fetchall() == []
-    await assert_not_interrupted(gate, "2026-09-29T16:00:00Z")
 
 
 @pytest.mark.asyncio
@@ -696,45 +673,6 @@ async def test_start_fails_after_starting_the_visit(
     )
 
     assert database.state(visit_id) == "active"
-    await assert_not_interrupted(gate)
-
-
-@pytest.mark.asyncio
-async def test_correction_fails_after_reopening_the_visit() -> None:
-    database, gate = await running()
-    assert await gate.stop_visit("v1", NOW) == "stopped"
-
-    await failing_request(
-        database,
-        gate,
-        CORRECT_CLINIC,
-        "/api/organizer/visits/v1/correct",
-        json=DRAFT_BODY,
-    )
-
-    assert database.state() == "draft"
-    await assert_not_interrupted(gate)
-
-
-@pytest.mark.asyncio
-async def test_correction_fails_after_erasing_a_removed_recipients_sends() -> None:
-    database, gate = await running()
-    await add_second_recipient(database, gate)
-    await gate.scheduled_tick(NOW)
-    assert await gate.stop_visit("v1", LATER) == "stopped"
-
-    await failing_request(
-        database,
-        gate,
-        STORE_VERDICT,
-        "/api/organizer/visits/v1/correct",
-        json=DRAFT_BODY,
-    )
-
-    events = database.connection.execute(
-        "SELECT recipient_id FROM outbound_events"
-    ).fetchall()
-    assert [row[0] for row in events] == ["r1"]
     await assert_not_interrupted(gate)
 
 

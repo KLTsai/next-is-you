@@ -34,7 +34,6 @@ START_FROM = (DRAFT,)
 # A Stop on a stopped visit changes nothing and is answered with its state.
 STOP_ACCEPTS = (ACTIVE, STOPPING, STOPPED)
 RECIPIENT_REMOVAL_FROM = STATES
-CORRECTION_REOPENS_FROM = ENDED_STATES
 
 # How long a visit's data is kept after it ends, or a draft after its day ends.
 RETENTION = timedelta(hours=48)
@@ -75,13 +74,12 @@ def can_remove_recipient(state: str) -> bool:
     return state in RECIPIENT_REMOVAL_FROM
 
 
-def can_reopen_for_correction(state: str) -> bool:
-    return state in CORRECTION_REOPENS_FROM
-
-
 def can_correct(state: str) -> bool:
-    """Whether the organizer can load a visit's details to correct them."""
-    return state == DRAFT or can_reopen_for_correction(state)
+    """Whether the organizer can load a visit's details to correct them.
+
+    Only a draft: an ended visit is final and is never reopened (ADR 0009).
+    """
+    return state == DRAFT
 
 
 def sql_states(states: tuple[str, ...]) -> str:
@@ -208,19 +206,6 @@ class VisitLifecycle:
         ]
         return sum(await self._store.batch(statements))
 
-    async def reopen_for_correction(self, visit_id: str) -> bool:
-        """The organizer's way back to draft, keeping identity and event caps."""
-        changes = await self._store.execute(
-            Statement(
-                f"""UPDATE visits
-                SET state = '{DRAFT}', stopped_at = NULL, delete_after = NULL
-                WHERE id = ? AND state IN {sql_states(CORRECTION_REOPENS_FROM)}
-                    AND roster_frozen = 1""",
-                (visit_id,),
-            )
-        )
-        return changes == 1
-
     async def remove_recipient(self, visit_id: str, recipient_id: str) -> bool:
         """Take a recipient off a visit; the last one cannot be removed."""
         changes = await self._store.execute(
@@ -242,7 +227,7 @@ class VisitLifecycle:
         return changes == 1
 
     async def delete_expired_drafts(self, now: datetime) -> int:
-        """Drafts past their expiry; a reopened one's messages are deleted too."""
+        """Drafts past their expiry, with their messages."""
         return await self._store.execute(
             Statement(
                 f"""DELETE FROM visits

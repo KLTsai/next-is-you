@@ -693,21 +693,27 @@ def test_a_failed_save_says_so_and_the_next_save_works(organizer):
 # Cancellation and stop
 
 
-def test_cancelling_a_correction_leaves_the_stopped_visit_as_it_was(organizer):
+def test_an_ended_visit_offers_no_correction(organizer):
     [visit] = organizer.open("stopped")
-    organizer.press(organizer.card(visit).get_by_role("button", name="修正後重新檢查"))
-    expect(organizer.heading("修正已停止的追蹤")).to_be_visible()
-    number = organizer.field("patient_number")
-    expect(number).to_have_value("85")
-    number.fill("99")
-    organizer.press(organizer.button("取消修正"))
+    card = organizer.card(visit)
 
-    expect(organizer.heading("建立叫號追蹤")).to_be_visible()
-    expect(number).to_have_value("")
-    expect(organizer.state(visit)).to_have_text("已停止")
-    expect(organizer.card(visit)).to_contain_text("85")
-    expect(organizer.card(visit)).not_to_contain_text("99")
-    assert organizer.count_sent("POST", "/correct") == 0
+    expect(organizer.card(visit)).to_be_visible()
+    expect(card.get_by_role("button", name="修正後重新檢查")).to_have_count(0)
+    expect(card.get_by_role("button", name="修正後重新啟動")).to_have_count(0)
+    expect(card).not_to_contain_text("修正日期或診次")
+    expect(organizer.page.get_by_text("修正已停止的追蹤")).to_have_count(0)
+    expect(organizer.page.get_by_text("修正已結束的追蹤")).to_have_count(0)
+
+
+def test_only_a_running_visit_says_its_last_recipient_keeps_it_going(organizer):
+    # ADR 0009: an ended visit is never restarted, so only a running card
+    # explains why its last recipient stays.
+    # The expired case is in test_rehearsal_expired_reminder_offers_no_correction.
+    hint = "至少保留一位通知對象，才能繼續追蹤或日後重新啟動。"
+    stopped, running = organizer.open("stopped", "active")
+
+    expect(organizer.card(running)).to_contain_text(hint)
+    expect(organizer.card(stopped)).not_to_contain_text(hint)
 
 
 def test_stopping_a_running_visit_follows_it_until_it_has_stopped(organizer):

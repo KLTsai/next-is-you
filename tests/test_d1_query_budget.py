@@ -229,29 +229,6 @@ async def test_a_tick_with_a_stop_pressed_during_a_send_stays_within_the_limit()
 
 
 @pytest.mark.asyncio
-async def test_a_correction_removing_seven_recipients_stays_within_the_limit() -> None:
-    home = await household(8)
-    assert await home.gate.stop_visit("v1", NOW.isoformat()) == "stopped"
-
-    corrected = await home.database.invoke(
-        home.gate.correct_stopped_visit(
-            "v1",
-            hospital="ntuh-main",
-            visit_day=DAY,
-            department_code="SYN",
-            clinic_code="SYN-1",
-            clinic_session="afternoon",
-            patient_number=86,
-            recipient_ids=("r1",),
-        )
-    )
-
-    assert corrected is True
-    assert home.column("SELECT recipient_id FROM visit_recipients") == ["r1"]
-    await home.assert_still_sending()
-
-
-@pytest.mark.asyncio
 async def test_the_send_record_digest_is_one_query() -> None:
     """Every check and every save computes it, several times for each send."""
     home = await household(2)

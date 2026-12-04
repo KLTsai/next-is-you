@@ -579,35 +579,13 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
                 first_visit.locator(".inline-state").filter(
                     has_text="已停止"
                 ).wait_for()
-                visit_id = first_visit.locator('h3[id^="visit-"]').get_attribute("id")
-                first_visit.get_by_role("button", name="修正後重新檢查").click()
-                page.wait_for_function(
-                    "document.querySelector('input[name=patient_number]')?.value === '85'"
-                )
-                assert page.locator("#setup-heading").inner_text() == "修正已停止的追蹤"
-                assert page.locator(
-                    'input[name="recipient_ids"][value="selected-family"]'
-                ).is_checked()
-                page.locator('input[name="patient_number"]').fill("85")
-                page.get_by_role("button", name="收合草稿").click()
-                assert page.locator("#saved-drafts-list").is_hidden()
-                page.get_by_role("button", name="展開草稿").click()
+                # An ended visit is final: no way back to a draft is offered, and
+                # it sends nothing more.
                 assert (
-                    page.locator('input[name="patient_number"]').input_value() == "85"
+                    first_visit.get_by_role("button", name="修正後重新檢查").count()
+                    == 0
                 )
-                assert (
-                    page.locator('select[name="department_code"]').input_value()
-                    == "OPH"
-                )
-                page.get_by_role("button", name="儲存修正並回到草稿").click()
-                page.get_by_text(
-                    "修正已儲存為草稿。請在已儲存草稿按「重新檢查並開始」。", exact=True
-                ).wait_for()
-                assert (
-                    first_draft.locator('h3[id^="visit-"]').get_attribute("id")
-                    == visit_id
-                )
-                assert "草稿" in first_draft.locator(".state").inner_text()
+                assert page.get_by_text("修正已停止的追蹤").count() == 0
                 page.request.post(
                     f"{origin}/__niy006_test/observation",
                     data=CHECKED_IN_OBSERVATION,

@@ -296,33 +296,12 @@ async def test_the_day_over_end_rejects_a_naive_time_and_writes_nothing() -> Non
     assert stored(store) == before
 
 
-# Reopening for correction
+# An ended visit is final
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("state", ["stopped", "expired"])
-async def test_an_ended_visit_reopens_as_a_draft_for_correction(state: str) -> None:
-    store, repository = await visit_in(state)
-
-    assert visit_lifecycle.can_reopen_for_correction(state)
-    assert await repository.lifecycle.reopen_for_correction("v1")
-
-    assert ended(store) == ("draft", None, None)
-    assert visit(store)["roster_frozen"] == 1
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("state", others("stopped", "expired"))
-async def test_reopening_is_refused_before_the_end_and_writes_nothing(
-    state: str,
-) -> None:
-    store, repository = await visit_in(state)
-    before = stored(store)
-
-    assert not visit_lifecycle.can_reopen_for_correction(state)
-    assert not await repository.lifecycle.reopen_for_correction("v1")
-
-    assert stored(store) == before
+@pytest.mark.parametrize("state", visit_lifecycle.STATES)
+def test_only_a_draft_can_be_corrected(state: str) -> None:
+    assert visit_lifecycle.can_correct(state) is (state == "draft")
 
 
 # Removing a recipient

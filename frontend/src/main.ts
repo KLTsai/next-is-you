@@ -1,7 +1,6 @@
 import "./style.css";
 import {
   OrganizerApiError,
-  correctVisit,
   createInvitation,
   createVisit,
   getVisitCorrection,
@@ -61,7 +60,7 @@ let loading = false;
 let message = "";
 let refreshWarning = "";
 let formSaving = false;
-let editing: { visit: OrganizerVisit; mode: "update" | "correct" } | null = null;
+let editing: { visit: OrganizerVisit } | null = null;
 let formValues: Record<string, string | string[]> | null = null;
 let initialPatientNumber: string | null = null;
 let discardFormOnNextRender = false;
@@ -185,12 +184,9 @@ function renderLogin(): string {
   </section>`;
 }
 
-function recipientChoices(selected: string[], allowedRecipientIds?: Set<string>): string {
-  const choices = allowedRecipientIds
-    ? recipients.filter((recipient) => allowedRecipientIds.has(recipient.id))
-    : recipients;
-  if (!choices.length) return `<p class="empty-inline">目前沒有已同意且可用的通知對象。</p>`;
-  return choices.map((recipient) => `<label class="recipient-choice"><input type="checkbox" name="recipient_ids" value="${escapeHtml(recipient.id)}" ${selected.includes(recipient.id) ? "checked" : ""}><span>${escapeHtml(recipientLabel(recipient))}</span></label>`).join("");
+function recipientChoices(selected: string[]): string {
+  if (!recipients.length) return `<p class="empty-inline">目前沒有已同意且可用的通知對象。</p>`;
+  return recipients.map((recipient) => `<label class="recipient-choice"><input type="checkbox" name="recipient_ids" value="${escapeHtml(recipient.id)}" ${selected.includes(recipient.id) ? "checked" : ""}><span>${escapeHtml(recipientLabel(recipient))}</span></label>`).join("");
 }
 
 function rememberFormValues(): void {
@@ -384,7 +380,6 @@ function clinicSectionMarkup(
 function formMarkup(): string {
   const item = editing?.visit;
   const storedRecipients = item?.recipients.map((recipient) => recipient.id) ?? [];
-  const allowedRecipientIds = editing?.mode === "correct" ? new Set(storedRecipients) : undefined;
   const draftRecipients = formValues?.recipient_ids;
   const selectedRecipients = Array.isArray(draftRecipients) ? draftRecipients : storedRecipients;
 
@@ -397,11 +392,8 @@ function formMarkup(): string {
   const selectedClinic = formValue("clinic_code", item?.clinic_code ?? "");
   const selectedSession = formValue("session", item?.session ?? "morning");
 
-  const correctionIsExpired = item?.state === "expired";
-  const formTitle = editing?.mode === "correct"
-    ? correctionIsExpired ? "修正已結束的追蹤" : "修正已停止的追蹤"
-    : item ? "修正草稿" : "建立叫號追蹤";
-  const submitLabel = formSaving ? "儲存中…" : editing?.mode === "correct" ? "儲存修正並回到草稿" : item ? "儲存草稿" : "建立草稿";
+  const formTitle = item ? "修正草稿" : "建立叫號追蹤";
+  const submitLabel = formSaving ? "儲存中…" : item ? "儲存草稿" : "建立草稿";
   const showCancel = Boolean(item) || (!item && formValues !== null && hasUnsavedFormChanges());
   const cancelLabel = item ? "取消修正" : "清除未儲存草稿";
 
@@ -447,13 +439,13 @@ function formMarkup(): string {
 
   return `<section class="panel" aria-labelledby="setup-heading">
     <div class="panel-heading"><div><p class="eyebrow">草稿設定</p><h2 id="setup-heading">${formTitle}</h2></div><span class="step-count">${item ? formatVisitState(item.state) : "新草稿"}</span></div>
-    ${item ? `<p class="edit-notice" role="status">你正在修改${editing?.mode === "correct" ? correctionIsExpired ? "已結束的追蹤" : "已停止的追蹤" : "已儲存的草稿"}。畫面上的變更尚未儲存；取消會捨棄這次編輯，儲存後仍須重新檢查才能開始追蹤。</p>` : `<p class="intro">先建立草稿，再在已儲存草稿檢查並開始。建立或儲存草稿不會開始追蹤，也不會傳送通知。</p>`}
+    ${item ? `<p class="edit-notice" role="status">你正在修改已儲存的草稿。畫面上的變更尚未儲存；取消會捨棄這次編輯，儲存後仍須重新檢查才能開始追蹤。</p>` : `<p class="intro">先建立草稿，再在已儲存草稿檢查並開始。建立或儲存草稿不會開始追蹤，也不會傳送通知。</p>`}
     <form id="visit-form" novalidate>
       <fieldset class="hospital-options"><legend>醫院</legend>${hospitalRadios}</fieldset>
       ${body}
-      <fieldset class="recipient-panel"><legend>通知對象</legend><div class="recipient-list">${recipientChoices(selectedRecipients, allowedRecipientIds)}</div>${allowedRecipientIds ? `<p class="recipient-note">第一次成功啟動後，不能新增通知對象；修正時只能保留或移除原有對象。</p>` : ""}</fieldset>
+      <fieldset class="recipient-panel"><legend>通知對象</legend><div class="recipient-list">${recipientChoices(selectedRecipients)}</div></fieldset>
       <div class="action-row"><button class="primary-button" type="submit" ${submitDisabled ? "disabled" : ""}>${submitLabel}</button>${showCancel ? `<button class="secondary-button" id="cancel-edit" type="button" ${formSaving ? "disabled" : ""}>${cancelLabel}</button>` : ""}</div>
-      ${formSaving ? `<p class="inline-state" role="status">正在儲存${editing?.mode === "correct" ? "修正" : "草稿"}…</p>` : ""}
+      ${formSaving ? `<p class="inline-state" role="status">正在儲存草稿…</p>` : ""}
     </form>
     <p class="gate-note">儲存只會建立或更新草稿。進行中的叫號追蹤會顯示院方官方來源連結；連結不代表已查詢院方資料。</p>
   </section>`;
@@ -492,7 +484,7 @@ function visitCard(item: OrganizerVisit): string {
       const pendingRemoval = pendingRecipientRemovals.has(removalKey);
       const label = recipientLabel(recipient);
       return `<li><span>${escapeHtml(label)}</span>${canRemoveRecipients ? `<button class="recipient-remove-button" type="button" data-remove-visit="${escapeHtml(item.id)}" data-remove-recipient="${escapeHtml(recipient.id)}" aria-label="移除通知對象 ${escapeHtml(label)}" ${pendingStop || pendingRemoval || cannotRemoveLastRecipient ? "disabled" : ""}>${pendingRemoval ? "移除中…" : "移除"}</button>` : ""}</li>`;
-    }).join("")}</ul>${cannotRemoveLastRecipient ? `<p class="gate-note">至少保留一位通知對象，才能繼續追蹤或日後重新啟動。</p>` : ""}</div>`
+    }).join("")}</ul>${cannotRemoveLastRecipient && active ? `<p class="gate-note">至少保留一位通知對象，才能繼續追蹤或日後重新啟動。</p>` : ""}</div>`
     : "沒有選取通知對象";
   const notification = item.notification;
   const sourceStatus = item.source_read?.status ?? "unavailable";
@@ -516,13 +508,11 @@ function visitCard(item: OrganizerVisit): string {
     ${interruptionNotice ? `<p class="inline-state send-interruption" role="status">${escapeHtml(interruptionNotice)}</p>` : ""}
     ${item.state === "stopping" ? `<p class="inline-state" role="status">停止已送出，正在等候關閉確認。</p>` : ""}
     ${item.state === "stopped" ? `<p class="inline-state" role="status">${ORGANIZER_STOPPED_TEXT}</p>` : ""}
-    ${item.state === "expired" ? `<p class="inline-state" role="status">這筆追蹤已結束。修正日期或診次並儲存後，可重新檢查並啟動同一筆追蹤。</p>` : ""}
+    ${item.state === "expired" ? `<p class="inline-state" role="status">這筆追蹤已結束。</p>` : ""}
     ${pendingStart ? `<p class="inline-state" role="status">正在檢查可信院方觀察…</p>` : ""}
     ${startFailures.has(item.id) && !pendingStart && item.state === "draft" ? `<p class="inline-state inline-error" role="alert">${escapeHtml(startFailures.get(item.id)?.text ?? "")}${runningVisitLink(item)}</p>` : ""}
     <div class="visit-actions">
       ${item.state === "draft" ? `<button class="secondary-button" type="button" data-edit="${escapeHtml(item.id)}">修正草稿</button><button class="primary-button" type="button" data-start="${escapeHtml(item.id)}" ${canRequestStart(item) && !pendingStart && editing?.visit.id !== item.id ? "" : "disabled"}>${pendingStart ? "重新檢查中…" : "重新檢查並開始"}</button>` : ""}
-      ${item.state === "stopped" ? `<button class="secondary-button" type="button" data-correct="${escapeHtml(item.id)}">修正後重新檢查</button>` : ""}
-      ${item.state === "expired" ? `<button class="secondary-button" type="button" data-correct="${escapeHtml(item.id)}">修正後重新啟動</button>` : ""}
     </div>
     ${item.state === "draft" && editing?.visit.id === item.id ? `<p class="gate-note">清單仍顯示已儲存的草稿。先儲存或取消修正，再重新檢查並開始。</p>` : item.state === "draft" && !canRequestStart(item) ? `<p class="gate-note">開始前請填妥醫院、日期、科別、診間、診次，並選擇至少一位通知對象。</p>` : item.state === "draft" ? `<p class="gate-note">服務會重新檢查來源資料。只有取得新鮮、可信且完全符合診次的觀察後，服務才會回覆啟動成功；失敗時維持草稿。</p>` : ""}
   </article>`;
@@ -995,17 +985,14 @@ function bindActions(): void {
     try {
       const previous = editing;
       if (!previous) await createVisit(input);
-      else if (previous.mode === "correct") await correctVisit(previous.visit.id, input);
       else await updateVisit(previous.visit.id, input);
       if (previous) startFailures.delete(previous.visit.id);
       editing = null;
       formValues = null;
       initialPatientNumber = null;
       discardFormOnNextRender = true;
-      message = previous?.mode === "correct"
-        ? "修正已儲存為草稿。請在已儲存草稿按「重新檢查並開始」。"
-        : previous ? "草稿修改已儲存。請在已儲存草稿按「重新檢查並開始」。"
-          : "草稿已建立。建立草稿不會開始追蹤或傳送通知。";
+      message = previous ? "草稿修改已儲存。請在已儲存草稿按「重新檢查並開始」。"
+        : "草稿已建立。建立草稿不會開始追蹤或傳送通知。";
       renderDashboard(false);
       await loadDashboard(true);
       formSaving = false;
@@ -1027,25 +1014,7 @@ function bindActions(): void {
       const correction = await getVisitCorrection(item.id);
       initialPatientNumber = String(correction.patient_number);
       formValues = null;
-      editing = { visit: item, mode: "update" };
-      renderDashboard(false);
-      document.querySelector("#setup-heading")?.scrollIntoView({ behavior: "smooth", block: "start" });
-    } catch (error) {
-      message = errorText(error);
-      renderDashboard();
-    }
-  }));
-  document.querySelectorAll<HTMLButtonElement>("[data-correct]").forEach((button) => button.addEventListener("click", async () => {
-    const item = visits.find((visit) => visit.id === button.dataset.correct);
-    if (!item) return;
-    if (blockNavigationWithUnsavedChanges()) return;
-    clearActionOutcome();
-    button.disabled = true;
-    try {
-      const correction = await getVisitCorrection(item.id);
-      initialPatientNumber = String(correction.patient_number);
-      formValues = null;
-      editing = { visit: item, mode: "correct" };
+      editing = { visit: item };
       renderDashboard(false);
       document.querySelector("#setup-heading")?.scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (error) {

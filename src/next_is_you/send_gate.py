@@ -21,7 +21,6 @@ from next_is_you.visit_lifecycle import (
     ACTIVE,
     STOPPED,
     STOPPING,
-    can_reopen_for_correction,
     can_start,
     can_stop,
     visit_cutoff,
@@ -597,71 +596,6 @@ class SystemSendGate(_DurableObjectBase):
             "substitute_doctor": match.substitute_doctor,
         }
 
-    async def correct_stopped_visit(
-        self,
-        visit_id: str,
-        *,
-        hospital: str,
-        visit_day: date,
-        department_code: str,
-        clinic_code: str,
-        clinic_session: str,
-        patient_number: int,
-        recipient_ids: tuple[str, ...],
-    ) -> bool:
-        """Reopen an ended logical series without resetting alert history."""
-        async with self._lock:
-            repository = self._repository()
-            if not await self._check_ledger():
-                return False
-            visit = await repository.get_visit(visit_id)
-            if visit is None or not can_reopen_for_correction(visit["state"]):
-                return False
-            existing = await repository.selected_recipient_ids(visit_id)
-            selected = set(recipient_ids)
-            # First Start freezes additions. Corrections can narrow the roster while
-            # retaining each selected recipient's prior event uniqueness rows.
-            if not selected or not selected.issubset(existing):
-                return False
-            if not await repository.lifecycle.reopen_for_correction(visit_id):
-                return False
-            # Saved write by write here: the step store would also save after each
-            # draft-only write, past D1's per-call query limit sooner.
-            await self._save_ledger()
-            if not await repository.correct_clinic(
-                visit_id=visit_id,
-                hospital=hospital,
-                visit_day=visit_day,
-                department_code=department_code,
-                clinic_code=clinic_code,
-                clinic_session=clinic_session,
-                patient_number=patient_number,
-                doctor_code=None,
-                room_code=None,
-            ):
-                return False
-            for recipient_id in existing - selected:
-                await repository.lifecycle.remove_recipient(visit_id, recipient_id)
-                await repository.erase_removed_recipient_events(visit_id, recipient_id)
-                await self._save_ledger()
-            await repository.set_source_read(visit_id, "unavailable", "no_observation")
-            await self._save_ledger()
-            return True
-
-    async def correct_stopped_visit_rpc(self, request_json: str) -> bool:
-        """Decode the primitive Worker RPC envelope before correcting a visit."""
-        request = json.loads(request_json)
-        return await self.correct_stopped_visit(
-            visit_id=str(request["visit_id"]),
-            hospital=str(request["hospital"]),
-            visit_day=date.fromisoformat(str(request["visit_day"])),
-            department_code=str(request["department_code"]),
-            clinic_code=str(request["clinic_code"]),
-            clinic_session=str(request["clinic_session"]),
-            patient_number=int(request["patient_number"]),
-            recipient_ids=tuple(str(value) for value in request["recipient_ids"]),
-        )
-
     async def remove_visit_recipient(
         self, visit_id: str, recipient_id: str, now: str | None = None
     ) -> bool:
@@ -709,40 +643,6 @@ class SystemSendGate(_DurableObjectBase):
             await self._save_ledger()
             await self._clear_request_context()
             return await paused.resume_send(datetime.now(timezone.utc))
-
-    async def correct_test_watch(
-        self,
-        visit_id: str,
-        visit_day: str,
-        patient_number: int,
-        now: str,
-    ) -> bool:
-        self._require_test_mode()
-        async with self._lock:
-            timestamp = _datetime(now)
-            repository = self._repository()
-            if not await self._check_ledger():
-                return False
-            await repository.recover_in_flight_events(timestamp)
-            if await repository.lifecycle.stop(visit_id, timestamp) != "stopped":
-                return False
-            if not await repository.lifecycle.reopen_for_correction(visit_id):
-                return False
-            if not await repository.correct_clinic(
-                visit_id=visit_id,
-                hospital="ntuh-main",
-                visit_day=datetime.fromisoformat(visit_day).date(),
-                department_code="SYN",
-                clinic_code="SYN-2",
-                clinic_session="afternoon",
-                patient_number=patient_number,
-                doctor_code="SYN-DOC-2",
-                room_code="SYN-ROOM-2",
-            ):
-                return False
-            started = await repository.lifecycle.start(visit_id, timestamp)
-            await self._save_ledger()
-            return started
 
     async def restore_test_state(self) -> bool:
         self._require_test_mode()

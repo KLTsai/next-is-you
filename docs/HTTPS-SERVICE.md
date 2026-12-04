@@ -244,10 +244,16 @@ alive ([ADR 0005](adr/0005-scheduler-tick-runs-from-a-durable-object-alarm.md)).
 The detail page is parsed only from its progress panel to the legend.
 
 The ledger check is unchanged. Retention already bounds what it reads: a
-stopped or expired visit is deleted with its events 48 hours after it ends. Until
-then a correction can reopen that visit with its event history as its dedupe, so
-that history still affects sends and has to stay in the check. Narrowing the
-check to active and stopping visits was tried and then reverted.
+stopped or expired visit is deleted with its events 48 hours after it ends.
+
+Scope decision (#359, 2026-12-04): an ended visit is final and is never reopened
+for correction (ADR 0009), so its event history can no longer act as the dedupe
+of a later send. The check still keeps stopped and expired visits instead of
+narrowing to running ones. A change to an ended visit made outside the gate, such
+as a rewound history or a state put back to running, is the sign of a restore or
+a hand edit, and sending should stop for it. What narrowing would save is small:
+the 48-hour retention already bounds the rows, and they go in the same batched
+read.
 
 **Local integration (local workerd, spike).** In local workerd, a Python
 Durable Object received `alarm()` after `ctx.storage.setAlarm(...)`. Alarms 3

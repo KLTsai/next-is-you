@@ -376,10 +376,6 @@ class RehearsalBackend:
             assert self._stop(visit_id) == state
         return visit_id
 
-    def end_day_over_before_stop(self, visit_id: str) -> None:
-        """The scheduler ends the visit at 23:59, just before the next Stop arrives."""
-        self.day_over_before_stop = visit_id
-
     def set_source_readable(self, readable: bool) -> None:
         self.control(
             "observation",

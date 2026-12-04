@@ -484,7 +484,7 @@ function visitCard(item: OrganizerVisit): string {
       const pendingRemoval = pendingRecipientRemovals.has(removalKey);
       const label = recipientLabel(recipient);
       return `<li><span>${escapeHtml(label)}</span>${canRemoveRecipients ? `<button class="recipient-remove-button" type="button" data-remove-visit="${escapeHtml(item.id)}" data-remove-recipient="${escapeHtml(recipient.id)}" aria-label="移除通知對象 ${escapeHtml(label)}" ${pendingStop || pendingRemoval || cannotRemoveLastRecipient ? "disabled" : ""}>${pendingRemoval ? "移除中…" : "移除"}</button>` : ""}</li>`;
-    }).join("")}</ul>${cannotRemoveLastRecipient ? `<p class="gate-note">至少保留一位通知對象，才能繼續追蹤或日後重新啟動。</p>` : ""}</div>`
+    }).join("")}</ul>${cannotRemoveLastRecipient && active ? `<p class="gate-note">至少保留一位通知對象，才能繼續追蹤或日後重新啟動。</p>` : ""}</div>`
     : "沒有選取通知對象";
   const notification = item.notification;
   const sourceStatus = item.source_read?.status ?? "unavailable";

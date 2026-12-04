@@ -705,6 +705,17 @@ def test_an_ended_visit_offers_no_correction(organizer):
     expect(organizer.page.get_by_text("修正已結束的追蹤")).to_have_count(0)
 
 
+def test_only_a_running_visit_says_its_last_recipient_keeps_it_going(organizer):
+    # ADR 0009: an ended visit is never restarted, so only a running card
+    # explains why its last recipient stays.
+    # The expired case is in test_rehearsal_expired_reminder_offers_no_correction.
+    hint = "至少保留一位通知對象，才能繼續追蹤或日後重新啟動。"
+    stopped, running = organizer.open("stopped", "active")
+
+    expect(organizer.card(running)).to_contain_text(hint)
+    expect(organizer.card(stopped)).not_to_contain_text(hint)
+
+
 def test_stopping_a_running_visit_follows_it_until_it_has_stopped(organizer):
     [visit] = organizer.open("active")
     entered = organizer.enter_everything()

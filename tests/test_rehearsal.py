@@ -309,6 +309,8 @@ def test_rehearsal_expired_reminder_offers_no_correction(
                 expect(card.locator("[data-correct]")).to_have_count(0)
                 expect(card).not_to_contain_text("可重新檢查並啟動")
                 expect(page.get_by_text("修正已結束的追蹤")).to_have_count(0)
+                # Its one recipient stays, but an ended visit never restarts.
+                expect(card).not_to_contain_text("至少保留一位通知對象")
         finally:
             context.close()
             browser.close()

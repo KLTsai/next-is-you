@@ -8,7 +8,7 @@ Durable Object binding does, and the hospital is a scripted source.
 from __future__ import annotations
 
 import json
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 
@@ -164,6 +164,48 @@ async def test_two_departments_reach_two_objects_and_one_department_reaches_one(
 
     await client.list_clinics(other, NOW)
     assert namespace.names[-1] == "ntuh-main:MED"
+
+
+# Captured from the client on main before #364, so a reader on the previous
+# version and a main Worker on this one keep reading each other's messages.
+_PREVIOUS_REQUESTS = (
+    '{"operation":"list_clinics","hospital":"ntuh-main","department_code":"OPH",'
+    '"visit_date":"2026-11-10","now":"2026-11-09T14:00:00+08:00"}',
+    '{"operation":"offered_sessions","hospital":"ntuh-main","department_code":"OPH",'
+    '"visit_date":"2026-11-10","now":"2026-11-09T14:00:00+08:00"}',
+    '{"operation":"match_clinic","hospital":"ntuh-main","department_code":"OPH",'
+    '"visit_date":"2026-11-10","now":"2026-11-09T14:00:00+08:00",'
+    r'"session":"morning","clinic_code":"03/\u5408\u6210\u91ab\u5e2b\u7532/\u89d2\u819c"}',
+)
+
+
+@pytest.mark.asyncio
+async def test_the_requests_are_the_ones_the_previous_version_sent() -> None:
+    sent: list[str] = []
+
+    class Recording:
+        async def read_rpc(self, request_json: str) -> str:
+            sent.append(request_json)
+            return json.dumps(wire.UNSUPPORTED)
+
+    client = ReaderWorkerSchedule(_Namespace(Recording()))
+    day = date(2026, 11, 10)
+    await client.list_clinics(RosterQuery("ntuh-main", "OPH", day), NOW)
+    await client.offered_sessions(RosterQuery("ntuh-main", "OPH", day), NOW)
+    await client.match_clinic(
+        MatchQuery("ntuh-main", "OPH", day, ClinicSession.MORNING, CLINIC), NOW
+    )
+
+    assert sent == list(_PREVIOUS_REQUESTS)
+
+
+@pytest.mark.asyncio
+async def test_the_reader_answers_the_previous_version_requests() -> None:
+    worker = _reader_worker(FakeSource(schedule=SCHEDULE_FIXTURE))
+
+    for request in _PREVIOUS_REQUESTS:
+        answer = json.loads(await worker.read_rpc(request))
+        assert answer != wire.UNSUPPORTED
 
 
 @pytest.mark.asyncio

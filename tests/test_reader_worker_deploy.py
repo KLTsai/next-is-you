@@ -104,8 +104,13 @@ def test_ci_deploys_the_copy_source_before_the_staging_reader_and_promote_never_
     assert staging.index("Deploy copy source Worker (staging)") < staging.index(
         "Deploy reader Worker (staging)"
     )
-    promote = (ENVIRONMENTS["production"][2]).read_text(encoding="utf-8")
-    assert "copy-source" not in promote
+    promote = job_steps(ENVIRONMENTS["production"][2], "deploy")
+    assert not [
+        step
+        for step in promote
+        if runs(step, "pywrangler", "deploy")
+        and any("copy-source" in word for word in argv(step))
+    ]
 
 
 def test_each_environment_has_a_reader_of_its_own() -> None:

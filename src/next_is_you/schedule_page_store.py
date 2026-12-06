@@ -1,0 +1,297 @@
+"""One reader step: fetch a clinic schedule page and store it (#365, ADR 0008).
+
+The page is too large to hold as text on the Free plan (NTUH 內科 is 7.9 MB), so
+the body streams into rows of about 1 MiB in the reader object's SQLite storage
+and no step holds more than one row of it. A read has a record: an id, the time
+it began and a 30 s lease. The record is written before the fetch's first await,
+so a caller that arrives while the fetch is in flight joins that read instead of
+making a second hospital request.
+
+A page becomes the stored page in one synchronous block (no await between the
+mark and the delete of the older rows), so a reader of the rows sees the old page
+or the new one, never a mix, and nothing accumulates.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import uuid
+from collections.abc import Callable, Iterator
+from contextlib import aclosing
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import Any, Protocol
+
+from next_is_you.ntuh_reader import Fetcher, schedule_page_request
+
+# A row stays well under the SQLite row limit (8 MB).
+ROW_BYTES = 1_048_576
+LEASE = timedelta(seconds=30)
+_DENIED_STATUSES = frozenset({401, 403, 451})
+
+STORED = "stored"
+FETCHING = "fetching"
+REFUSED = "refused"
+FAILED = "failed"
+
+
+class Sql(Protocol):
+    """The Durable Object's synchronous SQL: one statement, its rows as tuples."""
+
+    def execute(self, query: str, *params: Any) -> list[tuple[Any, ...]]: ...
+
+
+_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS page_reads ("
+    " id TEXT PRIMARY KEY, started_at TEXT NOT NULL, lease_until TEXT NOT NULL,"
+    " state TEXT NOT NULL, fetched_at TEXT, byte_count INTEGER, row_count INTEGER)",
+    "CREATE TABLE IF NOT EXISTS page_rows ("
+    " read_id TEXT NOT NULL, seq INTEGER NOT NULL, body BLOB NOT NULL,"
+    " PRIMARY KEY (read_id, seq))",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class PageRead:
+    """What one read of a page came to, as every caller of that read gets it."""
+
+    read_id: str
+    status: str
+    fetched_at: datetime | None = None
+    byte_count: int = 0
+    row_count: int = 0
+    # What the stream delivered, for the Staging figure of #346.
+    chunk_sizes: tuple[int, ...] = ()
+    encoding: str | None = None
+    http_status: int | None = None
+
+    def figures(self) -> dict[str, Any]:
+        sizes = self.chunk_sizes
+        return {
+            "read_id": self.read_id,
+            "status": self.status,
+            "bytes": self.byte_count,
+            "rows": self.row_count,
+            "chunks": len(sizes),
+            "chunk_min": min(sizes, default=0),
+            "chunk_max": max(sizes, default=0),
+            "encoding": self.encoding,
+            "http_status": self.http_status,
+        }
+
+
+class PageStore:
+    """The stored page and the read record, in the object's SQLite storage."""
+
+    def __init__(self, sql: Sql) -> None:
+        self._sql = sql
+        for statement in _SCHEMA:
+            sql.execute(statement)
+
+    def reading(self, now: datetime) -> str | None:
+        """The id of a read whose fetch is in flight and whose lease has not run out."""
+        rows = self._sql.execute(
+            "SELECT id FROM page_reads WHERE state = ? AND lease_until > ?",
+            FETCHING,
+            now.isoformat(),
+        )
+        return str(rows[0][0]) if rows else None
+
+    def begin(self, read_id: str, now: datetime) -> None:
+        # A read whose lease ran out never finished: its rows are dropped here.
+        self._drop_unfinished()
+        self._sql.execute(
+            "INSERT INTO page_reads (id, started_at, lease_until, state)"
+            " VALUES (?, ?, ?, ?)",
+            read_id,
+            now.isoformat(),
+            (now + LEASE).isoformat(),
+            FETCHING,
+        )
+
+    def add_row(self, read_id: str, seq: int, body: bytes) -> None:
+        self._sql.execute(
+            "INSERT INTO page_rows (read_id, seq, body) VALUES (?, ?, ?)",
+            read_id,
+            seq,
+            body,
+        )
+
+    def complete(
+        self, read_id: str, now: datetime, byte_count: int, row_count: int
+    ) -> None:
+        """Make this read's page the stored one and drop every older page."""
+        self._sql.execute(
+            "DELETE FROM page_rows WHERE read_id <> ?"
+            " AND read_id IN (SELECT id FROM page_reads WHERE state = ?)",
+            read_id,
+            STORED,
+        )
+        self._sql.execute("DELETE FROM page_reads WHERE state = ?", STORED)
+        self._sql.execute(
+            "UPDATE page_reads SET state = ?, fetched_at = ?, byte_count = ?,"
+            " row_count = ? WHERE id = ?",
+            STORED,
+            now.isoformat(),
+            byte_count,
+            row_count,
+            read_id,
+        )
+
+    def abandon(self, read_id: str) -> None:
+        """Drop a read that did not finish, with the rows it wrote."""
+        self._sql.execute("DELETE FROM page_rows WHERE read_id = ?", read_id)
+        self._sql.execute("DELETE FROM page_reads WHERE id = ?", read_id)
+
+    def stored(self) -> PageRead | None:
+        rows = self._sql.execute(
+            "SELECT id, fetched_at, byte_count, row_count FROM page_reads"
+            " WHERE state = ?",
+            STORED,
+        )
+        if not rows:
+            return None
+        read_id, fetched_at, byte_count, row_count = rows[0]
+        return PageRead(
+            str(read_id),
+            STORED,
+            datetime.fromisoformat(fetched_at),
+            int(byte_count),
+            int(row_count),
+        )
+
+    def stored_rows(self) -> Iterator[bytes]:
+        """The stored page, one row at a time, in order."""
+        page = self.stored()
+        if page is None:
+            return
+        for index in range(page.row_count):
+            rows = self._sql.execute(
+                "SELECT body FROM page_rows WHERE read_id = ? AND seq = ?",
+                page.read_id,
+                index,
+            )
+            yield bytes(rows[0][0])
+
+    def _drop_unfinished(self) -> None:
+        self._sql.execute(
+            "DELETE FROM page_rows WHERE read_id IN"
+            " (SELECT id FROM page_reads WHERE state = ?)",
+            FETCHING,
+        )
+        self._sql.execute("DELETE FROM page_reads WHERE state = ?", FETCHING)
+
+
+@dataclass(slots=True)
+class PageReader:
+    """The store step: one fetch of a department page, stored, joined by concurrent callers."""
+
+    store: PageStore
+    fetch: Fetcher
+    now: Callable[[], datetime]
+    new_id: Callable[[], str] = lambda: uuid.uuid4().hex
+    _inflight: asyncio.Task[PageRead] | None = field(default=None, init=False)
+
+    async def read(self, department_code: str) -> PageRead:
+        """Fetch and store the page, or join the read already fetching it."""
+        if self._inflight is not None:
+            return await asyncio.shield(self._inflight)
+        joined = self.store.reading(self.now())
+        if joined is not None:
+            # Another invocation's fetch: this object restarted mid-read, so
+            # nothing here can wait on it.
+            return PageRead(joined, FETCHING)
+        read_id = self.new_id()
+        started = self.now()
+        self.store.begin(read_id, started)
+        task = asyncio.ensure_future(self._fetch_and_store(read_id, department_code))
+        self._inflight = task
+        task.add_done_callback(self._clear)
+        return await asyncio.shield(task)
+
+    def _clear(self, task: asyncio.Task[PageRead]) -> None:
+        if self._inflight is task:
+            self._inflight = None
+
+    async def _fetch_and_store(self, read_id: str, department_code: str) -> PageRead:
+        try:
+            async with asyncio.timeout(LEASE.total_seconds()):
+                return await self._stream_into_rows(read_id, department_code)
+        except BaseException:
+            self.store.abandon(read_id)
+            raise
+
+    async def _stream_into_rows(self, read_id: str, department_code: str) -> PageRead:
+        page = await self.fetch(schedule_page_request(department_code))
+        if page.status != 200 or page.stream is None:
+            self.store.abandon(read_id)
+            refused = page.status in _DENIED_STATUSES or 300 <= page.status < 400
+            return PageRead(
+                read_id,
+                REFUSED if refused else FAILED,
+                http_status=page.status,
+                encoding=page.encoding,
+            )
+        buffer = bytearray()
+        sizes: list[int] = []
+        total = rows = 0
+        async with aclosing(page.stream) as chunks:
+            async for chunk in chunks:
+                sizes.append(len(chunk))
+                total += len(chunk)
+                buffer += chunk
+                while len(buffer) >= ROW_BYTES:
+                    self.store.add_row(read_id, rows, bytes(buffer[:ROW_BYTES]))
+                    del buffer[:ROW_BYTES]
+                    rows += 1
+        if buffer:
+            self.store.add_row(read_id, rows, bytes(buffer))
+            rows += 1
+        fetched_at = self.now()
+        self.store.complete(read_id, fetched_at, total, rows)
+        return PageRead(
+            read_id,
+            STORED,
+            fetched_at,
+            total,
+            rows,
+            tuple(sizes),
+            page.encoding,
+            200,
+        )
+
+
+def log_line(department_code: str, result: PageRead) -> str:
+    """The figures of one read as one log line, for `wrangler tail` and Workers Logs."""
+    return json.dumps(
+        {"event": "schedule_page_read", "department": department_code}
+        | result.figures()
+    )
+
+
+class WorkersSql:
+    """`ctx.storage.sql` of a Durable Object, behind the `Sql` port."""
+
+    def __init__(self, sql: Any) -> None:
+        self._sql = sql
+
+    def execute(self, query: str, *params: Any) -> list[tuple[Any, ...]]:
+        bound = [_blob(p) if isinstance(p, (bytes, bytearray)) else p for p in params]
+        rows = self._sql.exec(query, *bound).raw().toArray()
+        if hasattr(rows, "to_py"):
+            rows = rows.to_py()
+        return [tuple(row) for row in rows]
+
+
+def _blob(data: bytes | bytearray) -> Any:
+    """A JavaScript `ArrayBuffer` of the bytes, copied in one pass.
+
+    `to_js` of a Python buffer converts it element by element, which cost about
+    9 s of CPU for one 內科 page in local workerd; `assign` copies it as one block.
+    """
+    from js import Uint8Array
+
+    array = Uint8Array.new(len(data))
+    array.assign(data)
+    return array.buffer

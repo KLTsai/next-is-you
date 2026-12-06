@@ -1,0 +1,15 @@
+{
+	// Staging only (#365). Serves the committed #205 capture of the 內科
+	// schedule page, so the store step can be measured on Staging with no
+	// request to NTUH. It has no public URL: only the Staging reader Worker
+	// reaches it, through a service binding. Promote never deploys it.
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "next-is-you-staging-copy-source",
+	"compatibility_date": "2026-09-25",
+	"assets": {
+		// `.assetsignore` there lets only the 內科 schedule page through.
+		"directory": "./tests/fixtures/hospitals/ntuh_captures/"
+	},
+	"workers_dev": false,
+	"preview_urls": false
+}

@@ -106,9 +106,7 @@ def test_ci_deploys_the_copy_source_before_the_staging_reader_and_promote_never_
     )
     promote = job_steps(ENVIRONMENTS["production"][2], "deploy")
     assert not [
-        step
-        for step in promote
-        if any("copy-source" in word for word in argv(step))
+        step for step in promote if any("copy-source" in word for word in argv(step))
     ]
 
 

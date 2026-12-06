@@ -45,7 +45,7 @@ CLINIC = "03/合成醫師甲/角膜"
 
 
 class _Namespace:
-    """A Durable Object namespace: one named object, shared by every caller."""
+    """A Durable Object namespace: every name reaches one stub, and the names are recorded."""
 
     def __init__(self, stub) -> None:
         self.stub = stub
@@ -98,7 +98,9 @@ async def test_each_operation_answers_as_the_in_process_reader_does() -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_reader_is_one_object_per_department_page_whose_memo_outlives_a_call() -> None:
+async def test_the_reader_is_one_object_per_department_page_whose_memo_outlives_a_call() -> (
+    None
+):
     source = FakeSource(schedule=SCHEDULE_FIXTURE)
     client, namespace = _client(source)
 
@@ -148,7 +150,9 @@ async def test_the_main_worker_records_the_stop_from_the_readers_refusal() -> No
 
 
 @pytest.mark.asyncio
-async def test_two_departments_reach_two_objects_and_one_department_reaches_one() -> None:
+async def test_two_departments_reach_two_objects_and_one_department_reaches_one() -> (
+    None
+):
     namespace = _Namespace(_reader_worker(FakeSource(schedule=SCHEDULE_FIXTURE)))
     client = ReaderWorkerSchedule(namespace)
     other = RosterQuery("ntuh-main", "MED", SCHEDULE_FIRST_VISIT)
@@ -156,10 +160,10 @@ async def test_two_departments_reach_two_objects_and_one_department_reaches_one(
     await client.list_clinics(_roster(), NOW)
     await client.offered_sessions(_roster(), NOW)
     await client.match_clinic(_match(), NOW)
-    assert set(namespace.names) == {"ntuh-main:OPH"}
+    assert namespace.names == ["ntuh-main:OPH"] * 3
 
     await client.list_clinics(other, NOW)
-    assert set(namespace.names) == {"ntuh-main:OPH", "ntuh-main:MED"}
+    assert namespace.names[-1] == "ntuh-main:MED"
 
 
 @pytest.mark.asyncio

@@ -37,8 +37,7 @@ def reader_name(hospital: HospitalId, department_code: str) -> str:
     """The reader object for one department page, such as `ntuh-main:MED`.
 
     One object per page keeps its one alarm, its one read at a time and its
-    stored pages to that page. Objects named `clinic-schedule-reader` from
-    before hold no schedule state and are left unused.
+    stored pages to that page (ADR 0008).
     """
     return f"{hospital}:{department_code}"
 
@@ -88,14 +87,15 @@ class ReaderWorkerSchedule:
     ) -> Any:
         """The decoded answer, or `no_observation` when the reader cannot give one.
 
-        The object lookup, the call and the decoding are all inside the guard: a reader on another
-        version may answer in a shape this one cannot read.
+        The object lookup, the call and the decoding are inside the guard: a
+        reader on another version may answer in a shape this one cannot read.
         """
+        name = reader_name(query.hospital, query.department_code)
         try:
-            stub = self._namespace.getByName(
-                reader_name(query.hospital, query.department_code)
+            stub = self._namespace.getByName(name)
+            answer = str(
+                await stub.read_rpc(wire.encode_request(operation, query, now))
             )
-            answer = str(await stub.read_rpc(wire.encode_request(operation, query, now)))
             return no_observation if wire.is_unsupported(answer) else decode(answer)
         except Exception:
             return no_observation

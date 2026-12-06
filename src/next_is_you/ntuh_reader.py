@@ -1668,16 +1668,30 @@ async def page_from_response(response: Any, *, stream: bool) -> FetchedPage:
     )
 
 
+# Reads into a buffer of this size: the default stream delivers about 4 KB chunks,
+# and each chunk costs a Pyodide round trip (#340: 78 ms against 13 ms for 7.9 MB).
+READ_BYTES = 65_536
+
+
 async def _response_bytes(response: Any) -> AsyncIterator[bytes]:
-    """A JavaScript response body, chunk by chunk, cancelled if left unfinished."""
+    """A JavaScript response body in reads of up to `READ_BYTES`, cancelled if left unfinished."""
     if response.body is None:
         return
-    reader = response.body.getReader()
+    from js import Object, Uint8Array
+    from pyodide.ffi import to_js
+
+    reader = response.body.getReader(
+        to_js({"mode": "byob"}, dict_converter=Object.fromEntries)
+    )
+    buffer = Uint8Array.new(READ_BYTES).buffer
     done = False
     try:
         while not done:
-            result = await reader.read()
+            result = await reader.read(Uint8Array.new(buffer))
             done = bool(result.done)
+            if result.value is not None:
+                # The read transferred the buffer: the view's buffer is the next one to fill.
+                buffer = result.value.buffer
             if not done:
                 yield result.value.to_bytes()
     finally:

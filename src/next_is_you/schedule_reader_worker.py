@@ -31,10 +31,12 @@ from next_is_you.schedule_copy_source import (
     binding_of,
 )
 from next_is_you.schedule_page_store import (
+    Deadline,
     PageReader,
     PageStore,
     Sql,
     WorkersSql,
+    js_deadline,
     log_line,
 )
 
@@ -57,6 +59,7 @@ class ClinicScheduleReader(_DurableObjectBase):
     fetcher: Fetcher = WorkersFetcher()
     # How the object's SQLite storage is reached; a test replaces it with sqlite3.
     open_sql: Callable[[Any], Sql] = WorkersSql
+    deadline: Deadline = staticmethod(js_deadline)
 
     def __init__(self, ctx: Any, env: Any) -> None:
         super().__init__(ctx, env)
@@ -86,6 +89,7 @@ class ClinicScheduleReader(_DurableObjectBase):
                 PageStore(self.open_sql(self.ctx.storage.sql)),
                 self.fetcher,
                 lambda: datetime.now(UTC),
+                deadline=self.deadline,
             )
         return self._pages
 

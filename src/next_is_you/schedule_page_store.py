@@ -36,6 +36,11 @@ REFUSED = "refused"
 FAILED = "failed"
 
 
+# Starts a timer that calls `on_expire` after `seconds`, and returns a function
+# that stops it. The reader needs a timer it can actually stop: see `js_deadline`.
+Deadline = Callable[[float, Callable[[], None]], Callable[[], None]]
+
+
 class Sql(Protocol):
     """The Durable Object's synchronous SQL: one statement, its rows as tuples."""
 
@@ -183,6 +188,12 @@ class PageStore:
         self._sql.execute("DELETE FROM page_reads WHERE state = ?", FETCHING)
 
 
+def loop_deadline(seconds: float, on_expire: Callable[[], None]) -> Callable[[], None]:
+    """A deadline on the running event loop, for any runtime with a real `call_later`."""
+    handle = asyncio.get_running_loop().call_later(seconds, on_expire)
+    return handle.cancel
+
+
 @dataclass(slots=True)
 class PageReader:
     """The store step: one fetch of a department page, stored, joined by concurrent callers."""
@@ -191,6 +202,7 @@ class PageReader:
     fetch: Fetcher
     now: Callable[[], datetime]
     new_id: Callable[[], str] = lambda: uuid.uuid4().hex
+    deadline: Deadline = loop_deadline
     _inflight: asyncio.Task[PageRead] | None = field(default=None, init=False)
 
     async def read(self, department_code: str) -> PageRead:
@@ -215,12 +227,28 @@ class PageReader:
             self._inflight = None
 
     async def _fetch_and_store(self, read_id: str, department_code: str) -> PageRead:
+        task = asyncio.current_task()
+        expired = False
+
+        def expire() -> None:
+            nonlocal expired
+            expired = True
+            if task is not None:
+                task.cancel()
+
+        stop = self.deadline(LEASE.total_seconds(), expire)
         try:
-            async with asyncio.timeout(LEASE.total_seconds()):
-                return await self._stream_into_rows(read_id, department_code)
+            return await self._stream_into_rows(read_id, department_code)
+        except asyncio.CancelledError:
+            self.store.abandon(read_id)
+            if expired:
+                raise TimeoutError("the page read outlasted its lease") from None
+            raise
         except BaseException:
             self.store.abandon(read_id)
             raise
+        finally:
+            stop()
 
     async def _stream_into_rows(self, read_id: str, department_code: str) -> PageRead:
         page = await self.fetch(schedule_page_request(department_code))
@@ -268,6 +296,35 @@ def log_line(department_code: str, result: PageRead) -> str:
         {"event": "schedule_page_read", "department": department_code}
         | result.figures()
     )
+
+
+def js_deadline(seconds: float, on_expire: Callable[[], None]) -> Callable[[], None]:
+    """A deadline on JavaScript's `setTimeout`, cleared when it is stopped.
+
+    Pyodide's event loop schedules `call_later` with `setTimeout` and never clears
+    it when the handle is cancelled, so a cancelled `asyncio.timeout` left the
+    reader object invoked until it fired: 30 s of wall time on Staging for a page
+    stored in about 1 s (#378).
+    """
+    from js import clearTimeout, setTimeout
+    from pyodide.ffi import create_once_callable
+
+    fired = False
+
+    def expire() -> None:
+        nonlocal fired
+        fired = True
+        on_expire()
+
+    callback = create_once_callable(expire)
+    timer = setTimeout(callback, int(seconds * 1000))
+
+    def stop() -> None:
+        if not fired:
+            clearTimeout(timer)
+            callback.destroy()
+
+    return stop
 
 
 class WorkersSql:

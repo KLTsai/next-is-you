@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from next_is_you.ntuh_reader import SCHEDULE_PATH, FetchedPage
-from next_is_you.schedule_page_store import PageReader, PageStore
+from next_is_you.schedule_page_store import PageReader, PageStore, loop_deadline
 from next_is_you.schedule_reader_worker import ClinicScheduleReader
 from local_do_sql import LocalSql
 from ntuh_captures_support import CAPTURES
@@ -29,6 +29,7 @@ def _object(source, sql: LocalSql | None = None) -> ClinicScheduleReader:
     worker = ClinicScheduleReader(LocalContext(LocalDurableStorage()), {})
     worker.fetcher = source
     worker.open_sql = lambda _: sql or LocalSql()
+    worker.deadline = loop_deadline
     return worker
 
 
@@ -170,6 +171,71 @@ async def test_a_read_in_flight_is_recorded_before_the_fetch_and_a_new_object_jo
         store, slow_source, lambda: NOW + timedelta(seconds=31), lambda: "r-new"
     )
     assert (await expired.read("MED")).read_id == "r-new"
+
+
+class _Deadlines:
+    """The lease timer the reader starts, scripted: nothing runs until `fire()`."""
+
+    def __init__(self) -> None:
+        self.started: list[float] = []
+        self.pending: list[object] = []
+
+    def __call__(self, seconds, on_expire):
+        self.started.append(seconds)
+        entry = on_expire
+        self.pending.append(entry)
+
+        def cancel() -> None:
+            if entry in self.pending:
+                self.pending.remove(entry)
+
+        return cancel
+
+    def fire(self) -> None:
+        for on_expire in list(self.pending):
+            on_expire()
+
+
+def _reader(source, deadlines: _Deadlines, sql: LocalSql) -> PageReader:
+    return PageReader(PageStore(sql), source, lambda: NOW, deadline=deadlines)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [200, 404, 403])
+async def test_the_lease_timer_is_cancelled_once_a_read_has_finished(
+    status: int,
+) -> None:
+    # #378: a timer left pending keeps the reader object invoked after the page
+    # is stored (Staging: 30 s of wall time for a read that took about 1 s).
+    deadlines = _Deadlines()
+
+    async def source(request):
+        if status == 200:
+            return FetchedPage(200, "", stream=_stream(b"abc"))
+        return FetchedPage(status, "")
+
+    await _reader(source, deadlines, LocalSql()).read("MED")
+
+    assert deadlines.started == [30.0]
+    assert deadlines.pending == []
+
+
+@pytest.mark.asyncio
+async def test_a_read_that_outlasts_its_lease_is_abandoned_and_raises_timeout() -> None:
+    deadlines = _Deadlines()
+    sql = LocalSql()
+
+    async def stalled(request):
+        deadlines.fire()
+        await asyncio.sleep(10)
+        raise AssertionError("the lease should have stopped this read")
+
+    with pytest.raises(TimeoutError):
+        await _reader(stalled, deadlines, sql).read("MED")
+
+    assert deadlines.pending == []
+    assert PageStore(sql).reading(NOW) is None
+    assert sql.row_count() == 0
 
 
 async def _stream(body: bytes):

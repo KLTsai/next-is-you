@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -21,6 +21,7 @@ from ntuh_captures_support import CAPTURES
 from ntuh_reader_support import FakeSource, StreamedPage
 from send_gate_support import LocalContext, LocalDurableStorage
 
+NOW = datetime(2026, 12, 7, 3, 0, tzinfo=timezone.utc)
 MED_CAPTURE = CAPTURES / "schedule_med_2026-11-25_1015.html"
 
 
@@ -173,8 +174,3 @@ async def test_a_read_in_flight_is_recorded_before_the_fetch_and_a_new_object_jo
 
 async def _stream(body: bytes):
     yield body
-
-
-from datetime import datetime, timezone  # noqa: E402
-
-NOW = datetime(2026, 12, 7, 3, 0, tzinfo=timezone.utc)

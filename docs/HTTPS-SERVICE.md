@@ -400,7 +400,12 @@ URL, serving the committed #205 capture of the 內科 schedule page. The Staging
 reaches it through a service binding (`SCHEDULE_COPY_SOURCE`), and a cron on the reader
 (every 15 minutes) starts one read of it: the object `ntuh-main:MED` fetches the page and
 stores it in rows of about 1 MiB. Each read prints one `schedule_page_read` line with the
-bytes, rows, chunk count and sizes, and `Content-Encoding`. Open the reader Worker's logs
+bytes, rows, chunk count and sizes, and `Content-Encoding`. Local workerd (2026-12-07, local integration, not the Free plan's limit): 15 warm reads
+of the 內科 capture cost about 91 ms of `workerd` CPU each (82 to 121 ms), net of an empty
+request; the stream delivered 1,930 chunks of 2,316 to 4,096 bytes with no
+`Content-Encoding`, stored as 8 rows of 7,903,500 bytes. That is about 9 times the 10 ms
+bar, mostly the per-chunk stream reads (#340), so the Staging figure may need the
+captain's decision on #346 (R2 is the fallback). Open the reader Worker's logs
 or `npx wrangler tail next-is-you-staging-reader`; the CPU is on the invocation. CI deploys
 the copy source before the reader; Promote never does. Remove the binding, the cron and
 the Worker once #346's figures are recorded (the pre-live checklist holds the guard).

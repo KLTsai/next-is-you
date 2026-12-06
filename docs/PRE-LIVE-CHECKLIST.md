@@ -73,10 +73,9 @@ Staging is used by the captain alone. No family member is invited to it.
   offered clinic schedule page, with every reader invocation at or below 10 ms.
   A reader forced over its memory limit leaves a running tick untouched: fixture/mock
   (#342, #355). Its deployed check was waived by the captain on 2026-12-04, because
-  Staging is not live and the reader's hospital URL is fixed, so no synthetic page
-  can reach it (#352). Since #365 the Staging reader can read a copy of the 內科
-  capture through a service binding (below), so that waiver covers the isolation
-  check only, not the store step's CPU.
+  Staging is not live (#352); the waiver covers the isolation check only. Since #365
+  the Staging reader reads a copy of the 內科 capture through a service binding, so a
+  synthetic page can reach it there, and the store step's CPU is measured on Staging.
   #340 (local workerd) measured the single streamed read at 25 to 48.5 ms on 眼科
   and 81.1 to 152.5 ms on 內科, so the read needs bounded steps (#346, decided
   2026-12-03: the organizer page drives each step for Start and the picker, an

@@ -13,6 +13,8 @@ One object serves every call, so the reader and its 60 s memo outlive a call.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 
 from next_is_you import schedule_wire as wire
@@ -23,6 +25,18 @@ from next_is_you.hospital_registry import (
     require_registered,
 )
 from next_is_you.ntuh_reader import Fetcher, WorkersFetcher
+from next_is_you.schedule_copy_source import (
+    BINDING as COPY_SOURCE_BINDING,
+    CopySourceFetcher,
+    binding_of,
+)
+from next_is_you.schedule_page_store import (
+    PageReader,
+    PageStore,
+    Sql,
+    WorkersSql,
+    log_line,
+)
 
 try:
     from workers import DurableObject as _DurableObjectBase
@@ -41,10 +55,39 @@ class ClinicScheduleReader(_DurableObjectBase):
 
     # The transport to the hospital; a test replaces it with a scripted source.
     fetcher: Fetcher = WorkersFetcher()
+    # How the object's SQLite storage is reached; a test replaces it with sqlite3.
+    open_sql: Callable[[Any], Sql] = WorkersSql
 
     def __init__(self, ctx: Any, env: Any) -> None:
         super().__init__(ctx, env)
         self._registry: RegistryHospitalReader | None = None
+        self._pages: PageReader | None = None
+        copy_source = binding_of(env, COPY_SOURCE_BINDING)
+        if copy_source is not None:
+            # Staging only: the schedule GET reads the copy, not the hospital.
+            self.fetcher = CopySourceFetcher(copy_source, self.fetcher)
+
+    async def store_page_rpc(self, hospital: str, department_code: str) -> str:
+        """Fetch a department's whole schedule page and store it: one bounded step.
+
+        Concurrent calls join one read. The answer is the read's figures as JSON.
+        """
+        try:
+            require_registered(hospital)
+        except Exception:
+            return _dump(wire.UNSUPPORTED)
+        result = await self._page_reader().read(department_code)
+        print(log_line(department_code, result))
+        return _dump(result.figures())
+
+    def _page_reader(self) -> PageReader:
+        if self._pages is None:
+            self._pages = PageReader(
+                PageStore(self.open_sql(self.ctx.storage.sql)),
+                self.fetcher,
+                lambda: datetime.now(UTC),
+            )
+        return self._pages
 
     async def read_rpc(self, request_json: str) -> str:
         """Answer one `ScheduleReader` operation, as a JSON string (`schedule_wire`)."""

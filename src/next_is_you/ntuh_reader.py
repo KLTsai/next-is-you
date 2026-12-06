@@ -182,6 +182,10 @@ class FetchedPage:
     # The body's bytes as they arrive, for a request that asked to stream. A
     # source that has the whole body already may give `body` instead.
     stream: AsyncIterator[bytes] | None = None
+    # The response's `Content-Encoding`, as the source said it. The runtime
+    # decodes the body before the stream gives it, so this says what crossed the
+    # wire, not what the stream's bytes are.
+    encoding: str | None = None
 
 
 Fetcher = Callable[[PageRequest], Awaitable[FetchedPage]]
@@ -774,13 +778,7 @@ class NtuhProgressReader:
         self, department_code: str, today: date
     ) -> tuple[str, ClinicSchedule]:
         """One GET of the dept-wide 14-day schedule, read as it streams in."""
-        page = await self._fetch(
-            PageRequest(
-                schedule_url(department_code),
-                headers=_headers({"Cookie": f"{LANGUAGE_COOKIE}={UI_LANGUAGE}"}),
-                stream=True,
-            )
-        )
+        page = await self._fetch(schedule_page_request(department_code))
         failure = _transport_failure(page, max_body_chars=None)
         if failure is not None:
             return failure["failure"][1], ClinicSchedule()
@@ -1503,6 +1501,15 @@ def _progress_from_json(data: dict[str, Any]) -> ProgressObservation:
     )
 
 
+def schedule_page_request(department_code: str) -> PageRequest:
+    """The streamed GET of a department's whole schedule page."""
+    return PageRequest(
+        schedule_url(department_code),
+        headers=_headers({"Cookie": f"{LANGUAGE_COOKIE}={UI_LANGUAGE}"}),
+        stream=True,
+    )
+
+
 def _headers(extra: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
     headers = {
         "User-Agent": USER_AGENT,
@@ -1636,22 +1643,29 @@ class WorkersFetcher:
         response = await fetch(
             request.url, to_js(options, dict_converter=Object.fromEntries)
         )
-        retry_after = parse_retry_after(response.headers.get("Retry-After"))
-        status = int(response.status)
-        if request.stream:
-            return FetchedPage(
-                status=status,
-                body="",
-                retry_after=retry_after,
-                cookies=_set_cookies(response.headers),
-                stream=_response_bytes(response) if status == 200 else None,
-            )
+        return await page_from_response(response, stream=request.stream)
+
+
+async def page_from_response(response: Any, *, stream: bool) -> FetchedPage:
+    """A JavaScript `Response` as a `FetchedPage`; its body streams when asked."""
+    retry_after = parse_retry_after(response.headers.get("Retry-After"))
+    status = int(response.status)
+    encoding = response.headers.get("Content-Encoding")
+    common: dict[str, Any] = {
+        "status": status,
+        "retry_after": retry_after,
+        "cookies": _set_cookies(response.headers),
+        "encoding": str(encoding) if encoding else None,
+    }
+    if stream:
         return FetchedPage(
-            status=status,
-            body=str(await response.text()) if status == 200 else "",
-            retry_after=retry_after,
-            cookies=_set_cookies(response.headers),
+            body="",
+            stream=_response_bytes(response) if status == 200 else None,
+            **common,
         )
+    return FetchedPage(
+        body=str(await response.text()) if status == 200 else "", **common
+    )
 
 
 async def _response_bytes(response: Any) -> AsyncIterator[bytes]:

@@ -392,6 +392,19 @@ while, so the messages between them only grow (`schedule_wire.py`).
 | A deploy of one Worker looks wrong | The Worker that deployed. A reader deploy resets only the reader's object, a main deploy only the main Worker's. |
 | The captain's usage page | Both Workers count against the same account (`usage.yml`). |
 
+### Staging's copy of the 內科 page (#365, time-boxed)
+
+To measure the store step without a request to NTUH, Staging has a third Worker,
+`next-is-you-staging-copy-source` (`copy-source-worker.staging.jsonc`), with no public
+URL, serving the committed #205 capture of the 內科 schedule page. The Staging reader
+reaches it through a service binding (`SCHEDULE_COPY_SOURCE`), and a cron on the reader
+(every 15 minutes) starts one read of it: the object `ntuh-main:MED` fetches the page and
+stores it in rows of about 1 MiB. Each read prints one `schedule_page_read` line with the
+bytes, rows, chunk count and sizes, and `Content-Encoding`. Open the reader Worker's logs
+or `npx wrangler tail next-is-you-staging-reader`; the CPU is on the invocation. CI deploys
+the copy source before the reader; Promote never does. Remove the binding, the cron and
+the Worker once #346's figures are recorded (the pre-live checklist holds the guard).
+
 ## Local proof before any remote action
 
 Install the locked dependencies using the [README developer guidance](../README.md#for-developers).

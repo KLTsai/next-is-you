@@ -59,11 +59,53 @@ def test_the_reader_worker_has_no_d1_no_route_and_no_live_switch(
     config = _config(reader)
 
     assert "d1_databases" not in config
-    assert "assets" not in config and "triggers" not in config
+    assert "assets" not in config
     assert "routes" not in config and config["workers_dev"] is False
     assert "NIY_LIVE" not in config.get("vars", {})
     assert config["exports"]["ClinicScheduleReader"]["type"] == "durable-object"
     assert config["name"] != _config(main)["name"]
+
+
+def test_only_the_staging_reader_has_the_copy_source_binding_and_the_cron() -> None:
+    staging = _config("reader-worker.staging.jsonc")
+    production = _config("reader-worker.production.jsonc")
+    source = _config("copy-source-worker.staging.jsonc")
+
+    assert staging["services"] == [
+        {"binding": "SCHEDULE_COPY_SOURCE", "service": source["name"]}
+    ]
+    assert len(staging["triggers"]["crons"]) == 1
+    for name in ("services", "triggers"):
+        assert name not in production
+    assert "SCHEDULE_COPY_SOURCE" not in json.dumps(production)
+
+
+def test_the_copy_source_worker_has_no_public_url_and_serves_one_capture() -> None:
+    config = _config("copy-source-worker.staging.jsonc")
+
+    assert config["workers_dev"] is False and config["preview_urls"] is False
+    assert "routes" not in config and "route" not in config
+    assets = ROOT / config["assets"]["directory"]
+    assert (assets / "schedule_med_2026-11-25_1015.html").is_file()
+    assert (assets / ".assetsignore").read_text().split() == [
+        "*",
+        "!schedule_med_2026-11-25_1015.html",
+        "!.assetsignore",
+    ]
+
+
+def test_ci_deploys_the_copy_source_before_the_staging_reader_and_promote_never_does() -> (
+    None
+):
+    staging = [
+        step.get("name")
+        for step in job_steps(ENVIRONMENTS["staging"][2], "deploy-staging")
+    ]
+    assert staging.index("Deploy copy source Worker (staging)") < staging.index(
+        "Deploy reader Worker (staging)"
+    )
+    promote = (ENVIRONMENTS["production"][2]).read_text(encoding="utf-8")
+    assert "copy-source" not in promote
 
 
 def test_each_environment_has_a_reader_of_its_own() -> None:

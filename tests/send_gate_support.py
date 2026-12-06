@@ -58,6 +58,8 @@ class LocalDurableStorage:
         self.alarm = scheduled_time
 
     alarm: int | None = None
+    # The Durable Object's SQL; a reader test replaces the adapter that opens it.
+    sql: Any = None
 
 
 class LocalContext:

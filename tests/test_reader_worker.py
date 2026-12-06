@@ -8,7 +8,7 @@ Durable Object binding does, and the hospital is a scripted source.
 from __future__ import annotations
 
 import json
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 
@@ -25,7 +25,6 @@ from next_is_you.ntuh_reader import SCHEDULE_PATH, FetchedPage, NtuhProgressRead
 from next_is_you.paused_service import ReadEntry, ReadSource
 from next_is_you.schedule_check import ScheduleCheck
 from next_is_you.schedule_reader_client import (
-    READER_NAME,
     ReaderWorkerReaders,
     ReaderWorkerSchedule,
 )
@@ -46,7 +45,7 @@ CLINIC = "03/合成醫師甲/角膜"
 
 
 class _Namespace:
-    """A Durable Object namespace: one named object, shared by every caller."""
+    """A Durable Object namespace: every name reaches one stub, and the names are recorded."""
 
     def __init__(self, stub) -> None:
         self.stub = stub
@@ -99,14 +98,16 @@ async def test_each_operation_answers_as_the_in_process_reader_does() -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_reader_is_one_named_object_whose_memo_outlives_a_call() -> None:
+async def test_the_reader_is_one_object_per_department_page_whose_memo_outlives_a_call() -> (
+    None
+):
     source = FakeSource(schedule=SCHEDULE_FIXTURE)
     client, namespace = _client(source)
 
     await client.match_clinic(_match(), NOW)
     await client.offered_sessions(_roster(), NOW + timedelta(seconds=30))
 
-    assert namespace.names == [READER_NAME]
+    assert set(namespace.names) == {"ntuh-main:OPH"}
     assert len([r for r in source.requests if "Schedule" in r.url]) == 1
 
 
@@ -149,6 +150,65 @@ async def test_the_main_worker_records_the_stop_from_the_readers_refusal() -> No
 
 
 @pytest.mark.asyncio
+async def test_two_departments_reach_two_objects_and_one_department_reaches_one() -> (
+    None
+):
+    namespace = _Namespace(_reader_worker(FakeSource(schedule=SCHEDULE_FIXTURE)))
+    client = ReaderWorkerSchedule(namespace)
+    other = RosterQuery("ntuh-main", "MED", SCHEDULE_FIRST_VISIT)
+
+    await client.list_clinics(_roster(), NOW)
+    await client.offered_sessions(_roster(), NOW)
+    await client.match_clinic(_match(), NOW)
+    assert namespace.names == ["ntuh-main:OPH"] * 3
+
+    await client.list_clinics(other, NOW)
+    assert namespace.names[-1] == "ntuh-main:MED"
+
+
+# Captured from the client on main before #364, so a reader on the previous
+# version and a main Worker on this one keep reading each other's messages.
+_PREVIOUS_REQUESTS = (
+    '{"operation":"list_clinics","hospital":"ntuh-main","department_code":"OPH",'
+    '"visit_date":"2026-11-10","now":"2026-11-09T14:00:00+08:00"}',
+    '{"operation":"offered_sessions","hospital":"ntuh-main","department_code":"OPH",'
+    '"visit_date":"2026-11-10","now":"2026-11-09T14:00:00+08:00"}',
+    '{"operation":"match_clinic","hospital":"ntuh-main","department_code":"OPH",'
+    '"visit_date":"2026-11-10","now":"2026-11-09T14:00:00+08:00",'
+    r'"session":"morning","clinic_code":"03/\u5408\u6210\u91ab\u5e2b\u7532/\u89d2\u819c"}',
+)
+
+
+@pytest.mark.asyncio
+async def test_the_requests_are_the_ones_the_previous_version_sent() -> None:
+    sent: list[str] = []
+
+    class Recording:
+        async def read_rpc(self, request_json: str) -> str:
+            sent.append(request_json)
+            return json.dumps(wire.UNSUPPORTED)
+
+    client = ReaderWorkerSchedule(_Namespace(Recording()))
+    day = date(2026, 11, 10)
+    await client.list_clinics(RosterQuery("ntuh-main", "OPH", day), NOW)
+    await client.offered_sessions(RosterQuery("ntuh-main", "OPH", day), NOW)
+    await client.match_clinic(
+        MatchQuery("ntuh-main", "OPH", day, ClinicSession.MORNING, CLINIC), NOW
+    )
+
+    assert sent == list(_PREVIOUS_REQUESTS)
+
+
+@pytest.mark.asyncio
+async def test_the_reader_answers_the_previous_version_requests() -> None:
+    worker = _reader_worker(FakeSource(schedule=SCHEDULE_FIXTURE))
+
+    for request in _PREVIOUS_REQUESTS:
+        answer = json.loads(await worker.read_rpc(request))
+        assert answer != wire.UNSUPPORTED
+
+
+@pytest.mark.asyncio
 async def test_a_reader_that_fails_is_no_observation_and_never_raises_into_the_caller() -> (
     None
 ):
@@ -156,7 +216,7 @@ async def test_a_reader_that_fails_is_no_observation_and_never_raises_into_the_c
         async def read_rpc(self, request_json: str) -> str:
             raise MemoryError("Worker exceeded memory limit")
 
-    client = ReaderWorkerSchedule(Overrun())
+    client = ReaderWorkerSchedule(_Namespace(Overrun()))
 
     assert await client.match_clinic(_match(), NOW) == ClinicMatch(
         MatchKind.UNAVAILABLE, reason="no_observation"
@@ -172,7 +232,7 @@ async def test_a_reader_that_does_not_know_the_operation_is_no_observation() -> 
         async def read_rpc(self, request_json: str) -> str:
             return json.dumps(wire.UNSUPPORTED)
 
-    assert await ReaderWorkerSchedule(Older()).match_clinic(
+    assert await ReaderWorkerSchedule(_Namespace(Older())).match_clinic(
         _match(), NOW
     ) == ClinicMatch(MatchKind.UNAVAILABLE, reason="no_observation")
 
@@ -239,7 +299,7 @@ async def test_the_gate_reads_the_schedule_through_the_binding_and_never_itself(
     )
 
     assert roster["available"] and roster["clinics"]
-    assert namespace.names == [READER_NAME]
+    assert set(namespace.names) == {"ntuh-main:OPH"}
     assert [r for r in source.requests if "Schedule" in r.url]
 
 
@@ -249,7 +309,7 @@ async def test_an_answer_this_version_cannot_read_is_no_observation() -> None:
         async def read_rpc(self, request_json: str) -> str:
             return json.dumps({"kind": "a_kind_from_the_future"})
 
-    assert await ReaderWorkerSchedule(Newer()).match_clinic(
+    assert await ReaderWorkerSchedule(_Namespace(Newer())).match_clinic(
         _match(), NOW
     ) == ClinicMatch(MatchKind.UNAVAILABLE, reason="no_observation")
 
@@ -431,7 +491,7 @@ async def test_start_checks_the_schedule_through_the_binding_and_never_itself() 
     result = await gate.start_visit("v", preflight_now().isoformat())
 
     assert result == {"state": "active"}
-    assert namespace.names == [READER_NAME]
+    assert set(namespace.names) == {"ntuh-main:OPH"}
     assert [r for r in source.requests if r.url.startswith(SCHEDULE_PATH)]
     assert counts(database, "v")[:2] == ("unavailable", "no_observation")
 
@@ -469,5 +529,5 @@ async def test_the_evening_session_check_asks_the_binding_and_never_the_gate_its
     )
 
     assert offered in (True, False)
-    assert namespace.names == [READER_NAME]
+    assert set(namespace.names) == {"ntuh-main:OPH"}
     assert [r for r in source.requests if r.url.startswith(SCHEDULE_PATH)]

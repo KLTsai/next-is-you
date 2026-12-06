@@ -2,7 +2,8 @@
 
 `SCHEDULE_READER` is a Durable Object binding with `script_name`, so the reader
 runs in its own Worker. This adapter encodes each `ScheduleReader` call
-(`schedule_wire`), calls the one reader object by name and decodes the answer.
+(`schedule_wire`), calls the reader object named for the call's hospital and
+department page and decodes the answer.
 A reader that fails or cannot answer (out of memory, a deploy in progress, an
 operation it does not know) is an answer of "no observation", never an
 exception into the send gate, so a running visit's tick goes on.
@@ -29,15 +30,23 @@ from next_is_you.domain import (
 from next_is_you.hospital_registry import HOSPITAL_REGISTRY
 
 BINDING = "SCHEDULE_READER"
-READER_NAME = "clinic-schedule-reader"
 _NO_OBSERVATION = "no_observation"
+
+
+def reader_name(hospital: HospitalId, department_code: str) -> str:
+    """The reader object for one department page, such as `ntuh-main:MED`.
+
+    One object per page keeps its one alarm, its one read at a time and its
+    stored pages to that page (ADR 0008).
+    """
+    return f"{hospital}:{department_code}"
 
 
 class ReaderWorkerSchedule:
     """A `ScheduleReader` whose reading happens in the reader Worker."""
 
-    def __init__(self, stub: Any) -> None:
-        self._stub = stub
+    def __init__(self, namespace: Any) -> None:
+        self._namespace = namespace
 
     async def list_clinics(
         self, query: RosterQuery, now: datetime
@@ -78,12 +87,14 @@ class ReaderWorkerSchedule:
     ) -> Any:
         """The decoded answer, or `no_observation` when the reader cannot give one.
 
-        The call and the decoding are both inside the guard: a reader on another
-        version may answer in a shape this one cannot read.
+        The object lookup, the call and the decoding are inside the guard: a
+        reader on another version may answer in a shape this one cannot read.
         """
+        name = reader_name(query.hospital, query.department_code)
         try:
+            stub = self._namespace.getByName(name)
             answer = str(
-                await self._stub.read_rpc(wire.encode_request(operation, query, now))
+                await stub.read_rpc(wire.encode_request(operation, query, now))
             )
             return no_observation if wire.is_unsupported(answer) else decode(answer)
         except Exception:
@@ -94,7 +105,7 @@ class ReaderWorkerReaders:
     """The schedule check's `ScheduleReaders`, over one reader Worker binding."""
 
     def __init__(self, namespace: Any) -> None:
-        self._schedule = ReaderWorkerSchedule(namespace.getByName(READER_NAME))
+        self._schedule = ReaderWorkerSchedule(namespace)
 
     def schedule_reader(self, hospital: HospitalId) -> ScheduleReader | None:
         entry = HOSPITAL_REGISTRY.get(hospital)

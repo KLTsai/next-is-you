@@ -375,7 +375,11 @@ environment has two:
 
 The reader Worker has no public route, no D1 database and no live switch. The main
 Worker reaches it through its `SCHEDULE_READER` Durable Object binding
-(`script_name`), asks the paused service module first, and records every source
+(`script_name`), at one object per department page, named for the hospital and
+department (for example `ntuh-main:MED`), so each page has its own alarm, its own
+one read at a time and its own stored pages. Objects named `clinic-schedule-reader`
+from before hold no schedule state and are unused. The main Worker
+asks the paused service module first, and records every source
 status and reading stop itself. CI deploys the reader first, so the binding
 always names a Worker that exists; the two may run different versions for a
 while, so the messages between them only grow (`schedule_wire.py`).

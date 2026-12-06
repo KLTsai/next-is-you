@@ -108,8 +108,7 @@ def test_ci_deploys_the_copy_source_before_the_staging_reader_and_promote_never_
     assert not [
         step
         for step in promote
-        if runs(step, "pywrangler", "deploy")
-        and any("copy-source" in word for word in argv(step))
+        if any("copy-source" in word for word in argv(step))
     ]
 
 

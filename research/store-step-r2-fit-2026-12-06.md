@@ -15,7 +15,7 @@ Researched 2026-12-06 for [#365](https://github.com/KLTsai/next-is-you/issues/36
 | --- | --- | --- | --- | --- | --- |
 | R2 `put(key, body)` | Yes: object storage for a whole body | None if the stream is piped natively (inferred); needs known length | 10 GB-month, 1M Class A, 10M Class B per month; needs R2 subscription checkout | Strong read-after-write; 1 write per second per key | Good fallback; costs a payment step; unproven on Staging |
 | DO SQLite rows, 64 KiB BYOB reads | Partly: DO storage is for state, 8 MB row cap fits 1 MiB rows | About 126 reads instead of 1,930 (13 ms vs 78 ms local, #340); SQLite write adds more | 100,000 rows written per day, 5 GB total; no payment | Strong, transactional | Try first; measure on Staging |
-| DO SQLite rows, default reader | Same | About 91 ms local (1,930 chunks) | Same | Same | Fails the 10 ms bar |
+| DO SQLite rows, default reader | Same | About 85 ms local (1,930 chunks) | Same | Same | Fails the 10 ms bar |
 | DO KV API | Weak: key plus value capped | Same read cost | Key+value 8 MB on SQLite-backed objects | Strong | No gain over SQL rows |
 | Workers KV | Weak: config-style data, value up to 25 MiB | Same read cost unless piped | 100,000 reads, 1,000 writes per day, 1 GB; 1 write per second per key | Not stated on the fetched pages | Not a fit |
 | Cache API | No: a cache, not a store | Same | Object up to 512 MB; calls share the 50 subrequest quota | Per data center; no replication | Not a fit |

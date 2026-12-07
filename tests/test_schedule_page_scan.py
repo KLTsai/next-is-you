@@ -385,4 +385,13 @@ async def test_the_staging_cron_drives_the_store_and_every_scan_step() -> None:
 
     assert json.loads(str(last))["outcome"] == DONE
     assert stub.calls == ["store"] + ["step"] * step_count(len(body))
-    assert worker._scanner().complete_read() is not None
+    answered = json.loads(
+        await worker.answer_rpc(
+            wire.encode_request(
+                wire.OFFERED_SESSIONS,
+                RosterQuery("ntuh-main", "MED", TODAY + timedelta(days=1)),
+                NOW,
+            )
+        )
+    )
+    assert "no_read" not in answered

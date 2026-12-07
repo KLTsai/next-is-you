@@ -70,7 +70,8 @@ Staging is used by the captain alone. No family member is invited to it.
   size limit, for the picker, Start and the daily recheck. The reader runs in its
   own Worker ([ADR 0008](adr/0008-clinic-schedule-reader-runs-in-its-own-worker.md)).
   Evidence label live provider: the captain's pre-live read (#242) of the largest
-  offered clinic schedule page, with every reader invocation at or below 10 ms.
+  offered clinic schedule page, with every reader invocation recorded against the
+  10 ms figure and the accepted exceptions below.
   A reader forced over its memory limit leaves a running tick untouched: fixture/mock
   (#342, #355). Its deployed check was waived by the captain on 2026-12-04, because
   Staging is not live (#352); the waiver covers the isolation check only. Since #365
@@ -80,12 +81,20 @@ Staging is used by the captain alone. No family member is invited to it.
   and 81.1 to 152.5 ms on 內科, so the read needs bounded steps (#346, decided
   2026-12-03: the organizer page drives each step for Start and the picker, an
   alarm drives the daily recheck), and the 10 ms check applies to each bounded step
-  and to the main Worker's request for one page-driven step.
+  and to the main Worker's request for one page-driven step. Accepted exceptions
+  (captain, 2026-12-07, recorded in #346): the store step runs over 10 ms
+  (65 to 194 ms on Staging; #380 found a Durable Object RPC on the Free plan
+  not stopped up to about 4.6 s of CPU), some 128 KiB scan steps run slightly
+  over 10 ms (median about 11 ms on Staging), and a main-Worker request passes
+  when every measured invocation ends with outcome `ok` and no `exceededCpu`;
+  the figures are still recorded. A page-driven 內科 read completes within
+  Start's 30 s, measured end to end (#368 local, #242 Staging).
 - [ ] #365: before Staging goes live, the copy source binding (`SCHEDULE_COPY_SOURCE`),
   the cron and the `next-is-you-staging-copy-source` Worker are gone from the Staging
   reader config (`reader-worker.staging.jsonc`, `copy-source-worker.staging.jsonc`),
   because otherwise Start would check against a stale copy. Remove them once #346's
-  Staging figures are recorded. Evidence label deployed.
+  Staging figures are recorded; they are (2026-12-07), and #395 removes them.
+  Evidence label deployed.
 - [x] #192: an open organizer page stays within the Free plan's daily limits
   around the clock, for Staging and Production together. Evidence: PR #322,
   fixture/mock (at most 1,500 requests in 24 hours from one open page; the daily
@@ -201,7 +210,9 @@ Staging is used by the captain alone. No family member is invited to it.
     Start, daily recheck, evening save and edit; a visit-day morning or afternoon
     Start reads no schedule since #339) and of
     the scheduled reads (selector, list and detail page in one read) is read from
-    Workers Logs and stays at or below 10 ms; external subrequests per invocation
+    Workers Logs and stays at or below 10 ms, or, for a main-Worker request, ends
+    with outcome `ok` and no `exceededCpu` (captain, 2026-12-07, #346); external
+    subrequests per invocation
     stay under 50 and D1 queries under 1,000; the day's total requests stay under
     the Free plan's 100,000.
   - If a detail link stops working, what it answered (status, and for a redirect

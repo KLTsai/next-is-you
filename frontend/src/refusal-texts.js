@@ -126,3 +126,11 @@ export function startRefusalMessage({ code, ...facts }) {
   }
   return message;
 }
+
+// What the organizer's page says about an ended visit, one sentence per end
+// reason and no action (#363). `tests/test_refusal_catalog.py` fails when this
+// map and the backend's END_REASONS drift apart.
+export const END_REASON_TEXTS = Object.freeze({
+  organizer_stopped: "已停止追蹤，不會再發新的 LINE 通知。",
+  day_over: "看診日期已過",
+});

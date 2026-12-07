@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
 from next_is_you.recipient_lifecycle import may_receive
+from next_is_you.refusal_catalog import EndReason
 from next_is_you.storage import TAIPEI, SqlStore, Statement, iso_utc
 
 DRAFT = "draft"
@@ -26,8 +27,8 @@ STATES = (DRAFT, ACTIVE, STOPPING, ENDED)
 
 # Why a visit ended (ADR 0009). Only these two have a writer today; the other
 # three are in the schema's CHECK so #169, #138 and #244 need no migration.
-ORGANIZER_STOPPED = "organizer_stopped"
-DAY_OVER = "day_over"
+ORGANIZER_STOPPED = EndReason.ORGANIZER_STOPPED.value
+DAY_OVER = EndReason.DAY_OVER.value
 
 # A running visit holds the one running slot and keeps the tick coming.
 RUNNING_STATES = (ACTIVE, STOPPING)

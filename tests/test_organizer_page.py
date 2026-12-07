@@ -653,7 +653,7 @@ def test_starting_a_draft_that_was_deleted_meanwhile_says_why(organizer):
     )
 
 
-def test_starting_a_draft_that_was_started_meanwhile_says_why(organizer):
+def test_starting_a_draft_that_was_started_meanwhile_shows_it_started(organizer):
     [draft] = organizer.open("draft")
     organizer.press(organizer.button("展開草稿"))
     start = organizer.start_button(draft)
@@ -662,10 +662,9 @@ def test_starting_a_draft_that_was_started_meanwhile_says_why(organizer):
     organizer.backend.start_elsewhere(draft)
     organizer.press(start)
 
+    organizer.expect_status("服務已回覆啟動成功。")
     expect(organizer.state(draft)).to_have_text("追蹤中")
-    expect_start_refusal_without_its_card(
-        organizer, visit_day(), "這筆追蹤的狀態已變更，請重新載入。"
-    )
+    expect(organizer.page.get_by_role("alert")).to_have_count(0)
 
 
 def test_a_failed_refresh_says_so_and_the_next_refresh_works(organizer):

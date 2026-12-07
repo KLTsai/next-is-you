@@ -65,6 +65,15 @@ def can_start(state: str) -> bool:
     return state in START_FROM
 
 
+def is_started(state: str) -> bool:
+    """Whether a Start has nothing left to do, so it is answered as started.
+
+    A repeated Start (another tab, a retry after a lost answer) is not a failure.
+    A stopping or ended visit is not started: Start refuses it.
+    """
+    return state == ACTIVE
+
+
 def can_stop(state: str) -> bool:
     return state in STOP_ACCEPTS
 

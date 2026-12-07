@@ -169,14 +169,14 @@ Also (decided in #129, 2026-11-20):
   hour before its session's published start; Start on the visit day still reads
   whatever the hour (captain, 2026-11-22, #181). Read the clinic schedule for the
   clinics of drafts and running visits whose day has not come (the daily recheck,
-  `GLOSSARY.md`), while an organizer picks a clinic, at Start, and when an
-  evening draft is saved or edited (#183). A daily recheck that reads the
+  `GLOSSARY.md`), while an organizer picks a clinic, and at Start. Saving or
+  editing a draft reads no schedule (#370). A daily recheck that reads the
   schedule successfully does not read it again that Taipei day; a failed one
   retries 30 minutes later, then hourly, at most 5 times that day (#188,
   decision 4). The daily recheck runs only from 06:00 to 22:00 Taipei time
   (captain, 2026-12-07, #343), and the reader Worker starts no new read for it
   from 21:50. The reader Worker holds that schedule per department page
-  (`schedule_recheck.py`, #343); Start, the picker and save and edit read on
+  (`schedule_recheck.py`, #343); Start and the picker read on
   demand. A reader without `recheck_clinic` is read on every tick that finds a
   draft unchecked, so a hospital read from a deployed environment needs the same
   bound. Count the rate across every live environment together, not per

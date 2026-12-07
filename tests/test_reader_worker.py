@@ -544,19 +544,3 @@ async def test_a_refused_start_refusal_comes_from_the_readers_answer() -> None:
 
     assert result == {"error": "doctor_not_scheduled"}
     assert counts(database, "v")[:2] == ("scope_mismatch", "scope_mismatch")
-
-
-@pytest.mark.asyncio
-async def test_the_evening_session_check_asks_the_binding_and_never_the_gate_itself() -> (
-    None
-):
-    source = FakeSource(schedule=SCHEDULE_FIXTURE)
-    _, gate, namespace = await _gate_over_the_binding(source)
-
-    offered = await gate.session_offered(
-        "ntuh-main", "OPH", SCHEDULE_FIRST_VISIT.isoformat(), "evening", NOW.isoformat()
-    )
-
-    assert offered in (True, False)
-    assert set(namespace.names) == {"ntuh-main:OPH"}
-    assert [r for r in source.requests if r.url.startswith(SCHEDULE_PATH)]

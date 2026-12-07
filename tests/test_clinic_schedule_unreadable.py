@@ -5,8 +5,7 @@ ADR 0006), streamed into the reader the way the Workers fetch API streams a
 response, and made unreadable four ways: too large, too slow, cut off before
 its end marker, and with a clinic count that does not match the page's own.
 Each is driven through the gate the way the organizer page and the alarm reach
-it: Start, the daily recheck, the clinic picker and the session check of save
-and edit. The visits, the people and the LINE account are synthetic.
+it: Start, the daily recheck and the clinic picker. The visits, the people and the LINE account are synthetic.
 """
 
 from __future__ import annotations
@@ -43,13 +42,6 @@ SLICE = 64 * 1024
 def _page() -> bytes:
     raw = (CAPTURES / "schedule_oph_2026-11-25_1015.html").read_bytes()
     return raw.split(b"\r\n", 1)[1]
-
-
-def _evening(page: bytes) -> bytes:
-    """SYNTHETIC: the page's afternoon headers relabelled 夜間門診 (#183)."""
-    afternoon = '<span class="me-2 date">下午門診</span>'.encode()
-    assert afternoon in page
-    return page.replace(afternoon, '<span class="me-2 date">夜間門診</span>'.encode())
 
 
 def _slices(page: bytes) -> Iterator[bytes]:
@@ -189,31 +181,6 @@ async def test_the_picker_on_an_unreadable_page_offers_no_clinic(
     _, gate, _ = await _draft(FakeSource(schedule=make(_page())))
     answer = await gate.list_clinics("ntuh-main", "OPH", "2026-11-26", NOW.isoformat())
     assert answer == {"available": False, "reason": reason, "clinics": []}
-
-
-@pytest.mark.asyncio
-async def test_the_session_check_on_a_readable_page_says_the_evening_is_listed() -> (
-    None
-):
-    _, gate, _ = await _draft(FakeSource(schedule=readable(_evening(_page()))))
-    offered = await gate.session_offered(
-        "ntuh-main", "OPH", "2026-11-26", "evening", NOW.isoformat()
-    )
-    assert offered is True
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(("make", "reason"), UNREADABLE.values(), ids=UNREADABLE.keys())
-async def test_the_session_check_on_an_unreadable_page_refuses_nothing(
-    make, reason: str
-) -> None:
-    source = FakeSource(schedule=make(_evening(_page())))
-    _, gate, _ = await _draft(source, "evening")
-    offered = await gate.session_offered(
-        "ntuh-main", "OPH", "2026-11-26", "evening", NOW.isoformat()
-    )
-    assert offered is None
-    assert _schedule_reads(source) == 1
 
 
 def _card_unreadable(page: bytes) -> bytes:

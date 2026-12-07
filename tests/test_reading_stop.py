@@ -20,13 +20,10 @@ from ntuh_detail_support import running_visit, tick_at
 from ntuh_reader_support import (
     DAY,
     PAGE,
-    SCHEDULE_FIRST_VISIT,
-    SCHEDULE_FIXTURE,
     FakeSource,
     TwoPageSource,
     counts,
     gate_with_visit,
-    schedule_sim_now,
     seed_ntuh_at,
     taipei,
 )
@@ -42,7 +39,6 @@ TOMORROW = DAY + timedelta(days=1)
 PROGRESS_ENTRIES = (ReadEntry.SCHEDULED_PROGRESS, ReadEntry.START_PROGRESS)
 SCHEDULE_ENTRIES = (
     ReadEntry.CLINIC_PICKER,
-    ReadEntry.SESSION_CHECK,
     ReadEntry.START_SCHEDULE,
     ReadEntry.DAILY_RECHECK,
 )
@@ -193,24 +189,6 @@ async def test_the_clinic_picker_still_reads_under_a_stop():
         "ntuh-main", "OPH", DAY.isoformat(), taipei(14, 0).isoformat()
     )
     assert result["available"] is True and source.urls != []
-
-
-@pytest.mark.asyncio
-async def test_save_and_edit_still_read_the_schedule_under_a_stop():
-    source = FakeSource(PAGE, schedule=SCHEDULE_FIXTURE)
-    _, gate = await gate_with_visit(source)
-    evening = ReadSource("ntuh-main", "OPH", ClinicSession.EVENING)
-    await paused_of(gate).stop_reading(
-        evening, SCHEDULE_FIRST_VISIT, ReadingStopReason.ACCESS_DENIED
-    )
-    await gate.session_offered(
-        "ntuh-main",
-        "OPH",
-        SCHEDULE_FIRST_VISIT.isoformat(),
-        "evening",
-        schedule_sim_now().isoformat(),
-    )
-    assert source.requests != []
 
 
 @pytest.mark.asyncio

@@ -124,25 +124,10 @@ async def test_a_refusal_of_the_picker_read_records_a_stop_and_stops_the_next_re
 
 
 @pytest.mark.asyncio
-async def test_a_refused_session_check_says_nothing_and_records_a_stop() -> None:
-    paused = a_paused_service()
-    check = _check(FakeSource(schedule=FetchedPage(403, "")), paused)
-
-    offered = await check.session_offered(
-        _roster(SCHEDULE_FIRST_VISIT), ClinicSession.EVENING, NOW
-    )
-
-    assert offered is None
-    source = ReadSource("ntuh-main", "OPH", ClinicSession.EVENING)
-    assert await paused.reading_stop(ReadEntry.SCHEDULED_PROGRESS, source, NOW.date())
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "entry",
     [
         ReadEntry.CLINIC_PICKER,
-        ReadEntry.SESSION_CHECK,
         ReadEntry.START_SCHEDULE,
         ReadEntry.DAILY_RECHECK,
     ],
@@ -159,7 +144,6 @@ async def test_a_held_entry_gets_no_schedule_request_and_asks_with_its_own_entry
     # source the entry reads, which is how #179 will hold these entries.
     source_of = {
         ReadEntry.CLINIC_PICKER: ReadSource("ntuh-main", "OPH", None),
-        ReadEntry.SESSION_CHECK: ReadSource("ntuh-main", "OPH", ClinicSession.EVENING),
         ReadEntry.START_SCHEDULE: ReadSource("ntuh-main", "OPH", ClinicSession.MORNING),
         ReadEntry.DAILY_RECHECK: ReadSource("ntuh-main", "OPH", ClinicSession.MORNING),
     }[entry]
@@ -168,8 +152,6 @@ async def test_a_held_entry_gets_no_schedule_request_and_asks_with_its_own_entry
 
     if entry is ReadEntry.CLINIC_PICKER:
         await check.list_clinics(_roster(day), NOW)
-    elif entry is ReadEntry.SESSION_CHECK:
-        await check.session_offered(_roster(day), ClinicSession.EVENING, NOW)
     else:
         await check.match_clinic(_match(ClinicSession.MORNING, day), NOW, entry)
 

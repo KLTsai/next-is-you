@@ -207,8 +207,8 @@ Staging is used by the captain alone. No family member is invited to it.
     before Production (#136).
   - For each run, the CPU per invocation of the main Worker's calls to the clinic
     schedule reader (picker, a Start before the visit day or a visit-day evening
-    Start, daily recheck, evening save and edit; a visit-day morning or afternoon
-    Start reads no schedule since #339) and of
+    Start, daily recheck; a visit-day morning or afternoon Start reads no schedule
+    since #339) and of
     the scheduled reads (selector, list and detail page in one read) is read from
     Workers Logs and stays at or below 10 ms, or, for a main-Worker request, ends
     with outcome `ok` and no `exceededCpu` (captain, 2026-12-07, #346); external

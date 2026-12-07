@@ -1038,27 +1038,21 @@ async def test_start_of_an_evening_draft_is_accepted_when_the_schedule_lists_it(
 
 
 @pytest.mark.asyncio
-async def test_the_gate_says_whether_the_schedule_lists_a_session() -> None:
-    evening = schedule(
-        slot(SCHEDULE_FIRST_VISIT, ClinicSession.EVENING, "03", "合成醫師甲", "角膜"),
-        slot(SCHEDULE_FIRST_VISIT, ClinicSession.MORNING, "05", "合成醫師乙", "網膜"),
-    )
-    _, gate = await gate_with_visit(FakeSource(schedule=evening))
-    day = SCHEDULE_FIRST_VISIT.isoformat()
-    now = preflight_now().isoformat()
-    assert await gate.session_offered("ntuh-main", "OPH", day, "evening", now) is True
-    # Only the evening is refused when unlisted; the organizer's text names it.
-    assert await gate.session_offered("ntuh-main", "OPH", day, "afternoon", now) is None
-    no_evening = schedule(
+async def test_a_date_the_schedule_lists_nothing_for_is_not_a_missing_evening() -> None:
+    only_first_day = schedule(
         slot(SCHEDULE_FIRST_VISIT, ClinicSession.MORNING, "05", "合成醫師乙", "網膜")
     )
-    _, bare = await gate_with_visit(FakeSource(schedule=no_evening))
-    assert await bare.session_offered("ntuh-main", "OPH", day, "evening", now) is False
-    # A date the schedule lists nothing for is not a "no evening clinic" answer.
-    assert (
-        await gate.session_offered("ntuh-main", "OPH", "2026-11-12", "evening", now)
-        is None
+    database, gate = await gate_with_visit(FakeSource(schedule=only_first_day))
+    await seed_ntuh_at(
+        database,
+        gate,
+        "evening",
+        SCHEDULE_SECOND_VISIT,
+        clinic_code="03/合成醫師甲/角膜",
+        session="evening",
     )
+    result = await gate.start_visit("evening", preflight_now().isoformat())
+    assert result == {"error": "schedule_unavailable"}
 
 
 @pytest.mark.asyncio

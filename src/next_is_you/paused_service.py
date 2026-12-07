@@ -63,14 +63,13 @@ class ReadEntry(StrEnum):
     SCHEDULED_PROGRESS = "scheduled_progress"
     START_PROGRESS = "start_progress"
     CLINIC_PICKER = "clinic_picker"
-    SESSION_CHECK = "session_check"
     START_SCHEDULE = "start_schedule"
     DAILY_RECHECK = "daily_recheck"
 
 
 # Today's answer (#179 widens it): a reading stop holds back the progress reads
-# only. The schedule reads (picker, Save and Edit, Start's schedule check, the
-# daily recheck) still go ahead.
+# only. The schedule reads (picker, Start's schedule check, the daily recheck)
+# still go ahead.
 _HELD_BY_READING_STOP = frozenset(
     (ReadEntry.SCHEDULED_PROGRESS, ReadEntry.START_PROGRESS)
 )

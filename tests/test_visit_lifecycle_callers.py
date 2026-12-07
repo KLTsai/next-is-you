@@ -15,9 +15,18 @@ from httpx import ASGITransport, AsyncClient
 from local_d1 import LocalD1, LocalStore
 from next_is_you import visit_lifecycle
 from next_is_you.auth import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME, issue_session
+from next_is_you.domain import ClinicSession
 from next_is_you.identity import IdentityRepository
 from next_is_you.persistence import VisitRepository
 from next_is_you.send_gate import SystemSendGate
+from ntuh_reader_support import (
+    SCHEDULE_FIRST_VISIT,
+    FakeSource,
+    gate_with_visit,
+    preflight_now,
+    seed_ntuh_at,
+)
+from ntuh_reads import schedule, slot
 from send_gate_support import LocalDurableStorage, make_gate, set_checked_in
 from visit_states import add_draft, move_draft_to
 from worker import create_app
@@ -31,7 +40,7 @@ NOW = datetime.fromisoformat("2026-09-27T13:00:00+00:00")
 
 
 async def organizer(
-    database: LocalD1, gate: SystemSendGate
+    database: LocalD1, gate: SystemSendGate, now: datetime = NOW
 ) -> tuple[AsyncClient, dict[str, str]]:
     store = LocalStore(database)
     app = create_app(
@@ -45,12 +54,12 @@ async def organizer(
         identity_repository=IdentityRepository(store),
         visit_repository=VisitRepository(store),
         send_gate=gate,
-        clock=NOW.timestamp,
+        clock=now.timestamp,
     )
     http = AsyncClient(
         transport=ASGITransport(app=app), base_url="https://family.example"
     )
-    session = issue_session("organizer", "organizer", SECRET, now=int(NOW.timestamp()))
+    session = issue_session("organizer", "organizer", SECRET, now=int(now.timestamp()))
     http.cookies.set(SESSION_COOKIE_NAME, session.value, domain="family.example")
     http.cookies.set(CSRF_COOKIE_NAME, session.csrf_token, domain="family.example")
     return http, {"x-csrf-token": session.csrf_token}
@@ -138,6 +147,48 @@ async def test_an_ended_visit_is_never_reopened_for_correction(end_reason: str) 
     assert saved.status_code == 409
     assert corrected.status_code in (404, 405)
     assert database.connection.execute("SELECT * FROM visits").fetchall() == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("serve_reader_values")
+async def test_saving_editing_and_correcting_an_evening_draft_read_no_schedule() -> (
+    None
+):
+    # Synthetic schedule: 11/10 lists no evening clinic. Only Start and the daily
+    # recheck say so (#370).
+    morning_only = schedule(
+        slot(SCHEDULE_FIRST_VISIT, ClinicSession.MORNING, "05", "合成醫師乙", "網膜")
+    )
+    source = FakeSource(schedule=morning_only)
+    database, gate = await gate_with_visit(source)
+    await seed_ntuh_at(database, gate, "v1", SCHEDULE_FIRST_VISIT)
+    http, headers = await organizer(database, gate, preflight_now())
+    body = {
+        "hospital": "ntuh-main",
+        "date": SCHEDULE_FIRST_VISIT.isoformat(),
+        "department_code": "OPH",
+        "clinic_code": "03/合成醫師甲/角膜",
+        "session": "evening",
+        "patient_number": 86,
+        "recipient_ids": ["r1"],
+    }
+
+    saved = await http.post("/api/organizer/visits", headers=headers, json=body)
+    edited = await http.patch("/api/organizer/visits/v1", headers=headers, json=body)
+    loaded = await http.get("/api/organizer/visits/v1/correction", headers=headers)
+    corrected = await http.patch(
+        "/api/organizer/visits/v1",
+        headers=headers,
+        json={**body, "patient_number": 87},
+    )
+
+    assert [r.status_code for r in (saved, edited, loaded, corrected)] == [
+        201,
+        200,
+        200,
+        200,
+    ]
+    assert source.requests == []
 
 
 @pytest.mark.asyncio

@@ -1,10 +1,10 @@
 """The one place the clinic schedule is read from (the schedule check module).
 
 Every caller of a hospital's clinic schedule goes through here: Start (the
-pre-flight check and the visit-day session check), the daily recheck, the
-clinic picker, and the session check of save and edit. The module owns what a
-clinic match means, in `SourceReadReason`'s vocabulary and with no reason of its
-own, so no caller branches on a hospital or probes a reader for what it can do.
+pre-flight check and the visit-day session check), the daily recheck and the
+clinic picker. The module owns what a clinic match means, in
+`SourceReadReason`'s vocabulary and with no reason of its own, so no caller
+branches on a hospital or probes a reader for what it can do.
 
 Before each read it asks the paused service module with the read's `ReadEntry`,
 so a reading stop is one rule in one place and a held hospital gets no request.
@@ -24,7 +24,6 @@ from datetime import date, datetime
 from typing import Protocol, runtime_checkable
 
 from next_is_you.domain import (
-    SESSIONS_REFUSED_WHEN_UNLISTED,
     ClinicMatch,
     ClinicRoster,
     ClinicSession,
@@ -89,21 +88,17 @@ class ScheduleCheck:
         self, query: RosterQuery, now: datetime
     ) -> frozenset[ClinicSession] | None:
         """The sessions the published schedule lists for the picker, or `None`."""
-        return await self._offered(query, None, ReadEntry.CLINIC_PICKER, now)
-
-    async def session_offered(
-        self, query: RosterQuery, session: ClinicSession, now: datetime
-    ) -> bool | None:
-        """Whether the published schedule lists `session` that day.
-
-        Save and edit ask this (#183); Start asks the same schedule through
-        `match_clinic`. `None` when the schedule cannot say, so nothing is
-        refused on a guess.
-        """
-        if session not in SESSIONS_REFUSED_WHEN_UNLISTED:
+        reader = self._reader(query)
+        if reader is None:
             return None
-        sessions = await self._offered(query, session, ReadEntry.SESSION_CHECK, now)
-        return None if sessions is None else session in sessions
+        source = ReadSource(query.hospital, query.department_code, None)
+        result = await self._paused.read_schedule(
+            ReadEntry.CLINIC_PICKER,
+            source,
+            _day(now),
+            lambda: reader.offered_sessions(query, now),
+        )
+        return None if isinstance(result, SourceRefused) else result
 
     async def match_clinic(
         self, query: MatchQuery, now: datetime, entry: ReadEntry
@@ -127,22 +122,6 @@ class ScheduleCheck:
         if isinstance(result, SourceRefused):
             return ClinicMatch(MatchKind.UNAVAILABLE, reason=_REFUSED)
         return result
-
-    async def _offered(
-        self,
-        query: RosterQuery,
-        session: ClinicSession | None,
-        entry: ReadEntry,
-        now: datetime,
-    ) -> frozenset[ClinicSession] | None:
-        reader = self._reader(query)
-        if reader is None:
-            return None
-        source = ReadSource(query.hospital, query.department_code, session)
-        result = await self._paused.read_schedule(
-            entry, source, _day(now), lambda: reader.offered_sessions(query, now)
-        )
-        return None if isinstance(result, SourceRefused) else result
 
     def _reader(self, query: RosterQuery) -> ScheduleReader | None:
         if capability_of(query.hospital) is not SourceCapability.FULL_SCHEDULE:

@@ -27,11 +27,6 @@ class Gate:
     async def sending_interrupted(self) -> bool:
         return self.interrupted
 
-    offered: bool | None = None
-
-    async def session_offered(self, *args: Any) -> bool | None:
-        return self.offered
-
     async def update_draft(self, visit_id: str, **values: Any):
         return await self.visits.update_draft(visit_id=visit_id, **values)
 
@@ -708,60 +703,6 @@ def test_the_visit_list_carries_the_visit_day_card_reasons():
                     "status": status,
                     "reason": reason,
                 }
-        finally:
-            await http.aclose()
-
-    asyncio.run(scenario())
-
-
-def test_a_session_the_schedule_does_not_list_is_refused_on_save_and_edit():
-    async def scenario():
-        store, http = make_client()
-        try:
-            headers = authorize(http)
-            body = {**_visit_body("ntuh-main"), "session": "evening"}
-            created = await http.post(
-                "/api/organizer/visits", json=_visit_body("ntuh-main"), headers=headers
-            )
-            visit_id = created.json()["id"]
-            before = _visit_rows(store)
-            http.gate.offered = False  # type: ignore[attr-defined]
-
-            create = await http.post(
-                "/api/organizer/visits", json=body, headers=headers
-            )
-            update = await http.patch(
-                f"/api/organizer/visits/{visit_id}", json=body, headers=headers
-            )
-
-            for response in (create, update):
-                assert response.status_code == 409
-                assert response.json() == {"error": {"code": "session_not_offered"}}
-            assert _visit_rows(store) == before
-        finally:
-            await http.aclose()
-
-    asyncio.run(scenario())
-
-
-def test_a_session_the_schedule_lists_or_cannot_say_is_saved():
-    async def scenario():
-        store, http = make_client()
-        try:
-            headers = authorize(http)
-            body = {**_visit_body("ntuh-main"), "session": "evening"}
-            for offered in (True, None):
-                http.gate.offered = offered  # type: ignore[attr-defined]
-                created = await http.post(
-                    "/api/organizer/visits", json=body, headers=headers
-                )
-                assert created.status_code == 201
-                edited = await http.patch(
-                    f"/api/organizer/visits/{created.json()['id']}",
-                    json=body,
-                    headers=headers,
-                )
-                assert edited.status_code == 200
         finally:
             await http.aclose()
 

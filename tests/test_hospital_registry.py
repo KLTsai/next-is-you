@@ -481,15 +481,6 @@ class TestRegistryContract:
         assert row == (hospital,)
 
 
-class _SessionsReader(_RecordingReader):
-    def __init__(self, sessions) -> None:
-        super().__init__()
-        self.sessions = sessions
-
-    async def offered_sessions(self, query, now):
-        return self.sessions
-
-
 def _registry_with(monkeypatch, reader, departments=OPH) -> RegistryHospitalReader:
     monkeypatch.setattr(
         hospital_registry,
@@ -509,27 +500,10 @@ def _registry_with(monkeypatch, reader, departments=OPH) -> RegistryHospitalRead
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("listed", "session", "expected"),
-    [
-        (frozenset({ClinicSession.EVENING}), ClinicSession.EVENING, True),
-        (frozenset({ClinicSession.MORNING}), ClinicSession.EVENING, False),
-        (None, ClinicSession.EVENING, None),
-    ],
-)
-async def test_the_registry_answers_whether_a_session_is_offered_from_the_schedule(
-    monkeypatch, listed, session, expected
-) -> None:
-    dispatcher = _registry_with(monkeypatch, _SessionsReader(listed))
-    query = RosterQuery("ntuh-main", "OPH", date(2026, 9, 28))
-    assert await _check(dispatcher).session_offered(query, session, NOW) is expected
-
-
-@pytest.mark.asyncio
 async def test_a_department_the_registry_does_not_declare_is_not_offered(
     monkeypatch,
 ) -> None:
-    dispatcher = _registry_with(monkeypatch, _SessionsReader(None))
+    dispatcher = _registry_with(monkeypatch, _RecordingReader())
     scope = _scope()
     other = ClinicScope(
         scope.hospital, scope.visit_date, "MED", scope.clinic_code, scope.session

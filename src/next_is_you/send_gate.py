@@ -788,34 +788,6 @@ class SystemSendGate(_DurableObjectBase):
             ReaderDeps(storage=self.ctx.storage, fetch=self.ntuh_fetcher)
         )
 
-    async def session_offered(
-        self,
-        hospital: str,
-        department_code: str,
-        visit_date: str,
-        session: str,
-        now: str,
-    ) -> bool | None:
-        """Whether the hospital's schedule lists the session, or `None` if unknown.
-
-        Save and edit ask it before they store a draft. With no reader, or a
-        reader that cannot say, nothing is refused.
-        """
-        check = self._schedule_check(await self._reader())
-        if check is None:
-            return None
-        try:
-            query = RosterQuery(
-                hospital=require_registered(hospital),
-                department_code=department_code,
-                visit_date=date.fromisoformat(visit_date),
-            )
-            return await check.session_offered(
-                query, ClinicSession(session), _datetime(now)
-            )
-        except (ValueError, TypeError):
-            return None
-
     async def list_clinics(
         self, hospital: str, department_code: str, visit_date: str, now: str
     ) -> dict[str, Any]:

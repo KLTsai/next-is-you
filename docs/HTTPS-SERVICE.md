@@ -106,7 +106,7 @@ Cron Triggers and alarms still run, so the budget keeps every limit under 50%.
 | One page opening (the page, its files, four API reads) | about 10 | about 2 | 0 | about 1,000 | 0 |
 | The organizer's own actions (estimate: 20 a day, five requests each) | 100 | 20 | 0 | about 10,000 | about 60 |
 | Family pages, LINE login and webhooks (estimate) | 100 | 20 | 0 | about 1,000 | about 20 |
-| Calls into the reader Worker (estimate: 10 drafts, 10 picker loads, 20 saves and edits, 2 Starts) | about 60 | about 60 | about 1 | 0 | 0 |
+| Calls into the reader Worker (estimate: 10 drafts, 10 picker loads, 2 Starts) | about 40 | about 40 | about 1 | 0 | 0 |
 | **One environment** | **about 2,000** | **about 3,300** | **about 390** | **about 760,000** | **about 4,400** |
 | **Staging and Production together** | **about 4,000** | **about 6,600** | **about 780** | **about 1,520,000** | **about 8,800** |
 | Free limit | 100,000 | 100,000 | 13,000 | 5,000,000 | 100,000 |
@@ -149,8 +149,8 @@ Where each number comes from:
   under its 5,000,000 read and 100,000 write limits.
 - **Reader Worker calls (estimate, #352).** Each call from the main Worker to the
   reader Worker is one Durable Object request. A draft's daily recheck is one call,
-  a picker load two (the roster, then the offered sessions), a save or edit of an
-  evening visit one, a Start one: 10 + 20 + 20 + 2 = 52, rounded up to 60. The
+  a picker load two (the roster, then the offered sessions), a Start one:
+  10 + 20 + 2 = 32, rounded up to 40. Saving or editing a draft calls none (#370). The
   Worker column counts them too, because the docs do not say whether a call into
   another script's object also counts as a Worker request. GB-s assumes 0.1 s a
   call. The worst case is the hospital unreadable all day without a refusal: a
@@ -387,7 +387,7 @@ while, so the messages between them only grow (`schedule_wire.py`).
 
 | Symptom | Open |
 | --- | --- |
-| A clinic picker, Start, evening save or daily recheck says the schedule could not be read (`no_observation`, `unavailable`) | The reader Worker's logs first: a memory or CPU exceeded error is there. The main Worker shows only that the call failed. |
+| A clinic picker, Start or daily recheck says the schedule could not be read (`no_observation`, `unavailable`) | The reader Worker's logs first: a memory or CPU exceeded error is there. The main Worker shows only that the call failed. |
 | A reminder was late or missing, a tick did not run, a send failed | The main Worker (`SystemSendGate`). The reader Worker is not on that path. |
 | The schedule page was refused (`access_denied`) or a reading stop is set | The main Worker: it records the stop. The reader only reports the refusal. |
 | A deploy of one Worker looks wrong | The Worker that deployed. A reader deploy resets only the reader's object, a main deploy only the main Worker's. |

@@ -490,7 +490,16 @@ def outcomes(store: LocalStore) -> dict[str, tuple[str, str | None]]:
     }
 
 
-async def with_reminders(store: LocalStore, repository: VisitRepository) -> None:
+async def end_for(repository: VisitRepository, reason: str, at: datetime) -> None:
+    """End the running visit v1 for `reason`, as of `at`."""
+    if reason == "organizer_stopped":
+        assert await repository.lifecycle.stop("v1", at) == "ended"
+    else:
+        assert reason == "day_over", reason
+        assert await repository.lifecycle.end_day_over_visits(at) == 1
+
+
+async def seed_reminders(store: LocalStore, repository: VisitRepository) -> None:
     """Four reminders of the running visit: pending, unknown, accepted, failed."""
     for kind in ("near", "unavailable", "passed", "checked_in"):
         assert await store_reminder(repository, kind) == 1
@@ -511,12 +520,9 @@ async def test_ending_a_visit_cancels_its_pending_and_unknown_reminders(
     reason: str,
 ) -> None:
     store, repository = await visit_in("active")
-    await with_reminders(store, repository)
+    await seed_reminders(store, repository)
 
-    if reason == "organizer_stopped":
-        assert await repository.lifecycle.stop("v1", NOW) == "ended"
-    else:
-        assert await repository.lifecycle.end_day_over_visits(CUTOFF) == 1
+    await end_for(repository, reason, NOW if reason == "organizer_stopped" else CUTOFF)
 
     assert outcomes(store) == {
         "near": ("cancelled", reason),
@@ -590,10 +596,7 @@ async def test_a_visit_is_deleted_48_hours_after_it_ended_for_every_reason(
     await move_draft_to(
         repository, "active", visit_day=visit_day, now=ended_at - timedelta(hours=1)
     )
-    if reason == "organizer_stopped":
-        assert await repository.lifecycle.stop("v1", ended_at) == "ended"
-    else:
-        assert await repository.lifecycle.end_day_over_visits(ended_at) == 1
+    await end_for(repository, reason, ended_at)
 
     assert await repository.lifecycle.delete_expired_visits(still_stored) == 0
     assert visit(store)["state"] == "ended"

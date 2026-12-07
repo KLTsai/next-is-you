@@ -149,7 +149,7 @@ class VisitLifecycle:
                 (visit_id,),
             )
         )
-        await self._store.batch(self._end(_FINALIZED_STOP, visit_id, now))
+        await self._finish(_FINALIZED_STOP, visit_id, now)
         rows = await self._store.fetch_all(
             Statement("SELECT state FROM visits WHERE id = ?", (visit_id,))
         )
@@ -177,9 +177,7 @@ class VisitLifecycle:
         )
         finalized = 0
         for row in rows:
-            finalized += (
-                await self._store.batch(self._end(_FINALIZED_STOP, str(row["id"]), now))
-            )[0]
+            finalized += await self._finish(_FINALIZED_STOP, str(row["id"]), now)
         return finalized
 
     async def end_day_over_visits(self, now: datetime) -> int:
@@ -199,17 +197,18 @@ class VisitLifecycle:
         )
         if not rows:
             return 0
-        statements = [
-            statement
-            for row in rows
-            for statement in self._end(
+        steps = [
+            self._end(
                 _DAY_OVER,
                 str(row["id"]),
                 visit_cutoff(date.fromisoformat(str(row["visit_date"]))),
             )
+            for row in rows
         ]
-        # Each visit's end is followed by its cancel; only the ends count.
-        return sum((await self._store.batch(statements))[::2])
+        # Each step's first statement ends its visit; only those count.
+        width = len(steps[0])
+        changes = await self._store.batch([stmt for step in steps for stmt in step])
+        return sum(changes[::width])
 
     async def remove_recipient(self, visit_id: str, recipient_id: str) -> bool:
         """Take a recipient off a visit; the last one cannot be removed."""
@@ -251,6 +250,11 @@ class VisitLifecycle:
                 (iso_utc(now),),
             )
         )
+
+    async def _finish(self, ending: _Ending, visit_id: str, ended_at: datetime) -> int:
+        """Run one visit's end step. Answers 1 if it ended the visit, else 0."""
+        end_changes, _ = await self._store.batch(self._end(ending, visit_id, ended_at))
+        return end_changes
 
     def _end(
         self, ending: _Ending, visit_id: str, ended_at: datetime

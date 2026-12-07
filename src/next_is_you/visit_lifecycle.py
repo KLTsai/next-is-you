@@ -65,7 +65,7 @@ def can_start(state: str) -> bool:
     return state in START_FROM
 
 
-def is_started(state: str) -> bool:
+def start_already_done(state: str) -> bool:
     """Whether a Start has nothing left to do, so it is answered as started.
 
     A repeated Start (another tab, a retry after a lost answer) is not a failure.

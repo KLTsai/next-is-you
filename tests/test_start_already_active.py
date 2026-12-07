@@ -10,11 +10,11 @@ from datetime import timedelta
 
 import pytest
 
+from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from ntuh_reader_support import (
     FakeSource,
     SCHEDULE_FIRST_VISIT,
     SCHEDULE_FIXTURE,
-    counts,
     gate_with_visit,
     preflight_now,
     seed_ntuh_at,
@@ -40,13 +40,16 @@ async def test_a_second_start_answers_started_and_changes_nothing():
     first = preflight_now()
     assert await gate.start_visit("visit", first.isoformat()) == {"state": "active"}
 
-    def stored():
-        row = database.connection.execute(
-            "SELECT * FROM visits WHERE id = 'visit'"
-        ).fetchone()
-        return tuple(row), counts(database, "visit")
+    repository = VisitRepository(CloudflareD1Store(database))
 
-    before = stored()
+    async def observed():
+        return (
+            await repository.get_visit("visit"),
+            await repository.organizer_visits(),
+            await gate.test_snapshot(),
+        )
+
+    before = await observed()
     requests = list(source.requests)
     alarm = await gate.ctx.storage.getAlarm()
 
@@ -57,5 +60,8 @@ async def test_a_second_start_answers_started_and_changes_nothing():
     assert result == {"state": "active"}
     assert requests, "the first Start read the clinic schedule"
     assert source.requests == requests
-    assert stored() == before
+    after = await observed()
+    assert after == before
+    assert after[2]["events"] == []
+    assert after[2]["line_requests"] == []
     assert await gate.ctx.storage.getAlarm() == alarm

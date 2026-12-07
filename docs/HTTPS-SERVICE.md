@@ -398,8 +398,9 @@ To measure the store step without a request to NTUH, Staging has a third Worker,
 `next-is-you-staging-copy-source` (`copy-source-worker.staging.jsonc`), with no public
 URL, serving the committed #205 capture of the 內科 schedule page. The Staging reader
 reaches it through a service binding (`SCHEDULE_COPY_SOURCE`), and a cron on the reader
-(every 15 minutes) starts one read of it: the object `ntuh-main:MED` fetches the page and
-stores it in rows of about 1 MiB. Each read prints one `schedule_page_read` line with the
+(every 15 minutes) starts one read of it: the object `ntuh-main:MED` fetches the page, stores it
+in rows of about 1 MiB, then scans it in steps of at most 128 KiB, one invocation per step
+(#366, [ADR 0008](adr/0008-clinic-schedule-reader-runs-in-its-own-worker.md)). Each read prints one `schedule_page_read` line with the
 bytes, rows, chunk count and sizes, and `Content-Encoding`. Local workerd (2026-12-06, local integration, not the Free plan's limit): the 內科 capture
 costs about 27 ms of `workerd` CPU per read (22.6 to 52.6 ms raw), net of an empty request,
 with the stream read in 64 KiB BYOB reads (121 chunks of 39,180 to 65,536 bytes, no

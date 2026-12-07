@@ -137,6 +137,18 @@ class PageScanner:
         self._finish(read_id, step_no, state, cards)
         return StepResult(DONE, status="ok", scanned=len(data))
 
+    def next_step(self, read_id: str) -> int:
+        """The step the stored page of this read is waiting for."""
+        scan = self._scan(read_id)
+        return 0 if scan is None else scan[0]
+
+    def complete_fetched_at(self) -> datetime | None:
+        """When the last complete read was fetched, without loading its cards."""
+        rows = self._sql.execute(
+            "SELECT fetched_at FROM page_scans WHERE outcome = ?", _COMPLETE
+        )
+        return datetime.fromisoformat(rows[0][0]) if rows else None
+
     def complete_read(self) -> CompleteRead | None:
         """The last complete read, with its cards in page order."""
         rows = self._sql.execute(

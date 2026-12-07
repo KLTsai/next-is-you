@@ -44,7 +44,12 @@ def test_refused_start_shows_its_text_on_the_draft_card(
         start = card.locator(f'[data-start="{DRAFT_ID}"]')
         expect(start).to_be_enabled()
         case.before_press(journey)
-        with page.expect_response(f"**/api/organizer/visits/{DRAFT_ID}/start") as sent:
+        # A Start that waits for the schedule read answers 200 first (#368).
+        refused = lambda response: (  # noqa: E731
+            response.url.endswith(f"/api/organizer/visits/{DRAFT_ID}/start")
+            and not response.ok
+        )
+        with page.expect_response(refused) as sent:
             start.tap() if screen.get("has_touch") else start.click()
         assert sent.value.json()["error"]["code"] == case.code
         expect(card.get_by_role("alert")).to_have_text(case.text)

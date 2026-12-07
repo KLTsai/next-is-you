@@ -1,0 +1,104 @@
+"""A send gate bound to a real reader object, whose read a test steps by hand (#368).
+
+The schedule page is the committed 眼科 capture (ADR 0006) at the moment it was
+taken, since the stepped scan reads real page bytes.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from next_is_you.domain import ClinicSession, MatchQuery
+from next_is_you.schedule_reader_client import BINDING, ReaderWorkerSchedule
+from next_is_you.schedule_reader_worker import ClinicScheduleReader
+from ntuh_reader_support import FakeSource, gate_with_visit, seed_ntuh_at
+from reader_alarm_support import (
+    CAPTURE_NOW,
+    FakeClock,
+    capture_body,
+    capture_match,
+    stepped,
+    streamed,
+)
+from send_gate_support import LocalContext, LocalDurableStorage
+
+# A clinic the capture lists on a later day.
+LISTED: MatchQuery = capture_match("oph")
+
+
+def schedule_source(page: Any = None) -> FakeSource:
+    """A hospital whose schedule GET streams the captured schedule page."""
+    return FakeSource(schedule=page or streamed(capture_body("oph")))
+
+
+class ReaderNamespace:
+    """The `SCHEDULE_READER` binding: every name reaches the one reader object."""
+
+    def __init__(self, source: FakeSource, clock: FakeClock) -> None:
+        self.worker = stepped(
+            ClinicScheduleReader(LocalContext(LocalDurableStorage()), {}), clock
+        )
+        self.worker.fetcher = source
+        self.names: list[str] = []
+
+    def getByName(self, name: str) -> ClinicScheduleReader:
+        self.names.append(name)
+        return self.worker
+
+
+class SteppedStart:
+    """One draft, its gate and the reader the gate and the page's steps reach."""
+
+    def __init__(self, database: Any, gate: Any, namespace: ReaderNamespace) -> None:
+        self.database = database
+        self.gate = gate
+        self.namespace = namespace
+        self.source: FakeSource = namespace.worker.fetcher
+        self.clock: FakeClock = namespace.worker.clock
+
+    @classmethod
+    async def with_draft(
+        cls,
+        source: FakeSource | None = None,
+        *,
+        visit_day: Any = LISTED.visit_date,
+        session: ClinicSession = LISTED.session,
+    ) -> "SteppedStart":
+        source = source or schedule_source()
+        namespace = ReaderNamespace(source, FakeClock(CAPTURE_NOW))
+        database, gate = await gate_with_visit(source)
+        gate.env[BINDING] = namespace
+        await seed_ntuh_at(
+            database,
+            gate,
+            "visit",
+            visit_day,
+            clinic_code=LISTED.clinic_code,
+            session=session.value,
+            patient=6,
+        )
+        return cls(database, gate, namespace)
+
+    async def start(self, schedule_read: str = "") -> dict[str, Any]:
+        return await self.gate.start_visit(
+            "visit", self.clock.now.isoformat(), schedule_read
+        )
+
+    async def step(self) -> str:
+        """One step request, as the main Worker sends it for the page."""
+        return await ReaderWorkerSchedule(self.namespace).advance(
+            "ntuh-main", "OPH", self.gate.may_read_hospital
+        )
+
+    async def read_to_the_end(self) -> int:
+        for count in range(1, 100):
+            if await self.step() == "done":
+                return count
+        raise AssertionError("the read does not end")
+
+    def visit(self) -> tuple[str, str, str]:
+        row = self.database.connection.execute(
+            "SELECT state, latest_source_read_status, latest_source_read_reason"
+            " FROM visits WHERE id = 'visit'"
+        ).fetchone()
+        return tuple(row)

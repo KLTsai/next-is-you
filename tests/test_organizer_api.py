@@ -49,7 +49,7 @@ class Gate:
     ):
         return await self.visits.add_recipient(visit_id, recipient_id, now)
 
-    async def start_visit(self, visit_id: str, _now: str):
+    async def start_visit(self, visit_id: str, _now: str, _schedule_read: str = ""):
         scripted = {
             "unpublished": {
                 "error": "visit_date_out_of_schedule_window",

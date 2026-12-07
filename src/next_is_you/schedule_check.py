@@ -20,6 +20,7 @@ read the sweep or the picker just made and nothing older.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from datetime import date, datetime
 from typing import Protocol, runtime_checkable
 
@@ -61,6 +62,19 @@ class SteppedRecheck(Protocol):
     async def recheck_clinic(
         self, query: MatchQuery, now: datetime
     ) -> ClinicMatch | SourceRefused: ...
+
+
+@runtime_checkable
+class SteppedStart(Protocol):
+    """A reader whose Start reads no schedule page: the organizer's page drives it (#368).
+
+    It answers from a read fetched within 60 s, or `None` when it has none. The
+    in-process reader has no steps and is asked through `match_clinic` as before.
+    """
+
+    async def start_clinic(
+        self, query: MatchQuery, now: datetime, after_read: bool
+    ) -> ClinicMatch | SourceRefused | None: ...
 
 
 class ScheduleCheck:
@@ -105,6 +119,37 @@ class ScheduleCheck:
     ) -> ClinicMatch:
         """Whether a stored draft is on the clinic schedule, for Start or the recheck."""
         assert entry in _MATCH_ENTRIES
+
+        def read(reader: ScheduleReader) -> Awaitable[ClinicMatch | SourceRefused]:
+            if entry is ReadEntry.DAILY_RECHECK and isinstance(reader, SteppedRecheck):
+                return reader.recheck_clinic(query, now)
+            return reader.match_clinic(query, now)
+
+        result = await self._match(query, now, entry, read)
+        assert result is not None  # only a Start can be told to wait for a read
+        return result
+
+    async def start_clinic(
+        self, query: MatchQuery, now: datetime, after_read: bool
+    ) -> ClinicMatch | None:
+        """Start's match, or `None` when the schedule page has to be read first."""
+
+        def read(
+            reader: ScheduleReader,
+        ) -> Awaitable[ClinicMatch | SourceRefused | None]:
+            if isinstance(reader, SteppedStart):
+                return reader.start_clinic(query, now, after_read)
+            return reader.match_clinic(query, now)
+
+        return await self._match(query, now, ReadEntry.START_SCHEDULE, read)
+
+    async def _match(
+        self,
+        query: MatchQuery,
+        now: datetime,
+        entry: ReadEntry,
+        read: Callable[[ScheduleReader], Awaitable[ClinicMatch | SourceRefused | None]],
+    ) -> ClinicMatch | None:
         if capability_of(query.hospital) is not SourceCapability.FULL_SCHEDULE:
             return ClinicMatch(MatchKind.NOT_APPLICABLE)
         if not offers_department(query.hospital, query.department_code):
@@ -113,12 +158,9 @@ class ScheduleCheck:
         if reader is None:
             return ClinicMatch(MatchKind.UNAVAILABLE, reason="no_observation")
         source = ReadSource(query.hospital, query.department_code, query.session)
-        if entry is ReadEntry.DAILY_RECHECK and isinstance(reader, SteppedRecheck):
-            stepped: SteppedRecheck = reader
-            read = lambda: stepped.recheck_clinic(query, now)  # noqa: E731
-        else:
-            read = lambda: reader.match_clinic(query, now)  # noqa: E731
-        result = await self._paused.read_schedule(entry, source, _day(now), read)
+        result = await self._paused.read_schedule(
+            entry, source, _day(now), lambda: read(reader)
+        )
         if isinstance(result, SourceRefused):
             return ClinicMatch(MatchKind.UNAVAILABLE, reason=_REFUSED)
         return result

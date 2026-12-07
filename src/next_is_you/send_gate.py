@@ -310,7 +310,7 @@ class SystemSendGate(_DurableObjectBase):
             return await self._repository().add_recipient(visit_id, recipient_id, now)
 
     async def start_visit(
-        self, visit_id: str, now: str | None = None
+        self, visit_id: str, now: str | None = None, schedule_read: str = ""
     ) -> dict[str, Any]:
         """Start only after the gate obtains a fresh trusted exact-scope sample.
 
@@ -332,16 +332,25 @@ class SystemSendGate(_DurableObjectBase):
         visit is active or stopping, Start is refused first with
         `another_visit_running` and stores nothing. A refusal code the catalog
         does not list raises.
+
+        Where the clinic schedule is read in the reader Worker, Start reads no
+        schedule page itself (#368). When it needs one and has none fetched within
+        60 s, it answers `schedule_read` with the page to read and stores nothing.
+        The organizer's page steps that read outside this object and sends Start
+        again with `schedule_read` "done", or "unfinished" when it gave up; either
+        way a Start without a fresh read is then refused as not finished.
         """
         timestamp = _datetime(now)
-        result = await self._start_visit(visit_id, timestamp)
+        result = await self._start_visit(visit_id, timestamp, schedule_read)
         if result.get("state") == ACTIVE:
             await self._set_alarm(timestamp + ACTIVE_ALARM_DELAY, only_if_earlier=True)
         if "error" in result:
             result["error"] = RefusalCode(result["error"]).value
         return result
 
-    async def _start_visit(self, visit_id: str, timestamp: datetime) -> dict[str, Any]:
+    async def _start_visit(
+        self, visit_id: str, timestamp: datetime, schedule_read: str
+    ) -> dict[str, Any]:
         async with self._lock:
             repository = self._step_repository()
             visit = await repository.get_visit(visit_id)
@@ -367,6 +376,8 @@ class SystemSendGate(_DurableObjectBase):
                 return {"error": RefusalCode.INVALID_LIFECYCLE_STATE}
             if not await self._check_ledger():
                 return {"error": RefusalCode.SCHEDULER_HELD}
+            if schedule_read == "unfinished":
+                return await self._schedule_read_unfinished(repository, visit_id)
             reader = await self._reader()
             if reader is None:
                 await repository.set_source_read(
@@ -402,8 +413,9 @@ class SystemSendGate(_DurableObjectBase):
                     visit_date,
                     self._schedule_check(reader),
                     timestamp,
+                    after_read=schedule_read == "done",
                 )
-                if "error" in preflight:
+                if "error" in preflight or "schedule_read" in preflight:
                     return preflight
                 clinic_code = preflight["clinic_code"]
                 clinic_identified = True
@@ -496,6 +508,20 @@ class SystemSendGate(_DurableObjectBase):
             await self._save_ledger()
             return {"state": "active"}
 
+    async def _schedule_read_unfinished(
+        self, repository: VisitRepository, visit_id: str
+    ) -> dict[str, Any]:
+        await repository.set_source_read(visit_id, "unavailable", "no_observation")
+        return {"error": RefusalCode.SCHEDULE_READ_UNFINISHED}
+
+    async def may_read_hospital(self) -> bool:
+        """Whether this environment may request a hospital's schedule page now.
+
+        The main Worker asks before the store step of a page-driven read (#368).
+        It takes no gate lock, so a running visit's tick is never held for it.
+        """
+        return isinstance(await self._reader(), RegistryHospitalReader)
+
     async def _preflight_validate(
         self,
         repository: VisitRepository,
@@ -504,12 +530,15 @@ class SystemSendGate(_DurableObjectBase):
         visit_date: date,
         schedule: ScheduleCheck | None,
         timestamp: datetime,
+        *,
+        after_read: bool,
     ) -> dict[str, Any]:
         """Pre-flight checks before Start admits a draft to monitoring.
 
         Returns `{"clinic_code": "..."}` on success (the clinic_code may have
-        been rewritten by the resolve step), or `{"error": "..."}` with one
-        of the Issue #58 error codes.
+        been rewritten by the resolve step), `{"error": "..."}` with one
+        of the Issue #58 error codes, or the `schedule_read` answer of a Start
+        that has to wait for the page's read steps (#368).
         """
         # `start_visit`, the only caller, has already refused a past visit date
         # with the same timestamp, so the visit day here is today or later.
@@ -525,7 +554,7 @@ class SystemSendGate(_DurableObjectBase):
         clinic_code = str(visit["clinic_code"])
 
         assert schedule is not None  # only a registry reader reaches pre-flight
-        match = await schedule.match_clinic(
+        match = await schedule.start_clinic(
             MatchQuery(
                 hospital=hospital_enum,
                 department_code=str(visit["department_code"]),
@@ -534,8 +563,18 @@ class SystemSendGate(_DurableObjectBase):
                 clinic_code=clinic_code,
             ),
             timestamp,
-            ReadEntry.START_SCHEDULE,
+            after_read,
         )
+        if match is None:
+            if after_read:
+                return await self._schedule_read_unfinished(repository, visit_id)
+            return {
+                "state": str(visit["state"]),
+                "schedule_read": {
+                    "hospital": hospital_enum,
+                    "department_code": str(visit["department_code"]),
+                },
+            }
         if match.kind is MatchKind.NOT_YET_PUBLISHED:
             # Nothing to check against yet: the draft is valid and merely
             # early, so it is kept unchanged (ticket #101), matching the sweep.

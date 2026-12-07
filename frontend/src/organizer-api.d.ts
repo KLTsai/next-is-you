@@ -104,7 +104,11 @@ export function listClinics(hospital: string, department: string, date: string, 
 export function getVisitCorrection(id: string, options?: object): Promise<{ patient_number: number }>;
 export function createVisit(input: VisitInput, options?: object): Promise<{ id: string; state: "draft" }>;
 export function updateVisit(id: string, input: VisitInput, options?: object): Promise<{ id: string; state: "draft" }>;
-export function startVisit(id: string, options?: object): Promise<{ state: "active" }>;
+export interface ScheduleReadTarget { hospital: string; department_code: string }
+// A Start that has to wait for the clinic schedule answers with what to read.
+export interface StartResult { state: "active" | "draft"; schedule_read?: ScheduleReadTarget }
+export function startVisit(id: string, options?: object): Promise<StartResult>;
+export function stepScheduleRead(target: ScheduleReadTarget, options?: object): Promise<{ read: string }>;
 export function stopVisit(id: string, options?: object): Promise<{ state: "stopping" | "ended" }>;
 export function removeVisitRecipient(visitId: string, recipientId: string, options?: object): Promise<null>;
 export function createInvitation(memberLabel: string, options?: object): Promise<{ invitation_url: string; expires_at: string }>;

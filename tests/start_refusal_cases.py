@@ -94,6 +94,19 @@ def another_visit_is_running(journey: Any, case: StartRefusalCase) -> None:
     asyncio.run(run_another())
 
 
+class _ReaderWithoutARead:
+    """A reader Worker whose steps end without a complete read (#368)."""
+
+    def getByName(self, name: str) -> "_ReaderWithoutARead":
+        return self
+
+    async def advance_rpc(self, request_json: str) -> str:
+        return '{"read": "done"}'
+
+    async def answer_rpc(self, request_json: str) -> str:
+        return '{"no_read": true}'
+
+
 @dataclass(frozen=True, kw_only=True)
 class StartRefusalCase:
     code: str
@@ -188,6 +201,13 @@ START_REFUSAL_CASES: tuple[StartRefusalCase, ...] = (
             )
         ),
         visit_day=UNPUBLISHED_DAY,
+    ),
+    StartRefusalCase(
+        code="schedule_read_unfinished",
+        text="門診表還沒讀完，請再按一次重新檢查並開始。",
+        arrange=lambda journey, case: journey.bind_schedule_reader(
+            _ReaderWithoutARead()
+        ),
     ),
     # The visit-day clinic read of a full-schedule hospital.
     StartRefusalCase(

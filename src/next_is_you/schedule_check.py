@@ -54,9 +54,9 @@ class ScheduleReaders(Protocol):
 class SteppedRecheck(Protocol):
     """A reader whose daily recheck never awaits a whole-page read (#369).
 
-    It answers from a read of the same Taipei day, or starts one and answers
-    `no_observation`. The in-process reader has no steps and is asked through
-    `match_clinic` as before.
+    It answers from a read of the same Taipei day, or answers `no_observation`
+    and starts one when its retry schedule allows (`schedule_recheck`). The
+    in-process reader has no steps and is asked through `match_clinic` as before.
     """
 
     async def recheck_clinic(

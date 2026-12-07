@@ -125,12 +125,20 @@ def _anchors(body: bytes) -> dict[str, int]:
         "multi-byte character": next(i for i, b in enumerate(body) if b >= 0xE0),
         "doctor-tag": body.index(b'<button class="doctor-tag'),
         "card end": body.index(b"</button>", body.index(b'<button class="doctor-tag')),
+        "modal delimiter": body.index(b'class="modal'),
         "end of the page": body.rindex(b"</html>"),
     }
 
 
 @pytest.mark.parametrize(
-    "anchor", ["multi-byte character", "doctor-tag", "card end", "end of the page"]
+    "anchor",
+    [
+        "multi-byte character",
+        "doctor-tag",
+        "card end",
+        "modal delimiter",
+        "end of the page",
+    ],
 )
 @pytest.mark.asyncio
 async def test_a_slice_boundary_anywhere_changes_nothing(anchor) -> None:

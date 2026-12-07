@@ -124,9 +124,7 @@ class ClinicScheduleReader(_DurableObjectBase):
             require_registered(str(body["hospital"]))
             read_id, step_no = str(body["read_id"]), int(body["step"])
             today = date.fromisoformat(str(body["today"]))
-        except (KeyError, ValueError, TypeError):
-            return _dump(wire.UNSUPPORTED)
-        except Exception:
+        except Exception:  # a request or hospital id this version does not know
             return _dump(wire.UNSUPPORTED)
         result = self._scanner().step(read_id, step_no, today, _now())
         print(json.dumps({"event": "schedule_page_scan_step"} | result.figures()))
@@ -144,7 +142,10 @@ class ClinicScheduleReader(_DurableObjectBase):
             hospital = require_registered(query.hospital)
         except Exception:
             return _dump(wire.UNSUPPORTED)
-        read = self._scanner().complete_read()
+        scanner = self._scanner()
+        # A page nobody stepped for the lease is dropped by whoever calls next.
+        scanner.expire(_now())
+        read = scanner.complete_read()
         if read is None:
             return _dump(wire.NO_READ)
         # The stored read answers; a same-day roster is still read from the
@@ -155,8 +156,6 @@ class ClinicScheduleReader(_DurableObjectBase):
         reader = entry.schedule_reader_type(
             self.ctx.storage, self.fetcher, stored_schedule=lambda: read.schedule
         )
-        if reader is None:
-            return _dump(wire.UNSUPPORTED)
         result = await wire.run_operation(reader, operation, query, now)
         return wire.encode_timed(read.fetched_at, wire.encode_answer(result))
 

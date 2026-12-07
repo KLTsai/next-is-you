@@ -523,7 +523,11 @@ async def test_start_checks_the_schedule_through_the_binding_and_never_itself() 
     # the read (#368).
     assert result == {
         "state": "draft",
-        "schedule_read": {"hospital": "ntuh-main", "department_code": "OPH"},
+        "schedule_read": {
+            "hospital": "ntuh-main",
+            "department_code": "OPH",
+            "since": "2026-11-09T06:00:00+00:00",
+        },
     }
     assert set(namespace.names) == {"ntuh-main:OPH"}
     assert not source.requests
@@ -533,9 +537,9 @@ async def test_start_checks_the_schedule_through_the_binding_and_never_itself() 
 async def test_a_start_refusal_comes_from_the_readers_answer() -> None:
     from dataclasses import replace
 
-    from stepped_start_support import LISTED, SteppedStart
+    from stepped_start_support import LISTED, SteppedStartHarness
 
-    harness = await SteppedStart.with_draft()
+    harness = await SteppedStartHarness.with_draft()
     stranger = replace(LISTED, clinic_code="99/陌生醫師/角膜")
     harness.database.connection.execute(
         "UPDATE visits SET clinic_code = ? WHERE id = 'visit'", (stranger.clinic_code,)
@@ -543,4 +547,4 @@ async def test_a_start_refusal_comes_from_the_readers_answer() -> None:
     await harness.read_to_the_end()
 
     assert await harness.start("done") == {"error": "doctor_not_scheduled"}
-    assert harness.visit()[1:] == ("scope_mismatch", "scope_mismatch")
+    assert (await harness.visit())[1:] == ("scope_mismatch", "scope_mismatch")

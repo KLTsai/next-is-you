@@ -124,7 +124,13 @@ class ReaderWorkerSchedule:
             text = str(
                 await stub.answer_rpc(
                     wire.encode_request(
-                        wire.MATCH_CLINIC, query, now, after_read=after_read
+                        wire.MATCH_CLINIC,
+                        query,
+                        now,
+                        after_read=after_read,
+                        # An older read is dropped before it asks the hospital
+                        # for today's light table.
+                        fetched_since=now - wire.START_FRESHNESS,
                     )
                 )
             )
@@ -142,11 +148,13 @@ class ReaderWorkerSchedule:
         hospital: HospitalId,
         department_code: str,
         may_read_hospital: Callable[[], Awaitable[bool]],
+        since: str = "",
     ) -> str:
         """One step of a department page's read: `reading`, `waiting` or `done`.
 
-        `may_read_hospital` is asked only before the step that requests the
-        hospital. A reader that fails is `waiting`: the page asks again until its
+        `since` is when the page pressed Start: a read that failed after it is
+        `done` for this page too. `may_read_hospital` is asked only before the
+        step that requests the hospital. A reader that fails is `waiting`: the page asks again until its
         own limit.
         """
 
@@ -156,6 +164,7 @@ class ReaderWorkerSchedule:
                 "hospital": hospital,
                 "department_code": department_code,
                 "may_fetch": may_fetch,
+                "since": since,
             }
             answer = json.loads(str(await stub.advance_rpc(json.dumps(body))))
             return str(answer["read"])

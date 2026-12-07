@@ -21,7 +21,7 @@ from collections.abc import Callable, Iterator
 from contextlib import aclosing
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from next_is_you.ntuh_reader import Fetcher, schedule_page_request
 
@@ -68,6 +68,13 @@ _SCHEMA = (
     " id INTEGER PRIMARY KEY CHECK (id = 1), status TEXT NOT NULL,"
     " failed_at TEXT NOT NULL)",
 )
+
+
+class ReadFailure(NamedTuple):
+    """A read that failed: why, in the schedule read's words, and when."""
+
+    status: str
+    at: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,12 +217,12 @@ class PageStore:
             now.isoformat(),
         )
 
-    def failure(self) -> tuple[str, datetime] | None:
+    def failure(self) -> ReadFailure | None:
         """The last failed read's status and time, or `None` when none failed."""
         rows = self._sql.execute("SELECT status, failed_at FROM read_failure")
         if not rows:
             return None
-        return str(rows[0][0]), datetime.fromisoformat(rows[0][1])
+        return ReadFailure(str(rows[0][0]), datetime.fromisoformat(rows[0][1]))
 
     def _drop_unfinished(self) -> None:
         self._sql.execute(

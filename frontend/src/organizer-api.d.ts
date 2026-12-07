@@ -104,7 +104,7 @@ export function listClinics(hospital: string, department: string, date: string, 
 export function getVisitCorrection(id: string, options?: object): Promise<{ patient_number: number }>;
 export function createVisit(input: VisitInput, options?: object): Promise<{ id: string; state: "draft" }>;
 export function updateVisit(id: string, input: VisitInput, options?: object): Promise<{ id: string; state: "draft" }>;
-export interface ScheduleReadTarget { hospital: string; department_code: string }
+export interface ScheduleReadTarget { hospital: string; department_code: string; since: string }
 // A Start that has to wait for the clinic schedule answers with what to read.
 export interface StartResult { state: "active" | "draft"; schedule_read?: ScheduleReadTarget }
 export function startVisit(id: string, options?: object): Promise<StartResult>;

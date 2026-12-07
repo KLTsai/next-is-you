@@ -573,6 +573,7 @@ class SystemSendGate(_DurableObjectBase):
                 "schedule_read": {
                     "hospital": hospital_enum,
                     "department_code": str(visit["department_code"]),
+                    "since": timestamp.isoformat(),
                 },
             }
         if match.kind is MatchKind.NOT_YET_PUBLISHED:

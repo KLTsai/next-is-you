@@ -660,7 +660,8 @@ def create_app(
         body = await _organizer_body(request) or {}
         hospital = body.get("hospital")
         department = body.get("department_code")
-        if not isinstance(hospital, str) or not isinstance(department, str):
+        since = body.get("since", "")
+        if not all(isinstance(value, str) for value in (hospital, department, since)):
             return _api_error("invalid_request", 400)
         try:
             require_registered(hospital)
@@ -677,7 +678,7 @@ def create_app(
             return bool(await gate.may_read_hospital())
 
         step = await ReaderWorkerSchedule(reader).advance(
-            hospital, department, may_read_hospital
+            hospital, department, may_read_hospital, since
         )
         return JSONResponse({"read": step})
 

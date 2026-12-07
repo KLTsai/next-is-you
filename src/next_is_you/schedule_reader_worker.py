@@ -38,6 +38,7 @@ from next_is_you.schedule_page_scan import (
     UNREADABLE,
     CompleteRead,
     PageScanner,
+    StepResult,
 )
 from next_is_you.schedule_page_store import (
     FETCHING,
@@ -46,6 +47,7 @@ from next_is_you.schedule_page_store import (
     Deadline,
     PageReader,
     PageStore,
+    ReadFailure,
     Sql,
     WorkersSql,
     js_deadline,
@@ -134,11 +136,16 @@ class ClinicScheduleReader(_DurableObjectBase):
             require_registered(str(body["hospital"]))
             department_code = str(body["department_code"])
             may_fetch = body.get("may_fetch") is True
+            since = body.get("since")
+            pressed = datetime.fromisoformat(since) if since else None
         except Exception:
             return _dump(wire.UNSUPPORTED)
-        return _dump({"read": await self._advance(department_code, may_fetch)})
+        step = await self._advance(department_code, may_fetch, pressed)
+        return _dump({"read": step})
 
-    async def _advance(self, department_code: str, may_fetch: bool) -> str:
+    async def _advance(
+        self, department_code: str, may_fetch: bool, pressed: datetime | None
+    ) -> str:
         at = self.clock()
         scanner = self._scanner()
         scanner.expire(at)
@@ -146,7 +153,11 @@ class ClinicScheduleReader(_DurableObjectBase):
         if fetched_at is not None and at - fetched_at <= wire.START_FRESHNESS:
             return wire.DONE
         page = self._page_store().stored()
-        if page is not None:
+        if (
+            page is not None
+            and page.fetched_at is not None
+            and at - page.fetched_at <= wire.START_TAKES_OVER_WITHIN
+        ):
             step = scanner.step(
                 page.read_id,
                 scanner.next_step(page.read_id),
@@ -154,33 +165,43 @@ class ClinicScheduleReader(_DurableObjectBase):
                 at,
             )
             print(json.dumps({"event": "schedule_page_scan_step"} | step.figures()))
-            if step.outcome == UNREADABLE:
-                refused = step.status in {"challenge", "denied"}
-                self._page_store().record_failure(
-                    "access_denied" if refused else str(step.status), at
-                )
+            self._note_scan_failure(step, at)
             return wire.DONE if step.outcome in (DONE, UNREADABLE) else wire.READING
+        failure = self._page_store().failure()
+        if pressed is not None and failure is not None and failure.at >= pressed:
+            # The read this page was waiting for failed: not asked a second time.
+            return wire.DONE
         if not may_fetch:
             return wire.NEEDS_FETCH
         try:
             result = await self._page_reader().read(department_code)
-        except TimeoutError:
-            self._page_store().record_failure("timeout", self.clock())
-            return wire.DONE
         except Exception as error:
             print(json.dumps({"event": "schedule_read_failed", "error": repr(error)}))
-            self._page_store().record_failure("no_observation", self.clock())
+            self._note_failure(
+                "timeout" if isinstance(error, TimeoutError) else "no_observation"
+            )
             return wire.DONE
         print(log_line(department_code, result))
         if result.status == STORED:
             return wire.READING
         if result.status == FETCHING:
             return wire.WAITING
-        self._page_store().record_failure(
-            "access_denied" if result.status == PAGE_REFUSED else "no_observation",
-            self.clock(),
-        )
+        self._note_store_failure(result.status)
         return wire.DONE
+
+    def _note_store_failure(self, status: str) -> None:
+        self._note_failure(
+            "access_denied" if status == PAGE_REFUSED else "no_observation"
+        )
+
+    def _note_scan_failure(self, step: StepResult, at: datetime) -> None:
+        if step.outcome == UNREADABLE:
+            refused = step.status in {"challenge", "denied"}
+            self._note_failure("access_denied" if refused else str(step.status), at)
+
+    def _note_failure(self, status: str, at: datetime | None = None) -> None:
+        """Keep why the read failed, for the pages that were waiting for it."""
+        self._page_store().record_failure(status, at or self.clock())
 
     async def read_rpc(self, request_json: str) -> str:
         """Answer one `ScheduleReader` operation, as a JSON string (`schedule_wire`)."""
@@ -231,10 +252,14 @@ class ClinicScheduleReader(_DurableObjectBase):
             operation, query, now = wire.decode_request(request_json)
             hospital = require_registered(query.hospital)
             after_read = wire.is_after_read(request_json)
+            oldest = wire.fetched_since(request_json)
         except Exception:
             return _dump(wire.UNSUPPORTED)
         read = self._complete_read()
         failure = self._page_store().failure() if after_read else None
+        if oldest is not None:
+            read = None if read is None or read.fetched_at < oldest else read
+            failure = None if failure is None or failure.at < oldest else failure
         return await self._answer_from(read, hospital, operation, query, now, failure)
 
     async def recheck_rpc(self, request_json: str) -> str:
@@ -290,12 +315,15 @@ class ClinicScheduleReader(_DurableObjectBase):
                 if result.status == STORED:
                     jobs.stored(job, result.read_id, at)
                 elif result.status == PAGE_REFUSED:
+                    self._note_store_failure(result.status)
                     jobs.refused(job, at)
                 else:
+                    self._note_store_failure(result.status)
                     jobs.clear()
             elif job.phase == SCAN:
                 step = self._scanner().step(job.read_id, job.step, job.today, at)
                 print(json.dumps({"event": "schedule_page_scan_step"} | step.figures()))
+                self._note_scan_failure(step, at)
                 # `STALE` with a next step: a page-driven Start took this one.
                 if step.outcome in (ADVANCED, STALE) and step.next_step is not None:
                     jobs.next_step(job, step.next_step, at)
@@ -334,7 +362,7 @@ class ClinicScheduleReader(_DurableObjectBase):
         operation: str,
         query: Any,
         now: datetime,
-        failure: tuple[str, datetime] | None = None,
+        failure: ReadFailure | None = None,
     ) -> str:
         # The stored read answers; a same-day roster is still read from the
         # hospital's live light table, as before.
@@ -344,9 +372,9 @@ class ClinicScheduleReader(_DurableObjectBase):
         used: list[datetime] = []
 
         def stored_schedule() -> tuple[str, ClinicSchedule]:
-            if failure is not None and (read is None or failure[1] > read.fetched_at):
-                used.append(failure[1])
-                return failure[0], ClinicSchedule()
+            if failure is not None and (read is None or failure.at > read.fetched_at):
+                used.append(failure.at)
+                return failure.status, ClinicSchedule()
             if read is None:
                 raise _NoStoredRead
             used.append(read.fetched_at)

@@ -71,7 +71,7 @@ let memberLabelDraft = "";
 const pendingStops = new Set<string>();
 const pendingStarts = new Set<string>();
 // Pending Starts that are waiting for the clinic schedule read (#368).
-const readingSchedules = new Set<string>();
+const readingClinicSchedules = new Set<string>();
 const STARTED_MESSAGE = "服務已回覆啟動成功。";
 const startFailures = new Map<string, { text: string; code: string }>();
 // A refused Start whose draft card left the list with the reload (the visit was
@@ -512,7 +512,7 @@ function visitCard(item: OrganizerVisit): string {
     ${interruptionNotice ? `<p class="inline-state send-interruption" role="status">${escapeHtml(interruptionNotice)}</p>` : ""}
     ${item.state === "stopping" ? `<p class="inline-state" role="status">停止已送出，正在等候關閉確認。</p>` : ""}
     ${item.state === "ended" ? `<p class="inline-state" role="status">${escapeHtml(endReasonText(item) ?? "")}</p>` : ""}
-    ${pendingStart ? `<p class="inline-state" role="status">${readingSchedules.has(item.id) ? "正在確認門診表…" : "正在檢查可信院方觀察…"}</p>` : ""}
+    ${pendingStart ? `<p class="inline-state" role="status">${readingClinicSchedules.has(item.id) ? "正在確認門診表…" : "正在檢查可信院方觀察…"}</p>` : ""}
     ${startFailures.has(item.id) && !pendingStart && item.state === "draft" ? `<p class="inline-state inline-error" role="alert">${escapeHtml(startFailures.get(item.id)?.text ?? "")}${runningVisitLink(item)}</p>` : ""}
     <div class="visit-actions">
       ${item.state === "draft" ? `<button class="secondary-button" type="button" data-edit="${escapeHtml(item.id)}">修正草稿</button><button class="primary-button" type="button" data-start="${escapeHtml(item.id)}" ${canRequestStart(item) && !pendingStart && editing?.visit.id !== item.id ? "" : "disabled"}>${pendingStart ? "重新檢查中…" : "重新檢查並開始"}</button>` : ""}
@@ -1040,7 +1040,7 @@ function bindActions(): void {
         start: (scheduleRead) => startVisit(id, { scheduleRead }),
         step: (target, signal) => stepScheduleRead(target, { signal }),
         onReading: () => {
-          readingSchedules.add(id);
+          readingClinicSchedules.add(id);
           repaintInBackground();
         },
       });
@@ -1053,7 +1053,7 @@ function bindActions(): void {
       });
     } finally {
       pendingStarts.delete(id);
-      readingSchedules.delete(id);
+      readingClinicSchedules.delete(id);
       await loadDashboard();
       if (answerLost && visits.find((visit) => visit.id === id)?.state === "active") {
         startFailures.delete(id);

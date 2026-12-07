@@ -15,33 +15,38 @@ from next_is_you import schedule_wire as wire
 from next_is_you.domain import ClinicSession
 from next_is_you.ntuh_reader import SCHEDULE_PATH, FetchedPage
 from reader_alarm_support import CAPTURE_DAY, fire_alarms
-from stepped_start_support import LISTED, SteppedStart, schedule_source
+from stepped_start_support import LISTED, SteppedStartHarness, schedule_source
 
 pytestmark = pytest.mark.usefixtures("serve_reader_values")
 
+# Pressed at the capture's own time.
 READ_NEEDED = {
     "state": "draft",
-    "schedule_read": {"hospital": "ntuh-main", "department_code": "OPH"},
+    "schedule_read": {
+        "hospital": "ntuh-main",
+        "department_code": "OPH",
+        "since": "2026-11-25T02:15:00+00:00",
+    },
 }
 UNFINISHED = {"error": "schedule_read_unfinished"}
 
 
-def schedule_requests(harness: SteppedStart) -> int:
+def schedule_requests(harness: SteppedStartHarness) -> int:
     return sum(r.url.startswith(SCHEDULE_PATH) for r in harness.source.requests)
 
 
 @pytest.mark.asyncio
 async def test_start_asks_for_a_read_then_starts_from_it():
-    harness = await SteppedStart.with_draft()
-    before = harness.visit()
+    harness = await SteppedStartHarness.with_draft()
+    before = await harness.visit()
 
     assert await harness.start() == READ_NEEDED
-    assert harness.visit() == before
+    assert await harness.visit() == before
     assert schedule_requests(harness) == 0
 
     await harness.read_to_the_end()
     assert await harness.start("done") == {"state": "active"}
-    assert harness.visit()[0] == "active"
+    assert (await harness.visit())[0] == "active"
     assert schedule_requests(harness) == 1
 
 
@@ -51,7 +56,7 @@ async def test_start_asks_for_a_read_then_starts_from_it():
     [(timedelta(seconds=60), {"state": "active"}), (timedelta(seconds=61), UNFINISHED)],
 )
 async def test_start_accepts_only_a_read_fetched_within_60_seconds(age, expected):
-    harness = await SteppedStart.with_draft()
+    harness = await SteppedStartHarness.with_draft()
     await harness.read_to_the_end()
     harness.clock.now += age
 
@@ -60,7 +65,7 @@ async def test_start_accepts_only_a_read_fetched_within_60_seconds(age, expected
 
 @pytest.mark.asyncio
 async def test_a_first_press_uses_a_fresh_read_without_steps():
-    harness = await SteppedStart.with_draft()
+    harness = await SteppedStartHarness.with_draft()
     await harness.read_to_the_end()
 
     assert await harness.start() == {"state": "active"}
@@ -68,11 +73,11 @@ async def test_a_first_press_uses_a_fresh_read_without_steps():
 
 @pytest.mark.asyncio
 async def test_a_first_press_does_not_use_an_old_read():
-    harness = await SteppedStart.with_draft()
+    harness = await SteppedStartHarness.with_draft()
     await harness.read_to_the_end()
     harness.clock.now += timedelta(seconds=61)
 
-    assert await harness.start() == READ_NEEDED
+    assert "schedule_read" in await harness.start()
     await harness.read_to_the_end()
     assert schedule_requests(harness) == 2
 
@@ -80,21 +85,23 @@ async def test_a_first_press_does_not_use_an_old_read():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("reported", ["done", "unfinished"])
 async def test_a_read_that_did_not_finish_refuses_with_its_own_code(reported):
-    harness = await SteppedStart.with_draft()
+    harness = await SteppedStartHarness.with_draft()
     assert await harness.start() == READ_NEEDED
     assert await harness.step() == "reading"  # the page is stored, not yet scanned
 
     assert await harness.start(reported) == UNFINISHED
-    assert harness.visit() == ("draft", "unavailable", "no_observation")
+    assert await harness.visit() == ("draft", "unavailable", "no_observation")
 
 
 @pytest.mark.asyncio
 async def test_a_page_the_hospital_refused_is_schedule_unavailable_and_a_new_press_reads_again():
-    harness = await SteppedStart.with_draft(schedule_source(FetchedPage(403, "")))
+    harness = await SteppedStartHarness.with_draft(
+        schedule_source(FetchedPage(403, ""))
+    )
 
     await harness.read_to_the_end()
     assert await harness.start("done") == {"error": "schedule_unavailable"}
-    assert harness.visit() == ("draft", "unavailable", "access_denied")
+    assert await harness.visit() == ("draft", "unavailable", "access_denied")
 
     # A failed read is not reused: the next press asks for a new one.
     assert await harness.start() == READ_NEEDED
@@ -102,18 +109,22 @@ async def test_a_page_the_hospital_refused_is_schedule_unavailable_and_a_new_pre
 
 @pytest.mark.asyncio
 async def test_an_error_page_is_schedule_unavailable():
-    harness = await SteppedStart.with_draft(schedule_source(FetchedPage(500, "")))
+    harness = await SteppedStartHarness.with_draft(
+        schedule_source(FetchedPage(500, ""))
+    )
 
     await harness.read_to_the_end()
 
     assert await harness.start("done") == {"error": "schedule_unavailable"}
-    assert harness.visit() == ("draft", "unavailable", "no_observation")
+    assert await harness.visit() == ("draft", "unavailable", "no_observation")
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("session", [ClinicSession.MORNING, ClinicSession.AFTERNOON])
-async def test_a_visit_day_morning_or_afternoon_start_reads_no_schedule(session):
-    harness = await SteppedStart.with_draft(visit_day=CAPTURE_DAY, session=session)
+async def test_a_visit_day_morning_or_afternoon_start_reads_no_clinic_schedule(session):
+    harness = await SteppedStartHarness.with_draft(
+        visit_day=CAPTURE_DAY, session=session
+    )
 
     result = await harness.start()
 
@@ -122,8 +133,8 @@ async def test_a_visit_day_morning_or_afternoon_start_reads_no_schedule(session)
 
 
 @pytest.mark.asyncio
-async def test_a_visit_day_evening_start_reads_the_schedule():
-    harness = await SteppedStart.with_draft(
+async def test_a_visit_day_evening_start_reads_the_clinic_schedule():
+    harness = await SteppedStartHarness.with_draft(
         visit_day=CAPTURE_DAY, session=ClinicSession.EVENING
     )
 
@@ -132,7 +143,7 @@ async def test_a_visit_day_evening_start_reads_the_schedule():
 
 @pytest.mark.asyncio
 async def test_a_step_does_not_wait_for_a_tick_and_a_tick_runs_between_steps():
-    harness = await SteppedStart.with_draft()
+    harness = await SteppedStartHarness.with_draft()
     assert await harness.start() == READ_NEEDED
     storage = harness.gate.ctx.storage
     inside, release = asyncio.Event(), asyncio.Event()
@@ -165,7 +176,7 @@ async def test_a_step_does_not_wait_for_a_tick_and_a_tick_runs_between_steps():
 
 @pytest.mark.asyncio
 async def test_two_pages_stepping_one_department_make_one_hospital_request():
-    harness = await SteppedStart.with_draft()
+    harness = await SteppedStartHarness.with_draft()
 
     await asyncio.gather(harness.step(), harness.step())
     await harness.read_to_the_end()
@@ -175,7 +186,7 @@ async def test_two_pages_stepping_one_department_make_one_hospital_request():
 
 @pytest.mark.asyncio
 async def test_a_step_reads_no_hospital_where_the_environment_may_not():
-    harness = await SteppedStart.with_draft()
+    harness = await SteppedStartHarness.with_draft()
     harness.gate.env["NTUH_READER_ENABLED"] = ""
     harness.gate.env["NIY_ENVIRONMENT"] = "staging"
 
@@ -185,7 +196,7 @@ async def test_a_step_reads_no_hospital_where_the_environment_may_not():
 
 @pytest.mark.asyncio
 async def test_the_daily_recheck_adopts_the_page_the_start_steps_stored():
-    harness = await SteppedStart.with_draft()
+    harness = await SteppedStartHarness.with_draft()
     worker = harness.namespace.worker
     await worker.recheck_rpc(
         wire.encode_request(wire.MATCH_CLINIC, LISTED, harness.clock.now)
@@ -196,3 +207,44 @@ async def test_the_daily_recheck_adopts_the_page_the_start_steps_stored():
 
     assert schedule_requests(harness) == 1
     assert await harness.start() == {"state": "active"}
+
+
+@pytest.mark.asyncio
+async def test_an_old_read_asks_the_hospital_nothing_before_the_page_reads_again():
+    """A visit-day evening Start also reads the light table, but not for a read it drops."""
+    harness = await SteppedStartHarness.with_draft(
+        visit_day=CAPTURE_DAY, session=ClinicSession.EVENING
+    )
+    await harness.read_to_the_end()
+    harness.clock.now += timedelta(seconds=61)
+    asked = len(harness.source.requests)
+
+    assert "schedule_read" in await harness.start()
+    assert len(harness.source.requests) == asked
+
+
+@pytest.mark.asyncio
+async def test_a_stored_page_too_old_to_finish_in_time_is_read_again():
+    harness = await SteppedStartHarness.with_draft()
+    assert await harness.step() == "reading"  # such as a daily recheck half way
+    harness.clock.now += timedelta(seconds=31)
+
+    await harness.read_to_the_end()
+
+    assert schedule_requests(harness) == 2
+    harness.clock.now += timedelta(seconds=29)
+    assert await harness.start("done") == {"state": "active"}
+
+
+@pytest.mark.asyncio
+async def test_a_page_that_waited_hears_the_failure_without_a_second_request():
+    harness = await SteppedStartHarness.with_draft(
+        schedule_source(FetchedPage(403, ""))
+    )
+    pressed = (await harness.start())["schedule_read"]["since"]
+    harness.clock.now += timedelta(seconds=1)
+
+    assert await harness.step(pressed) == "done"
+    assert await harness.step(pressed) == "done"  # the second page's step
+
+    assert schedule_requests(harness) == 1

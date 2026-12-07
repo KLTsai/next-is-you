@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from next_is_you.domain import ClinicSession, MatchQuery
+from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.schedule_reader_client import BINDING, ReaderWorkerSchedule
 from next_is_you.schedule_reader_worker import ClinicScheduleReader
 from ntuh_reader_support import FakeSource, gate_with_visit, seed_ntuh_at
@@ -46,7 +47,7 @@ class ReaderNamespace:
         return self.worker
 
 
-class SteppedStart:
+class SteppedStartHarness:
     """One draft, its gate and the reader the gate and the page's steps reach."""
 
     def __init__(self, database: Any, gate: Any, namespace: ReaderNamespace) -> None:
@@ -63,7 +64,7 @@ class SteppedStart:
         *,
         visit_day: Any = LISTED.visit_date,
         session: ClinicSession = LISTED.session,
-    ) -> "SteppedStart":
+    ) -> "SteppedStartHarness":
         source = source or schedule_source()
         namespace = ReaderNamespace(source, FakeClock(CAPTURE_NOW))
         database, gate = await gate_with_visit(source)
@@ -84,10 +85,10 @@ class SteppedStart:
             "visit", self.clock.now.isoformat(), schedule_read
         )
 
-    async def step(self) -> str:
+    async def step(self, since: str = "") -> str:
         """One step request, as the main Worker sends it for the page."""
         return await ReaderWorkerSchedule(self.namespace).advance(
-            "ntuh-main", "OPH", self.gate.may_read_hospital
+            "ntuh-main", "OPH", self.gate.may_read_hospital, since
         )
 
     async def read_to_the_end(self) -> int:
@@ -96,9 +97,11 @@ class SteppedStart:
                 return count
         raise AssertionError("the read does not end")
 
-    def visit(self) -> tuple[str, str, str]:
-        row = self.database.connection.execute(
-            "SELECT state, latest_source_read_status, latest_source_read_reason"
-            " FROM visits WHERE id = 'visit'"
-        ).fetchone()
-        return tuple(row)
+    async def visit(self) -> tuple[str, str, str]:
+        repository = VisitRepository(CloudflareD1Store(self.database))
+        row = await repository.get_visit("visit")
+        return (
+            row["state"],
+            row["latest_source_read_status"],
+            row["latest_source_read_reason"],
+        )

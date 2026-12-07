@@ -29,29 +29,26 @@ UNFINISHED = "門診表還沒讀完，請再按一次重新檢查並開始。"
 REFUSED = "暫時無法驗證醫師排班（院方頁回應異常），請稍後再試。"
 
 
-class _HeldNamespace(ReaderNamespace):
-    """The reader namespace whose steps wait until the test lets them go."""
+class _HeldHospital:
+    """The hospital, whose schedule page waits until the test lets it answer."""
 
     def __init__(self, source, held: bool) -> None:
-        super().__init__(source, FakeClock(CAPTURE_NOW))
+        self.source = source
         self.release = threading.Event()
         if not held:
             self.release.set()
-        advance = self.worker.advance_rpc
 
-        async def held_advance(request_json: str) -> str:
-            while not self.release.is_set():
-                await asyncio.sleep(0.05)
-            return await advance(request_json)
-
-        self.worker.advance_rpc = held_advance
+    async def __call__(self, request):
+        while not self.release.is_set():
+            await asyncio.sleep(0.05)
+        return await self.source(request)
 
 
-def _journey(source, *, held: bool = False) -> tuple[Journey, _HeldNamespace]:
+def _journey(source, *, held: bool = False) -> tuple[Journey, _HeldHospital]:
     journey = Journey()
     journey.now = CAPTURE_NOW
-    namespace = _HeldNamespace(source, held)
-    journey.bind_schedule_reader(namespace)
+    hospital = _HeldHospital(source, held)
+    journey.bind_schedule_reader(ReaderNamespace(hospital, FakeClock(CAPTURE_NOW)))
     journey.gate.ntuh_fetcher = source
 
     async def seed() -> None:
@@ -69,7 +66,7 @@ def _journey(source, *, held: bool = False) -> tuple[Journey, _HeldNamespace]:
         assert await visits.add_recipient(DRAFT, "selected-family", CAPTURE_NOW)
 
     asyncio.run(seed())
-    return journey, namespace
+    return journey, hospital
 
 
 def _press_start(page: Page, screen: dict):
@@ -81,15 +78,17 @@ def _press_start(page: Page, screen: dict):
     return card, start
 
 
-def test_start_shows_that_it_is_checking_the_schedule_then_starts(screen) -> None:
+def test_start_shows_that_it_is_checking_the_clinic_schedule_then_starts(
+    screen,
+) -> None:
     source = schedule_source()
-    journey, namespace = _journey(source, held=True)
+    journey, hospital = _journey(source, held=True)
 
     def steps(page: Page) -> None:
         card, _ = _press_start(page, screen)
         expect(card.get_by_text(READING)).to_be_visible()
         expect(card.locator(f'[data-start="{DRAFT}"]')).to_be_disabled()
-        namespace.release.set()
+        hospital.release.set()
         expect(page.get_by_text("服務已回覆啟動成功。")).to_be_visible()
         expect(page.get_by_text(READING)).to_have_count(0)
 
@@ -100,7 +99,7 @@ def test_start_shows_that_it_is_checking_the_schedule_then_starts(screen) -> Non
 
 
 def test_a_read_not_complete_in_30_seconds_leaves_the_draft(screen) -> None:
-    journey, namespace = _journey(schedule_source(), held=True)
+    journey, hospital = _journey(schedule_source(), held=True)
 
     def steps(page: Page) -> None:
         page.clock.install()
@@ -111,7 +110,7 @@ def test_a_read_not_complete_in_30_seconds_leaves_the_draft(screen) -> None:
         expect(card.locator(".state")).to_contain_text("草稿")
         expect(card).to_contain_text("尚無院方觀察")
         expect(start).to_be_enabled()
-        namespace.release.set()
+        hospital.release.set()
 
     run_in_browser(journey, steps, screen)
 

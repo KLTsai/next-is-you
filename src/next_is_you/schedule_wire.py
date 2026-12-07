@@ -49,6 +49,9 @@ DONE = "done"
 NEEDS_FETCH = "needs_fetch"
 # Start accepts a read fetched at most this long ago (#188 decision 6).
 START_FRESHNESS = timedelta(seconds=60)
+# A waiting page takes over a stored page only this soon after its fetch, so the
+# page's own 30 s can finish it inside Start's 60 s.
+START_TAKES_OVER_WITHIN = timedelta(seconds=30)
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +104,7 @@ def encode_request(
     now: datetime,
     *,
     after_read: bool = False,
+    fetched_since: datetime | None = None,
 ) -> str:
     body: dict[str, Any] = {
         "operation": operation,
@@ -114,6 +118,8 @@ def encode_request(
         body["clinic_code"] = query.clinic_code
     if after_read:
         body["after_read"] = True
+    if fetched_since is not None:
+        body["fetched_since"] = fetched_since.isoformat()
     return json.dumps(body, separators=(",", ":"))
 
 
@@ -144,6 +150,11 @@ def decode_request(text: str) -> tuple[str, RosterQuery | MatchQuery, datetime]:
 def is_after_read(text: str) -> bool:
     """Whether the caller has just driven a read and wants to hear that it failed."""
     return json.loads(text).get("after_read") is True
+
+
+def fetched_since(text: str) -> datetime | None:
+    """The oldest fetch the caller accepts; an older read is no read to it."""
+    return _datetime(json.loads(text).get("fetched_since"))
 
 
 def encode_answer(

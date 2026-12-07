@@ -147,3 +147,20 @@ async def test_a_restart_during_the_fetch_costs_no_second_request() -> None:
     await harness.fire_alarms()
 
     assert harness.page_requests() == 1
+
+
+@pytest.mark.asyncio
+async def test_a_read_that_would_ask_after_midnight_belongs_to_the_new_day() -> None:
+    harness = RecheckHarness(_failing())
+    midnight = START.replace(hour=0, minute=0) + timedelta(days=1)
+    harness.clock.now = midnight - timedelta(milliseconds=500)
+    query = capture_match("oph")
+
+    # The tick is before midnight; its store step's alarm is after it.
+    await harness.tick(query)
+    await harness.fire_alarms()
+    assert harness.page_requests() == 0
+
+    harness.clock.now = midnight + MINUTE
+    asked = await _tick_until(harness, midnight + timedelta(hours=23), [query])
+    assert len(asked) == 6

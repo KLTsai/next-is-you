@@ -200,7 +200,11 @@ class ClinicScheduleReader(_DurableObjectBase):
             return
         at = self.clock()
         try:
-            if job.phase == STORE:
+            if job.phase == STORE and job.today != at.astimezone(TAIPEI).date():
+                # Counted to a day that has ended: no request, and the next
+                # recheck starts a read counted to today.
+                jobs.clear()
+            elif job.phase == STORE:
                 # Marked before the request, so an alarm the runtime runs again
                 # after a restart does not ask the hospital a second time.
                 jobs.storing(job, at)
@@ -231,10 +235,10 @@ class ClinicScheduleReader(_DurableObjectBase):
         await self._arm()
 
     async def _arm(self) -> None:
-        """The one place the object's alarm is set: the earliest pending time."""
-        pending = self._job_table().pending_times()
-        if pending:
-            await self.ctx.storage.setAlarm(int(min(pending).timestamp() * 1000))
+        """The one place the object's alarm is set: the job's next step."""
+        due = self._job_table().next_due()
+        if due is not None:
+            await self.ctx.storage.setAlarm(int(due.timestamp() * 1000))
 
     def _complete_read(self) -> CompleteRead | None:
         scanner = self._scanner()

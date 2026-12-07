@@ -12,8 +12,10 @@ failing costs the hospital at most 6 requests a day, however many drafts and
 ticks ask. The count and the retry time are kept here, per department page, and
 are taken when a read starts, so a read that ends in any way, or never ends, is
 counted. A retry is started by the next recheck call at or after its time, never
-by an alarm: the main Worker asks the paused service module before it calls, so a
-reading stop or an environment that is not live also stops the retries.
+by an alarm: only the main Worker knows whether the page may still be read (the
+environment is live, a draft still needs it, the paused service module). A reading
+stop does not hold the daily recheck today (#179), so a refused read is retried on
+this schedule too.
 
 Each alarm is set a short `ALARM_GAP` in the future. A read with no step for
 `LEASE` (30 s) is dropped, and an alarm set for the current time stalled the
@@ -29,7 +31,8 @@ from datetime import date, datetime, timedelta
 from next_is_you.schedule_page_store import LEASE, Sql
 
 ALARM_GAP = timedelta(seconds=1)
-# A job whose alarm chain broke (no step for twice the lease) is started again.
+# A job whose alarm chain broke (no step for twice the lease) gives way to a new
+# one, at the next time the retry schedule allows.
 STUCK_AFTER = LEASE * 2
 
 # Reads a day for one page: the first try and 5 retries.
@@ -120,10 +123,10 @@ class RecheckJobs:
     def clear(self) -> None:
         self._sql.execute("DELETE FROM recheck_job WHERE id = 1")
 
-    def pending_times(self) -> list[datetime]:
+    def next_due(self) -> datetime | None:
         """When the reader object next has something to do, for its one alarm."""
         job = self.get()
-        return [] if job is None or job.phase == REFUSED else [job.due_at]
+        return None if job is None or job.phase == REFUSED else job.due_at
 
     def _take_read(self, today: date, now: datetime) -> bool:
         rows = self._sql.execute(

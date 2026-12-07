@@ -5,7 +5,8 @@ ADR 0006), streamed into the reader the way the Workers fetch API streams a
 response, and made unreadable four ways: too large, too slow, cut off before
 its end marker, and with a clinic count that does not match the page's own.
 Each is driven through the gate the way the organizer page and the alarm reach
-it: Start, the daily recheck and the clinic picker. The visits, the people and the LINE account are synthetic.
+it: Start, the daily recheck and the clinic picker. The visits, the people and
+the LINE account are synthetic.
 """
 
 from __future__ import annotations
@@ -101,11 +102,11 @@ def _schedule_reads(source: FakeSource) -> int:
     return sum(r.url.startswith(SCHEDULE_PATH) for r in source.requests)
 
 
-async def _draft(source: FakeSource, session: str = "morning"):
+async def _draft(source: FakeSource):
     """A gate over `source` and a draft `d1` of the clinic on 11/26."""
     database, gate = await gate_with_visit(source)
     repository = await seed_ntuh_at(
-        database, gate, "d1", VISIT_DAY, clinic_code=CLINIC, session=session
+        database, gate, "d1", VISIT_DAY, clinic_code=CLINIC, session="morning"
     )
     return database, gate, repository
 

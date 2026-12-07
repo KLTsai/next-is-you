@@ -1038,6 +1038,24 @@ async def test_start_of_an_evening_draft_is_accepted_when_the_schedule_lists_it(
 
 
 @pytest.mark.asyncio
+async def test_a_date_the_schedule_lists_nothing_for_is_not_a_missing_evening() -> None:
+    only_first_day = schedule(
+        slot(SCHEDULE_FIRST_VISIT, ClinicSession.MORNING, "05", "合成醫師乙", "網膜")
+    )
+    database, gate = await gate_with_visit(FakeSource(schedule=only_first_day))
+    await seed_ntuh_at(
+        database,
+        gate,
+        "evening",
+        SCHEDULE_SECOND_VISIT,
+        clinic_code="03/合成醫師甲/角膜",
+        session="evening",
+    )
+    result = await gate.start_visit("evening", preflight_now().isoformat())
+    assert result == {"error": "schedule_unavailable"}
+
+
+@pytest.mark.asyncio
 async def test_the_picker_answer_names_the_sessions_the_schedule_lists() -> None:
     evening = schedule(
         slot(SCHEDULE_FIRST_VISIT, ClinicSession.EVENING, "03", "合成醫師甲", "角膜"),

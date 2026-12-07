@@ -481,15 +481,6 @@ class TestRegistryContract:
         assert row == (hospital,)
 
 
-class _SessionsReader(_RecordingReader):
-    def __init__(self, sessions) -> None:
-        super().__init__()
-        self.sessions = sessions
-
-    async def offered_sessions(self, query, now):
-        return self.sessions
-
-
 def _registry_with(monkeypatch, reader, departments=OPH) -> RegistryHospitalReader:
     monkeypatch.setattr(
         hospital_registry,
@@ -512,7 +503,7 @@ def _registry_with(monkeypatch, reader, departments=OPH) -> RegistryHospitalRead
 async def test_a_department_the_registry_does_not_declare_is_not_offered(
     monkeypatch,
 ) -> None:
-    dispatcher = _registry_with(monkeypatch, _SessionsReader(None))
+    dispatcher = _registry_with(monkeypatch, _RecordingReader())
     scope = _scope()
     other = ClinicScope(
         scope.hospital, scope.visit_date, "MED", scope.clinic_code, scope.session

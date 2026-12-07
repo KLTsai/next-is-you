@@ -2,8 +2,8 @@
 
 Every caller of a hospital's clinic schedule goes through here: Start (the
 pre-flight check and the visit-day session check), the daily recheck and the
-clinic picker. The module owns what a clinic match means, in `SourceReadReason`'s vocabulary and with no reason of its
-own, so no caller branches on a hospital or probes a reader for what it can do.
+clinic picker. The module owns what a clinic match means, in
+`SourceReadReason`'s vocabulary and with no reason of its own, so no caller branches on a hospital or probes a reader for what it can do.
 
 Before each read it asks the paused service module with the read's `ReadEntry`,
 so a reading stop is one rule in one place and a held hospital gets no request.

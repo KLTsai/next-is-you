@@ -11,6 +11,7 @@ exception into the send gate, so a running visit's tick goes on.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from collections.abc import Callable
 from typing import Any
@@ -76,6 +77,34 @@ class ReaderWorkerSchedule:
             wire.decode_match,
             ClinicMatch(MatchKind.UNAVAILABLE, reason=_NO_OBSERVATION),
         )
+
+    async def recheck_clinic(
+        self, query: MatchQuery, now: datetime
+    ) -> ClinicMatch | SourceRefused:
+        """The daily recheck's match, from the reader's read of the same Taipei day.
+
+        The reader answers at once and never awaits the hospital (#369). With no
+        read of the day it starts one, steps it by its own alarm, and this call
+        is `no_observation`, so the draft stays unchecked for a later tick.
+        """
+        no_read = ClinicMatch(MatchKind.UNAVAILABLE, reason=_NO_OBSERVATION)
+        try:
+            stub = self._namespace.getByName(
+                reader_name(query.hospital, query.department_code)
+            )
+            text = str(
+                await stub.recheck_rpc(
+                    wire.encode_request(wire.MATCH_CLINIC, query, now)
+                )
+            )
+            if wire.is_unsupported(text):
+                return no_read
+            if json.loads(text).get("refused"):
+                return SourceRefused()
+            timed = wire.decode_timed(text)
+            return no_read if timed is None else wire.decode_match(timed[1])
+        except Exception:
+            return no_read
 
     async def answer_with_fetch_time(
         self, operation: str, query: RosterQuery | MatchQuery, now: datetime

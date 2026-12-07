@@ -21,7 +21,7 @@ read the sweep or the picker just made and nothing older.
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from next_is_you.domain import (
     SESSIONS_REFUSED_WHEN_UNLISTED,
@@ -48,6 +48,20 @@ class ScheduleReaders(Protocol):
     """Where the schedule check finds the adapter that reads a hospital's schedule."""
 
     def schedule_reader(self, hospital: HospitalId) -> ScheduleReader | None: ...
+
+
+@runtime_checkable
+class SteppedRecheck(Protocol):
+    """A reader whose daily recheck never awaits a whole-page read (#369).
+
+    It answers from a read of the same Taipei day, or starts one and answers
+    `no_observation`. The in-process reader has no steps and is asked through
+    `match_clinic` as before.
+    """
+
+    async def recheck_clinic(
+        self, query: MatchQuery, now: datetime
+    ) -> ClinicMatch | SourceRefused: ...
 
 
 class ScheduleCheck:
@@ -104,9 +118,12 @@ class ScheduleCheck:
         if reader is None:
             return ClinicMatch(MatchKind.UNAVAILABLE, reason="no_observation")
         source = ReadSource(query.hospital, query.department_code, query.session)
-        result = await self._paused.read_schedule(
-            entry, source, _day(now), lambda: reader.match_clinic(query, now)
-        )
+        if entry is ReadEntry.DAILY_RECHECK and isinstance(reader, SteppedRecheck):
+            stepped: SteppedRecheck = reader
+            read = lambda: stepped.recheck_clinic(query, now)  # noqa: E731
+        else:
+            read = lambda: reader.match_clinic(query, now)  # noqa: E731
+        result = await self._paused.read_schedule(entry, source, _day(now), read)
         if isinstance(result, SourceRefused):
             return ClinicMatch(MatchKind.UNAVAILABLE, reason=_REFUSED)
         return result

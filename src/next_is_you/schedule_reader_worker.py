@@ -14,12 +14,12 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from next_is_you import schedule_wire as wire
-from next_is_you.domain import RosterQuery
 from next_is_you.hospital_registry import (
+    HOSPITAL_REGISTRY,
     ReaderDeps,
     RegistryHospitalReader,
     require_registered,
@@ -30,6 +30,7 @@ from next_is_you.schedule_copy_source import (
     CopySourceFetcher,
     binding_of,
 )
+from next_is_you.schedule_page_scan import PageScanner
 from next_is_you.schedule_page_store import (
     Deadline,
     PageReader,
@@ -65,6 +66,8 @@ class ClinicScheduleReader(_DurableObjectBase):
         super().__init__(ctx, env)
         self._registry: RegistryHospitalReader | None = None
         self._pages: PageReader | None = None
+        self._store: PageStore | None = None
+        self._scan: PageScanner | None = None
         copy_source = binding_of(env, COPY_SOURCE_BINDING)
         if copy_source is not None:
             # Staging only: the schedule GET reads the copy, not the hospital.
@@ -86,7 +89,7 @@ class ClinicScheduleReader(_DurableObjectBase):
     def _page_reader(self) -> PageReader:
         if self._pages is None:
             self._pages = PageReader(
-                PageStore(self.open_sql(self.ctx.storage.sql)),
+                self._page_store(),
                 self.fetcher,
                 lambda: datetime.now(UTC),
                 deadline=self.deadline,
@@ -106,15 +109,66 @@ class ClinicScheduleReader(_DurableObjectBase):
         reader = self._reader().schedule_reader(hospital)
         if reader is None:
             return _dump(wire.UNSUPPORTED)
-        if operation == wire.MATCH_CLINIC:
-            result = await reader.match_clinic(query, now)  # type: ignore[arg-type]
-        elif operation == wire.OFFERED_SESSIONS:
-            assert isinstance(query, RosterQuery)
-            result = await reader.offered_sessions(query, now)
-        else:
-            assert isinstance(query, RosterQuery)
-            result = await reader.list_clinics(query, now)
-        return wire.encode_answer(result)
+        return wire.encode_answer(
+            await wire.run_operation(reader, operation, query, now)
+        )
+
+    async def scan_step_rpc(self, request_json: str) -> str:
+        """Scan one step of the stored page: compare-and-advance on (read id, step).
+
+        The request names the read, the step and the Taipei date that resolves
+        the page's `MM/DD`. The answer is the step's outcome as JSON.
+        """
+        try:
+            body = json.loads(request_json)
+            require_registered(str(body["hospital"]))
+            read_id, step_no = str(body["read_id"]), int(body["step"])
+            today = date.fromisoformat(str(body["today"]))
+        except (KeyError, ValueError, TypeError):
+            return _dump(wire.UNSUPPORTED)
+        except Exception:
+            return _dump(wire.UNSUPPORTED)
+        result = self._scanner().step(read_id, step_no, today, _now())
+        print(json.dumps({"event": "schedule_page_scan_step"} | result.figures()))
+        return _dump(result.figures())
+
+    async def answer_rpc(self, request_json: str) -> str:
+        """Answer one `ScheduleReader` operation from the stored complete read.
+
+        The answer carries the read's fetch time, so Start (60 s) and the daily
+        recheck (the same Taipei day) can each apply their own rule. `no_read`
+        when the object holds no complete read; nothing is fetched here.
+        """
+        try:
+            operation, query, now = wire.decode_request(request_json)
+            hospital = require_registered(query.hospital)
+        except Exception:
+            return _dump(wire.UNSUPPORTED)
+        read = self._scanner().complete_read()
+        if read is None:
+            return _dump(wire.NO_READ)
+        # The stored read answers; a same-day roster is still read from the
+        # hospital's live light table, as before.
+        entry = HOSPITAL_REGISTRY.get(hospital)
+        if entry is None or entry.schedule_reader_type is None:
+            return _dump(wire.UNSUPPORTED)
+        reader = entry.schedule_reader_type(
+            self.ctx.storage, self.fetcher, stored_schedule=lambda: read.schedule
+        )
+        if reader is None:
+            return _dump(wire.UNSUPPORTED)
+        result = await wire.run_operation(reader, operation, query, now)
+        return wire.encode_timed(read.fetched_at, wire.encode_answer(result))
+
+    def _scanner(self) -> PageScanner:
+        if self._scan is None:
+            self._scan = PageScanner(self._page_store())
+        return self._scan
+
+    def _page_store(self) -> PageStore:
+        if self._store is None:
+            self._store = PageStore(self.open_sql(self.ctx.storage.sql))
+        return self._store
 
     def _reader(self) -> RegistryHospitalReader:
         if self._registry is None:
@@ -122,6 +176,10 @@ class ClinicScheduleReader(_DurableObjectBase):
                 ReaderDeps(storage=self.ctx.storage, fetch=self.fetcher)
             )
         return self._registry
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
 
 
 def _dump(body: dict[str, Any]) -> str:

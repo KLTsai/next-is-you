@@ -16,6 +16,7 @@ answers `{"unsupported": true}` and the client reads that as no observation.
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
 
@@ -27,6 +28,7 @@ from next_is_you.domain import (
     MatchKind,
     MatchQuery,
     RosterQuery,
+    ScheduleReader,
     SourceRefused,
 )
 
@@ -37,6 +39,52 @@ OPERATIONS = frozenset((LIST_CLINICS, OFFERED_SESSIONS, MATCH_CLINIC))
 
 REFUSED = {"refused": True}
 UNSUPPORTED = {"unsupported": True}
+# The answer to a call from a stored read when the object holds no complete read.
+NO_READ = {"no_read": True}
+
+
+@dataclass(frozen=True, slots=True)
+class TimedAnswer:
+    """An operation's result with the fetch time of the read it came from (#366).
+
+    Each caller applies its own freshness rule to `fetched_at`: Start accepts a
+    read at most 60 s old, the daily recheck one of the same Taipei day.
+    """
+
+    fetched_at: datetime
+    result: Any
+
+
+async def run_operation(
+    reader: ScheduleReader,
+    operation: str,
+    query: RosterQuery | MatchQuery,
+    now: datetime,
+) -> Any:
+    """One `ScheduleReader` operation, by its wire name."""
+    if operation == MATCH_CLINIC:
+        assert isinstance(query, MatchQuery)
+        return await reader.match_clinic(query, now)
+    assert isinstance(query, RosterQuery)
+    if operation == OFFERED_SESSIONS:
+        return await reader.offered_sessions(query, now)
+    return await reader.list_clinics(query, now)
+
+
+def encode_timed(fetched_at: datetime, answer: str) -> str:
+    """An answer (`encode_answer`) with the fetch time of the read behind it."""
+    return json.dumps(
+        {"fetched_at": fetched_at.isoformat(), "answer": json.loads(answer)},
+        separators=(",", ":"),
+    )
+
+
+def decode_timed(text: str) -> tuple[datetime, str] | None:
+    """The fetch time and the answer's own text, or `None` when there is no read."""
+    body = json.loads(text)
+    if body.get("no_read"):
+        return None
+    return datetime.fromisoformat(body["fetched_at"]), json.dumps(body["answer"])
 
 
 def encode_request(

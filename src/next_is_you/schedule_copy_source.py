@@ -58,11 +58,44 @@ def binding_of(env: Any, name: str) -> Any:
 
 
 async def read_copy_once(env: Any) -> str | None:
-    """One read of the copy on Staging: the cron's whole job. `None` without a copy source."""
+    """One read of the copy on Staging: the cron's whole job. `None` without a copy source.
+
+    It stores the page, then drives every scan step in sequence, each its own
+    Durable Object invocation with its own CPU (#366). The answer is the last
+    step's outcome as JSON, or the store step's when nothing was stored.
+    """
+    import json
+    from datetime import UTC, datetime
+
     from next_is_you.schedule_reader_client import reader_name
+    from next_is_you.storage import TAIPEI
 
     if not has_copy_source(env):
         return None
     namespace = binding_of(env, "CLINIC_SCHEDULE_READER")
     stub = namespace.getByName(reader_name(HOSPITAL_ID, COPY_DEPARTMENT))
-    return await stub.store_page_rpc(HOSPITAL_ID, COPY_DEPARTMENT)
+    stored = str(await stub.store_page_rpc(HOSPITAL_ID, COPY_DEPARTMENT))
+    figures = json.loads(stored)
+    if figures.get("status") != "stored":
+        return stored
+    today = datetime.now(UTC).astimezone(TAIPEI).date().isoformat()
+    step, last = 0, stored
+    while step is not None:
+        last = str(
+            await stub.scan_step_rpc(
+                json.dumps(
+                    {
+                        "hospital": HOSPITAL_ID,
+                        "read_id": figures["read_id"],
+                        "step": step,
+                        "today": today,
+                    }
+                )
+            )
+        )
+        step = (
+            json.loads(last).get("next_step")
+            if json.loads(last)["outcome"] == "advanced"
+            else None
+        )
+    return last

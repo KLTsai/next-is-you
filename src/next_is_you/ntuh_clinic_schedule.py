@@ -39,6 +39,7 @@ import base64
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 import html
+import json
 import re
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
@@ -451,3 +452,41 @@ def _field(
     if match is None:
         return absent
     return _text(_TAG.sub(b"", match.group(1)))
+
+
+def rows_to_json(rows: list[ScheduleRow]) -> str:
+    """One step's cards as compact JSON, for the row a step appends (#366)."""
+    return json.dumps(
+        [
+            [
+                r.visit_date.isoformat(),
+                r.session.value,
+                r.room,
+                r.doctor,
+                r.clinic_type,
+                r.status,
+                r.department,
+            ]
+            for r in rows
+        ],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+
+
+def rows_from_json(text: str) -> list[ScheduleRow]:
+    """The cards `rows_to_json` gave."""
+    return [
+        ScheduleRow(
+            visit_date=date.fromisoformat(day),
+            session=ClinicSession(session),
+            room=room,
+            doctor=doctor,
+            clinic_type=clinic_type,
+            status=status,
+            department=department,
+        )
+        for day, session, room, doctor, clinic_type, status, department in json.loads(
+            text
+        )
+    ]

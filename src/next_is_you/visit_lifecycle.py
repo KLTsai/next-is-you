@@ -149,7 +149,7 @@ class VisitLifecycle:
                 (visit_id,),
             )
         )
-        await self._store.execute(self._end(_FINALIZED_STOP, visit_id, now))
+        await self._finish(_FINALIZED_STOP, visit_id, now)
         rows = await self._store.fetch_all(
             Statement("SELECT state FROM visits WHERE id = ?", (visit_id,))
         )
@@ -177,9 +177,7 @@ class VisitLifecycle:
         )
         finalized = 0
         for row in rows:
-            finalized += await self._store.execute(
-                self._end(_FINALIZED_STOP, str(row["id"]), now)
-            )
+            finalized += await self._finish(_FINALIZED_STOP, str(row["id"]), now)
         return finalized
 
     async def end_day_over_visits(self, now: datetime) -> int:
@@ -199,7 +197,7 @@ class VisitLifecycle:
         )
         if not rows:
             return 0
-        statements = [
+        steps = [
             self._end(
                 _DAY_OVER,
                 str(row["id"]),
@@ -207,7 +205,10 @@ class VisitLifecycle:
             )
             for row in rows
         ]
-        return sum(await self._store.batch(statements))
+        # Each step's first statement ends its visit; only those count.
+        width = len(steps[0])
+        changes = await self._store.batch([stmt for step in steps for stmt in step])
+        return sum(changes[::width])
 
     async def remove_recipient(self, visit_id: str, recipient_id: str) -> bool:
         """Take a recipient off a visit; the last one cannot be removed."""
@@ -250,17 +251,39 @@ class VisitLifecycle:
             )
         )
 
-    def _end(self, ending: _Ending, visit_id: str, ended_at: datetime) -> Statement:
-        """The end step: the only statement that ends a visit.
+    async def _finish(self, ending: _Ending, visit_id: str, ended_at: datetime) -> int:
+        """Run one visit's end step. Answers 1 if it ended the visit, else 0."""
+        end_changes, _ = await self._store.batch(self._end(ending, visit_id, ended_at))
+        return end_changes
 
-        It sets the state, the end reason, the ended clock and the 48-hour
-        deletion time. What every end must also do belongs here.
+    def _end(
+        self, ending: _Ending, visit_id: str, ended_at: datetime
+    ) -> tuple[Statement, Statement]:
+        """The end step: the only statements that end a visit, run as one batch.
+
+        The first sets the state, the end reason, the ended clock and the 48-hour
+        deletion time. The second cancels every reminder of the visit that is
+        still `pending` or `unknown`, with the end reason as its cause, so nothing
+        reaches the family after the visit ended. It cancels only once the visit
+        is `ended`, so a stop still waiting for a send cancels nothing. What
+        every end must also do belongs here.
         """
         waiting = f" AND {_NO_SEND_IN_FLIGHT}" if ending.waits_for_sends else ""
-        return Statement(
+        end = Statement(
             f"""UPDATE visits
             SET state = '{ENDED}', end_reason = '{ending.reason}', ended_at = ?,
                 delete_after = ?
             WHERE id = ? AND state = '{ending.from_state}'{waiting}""",
             (iso_utc(ended_at), iso_utc(terminal_expiry(ended_at)), visit_id),
         )
+        cancel = Statement(
+            f"""UPDATE outbound_events
+            SET outcome = 'cancelled',
+                cancel_cause = (SELECT end_reason FROM visits WHERE id = ?)
+            WHERE visit_id = ? AND outcome IN ('pending', 'unknown')
+            AND EXISTS (
+                SELECT 1 FROM visits WHERE id = ? AND state = '{ENDED}'
+            )""",
+            (visit_id, visit_id, visit_id),
+        )
+        return end, cancel

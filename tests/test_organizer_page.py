@@ -482,10 +482,22 @@ def test_starting_a_visit_shows_the_result_and_keeps_the_scroll_position(organiz
         expect(organizer.state(draft)).to_have_text("追蹤中")
 
 
+def test_the_visit_list_counts_ended_visits_without_calling_them_running(organizer):
+    organizer.open("ended", "active")
+
+    # The rehearsal backend brings an ended visit of its own, so count the cards.
+    section = organizer.page.get_by_role("region", name="叫號追蹤清單")
+    cards = section.get_by_role("article").count()
+    assert cards >= 2
+    expect(organizer.heading(f"叫號追蹤清單 {cards}")).to_be_visible()
+
+
 def test_a_running_visit_is_named_with_the_agreed_words_through_its_stop(organizer):
     [visit] = organizer.open("active")
     expect(organizer.heading("叫號追蹤")).to_be_visible()
-    running = organizer.page.get_by_role("heading", name=re.compile(r"^進行中 \d+$"))
+    running = organizer.page.get_by_role(
+        "heading", name=re.compile(r"^叫號追蹤清單 \d+$")
+    )
     expect(running).to_be_visible()
     members_heading = organizer.heading("通知名單")
     # One line, also on a phone.

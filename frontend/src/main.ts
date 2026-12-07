@@ -665,7 +665,7 @@ function renderDashboard(preserveCurrentForm = true): void {
     ${membersPanel()}
     ${formMarkup()}
     <section class="visits saved-drafts" aria-labelledby="drafts-heading"><div class="section-heading"><div><p class="eyebrow">草稿設定</p><h2 id="drafts-heading">已儲存草稿 <span class="draft-count">${drafts.length}</span></h2></div><button class="secondary-button drafts-toggle" type="button" data-drafts-toggle aria-expanded="${!draftsCollapsed}" aria-controls="saved-drafts-list">${draftsCollapsed ? "展開草稿" : "收合草稿"}</button></div>${departedStartFailure ? `<p class="inline-state inline-error departed-start-failure" role="alert">${escapeHtml(departedStartFailure.visit)}<br>${escapeHtml(departedStartFailure.text)}</p>` : ""}<div id="saved-drafts-list" class="draft-list" ${draftsCollapsed ? "hidden" : ""}>${drafts.length ? drafts.map(visitCard).join("") : `<div class="empty-state"><h3>尚無已儲存草稿</h3><p>建立草稿後，會顯示在這裡。</p></div>`}</div></section>
-    <section class="visits" aria-labelledby="visits-heading"><div class="section-heading"><div><p class="eyebrow">狀態與控制</p><h2 id="visits-heading">進行中 <span class="draft-count">${reminderCount}</span></h2></div></div>${reminders.length ? reminders.map(visitCard).join("") : `<div class="empty-state"><h3>目前沒有進行中的叫號追蹤</h3><p>開始追蹤後會顯示在這裡。</p></div>`}</section>`;
+    <section class="visits" aria-labelledby="visits-heading"><div class="section-heading"><div><p class="eyebrow">狀態與控制</p><h2 id="visits-heading">叫號追蹤清單 <span class="draft-count">${reminderCount}</span></h2></div></div>${reminders.length ? reminders.map(visitCard).join("") : `<div class="empty-state"><h3>目前沒有進行中的叫號追蹤</h3><p>開始追蹤後會顯示在這裡。</p></div>`}</section>`;
   bindActions();
   restoreFieldFocus(fieldFocus);
 }

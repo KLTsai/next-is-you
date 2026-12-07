@@ -9,88 +9,33 @@ it was set for, as the runtime does.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 import pytest
 
 from next_is_you import schedule_wire as wire
 from next_is_you.domain import (
-    ClinicMatch,
     MatchKind,
     MatchQuery,
     SourceRefused,
 )
 from next_is_you.ntuh_reader import FetchedPage
-from next_is_you.paused_service import ReadEntry
-from next_is_you.schedule_check import ScheduleCheck
 from next_is_you.schedule_page_store import LEASE
-from next_is_you.schedule_reader_client import (
-    ReaderWorkerReaders,
-    ReaderWorkerSchedule,
-)
-from next_is_you.schedule_reader_worker import ClinicScheduleReader
+from next_is_you.schedule_reader_client import ReaderWorkerSchedule
 from next_is_you.schedule_recheck import ALARM_GAP
 from ntuh_reader_support import FakeSource
 from reader_alarm_support import (
     CAPTURE_NOW as START,
-    FakeClock,
     capture_body,
     capture_match,
-    fire_alarms,
-    stepped,
     streamed,
 )
-from send_gate_support import LocalContext, LocalDurableStorage, a_paused_service
+from reader_recheck_support import RecheckHarness
 
 
-class _Stub:
-    """The object as the binding reaches it: only the RPC methods cross."""
-
-    def __init__(self, worker: ClinicScheduleReader) -> None:
-        self.recheck_rpc = worker.recheck_rpc
-
-
-class _Namespace:
-    def __init__(self, worker: ClinicScheduleReader) -> None:
-        self.stub = _Stub(worker)
-        self.names: list[str] = []
-
-    def getByName(self, name: str) -> _Stub:
-        self.names.append(name)
-        return self.stub
-
-
-class _Harness:
-    def __init__(self, source: FakeSource) -> None:
-        self.clock = FakeClock(START)
-        self.storage = LocalDurableStorage()
-        self.source = source
-        self.worker = stepped(
-            ClinicScheduleReader(LocalContext(self.storage), {}), self.clock
-        )
-        self.worker.fetcher = source
-        self.alarm_times: list[datetime] = []
-        self.check = ScheduleCheck(
-            ReaderWorkerReaders(_Namespace(self.worker)), a_paused_service()
-        )
-
-    def page_requests(self) -> int:
-        return len([r for r in self.source.requests if "Schedule" in r.url])
-
-    async def tick(self, query: MatchQuery) -> ClinicMatch:
-        return await self.check.match_clinic(
-            query, self.clock.now, ReadEntry.DAILY_RECHECK
-        )
-
-    async def fire_alarms(self, late: timedelta = timedelta(0)) -> int:
-        return await fire_alarms(
-            self.worker, self.storage, self.clock, late, self.alarm_times.append
-        )
-
-
-def _harness(department: str = "oph") -> tuple[_Harness, MatchQuery]:
+def _harness(department: str = "oph") -> tuple[RecheckHarness, MatchQuery]:
     return (
-        _Harness(FakeSource(schedule=streamed(capture_body(department)))),
+        RecheckHarness(FakeSource(schedule=streamed(capture_body(department)))),
         capture_match(department),
     )
 
@@ -198,33 +143,35 @@ async def test_a_read_of_an_earlier_day_does_not_answer_the_recheck() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_refused_read_is_a_refusal_once_then_a_new_read_starts() -> None:
-    harness = _Harness(FakeSource(schedule=FetchedPage(403, "")))
+async def test_a_refused_read_is_a_refusal_once_then_a_retry_reads_again() -> None:
+    harness = RecheckHarness(FakeSource(schedule=FetchedPage(403, "")))
     _, query = _harness()
 
     assert (await harness.tick(query)).reason == "no_observation"
     await harness.fire_alarms()
 
-    refused = await ReaderWorkerSchedule(_Namespace(harness.worker)).recheck_clinic(
+    refused = await ReaderWorkerSchedule(harness.namespace).recheck_clinic(
         query, harness.clock.now
     )
     assert isinstance(refused, SourceRefused)
-    # The refusal was delivered; the next tick starts a read again.
+    # The refusal was delivered; a read starts again at the retry time.
     assert harness.storage.alarm is None
+    harness.clock.now = START + timedelta(minutes=30, seconds=1)
     await harness.tick(query)
     assert harness.storage.alarm is not None
 
 
 @pytest.mark.asyncio
-async def test_a_failed_read_leaves_the_draft_unchecked_and_a_later_tick_reads_again() -> (
+async def test_a_failed_read_leaves_the_draft_unchecked_until_the_retry_reads_again() -> (
     None
 ):
-    harness = _Harness(FakeSource(schedule=FetchedPage(500, "")))
+    harness = RecheckHarness(FakeSource(schedule=FetchedPage(500, "")))
     _, query = _harness()
 
     await harness.tick(query)
     await harness.fire_alarms()
     assert harness.storage.alarm is None
+    harness.clock.now = START + timedelta(minutes=30, seconds=1)
     assert (await harness.tick(query)).reason == "no_observation"
     await harness.fire_alarms()
 
@@ -237,7 +184,8 @@ async def test_a_job_whose_alarm_chain_broke_is_started_again() -> None:
     await harness.tick(query)
     harness.storage.alarm = None  # the chain broke: nothing will step it
 
-    harness.clock.now = START + timedelta(minutes=2)
+    # A broken chain is a failed read: it is started again at the retry time.
+    harness.clock.now = START + timedelta(minutes=30)
     await harness.tick(query)
 
     assert harness.storage.alarm is not None

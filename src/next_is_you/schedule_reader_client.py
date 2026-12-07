@@ -84,8 +84,9 @@ class ReaderWorkerSchedule:
         """The daily recheck's match, from the reader's read of the same Taipei day.
 
         The reader answers at once and never awaits the hospital (#369). With no
-        read of the day it starts one, steps it by its own alarm, and this call
-        is `no_observation`, so the draft stays unchecked for a later tick.
+        read of the day this call is `no_observation`, so the draft stays
+        unchecked for a later tick, and the reader starts a read when its retry
+        schedule allows one (`schedule_recheck`), stepped by its own alarm.
         """
         no_read = ClinicMatch(MatchKind.UNAVAILABLE, reason=_NO_OBSERVATION)
         try:

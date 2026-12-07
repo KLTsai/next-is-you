@@ -154,11 +154,12 @@ Where each number comes from:
   Worker column counts them too, because the docs do not say whether a call into
   another script's object also counts as a Worker request. GB-s assumes 0.1 s a
   call. The worst case is the hospital unreadable all day without a refusal: a
-  draft that cannot be rechecked is asked again on every tick, so 10 drafts cost
-  1,440 ticks x 10 = 14,400 calls with a visit running, or 288 x 10 = 2,880 without
-  one. Both environments in that case add about 29,000, which leaves the DO
-  requests under 40% of the limit. A refusal stops the reading, and then no call
-  is made. The calls are counted in the main Worker's subrequests too, and each
+  draft that cannot be rechecked is asked again on every tick from 06:00 to 22:00
+  (#343), so 10 drafts cost 960 ticks x 10 = 9,600 calls with a visit running, or
+  192 x 10 = 1,920 without one. Both environments in that case add about 19,000,
+  which leaves the DO requests under 40% of the limit. Those calls do not each read the hospital: a
+  failing page is read at most 6 times a day (#343). A refusal's reading stop does not hold the
+  recheck today (#179), so those calls go on. The calls are counted in the main Worker's subrequests too, and each
   draft is one call plus LINE's account lookup on a new object, so the platform
   stops a tick's recheck at about 49 drafts. Nothing in the code caps it: the
   refused calls read as no observation, the drafts left over stay unchecked, and

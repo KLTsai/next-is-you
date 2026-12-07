@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from typing import Any, Awaitable, Callable, Mapping, Protocol
 
 from next_is_you.domain import (
@@ -28,6 +28,10 @@ from next_is_you.storage import TAIPEI
 from next_is_you.visit_lifecycle import visit_cutoff
 
 LINE_RETRY_WINDOW = timedelta(hours=24)
+# The Taipei hours in which drafts are rechecked: from the first, up to but not
+# including the second.
+RECHECK_FROM = time(6)
+RECHECK_UNTIL = time(22)
 # Reasons that mean a schedule read failed transiently; the sweep leaves such
 # drafts untouched and unmarked, so a later tick asks again. The reader decides
 # when the hospital is read again (`schedule_recheck`, #343).
@@ -237,6 +241,9 @@ class OutboxScheduler:
     async def _preflight_sweep(self, now: datetime) -> tuple[int, int]:
         """Re-validate every future draft once per Taipei day.
 
+        Runs from 06:00 to 22:00 Taipei time (#343). Outside those hours the
+        tick looks for no draft and calls no reader.
+
         Asks the hospital's reader whether each draft is still on its clinic
         schedule and branches only on the answer. A draft that is no longer
         scheduled, or that the hospital cancelled, flips `latest_source_read_*`
@@ -249,7 +256,10 @@ class OutboxScheduler:
         """
         if self._schedule is None:
             return 0, 0
-        today = now.astimezone(TAIPEI).date()
+        local = now.astimezone(TAIPEI)
+        if not RECHECK_FROM <= local.time() < RECHECK_UNTIL:
+            return 0, 0
+        today = local.date()
         drafts = await self._visits.drafts_due_for_preflight_sweep(today)
         if not drafts:
             return 0, 0

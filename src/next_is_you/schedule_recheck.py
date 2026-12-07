@@ -41,8 +41,6 @@ FIRST_RETRY_AFTER = timedelta(minutes=30)
 LATER_RETRY_AFTER = timedelta(hours=1)
 
 STORE = "store"
-# The store step's request to the hospital is out.
-STORING = "storing"
 SCAN = "scan"
 REFUSED = "refused"
 
@@ -56,7 +54,7 @@ _SCHEMA = (
 _ATTEMPTS_SCHEMA = (
     "CREATE TABLE IF NOT EXISTS recheck_attempts ("
     " id INTEGER PRIMARY KEY CHECK (id = 1), today TEXT NOT NULL,"
-    " reads INTEGER NOT NULL, retry_at TEXT NOT NULL)"
+    " reads INTEGER NOT NULL, retry_at TEXT NOT NULL, asked INTEGER NOT NULL)"
 )
 
 
@@ -109,7 +107,18 @@ class RecheckJobs:
         return True
 
     def storing(self, job: RecheckJob, now: datetime) -> None:
-        self._put(_moved(job, STORING, "", 0, now))
+        """Record that the store step's request to the hospital is out.
+
+        The job keeps its phase: a reader rolled back to an earlier version must
+        find only phases it knows.
+        """
+        self._sql.execute("UPDATE recheck_attempts SET asked = 1 WHERE id = 1")
+        self._put(_moved(job, STORE, "", 0, now))
+
+    def asked(self) -> bool:
+        """Whether the started read has already sent its request."""
+        rows = self._sql.execute("SELECT asked FROM recheck_attempts WHERE id = 1")
+        return bool(rows) and bool(rows[0][0])
 
     def stored(self, job: RecheckJob, read_id: str, now: datetime) -> None:
         self._put(_moved(job, SCAN, read_id, 0, now))
@@ -139,8 +148,8 @@ class RecheckJobs:
                 return False
         wait = FIRST_RETRY_AFTER if reads == 0 else LATER_RETRY_AFTER
         self._sql.execute(
-            "INSERT OR REPLACE INTO recheck_attempts (id, today, reads, retry_at)"
-            " VALUES (1, ?, ?, ?)",
+            "INSERT OR REPLACE INTO recheck_attempts"
+            " (id, today, reads, retry_at, asked) VALUES (1, ?, ?, ?, 0)",
             today.isoformat(),
             reads + 1,
             (now + wait).isoformat(),

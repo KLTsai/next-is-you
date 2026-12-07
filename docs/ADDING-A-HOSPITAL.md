@@ -173,7 +173,8 @@ Also (decided in #129, 2026-11-20):
   evening draft is saved or edited (#183). A daily recheck that reads the
   schedule successfully does not read it again that Taipei day; a failed one
   retries 30 minutes later, then hourly, at most 5 times that day (#188,
-  decision 4). The reader Worker holds that schedule per department page
+  decision 4). The daily recheck runs only from 06:00 to 22:00 Taipei time
+  (captain, 2026-12-07, #343). The reader Worker holds that schedule per department page
   (`schedule_recheck.py`, #343); Start, the picker and save and edit read on
   demand. A reader without `recheck_clinic` is read on every tick that finds a
   draft unchecked, so a hospital read from a deployed environment needs the same

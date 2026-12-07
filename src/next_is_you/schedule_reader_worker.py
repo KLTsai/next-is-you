@@ -47,7 +47,6 @@ from next_is_you.schedule_recheck import (
     REFUSED,
     SCAN,
     STORE,
-    STORING,
     RecheckJobs,
     is_stuck,
 )
@@ -204,6 +203,9 @@ class ClinicScheduleReader(_DurableObjectBase):
                 # Counted to a day that has ended: no request, and the next
                 # recheck starts a read counted to today.
                 jobs.clear()
+            elif job.phase == STORE and jobs.asked():
+                # The object restarted during the request: that read failed.
+                jobs.clear()
             elif job.phase == STORE:
                 # Marked before the request, so an alarm the runtime runs again
                 # after a restart does not ask the hospital a second time.
@@ -223,9 +225,6 @@ class ClinicScheduleReader(_DurableObjectBase):
                     jobs.next_step(job, step.next_step, at)
                 else:
                     jobs.clear()
-            elif job.phase == STORING:
-                # The object restarted during the request: that read failed.
-                jobs.clear()
         except Exception as error:
             # A later tick retries on schedule; the runtime does not retry the alarm.
             print(

@@ -242,7 +242,8 @@ class OutboxScheduler:
         """Re-validate every future draft once per Taipei day.
 
         Runs from 06:00 to 22:00 Taipei time (#343). Outside those hours the
-        tick looks for no draft and calls no reader.
+        tick looks for no draft and calls no reader. The reader Worker starts no
+        new read from 21:50, so a refusal reaches a tick the same evening.
 
         Asks the hospital's reader whether each draft is still on its clinic
         schedule and branches only on the answer. A draft that is no longer

@@ -17,6 +17,10 @@ environment is live, a draft still needs it, the paused service module). A readi
 stop does not hold the daily recheck today (#179), so a refused read is retried on
 this schedule too.
 
+No read starts from 21:50 Taipei time on, and a start held back this way is not
+counted. The main Worker stops calling at 22:00 and learns of a refusal only by
+calling, so these last minutes let it record the stop on the day of the read.
+
 Each alarm is set a short `ALARM_GAP` in the future. A read with no step for
 `LEASE` (30 s) is dropped, and an alarm set for the current time stalled the
 chain in #170, so the gap is fixed at about 1 s, far under the lease. A 內科 read
@@ -26,9 +30,10 @@ is 1 store step and 61 scan steps, about 70 s per read.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 from next_is_you.schedule_page_store import LEASE, Sql
+from next_is_you.storage import TAIPEI
 
 ALARM_GAP = timedelta(seconds=1)
 # A job whose alarm chain broke (no step for twice the lease) gives way to a new
@@ -39,6 +44,8 @@ STUCK_AFTER = LEASE * 2
 READS_A_DAY = 6
 FIRST_RETRY_AFTER = timedelta(minutes=30)
 LATER_RETRY_AFTER = timedelta(hours=1)
+# The Taipei time from which no new read starts.
+NO_START_FROM = time(21, 50)
 
 STORE = "store"
 SCAN = "scan"
@@ -98,8 +105,9 @@ class RecheckJobs:
         )
 
     def start(self, hospital: str, department: str, today: date, now: datetime) -> bool:
-        """Start a read of the page, if the day's retry schedule allows one now."""
-        if not self._take_read(today, now):
+        """Start a read of the page, if the time and the day's schedule allow one."""
+        too_late = now.astimezone(TAIPEI).time() >= NO_START_FROM
+        if too_late or not self._take_read(today, now):
             return False
         self._put(
             RecheckJob(hospital, department, today, STORE, "", 0, now + ALARM_GAP, now)

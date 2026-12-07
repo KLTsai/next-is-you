@@ -10,8 +10,9 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from next_is_you.domain import MatchKind, MatchQuery
+from next_is_you.domain import MatchKind, MatchQuery, SourceRefused
 from next_is_you.ntuh_reader import FetchedPage
+from next_is_you.schedule_reader_client import ReaderWorkerSchedule
 from reader_alarm_support import (
     CAPTURE_NOW as START,
     TAIPEI,
@@ -79,24 +80,13 @@ async def test_a_failing_page_is_asked_at_most_six_times_a_day(source) -> None:
 async def test_a_new_taipei_day_starts_with_a_fresh_count() -> None:
     harness = RecheckHarness(_failing())
     midnight = START.replace(hour=0, minute=0) + timedelta(days=1)
-    harness.clock.now = midnight - timedelta(hours=6)
+    harness.clock.now = midnight - timedelta(hours=12)
     assert len(await _tick_until(harness, midnight, _drafts())) == 6
 
     asked = await _tick_until(harness, midnight + timedelta(hours=6), _drafts())
 
     first = midnight.astimezone(TAIPEI)
     assert [round((at - first) / MINUTE) for at in asked] == DUE_MINUTES
-
-
-@pytest.mark.asyncio
-async def test_a_retry_late_in_the_day_does_not_hold_back_the_next_day() -> None:
-    harness = RecheckHarness(_failing())
-    midnight = START.replace(hour=0, minute=0) + timedelta(days=1)
-    harness.clock.now = midnight - 10 * MINUTE
-
-    asked = await _tick_until(harness, midnight + 2 * MINUTE, _drafts())
-
-    assert asked == [midnight - 10 * MINUTE, midnight]
 
 
 @pytest.mark.asyncio
@@ -150,17 +140,28 @@ async def test_a_restart_during_the_fetch_costs_no_second_request() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_read_that_would_ask_after_midnight_belongs_to_the_new_day() -> None:
-    harness = RecheckHarness(_failing())
-    midnight = START.replace(hour=0, minute=0) + timedelta(days=1)
-    harness.clock.now = midnight - timedelta(milliseconds=500)
+async def test_a_read_started_at_21_49_has_its_refusal_delivered_before_22() -> None:
+    harness = RecheckHarness(_refusing())
+    harness.clock.now = START.replace(hour=21, minute=49)
     query = capture_match("oph")
 
-    # The tick is before midnight; its store step's alarm is after it.
     await harness.tick(query)
     await harness.fire_alarms()
-    assert harness.page_requests() == 0
+    assert harness.page_requests() == 1
 
-    harness.clock.now = midnight + MINUTE
-    asked = await _tick_until(harness, midnight + timedelta(hours=23), [query])
-    assert len(asked) == 6
+    harness.clock.now = START.replace(hour=21, minute=55)
+    refused = await ReaderWorkerSchedule(harness.namespace).recheck_clinic(
+        query, harness.clock.now
+    )
+    assert isinstance(refused, SourceRefused)
+
+
+@pytest.mark.asyncio
+async def test_no_read_starts_from_21_50() -> None:
+    harness = RecheckHarness(_failing())
+    harness.clock.now = START.replace(hour=21, minute=50)
+
+    await harness.tick(capture_match("oph"))
+
+    assert harness.storage.alarm is None
+    assert harness.page_requests() == 0

@@ -199,11 +199,7 @@ class ClinicScheduleReader(_DurableObjectBase):
             return
         at = self.clock()
         try:
-            if job.phase == STORE and job.today != at.astimezone(TAIPEI).date():
-                # Counted to a day that has ended: no request, and the next
-                # recheck starts a read counted to today.
-                jobs.clear()
-            elif job.phase == STORE and jobs.asked():
+            if job.phase == STORE and jobs.asked():
                 # The object restarted during the request: that read failed.
                 jobs.clear()
             elif job.phase == STORE:

@@ -54,6 +54,15 @@ _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS page_rows ("
     " read_id TEXT NOT NULL, seq INTEGER NOT NULL, body BLOB NOT NULL,"
     " PRIMARY KEY (read_id, seq))",
+    # The scan of a stored page (`schedule_page_scan`): one row per read with its
+    # place and scanner state, and one row of cards per step.
+    "CREATE TABLE IF NOT EXISTS page_scans ("
+    " read_id TEXT PRIMARY KEY, today TEXT NOT NULL, next_step INTEGER NOT NULL,"
+    " state TEXT NOT NULL, lease_until TEXT NOT NULL, outcome TEXT NOT NULL,"
+    " fetched_at TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS scan_cards ("
+    " read_id TEXT NOT NULL, step INTEGER NOT NULL, cards TEXT NOT NULL,"
+    " PRIMARY KEY (read_id, step))",
 )
 
 
@@ -91,6 +100,7 @@ class PageStore:
 
     def __init__(self, sql: Sql) -> None:
         self._sql = sql
+        self.sql = sql
         for statement in _SCHEMA:
             sql.execute(statement)
 
@@ -126,7 +136,16 @@ class PageStore:
     def complete(
         self, read_id: str, now: datetime, byte_count: int, row_count: int
     ) -> None:
-        """Make this read's page the stored one and drop every older page."""
+        """Make this read's page the stored one and drop every older page.
+
+        A scan still under way on an older page goes with it; a complete read
+        stays until a newer one completes.
+        """
+        self._sql.execute(
+            "DELETE FROM scan_cards WHERE read_id IN"
+            " (SELECT read_id FROM page_scans WHERE outcome = 'scanning')"
+        )
+        self._sql.execute("DELETE FROM page_scans WHERE outcome = 'scanning'")
         self._sql.execute(
             "DELETE FROM page_rows WHERE read_id <> ?"
             " AND read_id IN (SELECT id FROM page_reads WHERE state = ?)",

@@ -77,6 +77,36 @@ class ReaderWorkerSchedule:
             ClinicMatch(MatchKind.UNAVAILABLE, reason=_NO_OBSERVATION),
         )
 
+    async def answer_with_fetch_time(
+        self, operation: str, query: RosterQuery | MatchQuery, now: datetime
+    ) -> wire.TimedAnswer | None:
+        """The operation answered from the reader's stored complete read (#366).
+
+        `None` when the reader holds no complete read or cannot answer; the
+        caller then drives a new read. The answer carries the read's fetch time.
+        """
+        decode = {
+            wire.LIST_CLINICS: wire.decode_roster,
+            wire.OFFERED_SESSIONS: wire.decode_sessions,
+            wire.MATCH_CLINIC: wire.decode_match,
+        }[operation]
+        try:
+            stub = self._namespace.getByName(
+                reader_name(query.hospital, query.department_code)
+            )
+            text = str(
+                await stub.answer_rpc(wire.encode_request(operation, query, now))
+            )
+            if wire.is_unsupported(text):
+                return None
+            timed = wire.decode_timed(text)
+            if timed is None:
+                return None
+            fetched_at, answer = timed
+            return wire.TimedAnswer(fetched_at, decode(answer))
+        except Exception:
+            return None
+
     async def _ask(
         self,
         operation: str,

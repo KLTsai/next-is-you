@@ -23,6 +23,7 @@ from next_is_you.visit_lifecycle import (
     STOPPING,
     can_start,
     can_stop,
+    start_already_done,
     visit_cutoff,
 )
 from next_is_you.domain import (
@@ -313,7 +314,11 @@ class SystemSendGate(_DurableObjectBase):
     ) -> dict[str, Any]:
         """Start only after the gate obtains a fresh trusted exact-scope sample.
 
-        A visit_date in the past is refused first. Then the hospital's source
+        A visit that is already active is answered as started, with no read, no
+        message and no change to the visit. Like any started answer it restores a
+        missing alarm.
+
+        Otherwise a visit_date in the past is refused first. Then the hospital's source
         capability decides the path. A full-schedule hospital is asked through
         `match_clinic` whether the draft is on its clinic schedule; the
         reader's answer (matched, not scheduled, cancelled, not yet published,
@@ -342,6 +347,8 @@ class SystemSendGate(_DurableObjectBase):
             visit = await repository.get_visit(visit_id)
             if visit is None:
                 return {"error": RefusalCode.VISIT_NOT_FOUND}
+            if start_already_done(visit["state"]):
+                return {"state": ACTIVE}
             if not can_start(visit["state"]):
                 return {"error": RefusalCode.INVALID_LIFECYCLE_STATE}
             # One running visit at a time (#172): the tick is not split per

@@ -81,7 +81,7 @@ async def test_start_is_refused_while_another_visit_is_running(running_state):
     assert result == REFUSED
     assert _state(database, "draft") == "draft"
     assert counts(database, "draft") == before
-    assert source.urls == []
+    assert source.requests == []
     assert await gate.ctx.storage.getAlarm() is None
 
 

@@ -164,6 +164,8 @@ class FakeBackend:
         if action == "correction":
             return 200, {"patient_number": visit["patient_number"]}
         if action == "start":
+            if visit["state"] == "active":
+                return 200, {"state": "active"}
             if visit["state"] != "draft":
                 return 409, {"error": {"code": "invalid_lifecycle_state"}}
             if not self.source_readable:

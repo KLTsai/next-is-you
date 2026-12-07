@@ -30,8 +30,11 @@ from next_is_you.schedule_copy_source import (
     CopySourceFetcher,
     binding_of,
 )
-from next_is_you.schedule_page_scan import PageScanner
+from next_is_you.schedule_page_scan import ADVANCED, CompleteRead, PageScanner
 from next_is_you.schedule_page_store import (
+    FETCHING,
+    REFUSED as PAGE_REFUSED,
+    STORED,
     Deadline,
     PageReader,
     PageStore,
@@ -40,6 +43,15 @@ from next_is_you.schedule_page_store import (
     js_deadline,
     log_line,
 )
+
+from next_is_you.schedule_recheck import (
+    REFUSED,
+    SCAN,
+    STORE,
+    RecheckJobs,
+    is_stuck,
+)
+from next_is_you.storage import TAIPEI
 
 try:
     from workers import DurableObject as _DurableObjectBase
@@ -61,6 +73,8 @@ class ClinicScheduleReader(_DurableObjectBase):
     # How the object's SQLite storage is reached; a test replaces it with sqlite3.
     open_sql: Callable[[Any], Sql] = WorkersSql
     deadline: Deadline = staticmethod(js_deadline)
+    # The time; a test replaces it with a fake clock.
+    clock: Callable[[], datetime] = staticmethod(lambda: datetime.now(UTC))
 
     def __init__(self, ctx: Any, env: Any) -> None:
         super().__init__(ctx, env)
@@ -68,6 +82,7 @@ class ClinicScheduleReader(_DurableObjectBase):
         self._pages: PageReader | None = None
         self._store: PageStore | None = None
         self._scan: PageScanner | None = None
+        self._jobs: RecheckJobs | None = None
         copy_source = binding_of(env, COPY_SOURCE_BINDING)
         if copy_source is not None:
             # Staging only: the schedule GET reads the copy, not the hospital.
@@ -91,7 +106,7 @@ class ClinicScheduleReader(_DurableObjectBase):
             self._pages = PageReader(
                 self._page_store(),
                 self.fetcher,
-                lambda: datetime.now(UTC),
+                self.clock,
                 deadline=self.deadline,
             )
         return self._pages
@@ -126,7 +141,7 @@ class ClinicScheduleReader(_DurableObjectBase):
             today = date.fromisoformat(str(body["today"]))
         except Exception:  # a request or hospital id this version does not know
             return _dump(wire.UNSUPPORTED)
-        result = self._scanner().step(read_id, step_no, today, _now())
+        result = self._scanner().step(read_id, step_no, today, self.clock())
         print(json.dumps({"event": "schedule_page_scan_step"} | result.figures()))
         return _dump(result.figures())
 
@@ -142,12 +157,94 @@ class ClinicScheduleReader(_DurableObjectBase):
             hospital = require_registered(query.hospital)
         except Exception:
             return _dump(wire.UNSUPPORTED)
-        scanner = self._scanner()
-        # A page nobody stepped for the lease is dropped by whoever calls next.
-        scanner.expire(_now())
-        read = scanner.complete_read()
+        read = self._complete_read()
         if read is None:
             return _dump(wire.NO_READ)
+        return await self._answer_from(read, hospital, operation, query, now)
+
+    async def recheck_rpc(self, request_json: str) -> str:
+        """The daily recheck's call: answer from today's read, or start one and return.
+
+        With a complete read of the same Taipei day, answers as `answer_rpc`.
+        Without, starts a read job if none is running and answers `no_read` at
+        once: this call never awaits the hospital. The alarm steps the read
+        (`alarm`), and a later call answers from it. A read the source refused
+        answers as a refusal once, so the main Worker records the stop.
+        """
+        try:
+            operation, query, now = wire.decode_request(request_json)
+            hospital = require_registered(query.hospital)
+        except Exception:
+            return _dump(wire.UNSUPPORTED)
+        at = self.clock()
+        today = at.astimezone(TAIPEI).date()
+        read = self._complete_read()
+        if read is not None and read.fetched_at.astimezone(TAIPEI).date() == today:
+            return await self._answer_from(read, hospital, operation, query, now)
+        jobs = self._job_table()
+        job = jobs.get()
+        if job is not None and job.phase == REFUSED:
+            jobs.clear()
+            return _dump(wire.REFUSED)
+        if job is None or is_stuck(job, at):
+            jobs.start(hospital, query.department_code, today, at)
+            await self._arm()
+        return _dump(wire.NO_READ)
+
+    async def alarm(self, alarm_info: Any = None) -> None:
+        """One step of the running read job: the store step, then one scan step."""
+        jobs = self._job_table()
+        job = jobs.get()
+        if job is None:
+            return
+        at = self.clock()
+        try:
+            if job.phase == STORE:
+                result = await self._page_reader().read(job.department_code)
+                print(log_line(job.department_code, result))
+                if result.status == STORED:
+                    jobs.stored(job, result.read_id, at)
+                elif result.status == FETCHING:
+                    jobs.retry_store(job, at)
+                elif result.status == PAGE_REFUSED:
+                    jobs.refused(job, at)
+                else:
+                    jobs.clear()
+            elif job.phase == SCAN:
+                step = self._scanner().step(job.read_id, job.step, job.today, at)
+                print(json.dumps({"event": "schedule_page_scan_step"} | step.figures()))
+                if step.outcome == ADVANCED and step.next_step is not None:
+                    jobs.next_step(job, step.next_step, at)
+                else:
+                    jobs.clear()
+        except Exception as error:
+            # A later tick starts a new read; the alarm is not retried by the runtime.
+            print(
+                json.dumps({"event": "schedule_recheck_failed", "error": repr(error)})
+            )
+            jobs.clear()
+        await self._arm()
+
+    async def _arm(self) -> None:
+        """The one place the object's alarm is set: the earliest pending time."""
+        pending = self._job_table().pending_times()
+        if pending:
+            await self.ctx.storage.setAlarm(int(min(pending).timestamp() * 1000))
+
+    def _complete_read(self) -> CompleteRead | None:
+        scanner = self._scanner()
+        # A page nobody stepped for the lease is dropped by whoever calls next.
+        scanner.expire(self.clock())
+        return scanner.complete_read()
+
+    async def _answer_from(
+        self,
+        read: CompleteRead,
+        hospital: str,
+        operation: str,
+        query: Any,
+        now: datetime,
+    ) -> str:
         # The stored read answers; a same-day roster is still read from the
         # hospital's live light table, as before.
         entry = HOSPITAL_REGISTRY.get(hospital)
@@ -158,6 +255,11 @@ class ClinicScheduleReader(_DurableObjectBase):
         )
         result = await wire.run_operation(reader, operation, query, now)
         return wire.encode_timed(read.fetched_at, wire.encode_answer(result))
+
+    def _job_table(self) -> RecheckJobs:
+        if self._jobs is None:
+            self._jobs = RecheckJobs(self._page_store().sql)
+        return self._jobs
 
     def _scanner(self) -> PageScanner:
         if self._scan is None:
@@ -175,10 +277,6 @@ class ClinicScheduleReader(_DurableObjectBase):
                 ReaderDeps(storage=self.ctx.storage, fetch=self.fetcher)
             )
         return self._registry
-
-
-def _now() -> datetime:
-    return datetime.now(UTC)
 
 
 def _dump(body: dict[str, Any]) -> str:

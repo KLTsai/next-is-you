@@ -53,6 +53,14 @@ from ntuh_reader_support import (
     seed_ntuh_at,
     taipei,
 )
+from reader_alarm_support import (
+    FakeClock,
+    capture_body,
+    capture_match,
+    fire_one_alarm,
+    stepped,
+    streamed,
+)
 from send_gate_support import LocalContext, LocalDurableStorage
 
 pytestmark = pytest.mark.usefixtures("serve_reader_values")
@@ -125,9 +133,40 @@ class ReaderBinding:
         self.hospital_requests: list[int] = []
         self.worker = ClinicScheduleReader(LocalContext(LocalDurableStorage()), {})
         self.worker.fetcher = CountedFetch(source, self.reader)
+        # The stepped read (#369): one object per department page, as deployed,
+        # each with its own storage and alarm. `alarm_requests` holds what each
+        # alarm invocation asked the hospital.
+        self.source = source
+        self.clock = FakeClock(TODAY)
+        self.objects: dict[str, ClinicScheduleReader] = {}
+        self.recheck_calls = 0
+        self.alarm_requests: list[int] = []
 
-    def getByName(self, name: str) -> ReaderBinding:
-        return self
+    def getByName(self, name: str) -> _Object:
+        return _Object(self, name)
+
+    def object(self, name: str) -> ClinicScheduleReader:
+        if name not in self.objects:
+            worker = stepped(
+                ClinicScheduleReader(LocalContext(LocalDurableStorage()), {}),
+                self.clock,
+            )
+            worker.fetcher = CountedFetch(self.source, self.reader)
+            self.objects[name] = worker
+        return self.objects[name]
+
+    async def recheck_rpc(self, name: str, request_json: str) -> str:
+        self.main.hit()
+        self.recheck_calls += 1
+        return await self.object(name).recheck_rpc(request_json)
+
+    async def fire_alarms(self) -> None:
+        """Run every object's alarm chain, each alarm as its own invocation."""
+        for worker in self.objects.values():
+            while worker.ctx.storage.alarm is not None:
+                self.reader.begin()
+                await fire_one_alarm(worker, worker.ctx.storage, self.clock)
+                self.alarm_requests.append(self.reader.count)
 
     async def read_rpc(self, request_json: str) -> str:
         self.main.hit()
@@ -136,6 +175,19 @@ class ReaderBinding:
             return await self.worker.read_rpc(request_json)
         finally:
             self.hospital_requests.append(self.reader.count)
+
+
+class _Object:
+    """One reader object as the binding hands it out: the RPC methods only."""
+
+    def __init__(self, binding: ReaderBinding, name: str) -> None:
+        self.binding, self.name = binding, name
+
+    async def read_rpc(self, request_json: str) -> str:
+        return await self.binding.read_rpc(request_json)
+
+    async def recheck_rpc(self, request_json: str) -> str:
+        return await self.binding.recheck_rpc(self.name, request_json)
 
 
 class Deployment:
@@ -309,7 +361,8 @@ async def test_a_start_before_the_visit_day_stays_within_the_free_plan() -> None
 async def _drafts(
     deployment: Deployment, departments: list[str], per_department: int
 ) -> int:
-    """`per_department` drafts for tomorrow in each department, all on the schedule."""
+    """`per_department` drafts in each department, all on the capture's schedule."""
+    listed = capture_match("oph")
     repository = VisitRepository(CloudflareD1Store(deployment.database))
     count = 0
     for department in departments:
@@ -318,10 +371,10 @@ async def _drafts(
             await repository.create_draft(
                 visit_id=f"draft-{count}",
                 hospital="ntuh-main",
-                visit_day=SCHEDULE_FIRST_VISIT,
+                visit_day=listed.visit_date,
                 department_code=department,
-                clinic_code=SCHEDULE_CLINIC,
-                clinic_session="morning",
+                clinic_code=listed.clinic_code,
+                clinic_session=listed.session.value,
                 patient_number=count,
                 now=TODAY,
             )
@@ -341,56 +394,78 @@ def three_departments(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return ["OPH", "MED", "ORTH"]
 
 
+def _capture_source() -> FakeSource:
+    return FakeSource(schedule=streamed(capture_body("oph")))
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("per_department", [1, 5, 16])
 async def test_a_tick_with_the_daily_recheck_stays_within_the_free_plan(
     three_departments: list[str], per_department: int
 ) -> None:
-    source = FakeSource(schedule=SCHEDULE_FIXTURE)
+    source = _capture_source()
     deployment = Deployment(source)
     drafts = await _drafts(deployment, three_departments, per_department)
+    now = TODAY.astimezone(timezone.utc)
 
-    result, subrequests, queries = await deployment.invoke(
-        deployment.gate.scheduled_tick(TODAY.astimezone(timezone.utc).isoformat())
+    # The first tick starts one read per department and awaits no hospital fetch.
+    first, subrequests, queries = await deployment.invoke(
+        deployment.gate.scheduled_tick(now.isoformat())
     )
 
-    assert result["held"] is False
+    assert first["held"] is False
+    assert await _rechecked(deployment, drafts) == 0
+    assert deployment.binding.recheck_calls == drafts
+    assert _schedule_requests(source) == 0
+    assert subrequests < SUBREQUEST_LIMIT
+    assert queries < D1_QUERY_LIMIT
+
+    # The alarms step each department's read; none asks the hospital twice.
+    await deployment.binding.fire_alarms()
+
+    assert _schedule_requests(source) == len(three_departments)
+    assert max(deployment.binding.alarm_requests) <= 1
+
+    # The next tick matches every draft from the stored reads.
+    _, subrequests, queries = await deployment.invoke(
+        deployment.gate.scheduled_tick((now + timedelta(minutes=1)).isoformat())
+    )
+
     assert await _rechecked(deployment, drafts) == drafts
-    # One call into the reader Worker for each draft, and one hospital request
-    # for each department: the reader's memo serves the rest.
-    assert deployment.reader_calls() == drafts
-    assert sorted(deployment.binding.hospital_requests, reverse=True)[:3] == [1, 1, 1]
-    assert sum(deployment.binding.hospital_requests) == len(three_departments)
-    assert max(deployment.binding.hospital_requests) <= 1
+    assert _schedule_requests(source) == len(three_departments)
     assert subrequests < SUBREQUEST_LIMIT
     assert queries < D1_QUERY_LIMIT
 
 
 @pytest.mark.asyncio
-async def test_a_recheck_past_the_subrequest_limit_is_finished_by_the_next_tick(
+async def test_a_recheck_past_the_subrequest_limit_is_finished_by_a_later_tick(
     three_departments: list[str],
 ) -> None:
     """Each draft costs the main Worker one call into the reader Worker.
 
-    The calls, with LINE's account lookup, fill the 50 subrequests of one tick at
-    49 drafts. The drafts left over stay unchecked, are asked again by the next
-    tick, and none is flagged for the failed read.
+    The calls fill the 50 subrequests of one tick at 50 drafts. The drafts left
+    over stay unchecked, are asked again by a later tick, and none is flagged for
+    the failed call.
     """
-    deployment = Deployment(FakeSource(schedule=SCHEDULE_FIXTURE))
+    deployment = Deployment(_capture_source())
     drafts = await _drafts(deployment, three_departments, 17)
     now = TODAY.astimezone(timezone.utc)
 
     _, first, _ = await deployment.invoke(
         deployment.gate.scheduled_tick(now.isoformat())
     )
-    done_first = await _rechecked(deployment, drafts)
+    await deployment.binding.fire_alarms()
     _, second, _ = await deployment.invoke(
-        deployment.gate.scheduled_tick((now + timedelta(minutes=5)).isoformat())
+        deployment.gate.scheduled_tick((now + timedelta(minutes=1)).isoformat())
+    )
+    done_second = await _rechecked(deployment, drafts)
+    _, third, _ = await deployment.invoke(
+        deployment.gate.scheduled_tick((now + timedelta(minutes=2)).isoformat())
     )
 
-    assert first == SUBREQUEST_LIMIT
-    assert done_first == SUBREQUEST_LIMIT - 1 < drafts
-    assert second < SUBREQUEST_LIMIT
+    assert first == second == SUBREQUEST_LIMIT
+    assert done_second == SUBREQUEST_LIMIT < drafts
+    assert third < SUBREQUEST_LIMIT
     assert await _rechecked(deployment, drafts) == drafts
     rows = await _draft_rows(deployment, drafts)
     assert not [r for r in rows if r["latest_source_read_status"] == "scope_mismatch"]
@@ -401,7 +476,7 @@ async def test_a_tick_with_a_running_visit_and_the_recheck_stays_within_the_free
     three_departments: list[str],
 ) -> None:
     """The tick reads the running visit's progress itself, and rechecks the drafts."""
-    source = FakeSource(PAGE, schedule=SCHEDULE_FIXTURE)
+    source = FakeSource(PAGE, schedule=streamed(capture_body("oph")))
     deployment = Deployment(source)
     drafts = await _drafts(deployment, three_departments, 5)
     # The visit day is the simulated today, in the afternoon session.
@@ -409,17 +484,21 @@ async def test_a_tick_with_a_running_visit_and_the_recheck_stays_within_the_free
         deployment.database, deployment.gate, "run", TODAY.date(), clinic_code=CLINIC
     )
     assert await repository.lifecycle.start("run", taipei(14, 59))
+    tick = TODAY.replace(hour=14, minute=30).astimezone(timezone.utc)
 
+    first, _, _ = await deployment.invoke(
+        deployment.gate.scheduled_tick(tick.isoformat())
+    )
+    await deployment.binding.fire_alarms()
     result, subrequests, queries = await deployment.invoke(
-        deployment.gate.scheduled_tick(
-            TODAY.replace(hour=14, minute=30).astimezone(timezone.utc).isoformat()
-        )
+        deployment.gate.scheduled_tick((tick + timedelta(minutes=5)).isoformat())
     )
 
+    assert first["visits_evaluated"] == 1
     assert result["held"] is False and result["visits_evaluated"] == 1
     assert await _rechecked(deployment, drafts) == drafts
     # Beyond the calls into the reader Worker, the tick fetched the running
     # visit's progress and asked LINE about its account.
-    assert subrequests > deployment.reader_calls()
+    assert subrequests > drafts
     assert subrequests < SUBREQUEST_LIMIT
     assert queries < D1_QUERY_LIMIT

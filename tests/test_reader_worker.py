@@ -36,6 +36,15 @@ from ntuh_reader_support import (
     taipei,
 )
 from ntuh_reads import schedule
+from reader_alarm_support import (
+    CAPTURE_NOW,
+    FakeClock,
+    capture_body,
+    capture_match,
+    fire_alarms,
+    stepped,
+    streamed,
+)
 from send_gate_support import LocalContext, LocalDurableStorage, a_paused_service
 
 pytestmark = pytest.mark.usefixtures("serve_reader_values")
@@ -58,9 +67,17 @@ class _Namespace:
 
 def _reader_worker(source: FakeSource) -> ClinicScheduleReader:
     """The reader Worker's object: no D1, only its own Durable Object storage."""
-    worker = ClinicScheduleReader(LocalContext(LocalDurableStorage()), {})
+    worker = stepped(
+        ClinicScheduleReader(LocalContext(LocalDurableStorage()), {}),
+        FakeClock(CAPTURE_NOW),
+    )
     worker.fetcher = source
     return worker
+
+
+async def _step_the_read(worker: ClinicScheduleReader) -> None:
+    """Fire the object's alarms until the read the recheck started has ended."""
+    await fire_alarms(worker, worker.ctx.storage, worker.clock)
 
 
 def _roster(day=SCHEDULE_FIRST_VISIT) -> RosterQuery:
@@ -134,19 +151,26 @@ async def test_a_refusal_crosses_the_binding_as_a_refusal(page) -> None:
 @pytest.mark.asyncio
 async def test_the_main_worker_records_the_stop_from_the_readers_refusal() -> None:
     paused = a_paused_service()
-    client, _ = _client(FakeSource(schedule=FetchedPage(403, "")))
+    client, namespace = _client(FakeSource(schedule=FetchedPage(403, "")))
 
     class Readers:
         def schedule_reader(self, hospital):
             return client
 
-    match = await ScheduleCheck(Readers(), paused).match_clinic(
-        _match(), NOW, ReadEntry.DAILY_RECHECK
-    )
+    check = ScheduleCheck(Readers(), paused)
+    query = capture_match("oph")
+
+    # The tick that finds no read starts one and leaves the draft unchecked.
+    first = await check.match_clinic(query, CAPTURE_NOW, ReadEntry.DAILY_RECHECK)
+    assert first == ClinicMatch(MatchKind.UNAVAILABLE, reason="no_observation")
+    await _step_the_read(namespace.stub)
+    match = await check.match_clinic(query, CAPTURE_NOW, ReadEntry.DAILY_RECHECK)
 
     assert match == ClinicMatch(MatchKind.UNAVAILABLE, reason="access_denied")
-    source = ReadSource("ntuh-main", "OPH", ClinicSession.MORNING)
-    assert await paused.reading_stop(ReadEntry.SCHEDULED_PROGRESS, source, NOW.date())
+    source = ReadSource("ntuh-main", "OPH", query.session)
+    assert await paused.reading_stop(
+        ReadEntry.SCHEDULED_PROGRESS, source, CAPTURE_NOW.date()
+    )
 
 
 @pytest.mark.asyncio
@@ -213,7 +237,7 @@ async def test_a_reader_that_fails_is_no_observation_and_never_raises_into_the_c
     None
 ):
     class Overrun:
-        async def read_rpc(self, request_json: str) -> str:
+        async def recheck_rpc(self, request_json: str) -> str:
             raise MemoryError("Worker exceeded memory limit")
 
     client = ReaderWorkerSchedule(_Namespace(Overrun()))
@@ -348,20 +372,21 @@ async def test_the_main_worker_records_the_source_status_from_the_readers_answer
     from next_is_you.scheduler import OutboxScheduler
 
     database = LocalD1()
+    listed = capture_match("oph")
     repository = await _draft(
-        database, "v-gone", "99/合成醫師Z/角膜", SCHEDULE_FIRST_VISIT, NOW
+        database, "v-gone", "99/合成醫師Z/角膜", listed.visit_date, CAPTURE_NOW
     )
     paused = a_paused_service()
-    check = ScheduleCheck(
-        ReaderWorkerReaders(
-            _Namespace(_reader_worker(FakeSource(schedule=SCHEDULE_FIXTURE)))
-        ),
-        paused,
+    worker = _reader_worker(FakeSource(schedule=streamed(capture_body("oph"))))
+    check = ScheduleCheck(ReaderWorkerReaders(_Namespace(worker)), paused)
+    scheduler = OutboxScheduler(
+        repository, None, None, lambda: CAPTURE_NOW, paused, check
     )
 
-    plan = await OutboxScheduler(
-        repository, None, None, lambda: NOW, paused, check
-    ).prepare_tick(NOW)
+    first = await scheduler.prepare_tick(CAPTURE_NOW)
+    assert first.drafts_scope_mismatch == 0
+    await _step_the_read(worker)
+    plan = await scheduler.prepare_tick(CAPTURE_NOW)
 
     assert plan.drafts_scope_mismatch == 1
     assert _source_read(database, "v-gone") == ("scope_mismatch", "scope_mismatch")
@@ -375,24 +400,28 @@ async def test_a_refusal_over_the_binding_leaves_the_draft_and_stops_the_reading
     from next_is_you.scheduler import OutboxScheduler
 
     database = LocalD1()
-    repository = await _draft(database, "v-held", CLINIC, SCHEDULE_FIRST_VISIT, NOW)
-    paused = a_paused_service()
-    check = ScheduleCheck(
-        ReaderWorkerReaders(
-            _Namespace(_reader_worker(FakeSource(schedule=FetchedPage(403, ""))))
-        ),
-        paused,
+    listed = capture_match("oph")
+    repository = await _draft(
+        database, "v-held", CLINIC, listed.visit_date, CAPTURE_NOW
     )
+    paused = a_paused_service()
+    worker = _reader_worker(FakeSource(schedule=FetchedPage(403, "")))
+    check = ScheduleCheck(ReaderWorkerReaders(_Namespace(worker)), paused)
     before = _source_read(database, "v-held")
+    scheduler = OutboxScheduler(
+        repository, None, None, lambda: CAPTURE_NOW, paused, check
+    )
 
-    plan = await OutboxScheduler(
-        repository, None, None, lambda: NOW, paused, check
-    ).prepare_tick(NOW)
+    await scheduler.prepare_tick(CAPTURE_NOW)
+    await _step_the_read(worker)
+    plan = await scheduler.prepare_tick(CAPTURE_NOW)
 
     assert plan.drafts_scope_mismatch == 0
     assert _source_read(database, "v-held") == before
     source = ReadSource("ntuh-main", "OPH", ClinicSession.MORNING)
-    assert await paused.reading_stop(ReadEntry.SCHEDULED_PROGRESS, source, NOW.date())
+    assert await paused.reading_stop(
+        ReadEntry.SCHEDULED_PROGRESS, source, CAPTURE_NOW.date()
+    )
 
 
 @pytest.mark.asyncio
@@ -405,7 +434,7 @@ async def test_a_reader_that_runs_out_of_memory_does_not_stop_a_running_visits_t
     calls: list[str] = []
 
     class Overrun:
-        async def read_rpc(self, request_json: str) -> str:
+        async def recheck_rpc(self, request_json: str) -> str:
             calls.append(request_json)
             raise MemoryError("Worker exceeded memory limit")
 

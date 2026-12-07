@@ -48,7 +48,7 @@ def test_rehearsal_empty_dashboard_keeps_the_running_section_visible(tmp_path, s
             with rehearsal(tmp_path) as origin:
                 page.goto(origin)
                 page.get_by_role("button", name="本機合成測試登入").click()
-                running_section = page.get_by_role("region", name="進行中")
+                running_section = page.get_by_role("region", name="叫號追蹤清單")
                 expect(running_section).to_be_visible()
                 expect(running_section).to_contain_text("目前沒有進行中的叫號追蹤")
         finally:

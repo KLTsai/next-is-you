@@ -173,11 +173,13 @@ Also (decided in #129, 2026-11-20):
   evening draft is saved or edited (#183). A daily recheck that reads the
   schedule successfully does not read it again that Taipei day; a failed one
   retries 30 minutes later, then hourly, at most 5 times that day (#188,
-  decision 4). Count the rate across every live environment together, not per
+  decision 4). The reader Worker holds that schedule per department page
+  (`schedule_recheck.py`, #343); Start, the picker and save and edit read on
+  demand. A reader without `recheck_clinic` is read on every tick that finds a
+  draft unchecked, so a hospital read from a deployed environment needs the same
+  bound. Count the rate across every live environment together, not per
   environment. (Captain decision, 2026-11-21. Today the scheduler rechecks drafts
-  only, and a failed recheck is not recorded, so it reads the schedule again on
-  every tick until a read succeeds; #188 builds the bounded retries. Running
-  visits join the recheck with #148.)
+  only; running visits join the recheck with #148.)
 - On a challenge, block or error page, stop reading that hospital and do not
   retry around it. A clear refusal (401, 403, 451 or a challenge) ends reading the
   whole hospital until the captain clears it; a redirect ends it for the day. Start

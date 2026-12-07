@@ -32,7 +32,6 @@ from next_is_you.schedule_copy_source import (
 )
 from next_is_you.schedule_page_scan import ADVANCED, CompleteRead, PageScanner
 from next_is_you.schedule_page_store import (
-    FETCHING,
     REFUSED as PAGE_REFUSED,
     STORED,
     Deadline,
@@ -48,6 +47,7 @@ from next_is_you.schedule_recheck import (
     REFUSED,
     SCAN,
     STORE,
+    STORING,
     RecheckJobs,
     is_stuck,
 )
@@ -166,8 +166,9 @@ class ClinicScheduleReader(_DurableObjectBase):
         """The daily recheck's call: answer from today's read, or start one and return.
 
         With a complete read of the same Taipei day, answers as `answer_rpc`.
-        Without, starts a read job if none is running and answers `no_read` at
-        once: this call never awaits the hospital. The alarm steps the read
+        Without, starts a read job if none is running and the day's retry
+        schedule allows one (`schedule_recheck`), and answers `no_read` at once:
+        this call never awaits the hospital. The alarm steps the read
         (`alarm`), and a later call answers from it. A read the source refused
         answers as a refusal once, so the main Worker records the stop.
         """
@@ -187,8 +188,8 @@ class ClinicScheduleReader(_DurableObjectBase):
             jobs.clear()
             return _dump(wire.REFUSED)
         if job is None or is_stuck(job, at):
-            jobs.start(hospital, query.department_code, today, at)
-            await self._arm()
+            if jobs.start(hospital, query.department_code, today, at):
+                await self._arm()
         return _dump(wire.NO_READ)
 
     async def alarm(self, alarm_info: Any = None) -> None:
@@ -200,12 +201,13 @@ class ClinicScheduleReader(_DurableObjectBase):
         at = self.clock()
         try:
             if job.phase == STORE:
+                # Marked before the request, so an alarm the runtime runs again
+                # after a restart does not ask the hospital a second time.
+                jobs.storing(job, at)
                 result = await self._page_reader().read(job.department_code)
                 print(log_line(job.department_code, result))
                 if result.status == STORED:
                     jobs.stored(job, result.read_id, at)
-                elif result.status == FETCHING:
-                    jobs.retry_store(job, at)
                 elif result.status == PAGE_REFUSED:
                     jobs.refused(job, at)
                 else:
@@ -217,8 +219,11 @@ class ClinicScheduleReader(_DurableObjectBase):
                     jobs.next_step(job, step.next_step, at)
                 else:
                     jobs.clear()
+            elif job.phase == STORING:
+                # The object restarted during the request: that read failed.
+                jobs.clear()
         except Exception as error:
-            # A later tick starts a new read; the alarm is not retried by the runtime.
+            # A later tick retries on schedule; the runtime does not retry the alarm.
             print(
                 json.dumps({"event": "schedule_recheck_failed", "error": repr(error)})
             )

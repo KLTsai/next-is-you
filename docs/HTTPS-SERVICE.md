@@ -157,7 +157,8 @@ Where each number comes from:
   draft that cannot be rechecked is asked again on every tick, so 10 drafts cost
   1,440 ticks x 10 = 14,400 calls with a visit running, or 288 x 10 = 2,880 without
   one. Both environments in that case add about 29,000, which leaves the DO
-  requests under 40% of the limit. A refusal stops the reading, and then no call
+  requests under 40% of the limit. Those calls do not each read the hospital: a
+  failing page is read at most 6 times a day (#343). A refusal stops the reading, and then no call
   is made. The calls are counted in the main Worker's subrequests too, and each
   draft is one call plus LINE's account lookup on a new object, so the platform
   stops a tick's recheck at about 49 drafts. Nothing in the code caps it: the

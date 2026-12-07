@@ -4,8 +4,16 @@ The recheck tick never awaits a whole-page read. It asks the department page's
 reader object for a complete read of the same Taipei day; with none, the object
 records one job here and steps the read by its own alarm: one store step, then
 one scan step per alarm (`schedule_page_store`, `schedule_page_scan`). The job is
-the object's one place that says when its next alarm is due, so a retry time
-(#343) joins the same list.
+the object's one place that says when its next alarm is due.
+
+A read that fails is retried 30 minutes after it started, then hourly, at most 5
+times in a Taipei day, then not until the next day (#343). So a page that keeps
+failing costs the hospital at most 6 requests a day, however many drafts and
+ticks ask. The count and the retry time are kept here, per department page, and
+are taken when a read starts, so a read that ends in any way, or never ends, is
+counted. A retry is started by the next recheck call at or after its time, never
+by an alarm: the main Worker asks the paused service module before it calls, so a
+reading stop or an environment that is not live also stops the retries.
 
 Each alarm is set a short `ALARM_GAP` in the future. A read with no step for
 `LEASE` (30 s) is dropped, and an alarm set for the current time stalled the
@@ -24,7 +32,14 @@ ALARM_GAP = timedelta(seconds=1)
 # A job whose alarm chain broke (no step for twice the lease) is started again.
 STUCK_AFTER = LEASE * 2
 
+# Reads a day for one page: the first try and 5 retries.
+READS_A_DAY = 6
+FIRST_RETRY_AFTER = timedelta(minutes=30)
+LATER_RETRY_AFTER = timedelta(hours=1)
+
 STORE = "store"
+# The store step's request to the hospital is out.
+STORING = "storing"
 SCAN = "scan"
 REFUSED = "refused"
 
@@ -34,6 +49,11 @@ _SCHEMA = (
     " department_code TEXT NOT NULL, today TEXT NOT NULL, phase TEXT NOT NULL,"
     " read_id TEXT NOT NULL, step INTEGER NOT NULL, due_at TEXT NOT NULL,"
     " touched_at TEXT NOT NULL)"
+)
+_ATTEMPTS_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS recheck_attempts ("
+    " id INTEGER PRIMARY KEY CHECK (id = 1), today TEXT NOT NULL,"
+    " reads INTEGER NOT NULL, retry_at TEXT NOT NULL)"
 )
 
 
@@ -50,11 +70,12 @@ class RecheckJob:
 
 
 class RecheckJobs:
-    """The one job row of the reader object, in its SQLite storage."""
+    """The reader object's one job and its reads of the day, in its SQLite storage."""
 
     def __init__(self, sql: Sql) -> None:
         self._sql = sql
         sql.execute(_SCHEMA)
+        sql.execute(_ATTEMPTS_SCHEMA)
 
     def get(self) -> RecheckJob | None:
         rows = self._sql.execute(
@@ -75,16 +96,20 @@ class RecheckJobs:
             datetime.fromisoformat(touched),
         )
 
-    def start(self, hospital: str, department: str, today: date, now: datetime) -> None:
+    def start(self, hospital: str, department: str, today: date, now: datetime) -> bool:
+        """Start a read of the page, if the day's retry schedule allows one now."""
+        if not self._take_read(today, now):
+            return False
         self._put(
             RecheckJob(hospital, department, today, STORE, "", 0, now + ALARM_GAP, now)
         )
+        return True
+
+    def storing(self, job: RecheckJob, now: datetime) -> None:
+        self._put(_moved(job, STORING, "", 0, now))
 
     def stored(self, job: RecheckJob, read_id: str, now: datetime) -> None:
         self._put(_moved(job, SCAN, read_id, 0, now))
-
-    def retry_store(self, job: RecheckJob, now: datetime) -> None:
-        self._put(_moved(job, STORE, "", 0, now))
 
     def next_step(self, job: RecheckJob, step: int, now: datetime) -> None:
         self._put(_moved(job, SCAN, job.read_id, step, now))
@@ -96,12 +121,28 @@ class RecheckJobs:
         self._sql.execute("DELETE FROM recheck_job WHERE id = 1")
 
     def pending_times(self) -> list[datetime]:
-        """When the reader object next has something to do, for its one alarm.
-
-        #343 adds its retry time to this list.
-        """
+        """When the reader object next has something to do, for its one alarm."""
         job = self.get()
         return [] if job is None or job.phase == REFUSED else [job.due_at]
+
+    def _take_read(self, today: date, now: datetime) -> bool:
+        rows = self._sql.execute(
+            "SELECT today, reads, retry_at FROM recheck_attempts WHERE id = 1"
+        )
+        reads = 0
+        if rows and rows[0][0] == today.isoformat():
+            reads = int(rows[0][1])
+            if reads >= READS_A_DAY or now < datetime.fromisoformat(rows[0][2]):
+                return False
+        wait = FIRST_RETRY_AFTER if reads == 0 else LATER_RETRY_AFTER
+        self._sql.execute(
+            "INSERT OR REPLACE INTO recheck_attempts (id, today, reads, retry_at)"
+            " VALUES (1, ?, ?, ?)",
+            today.isoformat(),
+            reads + 1,
+            (now + wait).isoformat(),
+        )
+        return True
 
     def _put(self, job: RecheckJob) -> None:
         self._sql.execute(

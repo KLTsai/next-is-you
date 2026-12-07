@@ -29,7 +29,8 @@ from next_is_you.visit_lifecycle import visit_cutoff
 
 LINE_RETRY_WINDOW = timedelta(hours=24)
 # Reasons that mean a schedule read failed transiently; the sweep leaves such
-# drafts untouched and retries on the next Taipei day.
+# drafts untouched and unmarked, so a later tick asks again. The reader decides
+# when the hospital is read again (`schedule_recheck`, #343).
 _SWEEP_TRANSIENT_REASONS = frozenset(
     ("no_observation", "access_denied", "timeout", "schema_drift")
 )
@@ -240,7 +241,9 @@ class OutboxScheduler:
         schedule and branches only on the answer. A draft that is no longer
         scheduled, or that the hospital cancelled, flips `latest_source_read_*`
         to the organizer-attention signal. A transient read failure leaves the
-        draft untouched and unmarked, so the next tick asks again. A day the hospital
+        draft untouched and unmarked, so the next tick asks again; the reader Worker
+        retries the hospital's page 30 minutes after a failed read, then hourly, at
+        most 5 times that Taipei day (`schedule_recheck`). A day the hospital
         has not published yet marks the draft checked today and changes nothing
         else, so it is asked again once the hospital publishes that day.
         """
@@ -268,8 +271,8 @@ class OutboxScheduler:
                     query, now, ReadEntry.DAILY_RECHECK
                 )
             except Exception:
-                # The sweep leaves the draft untouched on transport
-                # exceptions; the next Taipei day retries.
+                # A transport exception leaves the draft untouched and
+                # unmarked; a later tick asks again.
                 continue
             draft_id = str(draft["id"])
             if match.kind is MatchKind.UNAVAILABLE:

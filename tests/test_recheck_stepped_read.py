@@ -23,7 +23,6 @@ from next_is_you.domain import (
 from next_is_you.ntuh_reader import FetchedPage
 from next_is_you.paused_service import ReadEntry
 from next_is_you.schedule_check import ScheduleCheck
-from next_is_you.schedule_page_scan import step_count
 from next_is_you.schedule_page_store import LEASE
 from next_is_you.schedule_reader_client import (
     ReaderWorkerReaders,
@@ -111,7 +110,8 @@ async def test_a_recheck_with_no_read_starts_one_and_the_alarm_steps_it_to_the_n
 
     fired = await harness.fire_alarms()
 
-    assert fired == 1 + step_count(len(capture_body("oph")))
+    # The 2,275,042-byte page: 1 store step and 18 scan steps of 128 KiB.
+    assert fired == 19
     assert harness.page_requests() == 1
     second = await harness.tick(query)
     assert second.kind is MatchKind.MATCHED
@@ -156,14 +156,14 @@ async def test_the_objects_alarm_is_always_its_one_jobs_next_step() -> None:
     await harness.tick(query)
     # A second tick during the wait moves the alarm to the same time, not later.
     assert len(set(sets)) == 1
-    assert sets[0] == int((START + ALARM_GAP).timestamp() * 1000)
+    assert sets[0] == int((START + timedelta(seconds=1)).timestamp() * 1000)
 
     await harness.fire_alarms()
 
     # Every step set the next alarm one gap after the step ran.
-    assert harness.alarm_times[0] == START + ALARM_GAP
+    assert harness.alarm_times[0] == START + timedelta(seconds=1)
     gaps = {b - a for a, b in zip(harness.alarm_times, harness.alarm_times[1:])}
-    assert gaps == {ALARM_GAP}
+    assert gaps == {timedelta(seconds=1)}
 
 
 def test_the_alarm_gap_is_well_under_the_lease() -> None:

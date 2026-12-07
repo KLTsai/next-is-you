@@ -37,6 +37,7 @@ async def add_draft(
     *,
     recipient_ids: Sequence[str] = ("r1",),
     visit_day: date = VISIT_DAY,
+    patient_number: int = 85,
     now: datetime = SEEDED_AT,
 ) -> None:
     """A draft of `recipient_ids`, created through the repository over `store`."""
@@ -48,7 +49,7 @@ async def add_draft(
         department_code="SYN",
         clinic_code="SYN-1",
         clinic_session="afternoon",
-        patient_number=85,
+        patient_number=patient_number,
         now=now,
     )
     for recipient_id in recipient_ids:

@@ -3,7 +3,9 @@
 Start refusals map a wire code to the HTTP status the organizer API answers
 with. Attention reasons are the codes a visit carries while it needs the
 organizer's attention; none exist yet (#144 adds them). Source-read reasons are
-a third family: why the latest read of a visit was or was not usable. The
+a third family: why the latest read of a visit was or was not usable. End
+reasons are a fourth: why an ended visit ended, each with its own organizer
+sentence and no action (#363). No code name appears in two kinds. The
 frontend keeps one text map keyed by the same codes, and `tests/test_refusal_catalog.py` fails
 when the two drift apart.
 """
@@ -109,3 +111,18 @@ class SourceReadReason(StrEnum):
 
 SOURCE_READ_STATUSES: frozenset[str] = frozenset(m.value for m in SourceReadStatus)
 SOURCE_READ_REASONS: frozenset[str] = frozenset(m.value for m in SourceReadReason)
+
+
+class EndReason(StrEnum):
+    """Why a visit ended, for the end reasons that have an organizer sentence.
+
+    The visits table's CHECK also admits `number_left_list` (#169),
+    `clinic_quiet` (#138) and `recipients_removed` (#244); each joins this list
+    with its sentence in the frontend text map.
+    """
+
+    ORGANIZER_STOPPED = "organizer_stopped"
+    DAY_OVER = "day_over"
+
+
+END_REASONS: frozenset[str] = frozenset(m.value for m in EndReason)

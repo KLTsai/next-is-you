@@ -1,3 +1,5 @@
+import { END_REASON_TEXTS } from "./refusal-texts.js";
+
 export const VISIT_STATES = Object.freeze(["draft", "active", "stopping", "ended"]);
 export const SOURCE_STATUSES = Object.freeze(["usable", "unavailable", "stale", "untrusted", "scope_mismatch", "invalid"]);
 
@@ -15,14 +17,9 @@ const SOURCE_LABELS = Object.freeze({
   scope_mismatch: "診次資料不相符",
   invalid: "資料格式無效",
 });
-// What the organizer's page says about a visit that has ended. #363 moves these
-// sentences into the catalog; the reasons no code ends a visit with yet have none.
-const END_REASON_TEXTS = Object.freeze({
-  organizer_stopped: "已停止追蹤，不會再發新的 LINE 通知。",
-  day_over: "看診日期已過",
-});
+// The fallback is for a reason the page has no sentence for, such as a newer one.
 export function endReasonSentence(reason) {
-  return END_REASON_TEXTS[reason] ?? "這筆追蹤已結束。";
+  return Object.prototype.hasOwnProperty.call(END_REASON_TEXTS, reason) ? END_REASON_TEXTS[reason] : "這筆追蹤已結束。";
 }
 export function endReasonText(visit) {
   return visit?.state === "ended" ? endReasonSentence(visit.end_reason) : null;

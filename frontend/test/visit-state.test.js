@@ -47,3 +47,11 @@ test("an ended visit says why it ended, in the organizer's words", () => {
   assert.equal(endReasonText({ ...ended, end_reason: "day_over" }), "看診日期已過");
   assert.equal(endReasonText({ ...visit, state: "active", end_reason: null }), null);
 });
+
+test("an ended visit's sentence is the catalog's text for its end reason", async () => {
+  const { END_REASON_TEXTS } = await import("../src/refusal-texts.js");
+  for (const [reason, sentence] of Object.entries(END_REASON_TEXTS)) {
+    assert.equal(endReasonText({ ...visit, state: "ended", end_reason: reason }), sentence);
+  }
+  assert.equal(endReasonText({ ...visit, state: "stopping", end_reason: null }), null);
+});

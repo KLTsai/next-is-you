@@ -21,6 +21,7 @@ import pytest
 
 from next_is_you.refusal_catalog import (
     ATTENTION_REASONS,
+    END_REASONS,
     START_REFUSAL_CODES,
     SOURCE_READ_REASONS,
     RefusalCode,
@@ -139,3 +140,55 @@ def test_the_api_type_lists_exactly_the_source_read_reasons():
 
 def test_source_read_reasons_are_not_start_refusals_or_attention_reasons():
     assert not SOURCE_READ_REASONS & (set(START_REFUSAL_CODES) | set(ATTENTION_REASONS))
+
+
+def frontend_end_reason_text_codes() -> set[str]:
+    node = shutil.which("node")
+    assert node, "node is required to read the frontend text map"
+    script = (
+        "import { END_REASON_TEXTS } from './frontend/src/refusal-texts.js';"
+        "console.log(JSON.stringify(Object.keys(END_REASON_TEXTS)));"
+    )
+    result = subprocess.run(
+        [node, "--input-type=module", "-e", script],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return set(json.loads(result.stdout))
+
+
+def test_every_end_reason_has_a_frontend_sentence():
+    missing = END_REASONS - frontend_end_reason_text_codes()
+    assert not missing, f"end reasons without a frontend sentence: {sorted(missing)}"
+
+
+def test_every_frontend_end_sentence_has_an_end_reason():
+    extra = frontend_end_reason_text_codes() - END_REASONS
+    assert not extra, f"frontend end sentences no end reason reaches: {sorted(extra)}"
+
+
+def test_the_catalog_holds_the_end_reasons_that_have_a_sentence():
+    assert END_REASONS == {"organizer_stopped", "day_over"}
+
+
+def test_the_lifecycle_ends_visits_only_with_catalog_end_reasons():
+    from next_is_you import visit_lifecycle
+
+    assert {visit_lifecycle.ORGANIZER_STOPPED, visit_lifecycle.DAY_OVER} <= END_REASONS
+
+
+def test_no_code_name_is_in_two_catalog_kinds():
+    kinds = {
+        "start refusal": set(START_REFUSAL_CODES),
+        "captain-only": {str(code) for code in RefusalCode} - set(START_REFUSAL_CODES),
+        "attention reason": set(ATTENTION_REASONS),
+        "source-read reason": set(SOURCE_READ_REASONS),
+        "end reason": set(END_REASONS),
+    }
+    names = list(kinds)
+    for i, first in enumerate(names):
+        for second in names[i + 1 :]:
+            shared = kinds[first] & kinds[second]
+            assert not shared, f"{sorted(shared)} is in both {first} and {second}"

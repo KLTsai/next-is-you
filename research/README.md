@@ -23,6 +23,7 @@ The former local tickets are [inactive historical records](../docs/archive/ticke
 
 - [Hospital schedule and queue progress survey](hospital-schedule-and-progress-survey.md) (2026-11-17): how 15 Taiwan hospitals publish their clinic schedule and queue progress, and where the capability model in Issue #45 does not fit. Not evidence that any hospital is ready for a reader.
 - [Automated reading of public hospital pages under Taiwan law](automated-access-taiwan-law.md) (2026-11-17): what statutes, court decisions and agency letters say about the reading rules in the README. Source research by a non-lawyer, not legal advice.
+- [How NTUH Main lists 總醫師 on its clinic schedule](ntuh-chief-resident-role-2026-12-08.md) (2026-12-08): 「總醫師」 is a role under one placeholder doctor id, listed in several rooms and sessions a day and filled by different people, so a role title should never answer moved. Fixture and live-page evidence for #394 and #154.
 
 ## LINE research
 

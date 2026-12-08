@@ -207,6 +207,8 @@ def decide_reminders(
     The unavailable message is owed once, to each recipient, on the third unusable
     read in a row. Reminders for the same recipient stop at ``REMINDER_CAP``.
     """
+    if read.skip_reason is not None:
+        return None if read.page is None else after_page_understood(read.page)
     if patient_number < 1:
         raise ValueError("patient_number must be positive")
     memory = state.memory
@@ -214,8 +216,6 @@ def decide_reminders(
         raise ValueError("unusable_reads cannot be negative")
     stored = state.stored
 
-    if read.skip_reason is not None:
-        return None if read.page is None else after_page_understood(read.page)
     observation = read.page
     usable = reads_current_number(observation, expected_scope)
     if not usable:

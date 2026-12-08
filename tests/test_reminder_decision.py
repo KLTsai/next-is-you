@@ -427,14 +427,10 @@ def test_a_start_read_ends_the_unusable_run(scope):
 
 def test_a_skipped_read_with_a_page_ends_a_run_of_unusable_reads(scope):
     page = observation(scope, None, numbers=(), highest=27)
-    read = judged_read(ReadSkipped("blank_after_call", progress=page), scope, READ_AT)
-    decision = decide_reminders(
-        expected_scope=scope,
-        clinic=CLINIC,
-        patient_number=85,
-        read=read,
-        recipients=("family-a",),
-        state=state(unusable=2),
+    decision = decide(
+        scope,
+        ReadSkipped("blank_after_call", progress=page),
+        current=state(unusable=2),
     )
     assert decision == after_page_understood(page)
     assert decision.memory == ReminderMemory(0)
@@ -443,15 +439,4 @@ def test_a_skipped_read_with_a_page_ends_a_run_of_unusable_reads(scope):
 
 @pytest.mark.parametrize("reason", ["not_due", "clinic_not_started"])
 def test_a_skipped_read_without_a_page_decides_nothing(scope, reason):
-    read = judged_read(ReadSkipped(reason), scope, READ_AT)
-    assert (
-        decide_reminders(
-            expected_scope=scope,
-            clinic=CLINIC,
-            patient_number=85,
-            read=read,
-            recipients=("family-a",),
-            state=state(unusable=2),
-        )
-        is None
-    )
+    assert decide(scope, ReadSkipped(reason), current=state(unusable=2)) is None

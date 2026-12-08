@@ -774,10 +774,13 @@ An agent asks once per phase. Every command that writes names
    `Deploy staging`. On the run page, confirm `Apply D1 migrations (staging)`
    ran and lists the migration.
 6. **Compare.** Take `after.json` with the same snapshot command and run
-   `uv run python scripts/migration-rehearsal/compare.py before.json after.json <migration file name>`.
-   It passes only if that migration was applied between the snapshots, every
-   row is unchanged (or changed as `compare.py` expects of that migration) and
-   `PRAGMA foreign_key_check` is empty. Leave the
+   `uv run python scripts/migration-rehearsal/compare.py before.json after.json <migration file name>...`.
+   For a release that applies more than one migration, name each one in the
+   order applied, for example
+   `compare.py before.json after.json 0011_visit_ended_state.sql 0012_attention_reasons.sql`.
+   It passes only if exactly the named migrations were applied between the
+   snapshots, in that order, every row is unchanged (or changed as `compare.py`
+   expects of those migrations) and `PRAGMA foreign_key_check` is empty. Leave the
    `rehearsal-` rows for later checks: they never reach production, and the
    next seed deletes them before it inserts its own, so they need no manual
    delete.

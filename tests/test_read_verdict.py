@@ -6,7 +6,7 @@ asked through `judge_read`, with literal times (#256).
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -16,8 +16,15 @@ from next_is_you.domain import (
     QueueObservation,
     ReadFailed,
     ReadSkipped,
+    SourceRefused,
 )
-from next_is_you.read_verdict import FRESH_MAX_AGE, judge_read, reads_current_number
+from next_is_you.read_verdict import (
+    FRESH_MAX_AGE,
+    JudgedRead,
+    judge_read,
+    judged_read,
+    reads_current_number,
+)
 
 SCOPE = ClinicScope(
     "ntuh-main", date(2026, 9, 27), "MED", "MED-A", ClinicSession.MORNING
@@ -164,3 +171,39 @@ def test_the_sample_parsers_and_the_reader_cache_window_use_the_one_freshness_ru
 
     assert source_samples.FRESH_MAX_AGE is FRESH_MAX_AGE
     assert ntuh_reader.FRESH_MAX_AGE is FRESH_MAX_AGE
+
+
+def test_a_judged_observation_keeps_its_page_even_when_stale():
+    stale = observed("2026-09-27T10:00:00+00:00")
+    judged = judged_read(stale, SCOPE, NOW + timedelta(seconds=1))
+    assert judged == JudgedRead(
+        judge_read(stale, SCOPE, NOW + timedelta(seconds=1)), stale
+    )
+    assert judged.verdict.status == "stale"
+    assert judged.page is stale
+    assert judged.skip_reason is None
+
+
+def test_a_judged_skipped_read_carries_its_progress_and_reason():
+    page = observed(current_number=None, numbers=())
+    judged = judged_read(ReadSkipped("clinic_not_started", progress=page), SCOPE, NOW)
+    assert judged.page is page
+    assert judged.skip_reason == "clinic_not_started"
+    assert judged.verdict.reason == "clinic_not_started"
+
+
+def test_a_judged_skipped_read_may_carry_no_page():
+    judged = judged_read(ReadSkipped("not_due"), SCOPE, NOW)
+    assert judged == JudgedRead(
+        judge_read(ReadSkipped("not_due"), SCOPE, NOW), None, "not_due"
+    )
+
+
+@pytest.mark.parametrize(
+    "read", [ReadFailed("unavailable", "timeout"), SourceRefused(), None]
+)
+def test_a_judged_read_without_a_page_has_none_and_no_skip_reason(read):
+    judged = judged_read(read, SCOPE, NOW)
+    assert judged.page is None
+    assert judged.skip_reason is None
+    assert judged.verdict == judge_read(read, SCOPE, NOW)

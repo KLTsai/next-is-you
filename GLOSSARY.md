@@ -111,7 +111,7 @@ A problem the system cannot be sure of, such as the hospital's site being unread
 _Avoid_: Source problem, soft failure, transient error
 
 **Read verdict**:
-The answer to "is this one read of the hospital's page usable for following the clinic, and if not, why", given the read, the visit's clinic and the time. A read is usable when it is no more than 2 minutes old, is for the visit's clinic, and shows a trusted positive current number. Start, the scheduled progress read and the reminders all ask the same verdict. It says how one read went, never whether the visit needs attention. Stored on the visit as a source-read status and reason.
+The answer to "is this one read of the hospital's page usable for following the clinic, and if not, why", given the read, the visit's clinic and the time. A read is usable when it is no more than 2 minutes old, is for the visit's clinic, and shows a trusted positive current number. Start, the scheduled progress read and the reminders all ask the same verdict. It says how one read went, never whether the visit needs attention. The reminders receive it with the page the read carried (a judged read), so a stale read keeps its page. Stored on the visit as a source-read status and reason.
 _Avoid_: Read status check, freshness check
 
 **Clinic to be chosen**:

@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Iterable, Mapping, Sequence
 
 from next_is_you.domain import ClinicScope, QueueObservation
-from next_is_you.read_verdict import reads_current_number
+from next_is_you.read_verdict import JudgedRead, reads_current_number
 
 UNAVAILABLE = "unavailable"
 # The reminder kinds of #136, in its letter order (a) to (h). Each is stored at most
@@ -181,11 +181,16 @@ def decide_reminders(
     expected_scope: ClinicScope,
     clinic: str,
     patient_number: int,
-    observation: QueueObservation | None,
+    read: JudgedRead,
     recipients: Sequence[str],
     state: ReminderState,
-) -> ReminderDecision:
+) -> ReminderDecision | None:
     """Decide the reminders one scheduled read owes each of `recipients`.
+
+    `read` is the judged read. A skipped read describes where the clinic is in its
+    own day and never a failed read: it owes nothing, ends a run of unusable reads
+    when it carried a page, and decides nothing (None) when it carried none. Any
+    other read is judged by whether its page names a number to compare.
 
     `recipients` must already exclude recipients removed or withdrawn. `clinic`
     is how the messages name the clinic.
@@ -202,6 +207,8 @@ def decide_reminders(
     The unavailable message is owed once, to each recipient, on the third unusable
     read in a row. Reminders for the same recipient stop at ``REMINDER_CAP``.
     """
+    if read.skip_reason is not None:
+        return None if read.page is None else after_page_understood(read.page)
     if patient_number < 1:
         raise ValueError("patient_number must be positive")
     memory = state.memory
@@ -209,6 +216,7 @@ def decide_reminders(
         raise ValueError("unusable_reads cannot be negative")
     stored = state.stored
 
+    observation = read.page
     usable = reads_current_number(observation, expected_scope)
     if not usable:
         failures = memory.unusable_reads + 1

@@ -15,16 +15,14 @@ from next_is_you.domain import (
     MatchKind,
     MatchQuery,
     ReadFailed,
-    ReadSkipped,
-    SourceRefused,
 )
 from next_is_you.hospital_registry import clinic_name
 from next_is_you.line_messaging import LinePushResult
 from next_is_you.paused_service import PausedService, ReadEntry
 from next_is_you.schedule_check import ScheduleCheck
 from next_is_you.persistence import VisitRepository
-from next_is_you.read_verdict import judge_read
-from next_is_you.reminder_decision import after_page_understood, decide_reminders
+from next_is_you.read_verdict import judged_read
+from next_is_you.reminder_decision import decide_reminders
 from next_is_you.storage import TAIPEI
 from next_is_you.visit_lifecycle import visit_cutoff
 
@@ -156,70 +154,45 @@ class OutboxScheduler:
 
             scope = _scope(visit)
             try:
-                observation = await self._observe(scope, sample_time)
+                read = await self._observe(scope, sample_time)
             except TimeoutError:
-                observation = None
-                source_status, source_reason = "unavailable", "timeout"
+                read = ReadFailed("unavailable", "timeout")
             except Exception:
-                observation = None
-                source_status, source_reason = "invalid", "invalid_data"
-            else:
-                verdict = judge_read(observation, scope, sample_time)
-                if isinstance(observation, ReadSkipped):
-                    # Not a failed read, and no number to evaluate.
-                    if verdict.status is not None and verdict.reason is not None:
-                        await self._visits.set_source_read(
-                            visit_id, verdict.status, verdict.reason
-                        )
-                    if observation.progress is not None:
-                        # A page was read and understood, so it ends a run of
-                        # unusable reads. The stored highest called stays unless
-                        # this page shows one.
-                        await self._visits.commit_reminders(
-                            visit_id,
-                            after_page_understood(observation.progress),
-                            observed_at=_parse_time(observation.progress.observed_at),
-                            now=sample_time,
-                        )
-                        # A reminder already queued is still owed its retry.
-                        event_ids.extend(
-                            str(event["id"])
-                            for event in await self._visits.retryable_events(visit_id)
-                        )
-                    continue
-                assert verdict.status is not None and verdict.reason is not None
-                source_status, source_reason = verdict.status, verdict.reason
-                if isinstance(observation, (ReadFailed, SourceRefused)):
-                    observation = None
-            await self._visits.set_source_read(visit_id, source_status, source_reason)
-            recipients = tuple(str(row["recipient_id"]) for row in selected_rows)
+                read = ReadFailed("invalid", "invalid_data")
+            judged = judged_read(read, scope, sample_time)
+            if judged.verdict.status is not None and judged.verdict.reason is not None:
+                await self._visits.set_source_read(
+                    visit_id, judged.verdict.status, judged.verdict.reason
+                )
             decision = decide_reminders(
                 expected_scope=scope,
                 clinic=clinic_name(scope),
                 patient_number=int(visit["patient_number"]),
-                observation=observation,
-                recipients=recipients,
+                read=judged,
+                recipients=tuple(str(row["recipient_id"]) for row in selected_rows),
                 state=await self._visits.reminder_state(visit_id),
             )
-            created += await self._visits.commit_reminders(
-                visit_id,
-                decision,
-                observed_at=(
-                    _parse_time(observation.observed_at)
-                    if observation is not None
-                    else sample_time
-                ),
-                now=sample_time,
-            )
-            cap_reached.extend(
-                (visit_id, recipient) for recipient in decision.cap_blocked
-            )
-            evaluated += 1
-
-            event_ids.extend(
-                str(event["id"])
-                for event in await self._visits.retryable_events(visit_id)
-            )
+            if decision is not None:
+                created += await self._visits.commit_reminders(
+                    visit_id,
+                    decision,
+                    observed_at=(
+                        _parse_time(judged.page.observed_at)
+                        if judged.page is not None
+                        else sample_time
+                    ),
+                    now=sample_time,
+                )
+                cap_reached.extend(
+                    (visit_id, recipient) for recipient in decision.cap_blocked
+                )
+                # A reminder already queued is still owed its retry.
+                event_ids.extend(
+                    str(event["id"])
+                    for event in await self._visits.retryable_events(visit_id)
+                )
+            if judged.skip_reason is None:
+                evaluated += 1
 
         return TickPlan(
             visits_evaluated=evaluated,

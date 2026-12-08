@@ -38,6 +38,21 @@ class ReadVerdict:
     reason: SourceReadReason | None
 
 
+@dataclass(frozen=True, slots=True)
+class JudgedRead:
+    """One read result with its verdict and the page it carried, if any.
+
+    `page` is the page's facts: the observation itself whatever its verdict (a
+    stale read keeps its page), a skipped read's progress (which may be None),
+    and None for a failed or refused read or no read. `skip_reason` is the
+    skipped read's own reason, None for any other read.
+    """
+
+    verdict: ReadVerdict
+    page: QueueObservation | None
+    skip_reason: str | None = None
+
+
 def reads_current_number(
     observation: QueueObservation | None, expected: ClinicScope
 ) -> bool:
@@ -69,6 +84,20 @@ def judge_read(
     if isinstance(read, ReadSkipped):
         return _skipped(read)
     return _observation(read, expected, now)
+
+
+def judged_read(
+    read: QueueObservation | ReadSkipped | ReadFailed | SourceRefused | None,
+    expected: ClinicScope,
+    now: datetime,
+) -> JudgedRead:
+    """Judge one read result and keep the page it carried."""
+    verdict = judge_read(read, expected, now)
+    if isinstance(read, QueueObservation):
+        return JudgedRead(verdict, read)
+    if isinstance(read, ReadSkipped):
+        return JudgedRead(verdict, read.progress, read.reason)
+    return JudgedRead(verdict, None)
 
 
 def _observation(

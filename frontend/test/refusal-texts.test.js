@@ -112,6 +112,7 @@ const KNOWN_ACTIONS = new Set([
   "start_on_visit_day",
   "check_clinic_code",
   "stop_running_visit",
+  "book_another_day",
 ]);
 
 test("every refusal text names a known action and is a string or a function of facts", () => {
@@ -119,4 +120,25 @@ test("every refusal text names a known action and is a string or a function of f
     assert.ok(KNOWN_ACTIONS.has(entry.action), `${code} has unknown action ${entry.action}`);
     assert.ok(typeof entry.text === "string" || typeof entry.text === "function", code);
   }
+});
+
+test("each confirmed mismatch has its own text and next step", () => {
+  assert.equal(visitErrorMessage("clinic_not_scheduled"), "院方門診表上，這天沒有這位醫師的此診");
+  assert.equal(REFUSAL_TEXTS.clinic_not_scheduled.nextStep, "請核對掛號資料，再重新選擇門診。");
+  assert.equal(visitErrorMessage("clinic_cancelled"), "院方公告此診停診");
+  assert.equal(REFUSAL_TEXTS.clinic_cancelled.nextStep, "請改掛其他日期的門診。");
+  assert.equal(
+    visitErrorMessage("doctor_moved", { room: "09", session: "afternoon" }),
+    "這位醫師這天改到午診 09 診",
+  );
+  assert.equal(REFUSAL_TEXTS.doctor_moved.nextStep, "請核對掛號資料，再重新選擇門診。");
+});
+
+test("a moved doctor's room is written with one 診, and is not worded without its facts", () => {
+  assert.equal(
+    visitErrorMessage("doctor_moved", { room: "09 診", session: "morning" }),
+    "這位醫師這天改到早診 09 診",
+  );
+  assert.equal(visitErrorMessage("doctor_moved", { room: "09" }), "");
+  assert.equal(visitErrorMessage("doctor_moved", { session: "morning" }), "");
 });

@@ -368,9 +368,6 @@ class SystemSendGate(_DurableObjectBase):
             visit_date = date.fromisoformat(str(visit["visit_date"]))
             today = timestamp.astimezone(TAIPEI).date()
             if visit_date < today:
-                await repository.set_source_read(
-                    visit_id, "scope_mismatch", "scope_mismatch"
-                )
                 return {"error": RefusalCode.VISIT_DATE_PAST}
             if timestamp >= visit_cutoff(visit_date):
                 return {"error": RefusalCode.INVALID_LIFECYCLE_STATE}
@@ -592,9 +589,6 @@ class SystemSendGate(_DurableObjectBase):
             MatchKind.MOVED,
             MatchKind.CANCELLED,
         ):
-            await repository.set_source_read(
-                visit_id, "scope_mismatch", "scope_mismatch"
-            )
             return {"error": RefusalCode.DOCTOR_NOT_SCHEDULED}
         if match.kind is MatchKind.NOT_APPLICABLE:
             # Start has no schedule to consult for this hospital, so it cannot
@@ -603,14 +597,8 @@ class SystemSendGate(_DurableObjectBase):
             return {"error": RefusalCode.SCHEDULE_UNAVAILABLE}
         if match.kind is MatchKind.UNAVAILABLE:
             if match.reason == "visit_date_past":
-                await repository.set_source_read(
-                    visit_id, "scope_mismatch", "scope_mismatch"
-                )
                 return {"error": RefusalCode.VISIT_DATE_PAST}
             if match.reason == "scope_mismatch":
-                await repository.set_source_read(
-                    visit_id, "scope_mismatch", "scope_mismatch"
-                )
                 return {"error": RefusalCode.OBSERVATION_SCOPE_MISMATCH}
             if match.reason == "invalid_data":
                 await repository.set_source_read(visit_id, "invalid", "invalid_data")
@@ -632,6 +620,7 @@ class SystemSendGate(_DurableObjectBase):
             await repository.set_source_read(visit_id, "unavailable", source_reason)
             return {"error": RefusalCode.SCHEDULE_UNAVAILABLE}
 
+        await repository.clear_confirmed_mismatch(visit_id)
         if (
             visit_date == today
             and match.clinic_code

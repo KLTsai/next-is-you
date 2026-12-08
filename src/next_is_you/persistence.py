@@ -9,8 +9,16 @@ from datetime import date, datetime
 from typing import Any, Mapping, Sequence
 
 from next_is_you import visit_lifecycle
+from next_is_you.attention_reasons import AttentionReason
+from next_is_you.domain import MatchQuery
 from next_is_you.recipient_lifecycle import RecipientLifecycle, may_receive
-from next_is_you.refusal_catalog import SOURCE_READ_REASONS, SOURCE_READ_STATUSES
+from next_is_you.refusal_catalog import (
+    ATTENTION_REASON_PRIORITY,
+    ATTENTION_REASONS,
+    CONFIRMED_MISMATCHES,
+    SOURCE_READ_REASONS,
+    SOURCE_READ_STATUSES,
+)
 from next_is_you.reminder_decision import (
     ORGANIZER_NOTICE_KINDS,
     REMINDER_CAP,
@@ -95,6 +103,34 @@ OUTSIDE_SEND_RECORD = "outside_send_record"
 SEND_RESULT = "send_result"
 
 
+def _delete_attention_reasons(visit_id: str, codes: Sequence[str]) -> Statement:
+    placeholders = ",".join("?" for _ in codes)
+    return Statement(
+        f"""DELETE FROM visit_attention_reasons
+        WHERE visit_id = ? AND reason IN ({placeholders})""",
+        (visit_id, *codes),
+        OUTSIDE_SEND_RECORD,
+    )
+
+
+_STILL_THE_DRAFT_OF = """EXISTS (
+    SELECT 1 FROM visits WHERE id = ? AND state = 'draft'
+    AND hospital IS ? AND visit_date IS ? AND department_code IS ?
+    AND clinic_code IS ? AND clinic_session IS ?
+)"""
+
+
+def _still_the_draft_of(visit_id: str, clinic: MatchQuery) -> tuple[str, ...]:
+    return (
+        visit_id,
+        clinic.hospital,
+        clinic.visit_date.isoformat(),
+        clinic.department_code,
+        clinic.clinic_code,
+        clinic.session.value,
+    )
+
+
 class VisitRepository:
     """Owns the stored visits, not the external send-serialization gate.
 
@@ -170,6 +206,86 @@ class VisitRepository:
             )
             == 1
         )
+
+    async def raise_attention_reason(
+        self,
+        visit_id: str,
+        reason: AttentionReason,
+        *,
+        clinic: MatchQuery,
+        now: datetime,
+    ) -> None:
+        """Mark the visit with one reason found about `clinic`.
+
+        Nothing is written unless the visit is still a draft for that clinic,
+        so an answer about a clinic the organizer has since changed is dropped.
+        A confirmed mismatch replaces any other the visit carries, so it holds at
+        most one; reasons of other classes stay. The same code with the same
+        detail keeps its row and when it was found.
+        """
+        if reason.code not in ATTENTION_REASONS:
+            raise ValueError("invalid attention reason")
+        detail = (
+            None
+            if reason.detail is None
+            else json.dumps(dict(reason.detail), sort_keys=True, separators=(",", ":"))
+        )
+        still = _still_the_draft_of(visit_id, clinic)
+        upsert = Statement(
+            f"""INSERT INTO visit_attention_reasons (visit_id, reason, detail, found_at)
+            SELECT ?, ?, ?, ? WHERE {_STILL_THE_DRAFT_OF}
+            ON CONFLICT (visit_id, reason) DO UPDATE SET
+                detail = excluded.detail, found_at = excluded.found_at
+            WHERE visit_attention_reasons.detail IS NOT excluded.detail""",
+            (visit_id, reason.code, detail, iso_utc(now), *still),
+            OUTSIDE_SEND_RECORD,
+        )
+        if reason.code not in CONFIRMED_MISMATCHES:
+            await self._store.execute(upsert)
+            return
+        others = sorted(CONFIRMED_MISMATCHES - {reason.code})
+        delete_others = _delete_attention_reasons(visit_id, others)
+        guarded_delete = Statement(
+            f"{delete_others.sql} AND {_STILL_THE_DRAFT_OF}",
+            (*delete_others.values, *still),
+            OUTSIDE_SEND_RECORD,
+        )
+        await self._store.batch((guarded_delete, upsert))
+
+    async def clear_confirmed_mismatch(self, visit_id: str) -> None:
+        await self._store.execute(
+            _delete_attention_reasons(visit_id, sorted(CONFIRMED_MISMATCHES))
+        )
+
+    async def attention_reasons(self) -> dict[str, tuple[AttentionReason, ...]]:
+        """Every visit's reasons by visit id, each visit's in display order.
+
+        One query with no bound parameter, so D1's limit of 100 never applies.
+        """
+        rows = await self._store.fetch_all(
+            Statement(
+                """SELECT visit_id, reason, detail, found_at
+                FROM visit_attention_reasons"""
+            )
+        )
+        rank = {code: index for index, code in enumerate(ATTENTION_REASON_PRIORITY)}
+        reasons: dict[str, list[AttentionReason]] = {}
+        for row in sorted(
+            rows,
+            key=lambda row: (
+                rank.get(str(row["reason"]), len(rank)),
+                str(row["found_at"]),
+                str(row["reason"]),
+            ),
+        ):
+            detail = row["detail"]
+            reasons.setdefault(str(row["visit_id"]), []).append(
+                AttentionReason(
+                    str(row["reason"]),
+                    None if detail is None else json.loads(str(detail)),
+                )
+            )
+        return {visit_id: tuple(found) for visit_id, found in reasons.items()}
 
     async def create_organizer_draft(
         self,
@@ -736,27 +852,49 @@ class VisitRepository:
         doctor_code: str | None,
         room_code: str | None,
     ) -> bool:
-        changes = await self._store.execute(
-            Statement(
-                """UPDATE visits SET hospital = ?, visit_date = ?, department_code = ?,
-                    clinic_code = ?, clinic_session = ?, patient_number = ?,
-                    doctor_code = ?, room_code = ?, draft_expires_at = ?
-                WHERE id = ? AND state = 'draft'""",
-                (
-                    hospital,
-                    visit_day.isoformat(),
-                    department_code,
-                    clinic_code,
-                    clinic_session,
-                    patient_number,
-                    doctor_code,
-                    room_code,
-                    iso_utc(visit_lifecycle.draft_expiry(visit_day)),
-                    visit_id,
+        """Change a draft's setup in one write with the reasons it makes stale.
+
+        The reasons speak of one clinic: they go when the hospital, date,
+        department, clinic or session changes, and stay when only the patient
+        number does (captain, 2026-12-08).
+        """
+        clinic = (
+            hospital,
+            visit_day.isoformat(),
+            department_code,
+            clinic_code,
+            clinic_session,
+        )
+        _, corrected = await self._store.batch(
+            (
+                # First, while the row still holds the clinic the reasons are about.
+                Statement(
+                    """DELETE FROM visit_attention_reasons WHERE visit_id = ?
+                    AND EXISTS (
+                        SELECT 1 FROM visits WHERE id = ? AND state = 'draft'
+                        AND NOT (hospital IS ? AND visit_date IS ?
+                            AND department_code IS ? AND clinic_code IS ?
+                            AND clinic_session IS ?)
+                    )""",
+                    (visit_id, visit_id, *clinic),
+                ),
+                Statement(
+                    """UPDATE visits SET hospital = ?, visit_date = ?, department_code = ?,
+                        clinic_code = ?, clinic_session = ?, patient_number = ?,
+                        doctor_code = ?, room_code = ?, draft_expires_at = ?
+                    WHERE id = ? AND state = 'draft'""",
+                    (
+                        *clinic,
+                        patient_number,
+                        doctor_code,
+                        room_code,
+                        iso_utc(visit_lifecycle.draft_expiry(visit_day)),
+                        visit_id,
+                    ),
                 ),
             )
         )
-        return changes == 1
+        return corrected == 1
 
     async def drafts_due_for_preflight_sweep(
         self, today: date

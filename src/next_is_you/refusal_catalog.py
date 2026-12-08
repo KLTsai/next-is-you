@@ -2,7 +2,7 @@
 
 Start refusals map a wire code to the HTTP status the organizer API answers
 with. Attention reasons are the codes a visit carries while it needs the
-organizer's attention; none exist yet (#144 adds them). Source-read reasons are
+organizer's attention. Source-read reasons are
 a third family: why the latest read of a visit was or was not usable. End
 reasons are a fourth: why an ended visit ended, each with its own organizer
 sentence and no action (#363). No code name appears in two kinds. The
@@ -73,8 +73,6 @@ START_REFUSAL_CODES = MappingProxyType(
     }
 )
 
-ATTENTION_REASONS: frozenset[str] = frozenset()
-
 
 class SourceReadStatus(StrEnum):
     """How the latest read of a visit went, as stored on the visit."""
@@ -133,8 +131,7 @@ END_REASONS: frozenset[str] = frozenset(m.value for m in EndReason)
 class ConfirmedMismatch(StrEnum):
     """The attention reasons that say the hospital confirms a clinic cannot happen.
 
-    Also the cancel causes of the messages a return to draft cancels (#148). #394
-    raises them and adds them to `ATTENTION_REASONS` with their texts.
+    Also the cancel causes of the messages a return to draft cancels (#148).
     """
 
     NOT_SCHEDULED = "clinic_not_scheduled"
@@ -143,3 +140,13 @@ class ConfirmedMismatch(StrEnum):
 
 
 CONFIRMED_MISMATCHES: frozenset[str] = frozenset(m.value for m in ConfirmedMismatch)
+
+# The attention reasons a visit can carry, in the order they are shown (#130).
+# The one place that order lives.
+ATTENTION_REASON_PRIORITY: tuple[str, ...] = (
+    ConfirmedMismatch.NOT_SCHEDULED,
+    ConfirmedMismatch.CANCELLED,
+    ConfirmedMismatch.MOVED,
+)
+
+ATTENTION_REASONS: frozenset[str] = frozenset(ATTENTION_REASON_PRIORITY)

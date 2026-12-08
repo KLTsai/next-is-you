@@ -31,7 +31,7 @@ export function hasUnsavedChanges(input: {
     hospital: string;
     date: string;
     department_code: string;
-    clinic_code: string;
+    clinic_code: string | null;
     session: string;
     recipients: readonly { id: string }[];
   } | undefined;

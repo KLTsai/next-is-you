@@ -1,4 +1,4 @@
-"""Daily pre-flight sweep: once per Taipei day, re-check drafts in the window."""
+"""Daily recheck: once per Taipei day, re-check drafts in the window."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from typing import Mapping
 import pytest
 
 from local_d1 import LocalD1
+from next_is_you.attention_reasons import AttentionReason
 from next_is_you.domain import (
     ClinicMatch,
     ClinicOption,
@@ -24,6 +25,7 @@ from next_is_you.paused_service import (
 )
 from next_is_you.scheduler import OutboxScheduler
 from send_gate_support import LocalDurableStorage, a_paused_service, a_schedule_check
+from synthetic_hospital import SyntheticScriptedScheduleReader
 
 from next_is_you.persistence import (
     CloudflareD1Store,
@@ -203,7 +205,7 @@ async def test_sweep_keeps_a_draft_whose_doctor_is_still_scheduled() -> None:
     scheduler = _scheduler(repository, reader)
     plan = await scheduler.prepare_tick(now)
     assert plan.drafts_rechecked == 1
-    assert plan.drafts_scope_mismatch == 0
+    assert plan.drafts_confirmed_mismatch == 0
     assert await _state(database, "v-ok") == "draft"
     status, reason = await _source_read(database, "v-ok")
     assert (status, reason) == ("unavailable", "no_observation")
@@ -255,15 +257,14 @@ async def test_sweep_flags_a_draft_whose_doctor_is_no_longer_scheduled() -> None
     scheduler = _scheduler(repository, reader)
     plan = await scheduler.prepare_tick(now)
     assert plan.drafts_rechecked == 1
-    assert plan.drafts_scope_mismatch == 1
-    status, reason = await _source_read(database, "v-gone")
-    assert (status, reason) == ("scope_mismatch", "scope_mismatch")
+    assert plan.drafts_confirmed_mismatch == 1
+    assert await repository.attention_reasons() == {
+        "v-gone": (AttentionReason("clinic_not_scheduled"),)
+    }
 
 
 @pytest.mark.asyncio
-async def test_sweep_flags_a_draft_whose_doctor_is_cancelled_in_schedule() -> None:
-    """A 停診 row is dropped upstream by the schedule reader, so the sweep
-    sees "doctor not in roster" and marks the draft the same as removal."""
+async def test_sweep_flags_a_draft_the_hospital_cancelled() -> None:
     database = LocalD1()
     repository = await _repo(database)
     now = taipei(2026, 11, 9, 14)
@@ -275,18 +276,14 @@ async def test_sweep_flags_a_draft_whose_doctor_is_cancelled_in_schedule() -> No
         doctor="合成醫師丙",
         now=now,
     )
-    # The reader's _list_future_schedule drops `停診`/`颱風停診`, so the
-    # fake returns a roster without the cancelled doctor to match that.
-    reader = FakeRosterReader(
-        {
-            ("ntuh-main", "OPH", "2026-11-10"): _empty_available(),
-        }
+    reader = SyntheticScriptedScheduleReader(
+        ClinicMatch(MatchKind.CANCELLED), read=lambda scope, at: None
     )
-    scheduler = _scheduler(repository, reader)
-    plan = await scheduler.prepare_tick(now)
-    assert plan.drafts_scope_mismatch == 1
-    status, reason = await _source_read(database, "v-cancelled")
-    assert (status, reason) == ("scope_mismatch", "scope_mismatch")
+    plan = await _scheduler(repository, reader).prepare_tick(now)
+    assert plan.drafts_confirmed_mismatch == 1
+    assert await repository.attention_reasons() == {
+        "v-cancelled": (AttentionReason("clinic_cancelled"),)
+    }
 
 
 @pytest.mark.asyncio
@@ -308,8 +305,9 @@ async def test_sweep_is_a_noop_when_schedule_source_fails() -> None:
     scheduler = _scheduler(repository, reader)
     plan = await scheduler.prepare_tick(now)
     assert plan.drafts_rechecked == 0
-    assert plan.drafts_scope_mismatch == 0
-    # The draft is untouched: no scope_mismatch flag, no preflight marker.
+    assert plan.drafts_confirmed_mismatch == 0
+    # The draft is untouched: no reason, no preflight marker.
+    assert await repository.attention_reasons() == {}
     status, reason = await _source_read(database, "v-hiccup")
     assert (status, reason) == ("unavailable", "no_observation")
     assert await _preflight_date(database, "v-hiccup") is None
@@ -421,7 +419,7 @@ async def test_sweep_skips_an_unpublished_far_draft_then_checks_it_once_publishe
 
     first = await scheduler.prepare_tick(today)
     # Not flagged, source-read status untouched, but checked for today.
-    assert first.drafts_scope_mismatch == 0
+    assert first.drafts_confirmed_mismatch == 0
     assert await _source_read(database, "v-far") == ("unavailable", "no_observation")
     assert await _preflight_date(database, "v-far") == "2026-11-09"
 
@@ -432,8 +430,10 @@ async def test_sweep_skips_an_unpublished_far_draft_then_checks_it_once_publishe
     # The hospital publishes the day; the next sweep flags the missing doctor.
     reader.published_through = far
     second = await scheduler.prepare_tick(taipei(2026, 11, 10, 14))
-    assert second.drafts_scope_mismatch == 1
-    assert await _source_read(database, "v-far") == ("scope_mismatch", "scope_mismatch")
+    assert second.drafts_confirmed_mismatch == 1
+    assert await repository.attention_reasons() == {
+        "v-far": (AttentionReason("clinic_not_scheduled"),)
+    }
     assert await _preflight_date(database, "v-far") == "2026-11-10"
 
 
@@ -454,7 +454,7 @@ async def test_sweep_matches_a_far_draft_once_its_day_is_published() -> None:
     )
     plan = await _scheduler(repository, reader).prepare_tick(today)
     assert plan.drafts_rechecked == 1
-    assert plan.drafts_scope_mismatch == 0
+    assert plan.drafts_confirmed_mismatch == 0
     assert await _source_read(database, "v-far") == ("unavailable", "no_observation")
 
 
@@ -525,7 +525,7 @@ async def test_sweep_shares_one_fetch_across_drafts_of_the_same_group() -> None:
     scheduler = _scheduler(repository, reader)
     plan = await scheduler.prepare_tick(now)
     assert plan.drafts_rechecked == 2
-    assert plan.drafts_scope_mismatch == 0
+    assert plan.drafts_confirmed_mismatch == 0
     # Both drafts share the same (hospital, dept, date) and therefore ONE fetch.
     assert len(reader.calls) == 1
 

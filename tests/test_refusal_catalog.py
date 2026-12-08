@@ -5,7 +5,7 @@ frontend text no backend code reaches is dead wording nobody can see. Both
 directions fail here (#145, seam 3 of #144).
 
 The catalog must also have a browser journey case for every Start refusal
-(#146).
+(#146) and for every attention reason (#394).
 
 Fixture/mock evidence: reads the catalog module, the frontend text module and
 the journey case list only, no network.
@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from attention_reason_cases import ATTENTION_REASON_CASES
 from next_is_you.refusal_catalog import (
     ATTENTION_REASONS,
     CONFIRMED_MISMATCHES,
@@ -82,6 +83,10 @@ def test_listed_exceptions_are_still_unreached_texts():
     assert not stale, f"exceptions to remove from the list: {sorted(stale)}"
 
 
+def test_every_confirmed_mismatch_is_an_attention_reason():
+    assert CONFIRMED_MISMATCHES <= ATTENTION_REASONS
+
+
 def test_catalog_has_no_overlap_between_refusals_and_attention_reasons():
     assert not set(START_REFUSAL_CODES) & set(ATTENTION_REASONS)
 
@@ -98,6 +103,12 @@ def test_captain_only_codes_are_not_start_refusals():
 @pytest.mark.parametrize("code", sorted(set(RefusalCode) - CAPTAIN_ONLY_CODES))
 def test_each_start_refusal_has_an_http_status(code):
     assert START_REFUSAL_CODES[code] in {409, 503, 404}
+
+
+def test_every_attention_reason_has_exactly_one_browser_journey_case():
+    """test_attention_reason_journeys.py runs one journey per case (#394)."""
+    cases = sorted(case.code for case in ATTENTION_REASON_CASES)
+    assert cases == sorted(ATTENTION_REASONS)
 
 
 def test_every_start_refusal_has_exactly_one_browser_journey_case():
@@ -187,9 +198,6 @@ def test_no_code_name_is_in_two_catalog_kinds():
         "attention reason": set(ATTENTION_REASONS),
         "source-read reason": set(SOURCE_READ_REASONS),
         "end reason": set(END_REASONS),
-        # Not attention reasons of the catalog until #394 gives them texts, but
-        # their names are stored from #393 on.
-        "confirmed mismatch": set(CONFIRMED_MISMATCHES) - set(ATTENTION_REASONS),
     }
     names = list(kinds)
     for i, first in enumerate(names):

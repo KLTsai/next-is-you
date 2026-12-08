@@ -3,14 +3,21 @@ export interface RefusalFacts {
   scheduleEnd?: string | null;
   releaseTime?: string | null;
   visitDate?: string | null;
+  // The detail of a `doctor_moved` attention reason.
+  room?: string;
+  session?: string;
 }
 
 export interface RefusalText {
   text: string | ((facts?: RefusalFacts) => string);
   action: string;
+  // Only attention reasons have one.
+  nextStep?: string;
 }
 
 export const REFUSAL_TEXTS: Readonly<Record<string, RefusalText>>;
+
+export const SESSION_NAMES: Readonly<Record<"morning" | "afternoon" | "evening", string>>;
 
 export const SOURCE_READ_TEXTS: Readonly<Record<string, string>>;
 

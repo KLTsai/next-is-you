@@ -3,9 +3,11 @@
 // (`src/next_is_you/refusal_catalog.py`); `tests/test_refusal_catalog.py` fails
 // when either side has a code the other lacks.
 //
-// `text` is a string, or a function of the facts the refusal carries that
-// returns "" while those facts are missing. `action` names what the organizer
-// should do next; it is not shown yet (the draft card's link to the running visit keys off the code `another_visit_running`).
+// `text` is a string, or a function of the facts the code carries that returns
+// "" while those facts are missing. `action` names what the organizer should do
+// next; for a Start refusal it is not shown yet (the draft card's link to the
+// running visit keys off the code `another_visit_running`). An attention reason
+// also carries `nextStep`, the sentence the card shows under its text.
 
 import { unpublishedDayNotice } from "./schedule-window.js";
 
@@ -25,6 +27,16 @@ function visitDayOnlyText({ visitDate } = {}) {
 function unpublishedDayText({ hospitalName, scheduleEnd, releaseTime, visitDate } = {}) {
   if (!scheduleEnd || !hospitalName) return "";
   return unpublishedDayNotice({ hospitalName, scheduleEnd, releaseTime, visitDate });
+}
+
+export const SESSION_NAMES = Object.freeze({ morning: "早診", afternoon: "午診", evening: "晚診" });
+
+// The session and room the clinic schedule now lists the doctor in. It writes a
+// room as `09`; a trailing 診 is not doubled.
+function movedText({ room, session } = {}) {
+  const sessionName = SESSION_NAMES[session];
+  if (!room || !sessionName) return "";
+  return `這位醫師這天改到${sessionName} ${room.replace(/\s*診$/, "")} 診`;
 }
 
 // The text for each source-read reason, keyed by the backend's one reason list
@@ -108,6 +120,22 @@ export const REFUSAL_TEXTS = Object.freeze({
   hospital_page_unreachable: {
     text: "暫時讀不到院方資料，請稍後再試。",
     action: "retry_later",
+  },
+  // Attention reasons: what the daily recheck found about a draft (#394).
+  clinic_not_scheduled: {
+    text: "院方門診表上，這天沒有這位醫師的此診",
+    action: "pick_again",
+    nextStep: "請核對掛號資料，再重新選擇門診。",
+  },
+  clinic_cancelled: {
+    text: "院方公告此診停診",
+    action: "book_another_day",
+    nextStep: "請改掛其他日期的門診。",
+  },
+  doctor_moved: {
+    text: movedText,
+    action: "pick_again",
+    nextStep: "請核對掛號資料，再重新選擇門診。",
   },
 });
 

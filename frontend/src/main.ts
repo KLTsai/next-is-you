@@ -33,16 +33,11 @@ import {
   degradeNotice as scheduleDegradeNotice,
   unpublishedDayNotice,
 } from "./schedule-window.js";
-import { SOURCE_READ_TEXTS, startRefusalMessage as scheduleStartRefusalMessage, visitErrorMessage } from "./refusal-texts.js";
+import { REFUSAL_TEXTS, SESSION_NAMES as sessionNames, SOURCE_READ_TEXTS, startRefusalMessage as scheduleStartRefusalMessage, visitErrorMessage } from "./refusal-texts.js";
 import { startWithScheduleRead } from "./schedule-read.js";
 
 const app = document.querySelector<HTMLElement>("#app");
 const serviceStatus = document.querySelector<HTMLSpanElement>("#service-status");
-const sessionNames: Record<OrganizerVisit["session"], string> = {
-  morning: "早診",
-  afternoon: "午診",
-  evening: "晚診",
-};
 const canRemoveRecipientsOf = (item: OrganizerVisit) => ["active", "ended"].includes(item.state);
 
 let recipients: Recipient[] = [];
@@ -467,6 +462,22 @@ function runningVisitLink(item: OrganizerVisit): string {
   return `${stoppingNote} <a class="running-visit-link" href="#visit-${escapeHtml(running.id)}">前往進行中的叫號追蹤</a>`;
 }
 
+// The glossary's words for a draft whose clinic has not been picked yet.
+function clinicName(item: OrganizerVisit): string {
+  return item.clinic_code ?? "待選門診";
+}
+
+// What was found wrong with a draft, each reason with its next step.
+function attentionNotice(item: OrganizerVisit): string {
+  if (item.state !== "draft") return "";
+  const reasons = (item.attention_reasons ?? []).flatMap(({ code, detail }) => {
+    const found = visitErrorMessage(code, detail ?? {});
+    return found ? [`<li><strong>${escapeHtml(found)}</strong><span>${escapeHtml(REFUSAL_TEXTS[code].nextStep ?? "")}</span></li>`] : [];
+  });
+  if (reasons.length === 0) return "";
+  return `<div class="attention" role="group" aria-label="需要處理"><p>需要處理</p><ul>${reasons.join("")}</ul></div>`;
+}
+
 // The next action makes the last one's outcome old news.
 function clearActionOutcome(): void {
   message = "";
@@ -497,9 +508,10 @@ function visitCard(item: OrganizerVisit): string {
     ? `<div><dt>看診號碼</dt><dd>${escapeHtml(String(item.patient_number))}</dd></div>`
     : "";
   return `<article class="visit-card" aria-labelledby="visit-${escapeHtml(item.id)}">
-    <div class="visit-heading"><div><p class="eyebrow">${escapeHtml(hospitalDisplayName(item.hospital))}</p><h3 id="visit-${escapeHtml(item.id)}">${escapeHtml(item.date)} · ${escapeHtml(item.department_code)} · ${escapeHtml(item.clinic_code)}</h3><p class="visit-session">${escapeHtml(sessionNames[item.session])}（${escapeHtml(item.session)}）</p></div><span class="state state-${displayStateKey}">${pendingStop ? "停止中" : stateKey === "source-unavailable" ? "來源暫不可用 · 草稿" : stateKey === "terminal" ? (item.end_reason === "organizer_stopped" ? "已停止" : "已結束") : formatVisitState(item.state)}</span></div>
+    <div class="visit-heading"><div><p class="eyebrow">${escapeHtml(hospitalDisplayName(item.hospital))}</p><h3 id="visit-${escapeHtml(item.id)}">${escapeHtml(item.date)} · ${escapeHtml(item.department_code)} · ${escapeHtml(clinicName(item))}</h3><p class="visit-session">${escapeHtml(sessionNames[item.session])}（${escapeHtml(item.session)}）</p></div><span class="state state-${displayStateKey}">${pendingStop ? "停止中" : stateKey === "source-unavailable" ? "來源暫不可用 · 草稿" : stateKey === "terminal" ? (item.end_reason === "organizer_stopped" ? "已停止" : "已結束") : formatVisitState(item.state)}</span></div>
+    ${attentionNotice(item)}
     <dl class="details">
-      <div><dt>科別・診間・診次</dt><dd>${escapeHtml(item.department_code)}・${escapeHtml(item.clinic_code)}・${escapeHtml(item.session)}</dd></div>
+      <div><dt>科別・診間・診次</dt><dd>${escapeHtml(item.department_code)}・${escapeHtml(clinicName(item))}・${escapeHtml(item.session)}</dd></div>
       ${patientNumberRow}
       <div><dt>院方資料來源</dt><dd>${sourceLinkMarkup(item.source_url)}</dd></div>
       <div><dt>通知對象</dt><dd>${recipientsSummary}</dd></div>
@@ -850,7 +862,7 @@ function showDepartedStartFailure(item: OrganizerVisit): void {
   if (!failure || visits.some((visit) => visit.id === item.id && visit.state === "draft")) return;
   startFailures.delete(item.id);
   departedStartFailure = {
-    visit: `${item.date} · ${item.department_code} · ${item.clinic_code} · ${sessionNames[item.session]}`,
+    visit: `${item.date} · ${item.department_code} · ${clinicName(item)} · ${sessionNames[item.session]}`,
     text: failure.text,
   };
   renderDashboard();

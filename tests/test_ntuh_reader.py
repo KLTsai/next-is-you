@@ -935,7 +935,7 @@ async def test_preflight_blocks_start_when_visit_date_is_in_the_past() -> None:
     assert result == {"error": "visit_date_past"}
     # No live fetches: pre-flight short-circuits before touching the source.
     assert source.urls == []
-    assert counts(database, "past")[:2] == ("scope_mismatch", "scope_mismatch")
+    assert counts(database, "past")[:2] == ("unavailable", "no_observation")
 
 
 @pytest.mark.asyncio
@@ -971,7 +971,7 @@ async def test_preflight_blocks_start_when_doctor_not_scheduled() -> None:
     )
     result = await gate.start_visit("mismatch", preflight_now().isoformat())
     assert result == {"error": "doctor_not_scheduled"}
-    assert counts(database, "mismatch")[:2] == ("scope_mismatch", "scope_mismatch")
+    assert counts(database, "mismatch")[:2] == ("unavailable", "no_observation")
 
 
 @pytest.mark.asyncio

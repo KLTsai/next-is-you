@@ -30,6 +30,7 @@ from next_is_you.domain import (
 )
 from next_is_you.hospital_registry import forget_other_days
 from next_is_you.ntuh_reader import DETAIL_PATH, STATE_KEY, FetchedPage
+from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from ntuh_reads import (
     DetailRead,
     card,
@@ -1199,6 +1200,41 @@ async def test_a_highest_called_stays_stored_through_unusable_reads():
         await tick_at(gate, 14, minute)
     assert counts(database, "v")[0] == "unavailable"
     assert stored_number(database) == 27
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        pytest.param(TimeoutError(), "timeout", id="read-timeout"),
+        # A redirect is the source refusing to be read.
+        pytest.param(FetchedPage(302, ""), "access_denied", id="source-refusal"),
+    ],
+)
+async def test_a_highest_called_stays_stored_through_a_timeout_or_a_refusal(
+    answer, reason
+):
+    source = TwoPageSource(page_with("027"), progress())
+    database, gate = await running_visit(source)
+    repository = VisitRepository(CloudflareD1Store(database))
+
+    async def organizer_sees():
+        # One row for each recipient of each visit; this visit has one.
+        (row,) = await repository.organizer_visits()
+        return (
+            row["near_last_current_number"],
+            row["latest_source_read_status"],
+            row["latest_source_read_reason"],
+        )
+
+    await tick_at(gate, 14, 0)
+    source.detail = progress(current=27, highest=27)
+    await tick_at(gate, 14, 2)
+    assert (await organizer_sees())[0] == 27
+    source.listed = source.detail = answer
+    await tick_at(gate, 14, 4)
+    assert await organizer_sees() == (27, "unavailable", reason)
+    assert (await repository.reminder_state("v")).memory.unusable_reads == 1
 
 
 @pytest.mark.asyncio

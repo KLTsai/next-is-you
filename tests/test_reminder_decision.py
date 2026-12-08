@@ -64,13 +64,10 @@ def queue(ahead: int, *, patient: int = 85, own: NumberState = "checked_in"):
 
 
 def state(
-    last: int | None = None,
     unusable: int = 0,
     stored: tuple[tuple[str, str, str], ...] = (),
 ) -> ReminderState:
-    return ReminderState(
-        ReminderMemory(last, unusable), StoredReminders.from_rows(stored)
-    )
+    return ReminderState(ReminderMemory(unusable), StoredReminders.from_rows(stored))
 
 
 CLINIC = "台大內科 07診"
@@ -239,7 +236,7 @@ def test_a_read_that_lists_no_numbers_is_never_counted_as_nobody_ahead(scope):
     decision = decide(scope, observation(scope, 84, numbers=None))
 
     assert decision.reminders == ()
-    assert decision.memory == ReminderMemory(84, 0)
+    assert decision.memory == ReminderMemory(0)
 
 
 @pytest.mark.parametrize("own", ["not_checked_in", "first_visit", "in_consultation"])
@@ -307,11 +304,11 @@ def test_untrusted_or_wrong_scope_read_owes_no_checked_in_reminder(scope):
     decision = decide(
         scope,
         observation(other_scope, 82, numbers=queue(3)),
-        current=state(last=70, unusable=1),
+        current=state(unusable=1),
     )
 
     assert owed(decision) == ()
-    assert decision.memory == ReminderMemory(70, 2)
+    assert decision.memory == ReminderMemory(2)
     assert decision.highest_called is None
 
 
@@ -325,14 +322,14 @@ def test_third_unusable_read_owes_one_warning_to_those_not_yet_warned(scope):
 
     assert owed(decision) == (("family-b", "unavailable"),)
     assert decision.reminders[0].text == "目前無法取得診間候診進度，請留意現場叫號。"
-    assert decision.memory == ReminderMemory(None, 3)
+    assert decision.memory == ReminderMemory(3)
 
 
 def test_fourth_unusable_read_does_not_repeat_the_warning(scope):
     decision = decide(scope, None, current=state(unusable=3))
 
     assert owed(decision) == ()
-    assert decision.memory == ReminderMemory(None, 4)
+    assert decision.memory == ReminderMemory(4)
 
 
 def test_a_warning_the_cap_stops_is_reported_for_that_recipient_only(scope):
@@ -375,17 +372,17 @@ def test_skipped_reminders_and_legacy_near_rows_do_not_count_toward_the_cap(scop
 
 def test_a_read_run_again_from_the_same_state_owes_the_same(scope):
     # A tick cut off before its commit leaves the state as it was.
-    first = decide(scope, observation(scope, numbers=queue(4)), current=state(last=82))
-    second = decide(scope, observation(scope, numbers=queue(4)), current=state(last=82))
+    first = decide(scope, observation(scope, numbers=queue(4)), current=state())
+    second = decide(scope, observation(scope, numbers=queue(4)), current=state())
 
     assert first == second
 
 
 def test_valid_read_resets_the_unusable_run_and_equality_is_display_only(scope):
-    decision = decide(scope, observation(scope, 85), current=state(last=83, unusable=2))
+    decision = decide(scope, observation(scope, 85), current=state(unusable=2))
 
     assert owed(decision) == ()
-    assert decision.memory == ReminderMemory(85, 0)
+    assert decision.memory == ReminderMemory(0)
     assert decision.highest_called is None
 
 
@@ -399,28 +396,26 @@ def test_a_highest_called_from_the_frozen_state_is_not_shown(scope):
     stale = replace(observation(scope, 85, highest=27), called_in_session=False)
 
     assert decide(scope, stale, current=state()).highest_called is None
-    assert after_page_understood(ReminderMemory(83, 0), stale).highest_called is None
+    assert after_page_understood(stale).highest_called is None
 
 
 def test_an_understood_page_without_a_number_ends_the_unusable_run():
-    decision = after_page_understood(ReminderMemory(83, 2), None)
+    decision = after_page_understood(None)
 
     assert decision.reminders == ()
-    assert decision.memory == ReminderMemory(83, 0)
+    assert decision.memory == ReminderMemory(0)
     assert decision.highest_called is None
 
 
 def test_an_understood_page_keeps_its_highest_called_for_the_organizer(scope):
     page = observation(scope, 85, highest=27)
 
-    assert after_page_understood(ReminderMemory(83, 0), page).highest_called == 27
+    assert after_page_understood(page).highest_called == 27
 
 
-def test_a_start_read_ends_the_unusable_run_and_keeps_the_last_scheduled_number(scope):
-    decision = after_start_read(
-        ReminderMemory(83, 2), observation(scope, 84, highest=27)
-    )
+def test_a_start_read_ends_the_unusable_run(scope):
+    decision = after_start_read(observation(scope, 84, highest=27))
 
     assert decision.reminders == ()
-    assert decision.memory == ReminderMemory(83, 0)
+    assert decision.memory == ReminderMemory(0)
     assert decision.highest_called == 27

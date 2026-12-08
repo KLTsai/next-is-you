@@ -17,6 +17,7 @@ from next_is_you.domain import (
     ClinicSession,
     MatchKind,
     MatchQuery,
+    MovedTo,
 )
 from ntuh_reads import schedule
 from ntuh_reader_support import (
@@ -54,11 +55,13 @@ async def test_normalises_room_and_doctor_before_comparing() -> None:
 
 
 @pytest.mark.asyncio
-async def test_other_session_is_not_scheduled() -> None:
+async def test_the_doctors_other_session_is_not_a_match_but_moved() -> None:
     match = await reader(FakeSource(schedule=SCHEDULE_FIXTURE)).match_clinic(
         query("03/合成醫師甲/角膜", ClinicSession.AFTERNOON), TODAY_EVE
     )
-    assert match.kind is MatchKind.NOT_SCHEDULED
+    assert match == ClinicMatch(
+        MatchKind.MOVED, moved_to=MovedTo("03", ClinicSession.MORNING)
+    )
 
 
 @pytest.mark.asyncio

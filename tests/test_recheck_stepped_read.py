@@ -9,17 +9,20 @@ it was set for, as the runtime does.
 from __future__ import annotations
 
 import json
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 
 from next_is_you import schedule_wire as wire
 from next_is_you.domain import (
+    ClinicMatch,
+    ClinicSession,
     MatchKind,
     MatchQuery,
+    MovedTo,
     SourceRefused,
 )
-from next_is_you.ntuh_reader import FetchedPage
+from next_is_you.ntuh_reader import FetchedPage, NtuhProgressReader
 from next_is_you.schedule_page_store import LEASE
 from next_is_you.schedule_reader_client import ReaderWorkerSchedule
 from next_is_you.schedule_recheck import ALARM_GAP
@@ -31,6 +34,7 @@ from reader_alarm_support import (
     streamed,
 )
 from reader_recheck_support import RecheckHarness
+from send_gate_support import LocalDurableStorage
 
 
 def _harness(department: str = "oph") -> tuple[RecheckHarness, MatchQuery]:
@@ -109,6 +113,29 @@ async def test_the_objects_alarm_is_always_its_one_jobs_next_step() -> None:
     assert harness.alarm_times[0] == START + timedelta(seconds=1)
     gaps = {b - a for a, b in zip(harness.alarm_times, harness.alarm_times[1:])}
     assert gaps == {timedelta(seconds=1)}
+
+
+@pytest.mark.asyncio
+async def test_a_moved_doctor_is_answered_alike_by_the_stepped_recheck_and_in_process() -> (
+    None
+):
+    # 11/26 on the 眼科 page: 張逖文's one card is 上午, 03 診.
+    harness, _ = _harness()
+    query = MatchQuery(
+        "ntuh-main", "OPH", date(2026, 11, 26), ClinicSession.MORNING, "05/張逖文/網膜"
+    )
+    in_process = NtuhProgressReader(
+        LocalDurableStorage(), FakeSource(schedule=streamed(capture_body("oph")))
+    )
+
+    await harness.tick(query)
+    await harness.fire_alarms()
+    stepped_answer = await harness.tick(query)
+
+    assert stepped_answer == ClinicMatch(
+        MatchKind.MOVED, moved_to=MovedTo("03", ClinicSession.MORNING)
+    )
+    assert stepped_answer == await in_process.match_clinic(query, START)
 
 
 def test_the_alarm_gap_is_well_under_the_lease() -> None:

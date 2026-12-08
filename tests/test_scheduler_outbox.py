@@ -77,11 +77,6 @@ async def reminder_count(database: LocalD1, visit_id: str = "v1") -> int:
     return sum(len(outcomes) for outcomes in state.stored.outcomes("r1").values())
 
 
-async def prev_observed(database: LocalD1, visit_id: str = "v1") -> int | None:
-    repository = VisitRepository(CloudflareD1Store(database))
-    return (await repository.reminder_state(visit_id)).memory.last_observed_number
-
-
 async def observe_tick(gate: SystemSendGate, ahead: int, when: str) -> dict[str, Any]:
     """One scheduled read of a clinic where the patient has `ahead` people in front."""
     await set_checked_in(gate, ahead)
@@ -100,7 +95,6 @@ async def test_duplicate_ticks_reading_the_same_page_create_one_event() -> None:
     assert first["events_created"] == 1
     assert second["events_created"] == 0
     assert await outcomes_of(database, "checked_in") == ("accepted",)
-    assert await prev_observed(database) == 40
     assert len((await gate.test_snapshot())["line_requests"]) == 1
 
 
@@ -171,7 +165,6 @@ async def test_the_current_light_alone_sends_nothing() -> None:
         await gate.set_test_observation(light)
         result = await tick(gate, f"2026-09-27T13:{minute:02d}:00Z")
         assert result["events_created"] == 0
-    assert await prev_observed(database) == 86
     assert (await gate.test_snapshot())["line_requests"] == []
 
 
@@ -235,20 +228,18 @@ async def test_no_reminder_is_sent_while_the_page_is_blank_after_a_call() -> Non
 
 
 @pytest.mark.asyncio
-async def test_unusable_reads_do_not_change_the_previous_observed_number() -> None:
+async def test_the_same_page_read_again_after_an_outage_sends_nothing() -> None:
     database = LocalD1()
     gate = make_gate(database)
     await seed(gate, patient_number=85)
 
     assert (await observe_tick(gate, 12, "2026-09-27T13:00:00Z"))["events_created"] == 1
-    assert await prev_observed(database) == 40
 
-    # An outage: unusable reads create no reminder and do not move the previously
-    # observed number (the third read raises the separate unavailable warning).
+    # An outage: unusable reads create no checked-in reminder (the third read
+    # raises the separate unavailable warning).
     await gate.set_test_observation(None, trustworthy=False)
     for minute in range(1, 4):
         await tick(gate, f"2026-09-27T13:0{minute}:00Z")
-    assert await prev_observed(database) == 40
     assert await reminder_count(database) == 2
 
     # The same page read again after the outage creates no reminder.

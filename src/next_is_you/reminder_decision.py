@@ -79,8 +79,6 @@ def reminder_text(
 class ReminderMemory:
     """What the rules remember about a running visit between reads."""
 
-    # The last usable scheduled read; None before any has happened.
-    last_observed_number: int | None = None
     # Reads in a row that gave no usable number.
     unusable_reads: int = 0
 
@@ -161,33 +159,18 @@ def session_highest_called(observation: QueueObservation | None) -> int | None:
     return observation.highest_called_number
 
 
-def after_page_understood(
-    memory: ReminderMemory, progress: QueueObservation | None
-) -> ReminderDecision:
+def after_page_understood(progress: QueueObservation | None) -> ReminderDecision:
     """A page was read and understood but names no number: nothing is owed.
 
-    It ends a run of unusable reads and leaves the last observed number as it was.
-    `progress` is the page's facts, whose highest called is kept for the organizer.
+    It ends a run of unusable reads. `progress` is the page's facts, whose highest
+    called is kept for the organizer.
     """
-    return ReminderDecision(
-        (),
-        ReminderMemory(memory.last_observed_number, 0),
-        session_highest_called(progress),
-    )
+    return ReminderDecision((), ReminderMemory(0), session_highest_called(progress))
 
 
-def after_start_read(
-    memory: ReminderMemory, observation: QueueObservation
-) -> ReminderDecision:
-    """A visit starts on a usable read: nothing is owed and the unusable run ends.
-
-    It is not a scheduled read, so the last observed number stays as it was.
-    """
-    return ReminderDecision(
-        (),
-        ReminderMemory(memory.last_observed_number, 0),
-        session_highest_called(observation),
-    )
+def after_start_read(observation: QueueObservation) -> ReminderDecision:
+    """A visit starts on a usable read: nothing is owed and the unusable run ends."""
+    return ReminderDecision((), ReminderMemory(0), session_highest_called(observation))
 
 
 def decide_reminders(
@@ -226,7 +209,7 @@ def decide_reminders(
     usable = reads_current_number(observation, expected_scope)
     if not usable:
         failures = memory.unusable_reads + 1
-        next_memory = ReminderMemory(memory.last_observed_number, failures)
+        next_memory = ReminderMemory(failures)
         if failures != UNAVAILABLE_FAILURE_THRESHOLD:
             return ReminderDecision((), next_memory)
         owed: list[Reminder] = []
@@ -241,9 +224,7 @@ def decide_reminders(
         return ReminderDecision(tuple(owed), next_memory, None, tuple(blocked))
 
     assert observation is not None
-    current_number = observation.current_number
-    assert current_number is not None
-    next_memory = ReminderMemory(current_number, 0)
+    next_memory = ReminderMemory(0)
     highest_shown = session_highest_called(observation)
     ahead = _people_ahead(observation, patient_number)
     if ahead is None:

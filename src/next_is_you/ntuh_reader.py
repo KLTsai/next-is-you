@@ -553,7 +553,7 @@ class NtuhProgressReader:
         next draft, and entries of earlier days are dropped.
         """
         if self._stored_schedule is not None:
-            return "ok", self._stored_schedule()
+            return self._stored_schedule()
         memo_key = (department_code, today)
         if memo_at is not None:
             memo = self._schedule_memo.get(memo_key)

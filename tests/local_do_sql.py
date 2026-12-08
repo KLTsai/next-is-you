@@ -10,7 +10,8 @@ class LocalSql:
     """The `Sql` port over a private in-memory database."""
 
     def __init__(self) -> None:
-        self._db = sqlite3.connect(":memory:")
+        # A browser journey builds it on one thread and serves from another.
+        self._db = sqlite3.connect(":memory:", check_same_thread=False)
 
     def execute(self, query: str, *params: Any) -> list[tuple[Any, ...]]:
         return self._db.execute(query, params).fetchall()

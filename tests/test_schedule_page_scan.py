@@ -337,7 +337,8 @@ async def test_the_three_operations_match_a_whole_page_read(department) -> None:
 @pytest.mark.asyncio
 async def test_no_complete_read_is_no_answer() -> None:
     client = ReaderWorkerSchedule(_Namespace(_worker(_capture("oph"))))
-    query = RosterQuery("ntuh-main", "OPH", TODAY + timedelta(days=1))
+    # A day after `NOW`, so the answer needs the schedule.
+    query = RosterQuery("ntuh-main", "OPH", NOW.date() + timedelta(days=1))
 
     assert await client.answer_with_fetch_time(wire.LIST_CLINICS, query, NOW) is None
 

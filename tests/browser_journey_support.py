@@ -26,6 +26,11 @@ from worker import create_app
 class RegistryReaderBindingApp(LocalTestBindingApp):
     """Local test binding that also routes reads through the hospital registry."""
 
+    def __init__(self, app: Any, bindings: dict[str, Any]) -> None:
+        super().__init__(app)
+        # Added to the Worker's env, such as the schedule reader namespace.
+        self.bindings = bindings
+
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope["path"].startswith(("/__niy006_test/", "/api/", "/auth/")):
             scope = {
@@ -34,6 +39,7 @@ class RegistryReaderBindingApp(LocalTestBindingApp):
                     "NIY006_LOCAL_TEST_MODE": "1",
                     "NIY_ENVIRONMENT": "local-test",
                     "NTUH_READER_ENABLED": "1",
+                    **self.bindings,
                 },
             }
             await self.app(scope, receive, send)
@@ -45,6 +51,7 @@ class Journey:
     def __init__(self) -> None:
         self.database = LocalStore()
         self.requested: list[str] = []
+        self.bindings: dict[str, Any] = {}
         self.database.connection.execute(
             """INSERT INTO recipients (
                 id, line_subject, display_name, consented_at,
@@ -76,7 +83,12 @@ class Journey:
             send_gate=self.gate,
             clock=lambda: self.now.timestamp(),
         )
-        return RegistryReaderBindingApp(self.web)
+        return RegistryReaderBindingApp(self.web, self.bindings)
+
+    def bind_schedule_reader(self, namespace: Any) -> None:
+        """The schedule is read in a reader Worker, bound to the gate and the Worker."""
+        self.bindings["SCHEDULE_READER"] = namespace
+        self.gate.env["SCHEDULE_READER"] = namespace
 
     def unbind_gate(self) -> None:
         """The Worker serves on with no send gate binding."""

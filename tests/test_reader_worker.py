@@ -509,7 +509,7 @@ async def _gate_over_the_binding(source: FakeSource):
 
 @pytest.mark.asyncio
 async def test_start_checks_the_schedule_through_the_binding_and_never_itself() -> None:
-    from ntuh_reader_support import counts, preflight_now, seed_ntuh_at
+    from ntuh_reader_support import preflight_now, seed_ntuh_at
 
     source = FakeSource(schedule=SCHEDULE_FIXTURE)
     database, gate, namespace = await _gate_over_the_binding(source)
@@ -519,28 +519,32 @@ async def test_start_checks_the_schedule_through_the_binding_and_never_itself() 
 
     result = await gate.start_visit("v", preflight_now().isoformat())
 
-    assert result == {"state": "active"}
+    # Neither the gate nor this call reads the page: the organizer's page steps
+    # the read (#368).
+    assert result == {
+        "state": "draft",
+        "schedule_read": {
+            "hospital": "ntuh-main",
+            "department_code": "OPH",
+            "since": "2026-11-09T06:00:00+00:00",
+        },
+    }
     assert set(namespace.names) == {"ntuh-main:OPH"}
-    assert [r for r in source.requests if r.url.startswith(SCHEDULE_PATH)]
-    assert counts(database, "v")[:2] == ("unavailable", "no_observation")
+    assert not source.requests
 
 
 @pytest.mark.asyncio
-async def test_a_refused_start_refusal_comes_from_the_readers_answer() -> None:
-    from ntuh_reader_support import counts, preflight_now, seed_ntuh_at
+async def test_a_start_refusal_comes_from_the_readers_answer() -> None:
+    from dataclasses import replace
 
-    source = FakeSource(schedule=SCHEDULE_FIXTURE)
-    database, gate, _ = await _gate_over_the_binding(source)
-    await seed_ntuh_at(
-        database,
-        gate,
-        "v",
-        SCHEDULE_FIRST_VISIT,
-        clinic_code="99/陌生醫師/角膜",
-        session="morning",
+    from stepped_start_support import LISTED, SteppedStartHarness
+
+    harness = await SteppedStartHarness.with_draft()
+    stranger = replace(LISTED, clinic_code="99/陌生醫師/角膜")
+    harness.database.connection.execute(
+        "UPDATE visits SET clinic_code = ? WHERE id = 'visit'", (stranger.clinic_code,)
     )
+    await harness.read_to_the_end()
 
-    result = await gate.start_visit("v", preflight_now().isoformat())
-
-    assert result == {"error": "doctor_not_scheduled"}
-    assert counts(database, "v")[:2] == ("scope_mismatch", "scope_mismatch")
+    assert await harness.start("done") == {"error": "doctor_not_scheduled"}
+    assert (await harness.visit())[1:] == ("scope_mismatch", "scope_mismatch")

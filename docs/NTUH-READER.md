@@ -135,6 +135,7 @@ Each listed clinic also carries a dropdown `label` (`room · doctor（session）
 - `visit_date_out_of_schedule_window` - the chosen date is more than 14 days ahead, so the clinic schedule does not cover it yet. The reader answers without contacting NTUH and adds `schedule_end` (Taipei today plus 14 days) and `release_time` (00:00 Taipei, 14 days before the chosen date, per NTUH's "Schedule from midnight on 14 days before consultation"). The setup form shows the not-yet-published notice from these and degrades to manual entry.
 - `scope_mismatch` - the hospital or department is outside the supported scope (not NTUH main or not OPH).
 - `no_observation`, `access_denied`, `timeout`, `schema_drift` - transport or shape failures from the schedule page itself; the picker degrades to manual entry and Start fails closed as `schedule_unavailable`.
+- `schedule_read_unfinished` - Start only. The organizer page stepped the department page's read for 30 s from the press without finishing it, or the read was abandoned (ADR 0008, #368). The page shows 「門診表還沒讀完，請再按一次重新檢查並開始。」 and the draft's source status is `unavailable` / `no_observation`. A refusal or error page from the hospital stays `schedule_unavailable`.
 - `doctor_not_scheduled` - the schedule read succeeded, but no row for the chosen date matches on `(session, room, doctor)`. Only Start returns this; the picker catches it earlier by refusing a dropdown mismatch.
 
 ### Daily sweep (Issue #58, R1)
@@ -151,4 +152,5 @@ A once-per-Taipei-day sweep runs over every draft whose `visit_date` is after to
 - Access refused: do not retry by hand around it. Open the official page in a browser to see what changed. The block lasts for the rest of that day, for that department and session. #179 widens it.
 - Scope mismatch or schema drift: correct the department and clinic code, or update the parser after a fresh manual check of the page.
 - `visit_date_out_of_schedule_window` on a draft: the chosen date is after the clinic schedule end date, so the hospital has not published that day yet. The draft is held; the daily sweep will validate it on the first sweep after the hospital publishes that day.
+- `schedule_read_unfinished` at Start: press 重新檢查並開始 again, which carries on with a read still in progress or starts a new one.
 - `doctor_not_scheduled` or `schedule_unavailable` at Start: open the setup form, re-pick the doctor from the dropdown (now constrained to the schedule), or wait a few minutes and retry if the source was briefly down.

@@ -316,3 +316,34 @@ def test_the_lookup_indexes_exist(database, table, index):
     assert index in {
         row[1] for row in database.execute(f"PRAGMA index_list({table})").fetchall()
     }
+
+
+# The visit-day doctor-moved message (#154)
+
+
+def test_the_moved_message_is_stored_beside_an_unavailable_message_once(database):
+    visit = add_visit(database)
+    add_event(database, visit, "unavailable", outcome="cancelled")
+    add_event(database, visit, "moved_today")
+
+    assert refused(lambda: add_event(database, visit, "moved_today"))
+    assert refused(
+        lambda: add_event(database, visit, "moved_today", "r2", outcome="skipped")
+    )
+
+
+def test_the_moved_message_counts_toward_the_cap_of_8(database):
+    visit = add_visit(database)
+    add_event(database, visit, "moved_today")
+    for kind in (
+        "unavailable",
+        "check_in_soon",
+        "passed",
+        "checked_in",
+        "getting_close",
+        "almost_turn",
+        "check_in_order",
+    ):
+        add_event(database, visit, kind)
+
+    assert refused(lambda: add_event(database, visit, "left_list"))

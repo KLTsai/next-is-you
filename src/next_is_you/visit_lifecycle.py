@@ -287,9 +287,9 @@ class VisitLifecycle:
         deletion time. The second cancels every reminder of the visit that is
         still `pending` or `unknown`, with the end reason as its cause and the time
         it was cancelled, so nothing reaches the family after the visit ended. A
-        day-over visit is dated with its cutoff, which is earlier than that. It cancels only once the visit
-        is `ended`, so a stop still waiting for a send cancels nothing. What
-        every end must also do belongs here.
+        day-over visit is dated with its cutoff, which is earlier than that time.
+        It cancels only once the visit is `ended`, so a stop still waiting for a
+        send cancels nothing. What every end must also do belongs here.
         """
         waiting = f" AND {_NO_SEND_IN_FLIGHT}" if ending.waits_for_sends else ""
         end = Statement(

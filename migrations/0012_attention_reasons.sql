@@ -39,6 +39,10 @@
 --   organizer notice kinds are new: `first_notice`, `final_notice`,
 --   `recovery_notice`. They are outside the cap of 8 and outside
 --   `one_reminder_per_kind_visit_recipient`, and are never skipped.
+-- * `moved_today` is new too: the message a recipient gets when the doctor is
+--   found to have moved on the visit day (#154). It is a kind of its own because
+--   the recipient may already hold an `unavailable` message. It counts toward the
+--   cap of 8, is stored once and is never skipped (captain, 2026-12-08).
 -- * `attention_reason`: set on organizer notices and on nothing else. A notice
 --   is unique by visit, reason, kind and recipient.
 -- * `cancel_cause` also admits the confirmed-mismatch reasons (#148) and
@@ -142,13 +146,13 @@ CREATE TABLE outbound_events (
     event_kind TEXT NOT NULL CHECK (event_kind IN (
         'unavailable', 'check_in_soon', 'passed', 'checked_in', 'getting_close',
         'almost_turn', 'check_in_order', 'left_list', 'left_list_not_checked_in',
-        'first_notice', 'final_notice', 'recovery_notice'
+        'moved_today', 'first_notice', 'final_notice', 'recovery_notice'
     )),
     retry_key TEXT NOT NULL UNIQUE,
     payload_json TEXT NOT NULL,
     outcome TEXT NOT NULL CHECK (
         outcome IN ('pending', 'in_flight', 'accepted', 'failed', 'unknown', 'superseded', 'cancelled')
-        OR (outcome = 'skipped' AND event_kind NOT IN ('unavailable', 'first_notice', 'final_notice', 'recovery_notice'))
+        OR (outcome = 'skipped' AND event_kind NOT IN ('unavailable', 'moved_today', 'first_notice', 'final_notice', 'recovery_notice'))
     ),
     created_at TEXT NOT NULL,
     request_started_at TEXT,

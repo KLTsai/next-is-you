@@ -16,7 +16,10 @@ from next_is_you.refusal_catalog import (  # noqa: E402
     SOURCE_READ_REASONS,
     SOURCE_READ_STATUSES,
 )
-from next_is_you.reminder_decision import REMINDER_KINDS  # noqa: E402
+from next_is_you.reminder_decision import (  # noqa: E402
+    ORGANIZER_NOTICE_KINDS,
+    REMINDER_KINDS,
+)
 from next_is_you.visit_lifecycle import READ_NO_LONGER_SUPPORTS  # noqa: E402
 
 MIGRATION_NAME = re.compile(r"^(\d{4})_[a-z0-9_]+\.sql$")
@@ -253,6 +256,19 @@ def _check_reminder_rules(connection: sqlite3.Connection) -> None:
         raise SystemExit("reminder cap of 8 is not enforced by the schema")
     if refused(REMINDER_KINDS[7], "skipped"):
         raise SystemExit("a skipped reminder counts toward the cap of 8")
+    for kind in ORGANIZER_NOTICE_KINDS:
+        try:
+            connection.execute(
+                "INSERT INTO outbound_events (id, visit_id, recipient_id, event_kind, "
+                "retry_key, payload_json, outcome, created_at, attention_reason) "
+                "VALUES (?, 'cm-v', 'cm-r', ?, ?, '{}', 'pending', "
+                "'2026-09-27T00:01:00Z', 'cm-reason')",
+                (f"cm-{kind}", kind, f"cm-key-{kind}"),
+            )
+        except sqlite3.IntegrityError as error:
+            raise SystemExit(
+                f"organizer notice {kind} is refused at the cap of 8: {error}"
+            ) from error
     connection.execute("DELETE FROM outbound_events WHERE event_kind = 'unavailable'")
     connection.execute(
         "UPDATE outbound_events SET id = 'cm-moved', retry_key = 'cm-moved' "

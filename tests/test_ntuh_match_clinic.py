@@ -7,7 +7,7 @@ schedule and branches only on the answer.
 from __future__ import annotations
 
 import ast
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -19,7 +19,8 @@ from next_is_you.domain import (
     MatchQuery,
     MovedTo,
 )
-from ntuh_reads import schedule
+from ntuh_captures_support import capture
+from ntuh_reads import schedule, slot
 from ntuh_reader_support import (
     FakeSource,
     SCHEDULE_FIRST_VISIT,
@@ -32,6 +33,8 @@ pytestmark = pytest.mark.usefixtures("serve_reader_values")
 
 TAIPEI = timezone(timedelta(hours=8))
 TODAY_EVE = datetime(2026, 11, 9, 14, 0, tzinfo=TAIPEI)
+# When the committed clinic schedules were captured.
+CAPTURE_NOW = datetime(2026, 11, 25, 10, 15, tzinfo=TAIPEI)
 
 
 def query(code: str, session=ClinicSession.MORNING, day=SCHEDULE_FIRST_VISIT):
@@ -171,3 +174,66 @@ async def test_an_unparseable_clinic_code_is_invalid_without_a_request() -> None
     match = await reader(source).match_clinic(query("not-a-clinic-code"), TODAY_EVE)
     assert match == ClinicMatch(MatchKind.UNAVAILABLE, reason="invalid_data")
     assert source.requests == []
+
+
+# 總醫師, 主治醫師 and 住院醫師 are role titles: the same words on another card may
+# be a different person, so such a draft never answers moved (captain,
+# 2026-12-08; research/ntuh-chief-resident-role-2026-12-08.md).
+ROLE_TITLES = ("總醫師", "主治醫師", "住院醫師")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("title", ROLE_TITLES)
+@pytest.mark.parametrize("mark", ["", "(代)", "（代）", " (代)"])
+async def test_a_role_title_listed_elsewhere_that_day_is_not_scheduled(
+    title: str, mark: str
+) -> None:
+    listed = schedule(
+        slot(SCHEDULE_FIRST_VISIT, ClinicSession.AFTERNOON, "09", title + mark)
+    )
+    match = await reader(FakeSource(schedule=listed)).match_clinic(
+        query(f"11/{title}{mark}/普通門診"), TODAY_EVE
+    )
+    assert match == ClinicMatch(MatchKind.NOT_SCHEDULED)
+
+
+@pytest.mark.asyncio
+async def test_a_doctor_whose_name_only_contains_a_title_can_have_moved() -> None:
+    listed = schedule(
+        slot(SCHEDULE_FIRST_VISIT, ClinicSession.AFTERNOON, "09", "合成總醫師甲")
+    )
+    match = await reader(FakeSource(schedule=listed)).match_clinic(
+        query("11/合成總醫師甲/普通門診"), TODAY_EVE
+    )
+    assert match == ClinicMatch(
+        MatchKind.MOVED, moved_to=MovedTo("09", ClinicSession.AFTERNOON)
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_captured_chief_resident_clinic_is_not_moved_to_another_room() -> (
+    None
+):
+    """Replay: on 11/27 眼科 lists 總醫師 only in room 09 that afternoon."""
+    source = FakeSource(schedule=capture("schedule_oph_2026-11-25_1015.html"))
+    match = await reader(source).match_clinic(
+        query("11/總醫師/普通門診", day=date(2026, 11, 27)), CAPTURE_NOW
+    )
+    assert match == ClinicMatch(MatchKind.NOT_SCHEDULED)
+
+
+@pytest.mark.asyncio
+async def test_a_captured_cancelled_chief_resident_clinic_is_cancelled() -> None:
+    """Replay: 神經科 stops 總醫師's room 07 on 12/3 and lists the title elsewhere."""
+    source = FakeSource(schedule=capture("schedule_neur_2026-11-25_1015.html"))
+    match = await reader(source).match_clinic(
+        MatchQuery(
+            "ntuh-main",
+            "NEUR",
+            date(2026, 12, 3),
+            ClinicSession.AFTERNOON,
+            "07/總醫師/普通門診",
+        ),
+        CAPTURE_NOW,
+    )
+    assert match == ClinicMatch(MatchKind.CANCELLED)

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from typing import Any, Awaitable, Callable, Mapping, Protocol
 
+from next_is_you.attention_reasons import confirmed_mismatch
 from next_is_you.domain import (
     ClinicScope,
     ClinicSession,
@@ -56,7 +57,7 @@ class TickPlan:
     event_ids: tuple[str, ...] = ()
     closed: int = 0
     drafts_rechecked: int = 0
-    drafts_scope_mismatch: int = 0
+    drafts_confirmed_mismatch: int = 0
     # (visit id, recipient id) of each reminder the cap of 8 blocked this tick.
     cap_reached: tuple[tuple[str, str], ...] = ()
 
@@ -127,7 +128,7 @@ class OutboxScheduler:
 
         if self._hospital is None or self._line is None:
             return TickPlan(
-                drafts_rechecked=rechecked, drafts_scope_mismatch=mismatched
+                drafts_rechecked=rechecked, drafts_confirmed_mismatch=mismatched
             )
 
         rows = await self._visits.active_schedule_rows()
@@ -226,7 +227,7 @@ class OutboxScheduler:
             event_ids=tuple(event_ids),
             closed=closed,
             drafts_rechecked=rechecked,
-            drafts_scope_mismatch=mismatched,
+            drafts_confirmed_mismatch=mismatched,
             cap_reached=tuple(cap_reached),
         )
 
@@ -246,9 +247,10 @@ class OutboxScheduler:
         new read from 21:50, so a refusal reaches a tick the same evening.
 
         Asks the hospital's reader whether each draft is still on its clinic
-        schedule and branches only on the answer. A draft that is no longer
-        scheduled, or that the hospital cancelled, flips `latest_source_read_*`
-        to the organizer-attention signal. A transient read failure leaves the
+        schedule and branches only on the answer. A confirmed mismatch marks the
+        draft with its attention reason, and a match clears one found earlier;
+        the source-read status is left alone, since nothing here reads the
+        clinic's progress. A transient read failure leaves the
         draft untouched and unmarked, so the next tick asks again; the reader Worker
         retries the hospital's page 30 minutes after a failed read, then hourly, at
         most 5 times that Taipei day (`schedule_recheck`). A day the hospital
@@ -286,39 +288,22 @@ class OutboxScheduler:
                 # unmarked; a later tick asks again.
                 continue
             draft_id = str(draft["id"])
-            if match.kind is MatchKind.UNAVAILABLE:
-                if match.reason in _SWEEP_TRANSIENT_REASONS:
-                    continue
-                # Non-transient unavailable (visit_date_past from a race
-                # across midnight, scope_mismatch) is a real mismatch and
-                # belongs on the draft as an organizer signal.
-                await self._visits.set_source_read(
-                    draft_id, "scope_mismatch", "scope_mismatch"
-                )
+            if (
+                match.kind is MatchKind.UNAVAILABLE
+                and match.reason in _SWEEP_TRANSIENT_REASONS
+            ):
+                continue
+            if match.kind in (MatchKind.NOT_APPLICABLE, MatchKind.NOT_YET_PUBLISHED):
+                # Nothing to check against: reasons stay, and the day is marked
+                # so the draft is not asked again before the next one.
+                await self._visits.mark_preflight_checked(draft_id, today)
+                continue
+            reason = confirmed_mismatch(match)
+            if reason is not None:
+                await self._visits.raise_attention_reason(draft_id, reason, now=now)
                 mismatched += 1
-            elif match.kind is MatchKind.NOT_APPLICABLE:
-                # No clinic schedule to check against: do not flag, leave the
-                # source-read status alone, and mark the day so the draft is
-                # not fetched again on every later tick.
-                await self._visits.mark_preflight_checked(draft_id, today)
-                continue
-            elif match.kind is MatchKind.NOT_YET_PUBLISHED:
-                # Nothing to check against yet: do not flag, leave the
-                # source-read status alone, and ask again on a later day.
-                await self._visits.mark_preflight_checked(draft_id, today)
-                continue
             elif match.kind is MatchKind.MATCHED:
-                # The draft still matches; clear a prior scope_mismatch flag
-                # so an earlier bad run does not linger as a false alarm.
-                await self._visits.set_source_read(
-                    draft_id, "unavailable", "no_observation"
-                )
-            else:
-                # Not scheduled, moved, or cancelled by the hospital.
-                await self._visits.set_source_read(
-                    draft_id, "scope_mismatch", "scope_mismatch"
-                )
-                mismatched += 1
+                await self._visits.clear_confirmed_mismatch(draft_id)
             await self._visits.mark_preflight_checked(draft_id, today)
             rechecked += 1
         return rechecked, mismatched

@@ -115,6 +115,80 @@ async def test_codes_outside_the_catalog_sort_by_when_found_then_by_code() -> No
     ]
 
 
+def found_at(store: LocalStore) -> list[str]:
+    """When each stored reason was found; no caller reads it back yet."""
+    return [
+        row["found_at"]
+        for row in store.connection.execute(
+            "SELECT found_at FROM visit_attention_reasons ORDER BY reason"
+        )
+    ]
+
+
+LATER = datetime(2026, 11, 26, 2, 0, tzinfo=timezone.utc)
+
+
+def moved(room: str) -> AttentionReason:
+    return AttentionReason("doctor_moved", {"room": room, "session": "afternoon"})
+
+
+@pytest.mark.asyncio
+async def test_a_second_confirmed_mismatch_replaces_the_first() -> None:
+    store, repository = await a_repository()
+    a_stored_reason(store, "line_monthly_limit")
+
+    await repository.raise_attention_reason(
+        "v1", AttentionReason("clinic_cancelled"), now=NOW
+    )
+    await repository.raise_attention_reason("v1", moved("09"), now=LATER)
+
+    assert await repository.attention_reasons() == {
+        "v1": (moved("09"), AttentionReason("line_monthly_limit"))
+    }
+
+
+@pytest.mark.asyncio
+async def test_the_same_answer_again_keeps_when_it_was_found() -> None:
+    store, repository = await a_repository()
+
+    await repository.raise_attention_reason("v1", moved("09"), now=NOW)
+    await repository.raise_attention_reason("v1", moved("09"), now=LATER)
+
+    assert found_at(store) == ["2026-11-25T02:00:00Z"]
+
+
+@pytest.mark.asyncio
+async def test_a_new_detail_replaces_the_reason_and_is_found_anew() -> None:
+    store, repository = await a_repository()
+
+    await repository.raise_attention_reason("v1", moved("09"), now=NOW)
+    await repository.raise_attention_reason("v1", moved("11"), now=LATER)
+
+    assert await repository.attention_reasons() == {"v1": (moved("11"),)}
+    assert found_at(store) == ["2026-11-26T02:00:00Z"]
+
+
+@pytest.mark.asyncio
+async def test_reasons_are_read_in_display_order_whenever_they_were_found() -> None:
+    store, repository = await a_repository()
+    for code, when in (
+        ("doctor_moved", "2026-11-25T01:00:00Z"),
+        ("line_monthly_limit", "2026-11-25T00:00:00Z"),
+        ("clinic_cancelled", "2026-11-25T02:00:00Z"),
+        ("clinic_not_scheduled", "2026-11-25T03:00:00Z"),
+    ):
+        a_stored_reason(store, code, found_at=when)
+
+    reasons = await repository.attention_reasons()
+
+    assert [reason.code for reason in reasons["v1"]] == [
+        "clinic_not_scheduled",
+        "clinic_cancelled",
+        "doctor_moved",
+        "line_monthly_limit",
+    ]
+
+
 @pytest.mark.asyncio
 async def test_a_code_outside_the_catalog_cannot_be_raised() -> None:
     _, repository = await a_repository()

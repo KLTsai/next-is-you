@@ -429,6 +429,19 @@ def _is_substitute(row: ListRow) -> bool:
     return any(mark in doctor for mark in _SUBSTITUTE_MARKS)
 
 
+# Doctor texts that name a role, not a person: whoever holds it that day takes
+# the clinic, so the same words on another card say nothing of a move (captain,
+# 2026-12-08; research/ntuh-chief-resident-role-2026-12-08.md).
+_ROLE_TITLES = frozenset(("總醫師", "主治醫師", "住院醫師"))
+
+
+def _is_role_title(doctor: str) -> bool:
+    name = "".join(doctor.split())
+    for mark in _SUBSTITUTE_MARKS:
+        name = name.partition(mark)[0]
+    return name in _ROLE_TITLES
+
+
 def _identify(rows: list[ListRow], key: ClinicKey) -> tuple[list[ListRow], bool]:
     """The visit-day cards that are the visit's clinic, in one session's list.
 
@@ -627,7 +640,7 @@ class NtuhProgressReader:
         A row marked `停診` or `颱風停診` answers as cancelled by the hospital. On
         a future day, a clinic not on the clinic schedule whose doctor is on
         exactly one running row of that day answers as moved, with that room and
-        session.
+        session, unless the draft's doctor is a role title.
         """
         if query.hospital != HOSPITAL_ID:
             return ClinicMatch(MatchKind.UNAVAILABLE, reason="scope_mismatch")
@@ -732,7 +745,7 @@ class NtuhProgressReader:
         # could be a second one of this doctor's.
         elsewhere = [r for r in live if _norm(r.doctor) == _norm(key.doctor)]
         whole_day = all(day != query.visit_date for day, _ in schedule.unreadable)
-        if whole_day and len(elsewhere) == 1:
+        if whole_day and len(elsewhere) == 1 and not _is_role_title(key.doctor):
             return ClinicMatch(
                 MatchKind.MOVED,
                 moved_to=MovedTo(elsewhere[0].room, elsewhere[0].session),

@@ -30,6 +30,7 @@ PROTOCOLS: tuple[type, ...] = (HospitalReader, ScheduleReader)
 PARTIAL_DOUBLES: dict[str, str] = {
     "test_preflight_sweep.py::FakeRosterReader": "the preflight sweep only calls match_clinic",
     "test_d1_query_budget.py::ScriptedReader": "the scheduler reads through observe alone",
+    "test_recheck_attention_reasons.py::AnsweringReader": "the daily recheck only calls match_clinic",
 }
 
 

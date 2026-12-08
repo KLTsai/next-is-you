@@ -5,13 +5,18 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from next_is_you.attention_reasons import AttentionReason
 from next_is_you.progress_links import progress_link
 
 
-def organizer_visit_view(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+def organizer_visit_view(
+    rows: Sequence[Mapping[str, Any]],
+    attention: Mapping[str, Sequence[AttentionReason]],
+) -> list[dict[str, Any]]:
     """Group `VisitRepository.organizer_visits()` rows, one item per visit.
 
     The rows are one per visit and recipient, and the items keep their order.
+    `attention` is `VisitRepository.attention_reasons()`, already in display order.
     """
     grouped: dict[str, dict[str, Any]] = {}
     for row in rows:
@@ -24,7 +29,10 @@ def organizer_visit_view(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, An
                 "hospital": str(row["hospital"]),
                 "date": str(row["visit_date"]),
                 "department_code": str(row["department_code"]),
-                "clinic_code": str(row["clinic_code"]),
+                # Null while the clinic is still to be chosen (#150).
+                "clinic_code": None
+                if row["clinic_code"] is None
+                else str(row["clinic_code"]),
                 "session": str(row["clinic_session"]),
                 "state": state,
                 "end_reason": row["end_reason"],
@@ -42,6 +50,15 @@ def organizer_visit_view(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, An
                     "issues": int(row["issue_count"] or 0),
                 },
                 "recipients": [],
+                "attention_reasons": [
+                    {
+                        "code": reason.code,
+                        "detail": None
+                        if reason.detail is None
+                        else dict(reason.detail),
+                    }
+                    for reason in attention.get(visit_id, ())
+                ],
             },
         )
         item["patient_number"] = int(row["patient_number"])

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from next_is_you.attention_reasons import AttentionReason
 from next_is_you.visit_view import organizer_visit_view
 
 
@@ -43,7 +44,7 @@ def test_one_item_per_visit_in_row_order_with_its_recipients() -> None:
         a_row(id="v0", recipient_id=None, display_name=None),
     ]
 
-    visits = organizer_visit_view(rows)
+    visits = organizer_visit_view(rows, {})
 
     assert [visit["id"] for visit in visits] == ["v1", "v0"]
     assert visits[0]["recipients"] == [
@@ -65,7 +66,7 @@ def test_a_row_becomes_the_item_the_organizer_page_reads() -> None:
         issue_count=1,
     )
 
-    (visit,) = organizer_visit_view([row])
+    (visit,) = organizer_visit_view([row], {})
 
     assert visit == {
         "id": "v1",
@@ -80,6 +81,7 @@ def test_a_row_becomes_the_item_the_organizer_page_reads() -> None:
         "source_read": {"status": "usable", "reason": "none"},
         "notification": {"count": 3, "accepted": 2, "issues": 1},
         "recipients": [{"id": "r1", "display_name": "Family A"}],
+        "attention_reasons": [],
         "patient_number": 42,
         "source_url": (
             "https://registration.ntuh.gov.tw/WebReg/WebReg/"
@@ -89,6 +91,29 @@ def test_a_row_becomes_the_item_the_organizer_page_reads() -> None:
 
 
 def test_a_hospital_with_no_link_has_no_source_url() -> None:
-    (visit,) = organizer_visit_view([a_row(hospital="nowhere")])
+    (visit,) = organizer_visit_view([a_row(hospital="nowhere")], {})
 
     assert "source_url" not in visit
+
+
+def test_a_clinic_still_to_be_chosen_has_a_null_clinic_code() -> None:
+    (visit,) = organizer_visit_view([a_row(clinic_code=None)], {})
+
+    assert visit["clinic_code"] is None
+
+
+def test_each_visit_carries_its_own_reasons_in_the_order_given() -> None:
+    attention = {
+        "v1": (
+            AttentionReason("doctor_moved", {"room": "09", "session": "afternoon"}),
+            AttentionReason("line_monthly_limit"),
+        )
+    }
+
+    first, second = organizer_visit_view([a_row(), a_row(id="v0")], attention)
+
+    assert first["attention_reasons"] == [
+        {"code": "doctor_moved", "detail": {"room": "09", "session": "afternoon"}},
+        {"code": "line_monthly_limit", "detail": None},
+    ]
+    assert second["attention_reasons"] == []

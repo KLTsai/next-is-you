@@ -176,14 +176,19 @@ class SyntheticScriptedScheduleReader:
     """A full-schedule reader that answers with what the test scripted.
 
     `match` answers whether a draft is on the clinic schedule; `read` answers a
-    clinic read from the scope and time it was asked for.
+    clinic read from the scope and time it was asked for; `roster` is what the
+    picker is offered for any day.
     """
 
     def __init__(
-        self, match: ClinicMatch, read: Callable[[ClinicScope, datetime], Result]
+        self,
+        match: ClinicMatch,
+        read: Callable[[ClinicScope, datetime], Result],
+        roster: ClinicRoster = UNSCRIPTED_ROSTER,
     ) -> None:
         self._match = match
         self._read = read
+        self._roster = roster
 
     async def observe(self, scope: ClinicScope, now: datetime) -> Result:
         return self._read(scope, now)
@@ -192,7 +197,7 @@ class SyntheticScriptedScheduleReader:
         return self._read(scope, now)
 
     async def list_clinics(self, query: RosterQuery, now: datetime) -> ClinicRoster:
-        return UNSCRIPTED_ROSTER
+        return self._roster
 
     async def match_clinic(self, query: MatchQuery, now: datetime) -> ClinicMatch:
         return self._match
@@ -202,10 +207,12 @@ class SyntheticScriptedScheduleReader:
 
 
 def scripted_schedule_entry(
-    match: ClinicMatch, read: Callable[[ClinicScope, datetime], Result]
+    match: ClinicMatch,
+    read: Callable[[ClinicScope, datetime], Result],
+    roster: ClinicRoster = UNSCRIPTED_ROSTER,
 ) -> HospitalEntry:
     return _full_schedule_hospital(
         SCRIPTED_SCHEDULE_NAME,
         SyntheticScriptedScheduleReader,
-        lambda deps: SyntheticScriptedScheduleReader(match, read),
+        lambda deps: SyntheticScriptedScheduleReader(match, read, roster),
     )

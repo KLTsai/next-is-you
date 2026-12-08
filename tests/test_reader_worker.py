@@ -13,6 +13,7 @@ from datetime import date, timedelta
 import pytest
 
 from next_is_you import schedule_wire as wire
+from next_is_you.attention_reasons import AttentionReason
 from next_is_you.domain import (
     ClinicMatch,
     ClinicSession,
@@ -389,13 +390,19 @@ def _source_read(database, visit_id: str) -> tuple[str, str]:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "clinic_code",
+    "clinic_code, expected",
     # 11/26 morning: no card names the first doctor; 張逖文's one card is 03 診.
-    ["99/合成醫師Z/角膜", "05/張逖文/網膜"],
+    [
+        ("99/合成醫師Z/角膜", AttentionReason("clinic_not_scheduled")),
+        (
+            "05/張逖文/網膜",
+            AttentionReason("doctor_moved", {"room": "03", "session": "morning"}),
+        ),
+    ],
     ids=["not_scheduled", "moved"],
 )
-async def test_the_main_worker_records_the_source_status_from_the_readers_answer(
-    clinic_code: str,
+async def test_the_main_worker_marks_the_draft_from_the_readers_answer(
+    clinic_code: str, expected: AttentionReason
 ) -> None:
     from local_d1 import LocalD1
     from next_is_you.scheduler import OutboxScheduler
@@ -413,12 +420,12 @@ async def test_the_main_worker_records_the_source_status_from_the_readers_answer
     )
 
     first = await scheduler.prepare_tick(CAPTURE_NOW)
-    assert first.drafts_scope_mismatch == 0
+    assert first.drafts_confirmed_mismatch == 0
     await _step_the_read(worker)
     plan = await scheduler.prepare_tick(CAPTURE_NOW)
 
-    assert (plan.drafts_rechecked, plan.drafts_scope_mismatch) == (1, 1)
-    assert _source_read(database, "v-gone") == ("scope_mismatch", "scope_mismatch")
+    assert (plan.drafts_rechecked, plan.drafts_confirmed_mismatch) == (1, 1)
+    assert await repository.attention_reasons() == {"v-gone": (expected,)}
     # Checked for the day: a later tick does not ask about it again.
     assert (await scheduler.prepare_tick(CAPTURE_NOW)).drafts_rechecked == 0
 
@@ -447,8 +454,9 @@ async def test_a_refusal_over_the_binding_leaves_the_draft_and_stops_the_reading
     await _step_the_read(worker)
     plan = await scheduler.prepare_tick(CAPTURE_NOW)
 
-    assert plan.drafts_scope_mismatch == 0
+    assert plan.drafts_confirmed_mismatch == 0
     assert _source_read(database, "v-held") == before
+    assert await repository.attention_reasons() == {}
     source = ReadSource("ntuh-main", "OPH", ClinicSession.MORNING)
     assert await paused.reading_stop(
         ReadEntry.SCHEDULED_PROGRESS, source, CAPTURE_NOW.date()
@@ -577,5 +585,7 @@ async def test_a_start_refusal_comes_from_the_readers_answer() -> None:
     )
     await harness.read_to_the_end()
 
+    before = (await harness.visit())[1:]
+
     assert await harness.start("done") == {"error": "doctor_not_scheduled"}
-    assert (await harness.visit())[1:] == ("scope_mismatch", "scope_mismatch")
+    assert (await harness.visit())[1:] == before

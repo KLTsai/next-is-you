@@ -439,9 +439,10 @@ def create_app(
         gate = _send_gate(request)
         sending_interrupted = gate is not None and await gate.sending_interrupted()
         rows = await repository.organizer_visits()
+        attention = await repository.attention_reasons()
         return JSONResponse(
             {
-                "visits": organizer_visit_view(rows),
+                "visits": organizer_visit_view(rows, attention),
                 "sending_interrupted": sending_interrupted,
                 "is_captain": actor.is_captain,
                 # Empty until #160 and #179 fill it with the send interruption

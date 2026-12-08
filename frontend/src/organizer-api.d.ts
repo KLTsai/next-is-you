@@ -61,12 +61,19 @@ export interface Recipient {
   display_name: string;
 }
 
+export interface AttentionReason {
+  code: string;
+  // What the reason's text names; only `doctor_moved` carries one.
+  detail: { room?: string; session?: string } | null;
+}
+
 export interface OrganizerVisit {
   id: string;
   hospital: Hospital;
   date: string;
   department_code: string;
-  clinic_code: string;
+  // Null while the clinic is still to be chosen.
+  clinic_code: string | null;
   session: "morning" | "afternoon" | "evening";
   state: VisitState;
   end_reason?: EndReason | null;
@@ -76,6 +83,8 @@ export interface OrganizerVisit {
   notification: { count: number; accepted: number; issues: number };
   recipients: Recipient[];
   source_url?: string;
+  // Why the visit needs attention, in the order to show.
+  attention_reasons: AttentionReason[];
 }
 
 export interface VisitInput {

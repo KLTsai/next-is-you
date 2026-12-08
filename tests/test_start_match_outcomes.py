@@ -42,7 +42,7 @@ OUTCOMES = {
         None,
         True,
         {"error": "doctor_not_scheduled"},
-        ("scope_mismatch", "scope_mismatch"),
+        ("unavailable", "no_observation"),
     ),
     # The doctor's one clinic that day is in room 03, not 99 (#392).
     "moved": (
@@ -50,14 +50,14 @@ OUTCOMES = {
         None,
         True,
         {"error": "doctor_not_scheduled"},
-        ("scope_mismatch", "scope_mismatch"),
+        ("unavailable", "no_observation"),
     ),
     "cancelled": (
         "07/合成醫師丙/教學門診",
         None,
         True,
         {"error": "doctor_not_scheduled"},
-        ("scope_mismatch", "scope_mismatch"),
+        ("unavailable", "no_observation"),
     ),
     "not_yet_published": (
         "03/合成醫師甲/角膜",
@@ -135,7 +135,8 @@ async def test_start_says_not_scheduled_when_the_hospital_cancelled_every_clinic
     result = await gate.start_visit("v", preflight_now().isoformat())
 
     assert result == {"error": "doctor_not_scheduled"}
-    assert counts(database, "v")[:2] == ("scope_mismatch", "scope_mismatch")
+    # Start leaves the stored source-read status as it was (#394).
+    assert counts(database, "v")[:2] == ("unavailable", "no_observation")
     events = database.connection.execute("SELECT COUNT(*) FROM outbound_events")
     assert events.fetchone()[0] == 0
 

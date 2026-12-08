@@ -102,7 +102,8 @@ the switch itself and the checks right after it (split from #129, 2026-12-08).
   fixture/mock (at most 1,500 requests in 24 hours from one open page; the daily
   budget in [HTTPS-SERVICE.md](HTTPS-SERVICE.md) keeps every limit under 50%). Its
   deployed check was waived by the captain on 2026-11-30, because Staging is not
-  live (#192).
+  live (#192), and for good on 2026-12-08: a long `stopping` can hardly be
+  produced by hand (#129).
 - [ ] #163's CPU condition ([HTTPS-SERVICE.md](HTTPS-SERVICE.md), #170 verdict),
   evidence label live provider: before Staging's reading is turned on for use, one
   synthetic visit reads a real NTUH detail page under `wrangler tail`, and every
@@ -179,11 +180,9 @@ recipient, and #399 closes when they pass (captain, 2026-12-08).
      not covered by LINE's toolbar, and a resume takes two presses.
 
   Record for each: browser and version, device and OS version, date.
-- [ ] Organizer requests while a visit is stopping (#399, carried over from
-  #192), evidence label deployed: with one open organizer page, `wrangler tail`
-  counts the organizer API requests during each `stopping` window, repeated
-  until at least 15 minutes of `stopping` are counted; at most 1 a minute plus
-  the first page load. Record the date and version.
+- [ ] A first organizer notice and an unavailable message, sent on Staging, read
+  on the captain's handset without awkward wraps at LINE's Medium and Large font
+  sizes (#399, moved from #152), evidence label live provider.
 
 ## While Staging is live
 

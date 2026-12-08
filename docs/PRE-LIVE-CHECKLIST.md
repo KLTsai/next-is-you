@@ -50,6 +50,8 @@ provider).
 ## Before Staging goes live
 
 Staging is used by the captain alone. No family member is invited to it.
+#399 makes Staging live: it owns the Staging LINE setup, the restore rehearsal,
+the switch itself and the checks right after it (split from #129, 2026-12-08).
 
 - [x] #134: an invitee who does not confirm within a minute is no longer deleted.
   Evidence: PR #161; live provider on Staging, 2026-11-22 (#134).
@@ -112,8 +114,11 @@ Staging is used by the captain alone. No family member is invited to it.
 - [ ] #137: at most 5 retries of an unknown LINE outcome, and the monthly-limit
   `429` handled.
 - [ ] #138: a visit ends when its clinic ends.
-- [ ] #130: the real reason a Start or daily recheck fails (built through #144
-  and its slices).
+- [ ] #130, organizer side: the real reason a Start or daily recheck fails
+  (built through #144 and its slices). The family per-reason wording is a gate
+  before Production (#400, captain 2026-12-08).
+- [ ] #143: every organizer action has a specific error text and a browser
+  journey, slices A, B and C (captain, 2026-12-08).
 - [x] #139: the agreed words on screen. Here because #160, and through it #142,
   builds on its texts. Evidence: PR #268 and PR #275, fixture/mock and local
   integration (#139).
@@ -128,16 +133,30 @@ Staging is used by the captain alone. No family member is invited to it.
   Developing mode, with the captain as a tester) and Messaging API channel
   ([ADR 0004](adr/0004-staging-has-its-own-line-provider.md)). Its organizer
   allowlist and captain LINE ID are set for that provider.
-- [ ] **Restore rehearsal on Staging**, evidence label deployed. It starts from a
-  send gate that already holds state and a manual interruption, as production's
-  has since 2026-10-27:
+- [ ] **Restore rehearsal on Staging, part 1** (#399), evidence label deployed.
+  It starts from a send gate that already holds state and a manual interruption,
+  as production's has since 2026-10-27:
   1. an interruption alert reaches the captain;
-  2. the captain resumes sending;
+  2. the captain resumes sending.
+
+  Steps 3 to 7 run right after the switch (below): while Staging is not live,
+  every visit stays a draft, the ledger fingerprint leaves drafts out, and a
+  draft cannot be stopped, so a restore changes nothing the gate checks.
+- [ ] Only NTUH Main (`ntuh-main`) is offered.
+
+## Right after Staging goes live
+
+These need a running visit, a send in flight or a visit `stopping`, so they
+cannot run before the switch. They run while the captain is still the only
+recipient, and #399 closes when they pass (captain, 2026-12-08).
+
+- [ ] **Restore rehearsal on Staging, part 2** (#399), evidence label deployed:
   3. a restore point is recorded;
-  4. a synthetic visit is created;
+  4. a synthetic visit is started, with the captain as the only recipient;
   5. D1 is restored with Time Travel;
   6. sending is interrupted automatically, a second alert arrives, and the
-     captain resumes again;
+     captain resumes again; still-valid running visits carry on from a fresh
+     read;
   7. a visit is stopped and its deletion 48 hours later is confirmed.
 - [ ] **Organizer page walkthrough on Staging**, evidence label live provider.
   By hand on desktop Chrome, iPhone Safari and Android Chrome: real devices, not
@@ -160,7 +179,11 @@ Staging is used by the captain alone. No family member is invited to it.
      not covered by LINE's toolbar, and a resume takes two presses.
 
   Record for each: browser and version, device and OS version, date.
-- [ ] Only NTUH Main (`ntuh-main`) is offered.
+- [ ] Organizer requests while a visit is stopping (#399, carried over from
+  #192), evidence label deployed: with one open organizer page, `wrangler tail`
+  counts the organizer API requests during each `stopping` window, repeated
+  until at least 15 minutes of `stopping` are counted; at most 1 a minute plus
+  the first page load. Record the date and version.
 
 ## While Staging is live
 
@@ -226,6 +249,8 @@ Staging is used by the captain alone. No family member is invited to it.
     it are not sent.
   - Edge cases (passed, check-in order, unavailable source, number gone from the
     list) are covered by fixtures.
+- [ ] #400: each visit-day problem has its own family message wording, read on
+  the captain's handset on Staging (captain, 2026-12-08).
 - [ ] #131: the security baseline, grilled after #22 passes and finished before
   Production goes live, because release day invites family members.
 - [ ] Production's LINE setup: its Official Account and Messaging API channel

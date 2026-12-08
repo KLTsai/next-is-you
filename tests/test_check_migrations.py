@@ -188,10 +188,10 @@ def test_a_new_migration_with_a_risk_header_passes(tmp_path: Path) -> None:
     check_migrations.main(directory)
 
 
-def _migrations_with_visits_check_edited(tmp_path: Path, old: str, new: str) -> Path:
+def _migrations_with_a_check_edited(tmp_path: Path, old: str, new: str) -> Path:
     directory = tmp_path / "migrations"
     shutil.copytree(ROOT / "migrations", directory)
-    rebuild = directory / "0011_visit_ended_state.sql"
+    rebuild = directory / "0012_attention_reasons.sql"
     text = rebuild.read_text(encoding="utf-8")
     assert old in text
     rebuild.write_text(text.replace(old, new, 1), encoding="utf-8")
@@ -200,7 +200,7 @@ def _migrations_with_visits_check_edited(tmp_path: Path, old: str, new: str) -> 
 
 def test_a_visits_check_missing_a_source_read_reason_fails(tmp_path: Path) -> None:
     """#256: the table's CHECK and the backend reason list are one vocabulary."""
-    directory = _migrations_with_visits_check_edited(
+    directory = _migrations_with_a_check_edited(
         tmp_path, "'card_not_found', 'substitute_doctor'", "'substitute_doctor'"
     )
 
@@ -211,9 +211,21 @@ def test_a_visits_check_missing_a_source_read_reason_fails(tmp_path: Path) -> No
 def test_a_visits_check_with_an_unknown_source_read_reason_fails(
     tmp_path: Path,
 ) -> None:
-    directory = _migrations_with_visits_check_edited(
+    directory = _migrations_with_a_check_edited(
         tmp_path, "'clinic_not_started'))", "'clinic_not_started', 'new_reason'))"
     )
 
     with pytest.raises(SystemExit, match="unknown \\['new_reason'\\]"):
+        check_migrations.main(directory)
+
+
+def test_a_cancel_cause_check_missing_a_confirmed_mismatch_fails(
+    tmp_path: Path,
+) -> None:
+    """#393: the causes a return to draft records are the backend's codes."""
+    directory = _migrations_with_a_check_edited(
+        tmp_path, "'clinic_cancelled', 'doctor_moved',", "'clinic_cancelled',"
+    )
+
+    with pytest.raises(SystemExit, match="missing \\['doctor_moved'\\]"):
         check_migrations.main(directory)

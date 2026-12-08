@@ -349,16 +349,21 @@ async def test_nothing_is_ever_superseded_when_an_earlier_reminder_is_unsent() -
 
 
 @pytest.mark.asyncio
-async def test_recovery_digest_detects_previous_observed_number_difference() -> None:
+async def test_recovery_digest_detects_a_changed_organizer_notice_reason() -> None:
+    # A notice is sent once per reason, so its reason is part of what was sent.
     database = LocalD1()
     gate = make_gate(database)
     await seed(gate, patient_number=85)
-    await observe_tick(gate, 12, "2026-09-27T13:00:00Z")
-
+    database.connection.execute(
+        "INSERT INTO outbound_events (id, visit_id, recipient_id, event_kind, "
+        "retry_key, payload_json, outcome, created_at, attention_reason) VALUES "
+        "('n1', 'v1', 'r1', 'first_notice', 'key-n1', '{}', 'accepted', "
+        "'2026-09-27T00:00:00Z', 'clinic_cancelled')"
+    )
     repository = VisitRepository(CloudflareD1Store(database))
     baseline = await repository.scheduler_ledger_digest()
     database.connection.execute(
-        "UPDATE visits SET near_prev_observed_number = 70 WHERE id = 'v1'"
+        "UPDATE outbound_events SET attention_reason = 'doctor_moved' WHERE id = 'n1'"
     )
     assert await repository.scheduler_ledger_digest() != baseline
 
@@ -1023,7 +1028,7 @@ async def test_a_ledger_mismatch_is_reported_as_a_send_interruption() -> None:
 
     # Something outside the system's control changed what it has sent.
     database.connection.execute(
-        "UPDATE visits SET near_prev_observed_number = 70 WHERE id = 'v1'"
+        "UPDATE visits SET near_last_current_number = 70 WHERE id = 'v1'"
     )
     held = await tick(gate, "2026-09-27T13:01:00Z")
 

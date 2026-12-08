@@ -355,9 +355,9 @@ def test_a_warning_the_cap_stops_is_reported_for_that_recipient_only(scope):
     assert decision.cap_blocked == ("family-a",)
 
 
-def test_skipped_reminders_and_legacy_near_rows_do_not_count_toward_the_cap(scope):
+def test_skipped_reminders_and_organizer_notices_do_not_count_toward_the_cap(scope):
     stored = (
-        tuple(("family-a", "near", "accepted") for _ in range(10))
+        tuple(("family-a", "first_notice", "accepted") for _ in range(10))
         + (("family-a", "passed", "skipped"),) * 1
         + tuple(
             ("family-a", kind, "accepted")

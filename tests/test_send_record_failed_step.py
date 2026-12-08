@@ -504,7 +504,8 @@ async def test_a_refused_stop_that_recovered_an_interrupted_send(
     database, gate = await running()
     await interrupt_a_send(gate)
     async with organizer(database, gate) as http:
-        await create_draft(http, database)
+        # Not the running visit's number: no two open visits share an appointment.
+        await create_draft(http, database, patient_number=99)
         draft_id = database.connection.execute(
             "SELECT id FROM visits WHERE state = 'draft'"
         ).fetchone()[0]
@@ -679,7 +680,7 @@ async def test_start_fails_after_starting_the_visit(
 # A change made outside the gate still interrupts sending.
 
 
-CHANGE = "UPDATE visits SET near_prev_observed_number = 70 WHERE id = 'v1'"
+CHANGE = "UPDATE visits SET near_last_current_number = 70 WHERE id = 'v1'"
 
 
 @pytest.mark.asyncio

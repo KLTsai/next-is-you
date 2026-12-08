@@ -13,6 +13,7 @@ import pytest
 from local_d1 import LocalStore
 from next_is_you import visit_lifecycle
 from next_is_you.persistence import VisitRepository
+from next_is_you.storage import iso_utc
 from visit_states import (
     SEEDED_AT,
     add_draft,
@@ -501,7 +502,7 @@ async def end_for(repository: VisitRepository, reason: str, at: datetime) -> Non
 
 async def seed_reminders(store: LocalStore, repository: VisitRepository) -> None:
     """Four reminders of the running visit: pending, unknown, accepted, failed."""
-    for kind in ("near", "unavailable", "passed", "checked_in"):
+    for kind in ("check_in_soon", "unavailable", "passed", "checked_in"):
         assert await store_reminder(repository, kind) == 1
     for kind, outcome in (
         ("unavailable", "unknown"),
@@ -525,7 +526,7 @@ async def test_ending_a_visit_cancels_its_pending_and_unknown_reminders(
     await end_for(repository, reason, NOW if reason == "organizer_stopped" else CUTOFF)
 
     assert outcomes(store) == {
-        "near": ("cancelled", reason),
+        "check_in_soon": ("cancelled", reason),
         "unavailable": ("cancelled", reason),
         "passed": ("accepted", None),
         "checked_in": ("failed", None),
@@ -534,12 +535,39 @@ async def test_ending_a_visit_cancels_its_pending_and_unknown_reminders(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["organizer_stopped", "day_over"])
+async def test_ending_a_visit_records_when_each_reminder_was_cancelled(
+    reason: str,
+) -> None:
+    # The day-over step runs after the cutoff it dates the end with: the cancel
+    # time is when the step ran.
+    at = NOW if reason == "organizer_stopped" else CUTOFF + timedelta(minutes=5)
+    store, repository = await visit_in("active")
+    await seed_reminders(store, repository)
+
+    await end_for(repository, reason, at)
+
+    times = {
+        row["event_kind"]: row["cancelled_at"]
+        for row in store.connection.execute(
+            "SELECT event_kind, cancelled_at FROM outbound_events"
+        )
+    }
+    assert times == {
+        "check_in_soon": iso_utc(at),
+        "unavailable": iso_utc(at),
+        "passed": None,
+        "checked_in": None,
+    }
+
+
+@pytest.mark.asyncio
 async def test_a_stop_waiting_for_a_send_cancels_nothing_until_the_visit_ends() -> None:
     store, repository = await visit_in("stopping")
     store.connection.execute(
         "INSERT INTO outbound_events (id, visit_id, recipient_id, event_kind, "
         "retry_key, payload_json, outcome, created_at) VALUES "
-        "('e2', 'v1', 'r1', 'near', 'k2', '{}', 'pending', '2026-09-27T00:00:00Z')"
+        "('e2', 'v1', 'r1', 'check_in_soon', 'k2', '{}', 'pending', '2026-09-27T00:00:00Z')"
     )
     before = outcomes(store)
 
@@ -548,7 +576,7 @@ async def test_a_stop_waiting_for_a_send_cancels_nothing_until_the_visit_ends() 
 
     settle(store)
     assert await repository.lifecycle.finalize_stops(NOW) == 1
-    assert outcomes(store)["near"] == ("cancelled", "organizer_stopped")
+    assert outcomes(store)["check_in_soon"] == ("cancelled", "organizer_stopped")
 
 
 @pytest.mark.asyncio
@@ -556,11 +584,11 @@ async def test_another_visits_reminders_are_not_cancelled() -> None:
     store, repository = await visit_in("active", recipient_ids=("r1",))
     await add_draft(store, visit_id="v2", recipient_ids=("r1",), patient_number=86)
     assert await repository.lifecycle.start("v2", NOW)
-    assert await store_reminder(repository, "near", visit_id="v2") == 1
+    assert await store_reminder(repository, "check_in_soon", visit_id="v2") == 1
 
     assert await repository.lifecycle.stop("v1", NOW) == "ended"
 
-    assert outcomes(store) == {"near": ("pending", None)}
+    assert outcomes(store) == {"check_in_soon": ("pending", None)}
 
 
 # The 48-hour deletion counts from ended-at, never from the reason (#361)

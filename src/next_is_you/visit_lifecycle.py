@@ -30,6 +30,11 @@ STATES = (DRAFT, ACTIVE, STOPPING, ENDED)
 ORGANIZER_STOPPED = EndReason.ORGANIZER_STOPPED.value
 DAY_OVER = EndReason.DAY_OVER.value
 
+# The one cancel cause that is neither an end reason nor a confirmed mismatch: a
+# running visit's unsent message that the latest usable read no longer supports
+# (ADR 0009). #294 writes it; the schema admits it already.
+READ_NO_LONGER_SUPPORTS = "read_no_longer_supports"
+
 # A running visit holds the one running slot and keeps the tick coming.
 RUNNING_STATES = (ACTIVE, STOPPING)
 
@@ -212,6 +217,7 @@ class VisitLifecycle:
                 _DAY_OVER,
                 str(row["id"]),
                 visit_cutoff(date.fromisoformat(str(row["visit_date"]))),
+                cancelled_at=now,
             )
             for row in rows
         ]
@@ -263,20 +269,27 @@ class VisitLifecycle:
 
     async def _finish(self, ending: _Ending, visit_id: str, ended_at: datetime) -> int:
         """Run one visit's end step. Answers 1 if it ended the visit, else 0."""
-        end_changes, _ = await self._store.batch(self._end(ending, visit_id, ended_at))
+        end_changes, _ = await self._store.batch(
+            self._end(ending, visit_id, ended_at, cancelled_at=ended_at)
+        )
         return end_changes
 
     def _end(
-        self, ending: _Ending, visit_id: str, ended_at: datetime
+        self,
+        ending: _Ending,
+        visit_id: str,
+        ended_at: datetime,
+        cancelled_at: datetime,
     ) -> tuple[Statement, Statement]:
         """The end step: the only statements that end a visit, run as one batch.
 
         The first sets the state, the end reason, the ended clock and the 48-hour
         deletion time. The second cancels every reminder of the visit that is
-        still `pending` or `unknown`, with the end reason as its cause, so nothing
-        reaches the family after the visit ended. It cancels only once the visit
-        is `ended`, so a stop still waiting for a send cancels nothing. What
-        every end must also do belongs here.
+        still `pending` or `unknown`, with the end reason as its cause and the time
+        it was cancelled, so nothing reaches the family after the visit ended. A
+        day-over visit is dated with its cutoff, which is earlier than that time.
+        It cancels only once the visit is `ended`, so a stop still waiting for a
+        send cancels nothing. What every end must also do belongs here.
         """
         waiting = f" AND {_NO_SEND_IN_FLIGHT}" if ending.waits_for_sends else ""
         end = Statement(
@@ -289,11 +302,12 @@ class VisitLifecycle:
         cancel = Statement(
             f"""UPDATE outbound_events
             SET outcome = 'cancelled',
-                cancel_cause = (SELECT end_reason FROM visits WHERE id = ?)
+                cancel_cause = (SELECT end_reason FROM visits WHERE id = ?),
+                cancelled_at = ?
             WHERE visit_id = ? AND outcome IN ('pending', 'unknown')
             AND EXISTS (
                 SELECT 1 FROM visits WHERE id = ? AND state = '{ENDED}'
             )""",
-            (visit_id, visit_id, visit_id),
+            (visit_id, iso_utc(cancelled_at), visit_id, visit_id),
         )
         return end, cancel

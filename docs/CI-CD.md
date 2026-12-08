@@ -711,8 +711,9 @@ Do not edit an applied migration, not even to add comments.
 A migration that rewrites what the send gate's scheduler ledger digest covers
 (the non-draft visits and their state columns) leaves the digest stored in the
 Durable Object out of step, and the next tick holds sending with a ledger
-mismatch. `0011` is one: Promote it only while production holds no non-draft
-visit. If sending is held with a ledger mismatch anyway, the captain checks the
+mismatch. `0011` and `0012` are two: Promote them only while production holds no
+non-draft visit. `0012` also fails to apply if two draft or running visits share
+a hospital, date, session, clinic and patient number. If sending is held with a ledger mismatch anyway, the captain checks the
 visits and releases the hold with the existing reconciliation resume
 (`POST /api/organizer/scheduler/resume` with `{"reconciled":true}`, see
 [Stop, failure recovery and rollback](HTTPS-SERVICE.md#stop-failure-recovery-and-rollback)).
@@ -775,7 +776,8 @@ An agent asks once per phase. Every command that writes names
 6. **Compare.** Take `after.json` with the same snapshot command and run
    `uv run python scripts/migration-rehearsal/compare.py before.json after.json <migration file name>`.
    It passes only if that migration was applied between the snapshots, every
-   row is unchanged and `PRAGMA foreign_key_check` is empty. Leave the
+   row is unchanged (or changed as `compare.py` expects of that migration) and
+   `PRAGMA foreign_key_check` is empty. Leave the
    `rehearsal-` rows for later checks: they never reach production, and the
    next seed deletes them before it inserts its own, so they need no manual
    delete.

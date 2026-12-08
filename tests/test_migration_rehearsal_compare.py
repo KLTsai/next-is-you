@@ -108,3 +108,30 @@ def test_the_ended_state_migration_passes_with_its_expected_row_changes() -> Non
     assert rehearsal_compare.compare(before, after, migration) == [
         "visits: 1 row(s) missing or changed, +0 in count"
     ]
+
+
+def test_the_attention_reason_migration_passes_with_its_expected_row_changes() -> None:
+    migration = "0012_attention_reasons.sql"
+    before = _snapshot(["0011_visit_ended_state.sql"])
+    after = _snapshot(["0011_visit_ended_state.sql", migration])
+    before[3]["results"] = [{"id": "v1", "near_prev_observed_number": 70}]
+    before[5]["results"] = [
+        {"id": "e-near", "event_kind": "near"},
+        {"id": "e-passed", "event_kind": "passed"},
+    ]
+    after[3]["results"] = [{"id": "v1", "version": 1}]
+    after[5]["results"] = [
+        {
+            "id": "e-passed",
+            "event_kind": "passed",
+            "cancelled_at": None,
+            "attention_reason": None,
+        }
+    ]
+
+    assert rehearsal_compare.compare(before, after, migration) == []
+
+    after[5]["results"] = []
+    assert rehearsal_compare.compare(before, after, migration) == [
+        "outbound_events: 1 row(s) missing or changed, -1 in count"
+    ]

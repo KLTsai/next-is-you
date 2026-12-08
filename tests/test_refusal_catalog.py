@@ -21,6 +21,7 @@ import pytest
 
 from next_is_you.refusal_catalog import (
     ATTENTION_REASONS,
+    CONFIRMED_MISMATCHES,
     END_REASONS,
     START_REFUSAL_CODES,
     SOURCE_READ_REASONS,
@@ -186,6 +187,9 @@ def test_no_code_name_is_in_two_catalog_kinds():
         "attention reason": set(ATTENTION_REASONS),
         "source-read reason": set(SOURCE_READ_REASONS),
         "end reason": set(END_REASONS),
+        # Not attention reasons of the catalog until #394 gives them texts, but
+        # their names are stored from #393 on.
+        "confirmed mismatch": set(CONFIRMED_MISMATCHES) - set(ATTENTION_REASONS),
     }
     names = list(kinds)
     for i, first in enumerate(names):

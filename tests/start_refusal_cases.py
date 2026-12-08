@@ -72,7 +72,9 @@ def current_number_only_registration(
     return SYNTHETIC_ID, synthetic_entry(SyntheticSource(outcome))
 
 
-async def seed_draft(journey: Any, visit_id: str, case: StartRefusalCase) -> None:
+async def seed_draft(
+    journey: Any, visit_id: str, case: StartRefusalCase, patient_number: int = 85
+) -> None:
     visits = VisitRepository(journey.database)
     await visits.create_draft(
         visit_id=visit_id,
@@ -81,7 +83,7 @@ async def seed_draft(journey: Any, visit_id: str, case: StartRefusalCase) -> Non
         department_code="OPH",
         clinic_code=case.clinic_code,
         clinic_session="afternoon",
-        patient_number=85,
+        patient_number=patient_number,
         now=case.now,
     )
     assert await visits.add_recipient(visit_id, RECIPIENT_ID, case.now)
@@ -89,7 +91,8 @@ async def seed_draft(journey: Any, visit_id: str, case: StartRefusalCase) -> Non
 
 def another_visit_is_running(journey: Any, case: StartRefusalCase) -> None:
     async def run_another() -> None:
-        await seed_draft(journey, RUNNING_ID, case)
+        # Another number: no two open visits share an appointment.
+        await seed_draft(journey, RUNNING_ID, case, patient_number=86)
         visits = VisitRepository(journey.database)
         assert await visits.lifecycle.start(RUNNING_ID, case.now)
 

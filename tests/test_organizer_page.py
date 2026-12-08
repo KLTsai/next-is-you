@@ -12,6 +12,7 @@ visits they added and never count all of them.
 from __future__ import annotations
 
 import json
+import itertools
 import re
 import subprocess
 import threading
@@ -457,19 +458,24 @@ def test_the_department_date_and_session_fields_are_named_by_their_names_alone(
 
 # Success
 
+# The rehearsal Worker keeps every saved draft, and no two open visits share an
+# appointment, so each test that saves one takes its own patient number.
+SAVED_NUMBERS = (str(number) for number in itertools.count(101))
+
 
 def test_saving_a_draft_shows_the_result_and_keeps_the_scroll_position(organizer):
     organizer.open("ended")
     drafts = organizer.page.locator("#saved-drafts-list article")
     before = drafts.count()
-    organizer.fill_visit_form()
+    number = next(SAVED_NUMBERS)
+    organizer.fill_visit_form(number)
     with organizer.keeps_scroll_position(organizer.button("建立草稿")) as save:
         organizer.press(save)
         organizer.expect_status("草稿已建立。建立草稿不會開始追蹤或傳送通知。")
         expect(drafts).to_have_count(before + 1)
         expect(organizer.button("建立草稿")).to_be_enabled()
     organizer.press(organizer.button("展開草稿"))
-    expect(drafts.last).to_contain_text("88")
+    expect(drafts.filter(has_text=number)).to_have_count(1)
     expect(organizer.field("patient_number")).to_have_value("")
 
 
@@ -716,7 +722,7 @@ def test_a_failed_invitation_says_so_and_the_next_invitation_works(organizer):
 
 def test_a_failed_save_says_so_and_the_next_save_works(organizer):
     organizer.open("ended")
-    entered = organizer.enter_everything()
+    entered = organizer.enter_everything(next(SAVED_NUMBERS))
     with organizer.failing("POST", "/api/organizer/visits"):
         organizer.press(organizer.button("建立草稿"))
         organizer.expect_status(REQUEST_FAILED_TEXT)

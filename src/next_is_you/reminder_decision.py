@@ -32,6 +32,9 @@ REMINDER_KINDS = (
     "left_list",
     "left_list_not_checked_in",
 )
+# Organizer notices are stored beside the reminders but are not reminders: they
+# never count toward the cap (#152 writes them).
+ORGANIZER_NOTICE_KINDS = ("first_notice", "final_notice", "recovery_notice")
 # Reminders of these kinds and the unavailable message together, per recipient and
 # visit. It counts reminders, never LINE retries, and not the skipped ones. The
 # database enforces it too.
@@ -114,7 +117,7 @@ class StoredReminders:
         return sum(
             1
             for kind, outcomes in self._outcomes.get(recipient_id, {}).items()
-            if kind != "near"  # legacy rows; #147 drops them
+            if kind not in ORGANIZER_NOTICE_KINDS
             for outcome in outcomes
             if outcome != "skipped"
         )

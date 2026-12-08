@@ -27,6 +27,7 @@ SECTIONS = (
 
 
 ENDED_MIGRATION = "0011_visit_ended_state.sql"
+ATTENTION_MIGRATION = "0012_attention_reasons.sql"
 _END_REASON = {"stopped": "organizer_stopped", "expired": "day_over"}
 
 
@@ -34,8 +35,12 @@ def _expected_after(name: str, rows: list[dict], migration: str) -> list[dict]:
     """The rows a table should hold after `migration`, from its rows before.
 
     Every migration keeps rows as they were, except 0011 (#360), which merges
-    `stopped` and `expired` into `ended` and renames `stopped_at`.
+    `stopped` and `expired` into `ended` and renames `stopped_at`, and 0012
+    (#393), which deletes the `near` reminders with their previous observed
+    number and adds columns.
     """
+    if migration == ATTENTION_MIGRATION:
+        return _after_attention_reasons(name, rows)
     if migration != ENDED_MIGRATION:
         return rows
     if name == "visits":
@@ -52,6 +57,22 @@ def _expected_after(name: str, rows: list[dict], migration: str) -> list[dict]:
         return expected
     if name == "outbound_events":
         return [{**row, "cancel_cause": None} for row in rows]
+    return rows
+
+
+def _after_attention_reasons(name: str, rows: list[dict]) -> list[dict]:
+    if name == "visits":
+        return [
+            {k: v for k, v in row.items() if k != "near_prev_observed_number"}
+            | {"version": 1}
+            for row in rows
+        ]
+    if name == "outbound_events":
+        return [
+            {**row, "cancelled_at": None, "attention_reason": None}
+            for row in rows
+            if row["event_kind"] != "near"
+        ]
     return rows
 
 
@@ -92,7 +113,7 @@ def main() -> None:
     if problems:
         raise SystemExit("\n".join(["Rehearsal FAILED:", *problems]))
     print(
-        f"Rehearsal passed: {migration} applied, every row unchanged, no foreign key violation."
+        f"Rehearsal passed: {migration} applied, every row as expected, no foreign key violation."
     )
 
 

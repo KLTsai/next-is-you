@@ -99,7 +99,7 @@ async def test_a_stop_refused_as_held_answers_503(route: str) -> None:
     async with message_in_flight(gate):
         # Changed outside the gate, so the send record no longer matches.
         database.connection.execute(
-            "UPDATE visits SET near_prev_observed_number = 70 WHERE id = 'v1'"
+            "UPDATE visits SET near_last_current_number = 70 WHERE id = 'v1'"
         )
 
         answer = await stop(database, gate, route)

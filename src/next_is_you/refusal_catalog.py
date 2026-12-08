@@ -128,3 +128,18 @@ class EndReason(StrEnum):
 
 
 END_REASONS: frozenset[str] = frozenset(m.value for m in EndReason)
+
+
+class ConfirmedMismatch(StrEnum):
+    """The attention reasons that say the hospital confirms a clinic cannot happen.
+
+    Also the cancel causes of the messages a return to draft cancels (#148). #394
+    raises them and adds them to `ATTENTION_REASONS` with their texts.
+    """
+
+    NOT_SCHEDULED = "clinic_not_scheduled"
+    CANCELLED = "clinic_cancelled"
+    MOVED = "doctor_moved"
+
+
+CONFIRMED_MISMATCHES: frozenset[str] = frozenset(m.value for m in ConfirmedMismatch)

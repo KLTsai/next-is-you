@@ -14,7 +14,7 @@ Notices to an organizer are not reminders: they do not count toward the cap.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable, Mapping, Sequence, get_args
+from typing import Iterable, Mapping, Sequence
 
 from next_is_you.domain import ClinicScope, NumberState, QueueObservation
 from next_is_you.read_verdict import JudgedRead, reads_current_number
@@ -56,7 +56,7 @@ CHECK_IN_SOON_WITHIN = 10
 BEING_SEEN = "being_seen"
 _STORED_KIND = {BEING_SEEN: PASSED}
 NOT_CHECKED_IN_STATES = ("not_checked_in", "first_visit")
-NUMBER_STATES: tuple[str, ...] = get_args(NumberState)
+BEING_SEEN_STATE = "in_consultation"
 UNAVAILABLE_TEXT = "目前無法取得診間候診進度，請留意現場叫號。"
 
 
@@ -72,8 +72,13 @@ def reminder_text(
 
     `kind` is a checked-in reminder, (a), (b) or `BEING_SEEN`. Every message starts
     with the clinic and the patient number. 已叫最大號 is named only when the read
-    reports one, and always in (a). The checked-in kinds name `ahead`.
+    reports one; (a) always names it, so it needs one. The checked-in kinds name
+    `ahead`, so they need it.
     """
+    if kind in CHECKED_IN_KINDS and ahead is None:
+        raise ValueError(f"{kind} needs the people ahead")
+    if kind == CHECK_IN_SOON and highest_called is None:
+        raise ValueError(f"{kind} needs the highest called")
     head = f"{clinic}：{patient_number} 號"
     called = f"已叫最大號 {highest_called}，" if highest_called is not None else ""
     if kind == CHECK_IN_SOON:
@@ -188,7 +193,7 @@ def session_highest_called(observation: QueueObservation | None) -> int | None:
 
 
 def after_page_understood(
-    progress: QueueObservation | None, own_status: NumberState | None = None
+    progress: QueueObservation | None, own_status: NumberState | None
 ) -> ReminderDecision:
     """A page was read and understood but names no number: nothing is owed.
 
@@ -339,7 +344,7 @@ def decide_reminders(
                     ahead=ahead,
                     highest_called=(
                         highest_shown
-                        if message in (CHECK_IN_SOON, PASSED)
+                        if message == CHECK_IN_SOON
                         else observation.highest_called_number
                     ),
                 ),
@@ -385,7 +390,7 @@ def _due(
         if highest_called > patient_number:
             due.append(PASSED)
         return due
-    if own == "in_consultation" and previous_own in NOT_CHECKED_IN_STATES:
+    if own == BEING_SEEN_STATE and previous_own in NOT_CHECKED_IN_STATES:
         return [BEING_SEEN]
     return []
 

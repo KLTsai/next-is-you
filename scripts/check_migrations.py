@@ -16,8 +16,8 @@ from next_is_you.refusal_catalog import (  # noqa: E402
     SOURCE_READ_REASONS,
     SOURCE_READ_STATUSES,
 )
+from next_is_you.domain import NUMBER_STATES  # noqa: E402
 from next_is_you.reminder_decision import (  # noqa: E402
-    NUMBER_STATES,
     ORGANIZER_NOTICE_KINDS,
     REMINDER_KINDS,
 )

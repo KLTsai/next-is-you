@@ -403,11 +403,11 @@ def test_a_highest_called_from_the_frozen_state_is_not_shown(scope):
     stale = replace(observation(scope, 85, highest=27), called_in_session=False)
 
     assert decide(scope, stale, current=state()).highest_called is None
-    assert after_page_understood(stale).highest_called is None
+    assert after_page_understood(stale, None).highest_called is None
 
 
 def test_an_understood_page_without_a_number_ends_the_unusable_run():
-    decision = after_page_understood(None)
+    decision = after_page_understood(None, None)
 
     assert decision.reminders == ()
     assert decision.memory == ReminderMemory(0)
@@ -417,7 +417,7 @@ def test_an_understood_page_without_a_number_ends_the_unusable_run():
 def test_an_understood_page_keeps_its_highest_called_for_the_organizer(scope):
     page = observation(scope, 85, highest=27)
 
-    assert after_page_understood(page).highest_called == 27
+    assert after_page_understood(page, None).highest_called == 27
 
 
 def test_a_start_read_ends_the_unusable_run(scope):
@@ -435,7 +435,7 @@ def test_a_skipped_read_with_a_page_ends_a_run_of_unusable_reads(scope):
         ReadSkipped("blank_after_call", progress=page),
         current=state(unusable=2),
     )
-    assert decision == after_page_understood(page)
+    assert decision == after_page_understood(page, None)
     assert decision.memory == ReminderMemory(0)
     assert decision.highest_called == 27
 

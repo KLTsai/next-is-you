@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import StrEnum
-from typing import Literal, Protocol
+from typing import Literal, Protocol, get_args
 
 
 # A hospital id is a key in the hospital registry; the registry owns which ids
@@ -80,6 +80,7 @@ class ClinicScope:
 
 
 NumberState = Literal["not_checked_in", "first_visit", "checked_in", "in_consultation"]
+NUMBER_STATES: tuple[str, ...] = get_args(NumberState)
 CallKind = Literal["sequential", "passed", "exam", "senior", "check_in"]
 
 

@@ -129,11 +129,13 @@ async def test_being_seen_after_a_not_checked_in_read_sends_its_message_once():
 
 @pytest.mark.asyncio
 async def test_a_skipped_read_that_lists_the_number_records_its_status():
-    gate, repository, after = await run_ticks(
+    _, repository, after = await run_ticks(not_started("first_visit"))
+    assert after[0] == []
+    assert (await repository.reminder_state("v1")).memory.own_status == "first_visit"
+
+    _, repository, after = await run_ticks(
         not_started("first_visit"), listing("in_consultation", 35)
     )
-
-    assert after[0] == []
     assert after[1] == [("r1", "passed")]
 
 

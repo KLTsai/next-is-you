@@ -22,6 +22,7 @@ from next_is_you.ntuh_reader import (
     PageRequest,
 )
 from next_is_you.persistence import CloudflareD1Store, Statement, VisitRepository
+from next_is_you.reminder_decision import ReminderDecision, ReminderMemory
 from ntuh_reads import (
     ListRead,
     card,
@@ -363,10 +364,12 @@ def preflight_now() -> datetime:
 async def active_visit(database, gate, visit_id="d1", patient=28):
     repository = await seed_ntuh(database, gate, visit_id, patient)
     assert await repository.lifecycle.start(visit_id, taipei(14, 59))
-    assert await repository.update_observation(
+    # What Start stores for a read that showed 25 as the highest called.
+    await repository.commit_reminders(
         visit_id,
-        current_number=25,
+        ReminderDecision((), ReminderMemory(), 25),
         observed_at=taipei(14, 59),
+        now=taipei(14, 59),
     )
     assert await repository.set_source_read(visit_id, "usable", "none")
 

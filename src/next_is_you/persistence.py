@@ -412,26 +412,6 @@ class VisitRepository:
         )
         return rows[0] if rows else None
 
-    async def update_observation(
-        self, visit_id: str, *, current_number: int | None, observed_at: datetime
-    ) -> bool:
-        """Record the number shown for a running visit, apart from its reminders.
-
-        `near_last_current_number` is a legacy name the column keeps (#391): the
-        reminder commit stores the highest called (已叫最大號) in it (#331).
-        """
-        return (
-            await self._store.execute(
-                Statement(
-                    """UPDATE visits SET near_last_current_number = ?,
-                        latest_observed_at = ?
-                    WHERE id = ? AND state = 'active'""",
-                    (current_number, iso_utc(observed_at), visit_id),
-                )
-            )
-            == 1
-        )
-
     async def commit_reminders(
         self,
         visit_id: str,
@@ -451,7 +431,8 @@ class VisitRepository:
         value stays in the `outcome` CHECK and `notification_count` until #247's
         migration settles it.
         The highest called the read showed (`decision.highest_called`) is stored with it;
-        a read with none leaves the stored one.
+        a read with none leaves the stored one. Its column keeps the legacy name
+        `near_last_current_number` (#391).
         Returns the number of reminders stored.
         """
         statements: list[Statement] = []

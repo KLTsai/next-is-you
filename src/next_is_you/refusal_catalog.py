@@ -73,7 +73,11 @@ START_REFUSAL_CODES = MappingProxyType(
     }
 )
 
-ATTENTION_REASONS: frozenset[str] = frozenset()
+# The attention reasons a visit can carry, in the order they are shown (#130).
+# The one place that order lives.
+ATTENTION_REASON_PRIORITY: tuple[str, ...] = ()
+
+ATTENTION_REASONS: frozenset[str] = frozenset(ATTENTION_REASON_PRIORITY)
 
 
 class SourceReadStatus(StrEnum):

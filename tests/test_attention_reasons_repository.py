@@ -1,0 +1,191 @@
+"""A visit's attention reasons, through `VisitRepository` (#394).
+
+Fixture/mock evidence: LocalD1 with every migration applied, no network. Reasons
+are read back only through `attention_reasons()`. A reason no code raises yet
+(such as `line_monthly_limit`, #137) is written straight into the table.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import date, datetime, timezone
+
+import pytest
+
+from local_d1 import LocalStore
+from next_is_you.attention_reasons import AttentionReason
+from next_is_you.persistence import VisitRepository
+
+NOW = datetime(2026, 11, 25, 2, 0, tzinfo=timezone.utc)
+
+
+async def a_draft(repository: VisitRepository, visit_id: str = "v1") -> None:
+    await repository.create_draft(
+        visit_id=visit_id,
+        hospital="ntuh-main",
+        visit_day=date(2026, 11, 27),
+        department_code="OPH",
+        clinic_code="11/總醫師/普通門診",
+        clinic_session="morning",
+        patient_number=42 if visit_id == "v1" else 43,
+        now=NOW,
+    )
+
+
+async def a_repository() -> tuple[LocalStore, VisitRepository]:
+    store = LocalStore()
+    for recipient_id in ("r1", "r2"):
+        store.connection.execute(
+            """INSERT INTO recipients (id, line_subject, display_name, consented_at,
+            friendship_checked_at, created_at)
+            VALUES (?, ?, 'Synthetic', '2026-11-25T00:00:00Z',
+            '2026-11-25T00:00:00Z', '2026-11-25T00:00:00Z')""",
+            (recipient_id, f"line-{recipient_id}"),
+        )
+    repository = VisitRepository(store)
+    await a_draft(repository)
+    assert await repository.add_recipient("v1", "r1", NOW)
+    return store, repository
+
+
+def a_stored_reason(
+    store: LocalStore,
+    code: str,
+    detail: str | None = None,
+    *,
+    visit_id: str = "v1",
+    found_at: str = "2026-11-25T02:00:00Z",
+) -> None:
+    store.connection.execute(
+        """INSERT INTO visit_attention_reasons (visit_id, reason, detail, found_at)
+        VALUES (?, ?, ?, ?)""",
+        (visit_id, code, detail, found_at),
+    )
+
+
+async def edit(repository: VisitRepository, recipient_ids=("r1",)) -> bool:
+    return await repository.update_draft(
+        visit_id="v1",
+        hospital="ntuh-main",
+        visit_day=date(2026, 11, 27),
+        department_code="OPH",
+        clinic_code="09/總醫師/普通門診",
+        clinic_session="afternoon",
+        patient_number=42,
+        recipient_ids=recipient_ids,
+        now=NOW,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_visit_with_no_reason_is_not_listed() -> None:
+    _, repository = await a_repository()
+
+    assert await repository.attention_reasons() == {}
+
+
+@pytest.mark.asyncio
+async def test_every_visit_s_reasons_are_read_with_their_details() -> None:
+    store, repository = await a_repository()
+    await a_draft(repository, "v2")
+    a_stored_reason(store, "doctor_moved", '{"room":"09","session":"afternoon"}')
+    a_stored_reason(store, "clinic_cancelled", visit_id="v2")
+
+    assert await repository.attention_reasons() == {
+        "v1": (
+            AttentionReason("doctor_moved", {"room": "09", "session": "afternoon"}),
+        ),
+        "v2": (AttentionReason("clinic_cancelled"),),
+    }
+
+
+@pytest.mark.asyncio
+async def test_codes_outside_the_catalog_sort_by_when_found_then_by_code() -> None:
+    store, repository = await a_repository()
+    a_stored_reason(store, "zz_later", found_at="2026-11-25T03:00:00Z")
+    a_stored_reason(store, "bb_same_time", found_at="2026-11-25T01:00:00Z")
+    a_stored_reason(store, "aa_same_time", found_at="2026-11-25T01:00:00Z")
+
+    reasons = await repository.attention_reasons()
+
+    assert [reason.code for reason in reasons["v1"]] == [
+        "aa_same_time",
+        "bb_same_time",
+        "zz_later",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_code_outside_the_catalog_cannot_be_raised() -> None:
+    _, repository = await a_repository()
+
+    with pytest.raises(ValueError):
+        await repository.raise_attention_reason(
+            "v1", AttentionReason("card_not_found"), now=NOW
+        )
+
+    assert await repository.attention_reasons() == {}
+
+
+@pytest.mark.asyncio
+async def test_clearing_the_confirmed_mismatch_keeps_other_classes() -> None:
+    store, repository = await a_repository()
+    await a_draft(repository, "v2")
+    a_stored_reason(store, "clinic_cancelled")
+    a_stored_reason(store, "line_monthly_limit")
+    a_stored_reason(store, "clinic_cancelled", visit_id="v2")
+
+    await repository.clear_confirmed_mismatch("v1")
+
+    assert await repository.attention_reasons() == {
+        "v1": (AttentionReason("line_monthly_limit"),),
+        "v2": (AttentionReason("clinic_cancelled"),),
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_setup_change_clears_every_reason_of_that_visit() -> None:
+    store, repository = await a_repository()
+    await a_draft(repository, "v2")
+    a_stored_reason(store, "clinic_cancelled")
+    a_stored_reason(store, "line_monthly_limit")
+    a_stored_reason(store, "clinic_cancelled", visit_id="v2")
+
+    assert await edit(repository) is True
+
+    assert await repository.attention_reasons() == {
+        "v2": (AttentionReason("clinic_cancelled"),)
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_refused_setup_change_clears_nothing() -> None:
+    store, repository = await a_repository()
+    a_stored_reason(store, "clinic_cancelled")
+
+    assert await edit(repository, recipient_ids=("nobody",)) is False
+
+    assert await repository.attention_reasons() == {
+        "v1": (AttentionReason("clinic_cancelled"),)
+    }
+
+
+@pytest.mark.asyncio
+async def test_the_setup_change_and_the_clear_are_one_write() -> None:
+    """The database refusing the clear leaves the clinic as it was."""
+    store, repository = await a_repository()
+    a_stored_reason(store, "clinic_cancelled")
+    store.connection.execute(
+        """CREATE TRIGGER refuse_clear BEFORE DELETE ON visit_attention_reasons
+        BEGIN SELECT RAISE(ABORT, 'refused'); END"""
+    )
+
+    with pytest.raises(sqlite3.IntegrityError):
+        await edit(repository)
+
+    visit = await repository.get_visit("v1")
+    assert visit is not None
+    assert (visit["clinic_code"], visit["clinic_session"]) == (
+        "11/總醫師/普通門診",
+        "morning",
+    )

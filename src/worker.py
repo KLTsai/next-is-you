@@ -55,6 +55,7 @@ from next_is_you.schedule_reader_client import (
     ReaderWorkerSchedule,
 )
 from next_is_you.visit_lifecycle import can_correct
+from next_is_you.visit_view import organizer_visit_view
 from next_is_you.refusal_catalog import (
     START_REFUSAL_CODES,
     START_REFUSAL_FALLBACK,
@@ -438,51 +439,9 @@ def create_app(
         gate = _send_gate(request)
         sending_interrupted = gate is not None and await gate.sending_interrupted()
         rows = await repository.organizer_visits()
-        grouped: dict[str, dict[str, Any]] = {}
-        for row in rows:
-            visit_id = str(row["id"])
-            state = str(row["state"])
-            item = grouped.setdefault(
-                visit_id,
-                {
-                    "id": visit_id,
-                    "hospital": str(row["hospital"]),
-                    "date": str(row["visit_date"]),
-                    "department_code": str(row["department_code"]),
-                    "clinic_code": str(row["clinic_code"]),
-                    "session": str(row["clinic_session"]),
-                    "state": state,
-                    "end_reason": row["end_reason"],
-                    "observation": {
-                        "highest_called": row["near_last_current_number"],
-                        "checked_at": row["latest_observed_at"],
-                    },
-                    "source_read": {
-                        "status": str(row["latest_source_read_status"]),
-                        "reason": str(row["latest_source_read_reason"]),
-                    },
-                    "notification": {
-                        "count": int(row["notification_count"] or 0),
-                        "accepted": int(row["accepted_count"] or 0),
-                        "issues": int(row["issue_count"] or 0),
-                    },
-                    "recipients": [],
-                },
-            )
-            item["patient_number"] = int(row["patient_number"])
-            source_url = progress_link(str(row["hospital"]))
-            if source_url is not None:
-                item["source_url"] = source_url
-            if row["recipient_id"] is not None:
-                item["recipients"].append(
-                    {
-                        "id": str(row["recipient_id"]),
-                        "display_name": str(row["display_name"]),
-                    }
-                )
         return JSONResponse(
             {
-                "visits": list(grouped.values()),
+                "visits": organizer_visit_view(rows),
                 "sending_interrupted": sending_interrupted,
                 "is_captain": actor.is_captain,
                 # Empty until #160 and #179 fill it with the send interruption

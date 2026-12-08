@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -10,7 +10,9 @@ from next_is_you.domain import (
     NumberState,
     NumberStatus,
     QueueObservation,
+    ReadSkipped,
 )
+from next_is_you.read_verdict import judged_read
 from next_is_you.reminder_decision import (
     ReminderMemory,
     ReminderState,
@@ -71,6 +73,8 @@ def state(
 
 
 CLINIC = "台大內科 07診"
+# The time of the pages `observation` builds, so a read is as fresh as the scheduler judges it.
+READ_AT = datetime(2026, 9, 27, 13, 0, tzinfo=timezone(timedelta(hours=8)))
 
 
 def decide(scope, read, recipients=("family-a",), *, patient=85, current=None):
@@ -78,7 +82,7 @@ def decide(scope, read, recipients=("family-a",), *, patient=85, current=None):
         expected_scope=scope,
         clinic=CLINIC,
         patient_number=patient,
-        observation=read,
+        read=judged_read(read, scope, READ_AT),
         recipients=recipients,
         state=current or state(),
     )
@@ -419,3 +423,35 @@ def test_a_start_read_ends_the_unusable_run(scope):
     assert decision.reminders == ()
     assert decision.memory == ReminderMemory(0)
     assert decision.highest_called == 27
+
+
+def test_a_skipped_read_with_a_page_ends_a_run_of_unusable_reads(scope):
+    page = observation(scope, None, numbers=(), highest=27)
+    read = judged_read(ReadSkipped("blank_after_call", progress=page), scope, READ_AT)
+    decision = decide_reminders(
+        expected_scope=scope,
+        clinic=CLINIC,
+        patient_number=85,
+        read=read,
+        recipients=("family-a",),
+        state=state(unusable=2),
+    )
+    assert decision == after_page_understood(page)
+    assert decision.memory == ReminderMemory(0)
+    assert decision.highest_called == 27
+
+
+@pytest.mark.parametrize("reason", ["not_due", "clinic_not_started"])
+def test_a_skipped_read_without_a_page_decides_nothing(scope, reason):
+    read = judged_read(ReadSkipped(reason), scope, READ_AT)
+    assert (
+        decide_reminders(
+            expected_scope=scope,
+            clinic=CLINIC,
+            patient_number=85,
+            read=read,
+            recipients=("family-a",),
+            state=state(unusable=2),
+        )
+        is None
+    )

@@ -393,25 +393,21 @@ while, so the messages between them only grow (`schedule_wire.py`).
 | A deploy of one Worker looks wrong | The Worker that deployed. A reader deploy resets only the reader's object, a main deploy only the main Worker's. |
 | The captain's usage page | Both Workers count against the same account (`usage.yml`). |
 
-### Staging's copy of the 內科 page (#365, time-boxed)
+### The stored page read
 
-To measure the store step without a request to NTUH, Staging has a third Worker,
-`next-is-you-staging-copy-source` (`copy-source-worker.staging.jsonc`), with no public
-URL, serving the committed #205 capture of the 內科 schedule page. The Staging reader
-reaches it through a service binding (`SCHEDULE_COPY_SOURCE`), and a cron on the reader
-(every 15 minutes) starts one read of it: the object `ntuh-main:MED` fetches the page, stores it
+The object `ntuh-main:<department>` fetches the department's schedule page, stores it
 in rows of about 1 MiB, then scans it in steps of at most 128 KiB, one invocation per step
-(#366, [ADR 0008](adr/0008-clinic-schedule-reader-runs-in-its-own-worker.md)). Each read prints one `schedule_page_read` line with the
-bytes, rows, chunk count and sizes, and `Content-Encoding`. Local workerd (2026-12-06, local integration, not the Free plan's limit): the 內科 capture
-costs about 27 ms of `workerd` CPU per read (22.6 to 52.6 ms raw), net of an empty request,
-with the stream read in 64 KiB BYOB reads (121 chunks of 39,180 to 65,536 bytes, no
-`Content-Encoding`), stored as 8 rows of 7,903,500 bytes. The default reader took about
-85 ms for 1,930 chunks. About 27 ms is roughly 3 times the 10 ms bar, mostly the SQLite
-write and byte copies (#340, `research/store-step-byob-measure-2026-12-06.md`), so the
-Staging figure may need the captain's decision on #346 (R2 is the fallback). Open the reader Worker's logs
-or `npx wrangler tail next-is-you-staging-reader`; the CPU is on the invocation. CI deploys
-the copy source before the reader; Promote never does. Remove the binding, the cron and
-the Worker once #346's figures are recorded (the pre-live checklist holds the guard).
+(#366, [ADR 0008](adr/0008-clinic-schedule-reader-runs-in-its-own-worker.md)). Each store
+prints one `schedule_page_read` line with the bytes, rows, chunk count and sizes, and
+`Content-Encoding`; open the reader Worker's logs or `npx wrangler tail` on that Worker,
+where the CPU is on the invocation. Local workerd (2026-12-06, local integration, not the
+Free plan's limit): the 內科 capture costs about 27 ms of `workerd` CPU per store (22.6 to
+52.6 ms raw), net of an empty request, with the stream read in 64 KiB BYOB reads (121
+chunks of 39,180 to 65,536 bytes, no `Content-Encoding`), stored as 8 rows of 7,903,500
+bytes. The default reader took about 85 ms for 1,930 chunks
+(`research/store-step-byob-measure-2026-12-06.md`). The Staging figures and the accepted
+exceptions are recorded in #346 and the pre-live checklist. The copy of the 內科 capture
+that Staging measured them on, and the reader's cron, are removed from the repository (#395).
 
 ## Local proof before any remote action
 

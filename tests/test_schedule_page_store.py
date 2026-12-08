@@ -1,36 +1,31 @@
 """The store step of a clinic schedule page read (#365, ADR 0008).
 
 Fixture/mock evidence. The hospital is a scripted source and the Durable
-Object's SQLite storage is sqlite3 in memory. The reader object is driven
-through its public `store_page_rpc`, the call the Staging cron makes.
+Object's SQLite storage is sqlite3 in memory. The step is driven through
+`PageReader`, which the reader object calls for it.
 """
 
 from __future__ import annotations
 
 import asyncio
-import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from next_is_you.ntuh_reader import SCHEDULE_PATH, FetchedPage
 from next_is_you.schedule_page_store import PageReader, PageStore, loop_deadline
-from next_is_you.schedule_reader_worker import ClinicScheduleReader
 from local_do_sql import LocalSql
 from ntuh_captures_support import CAPTURES
 from ntuh_reader_support import FakeSource, StreamedPage
-from send_gate_support import LocalContext, LocalDurableStorage
 
 NOW = datetime(2026, 12, 7, 3, 0, tzinfo=timezone.utc)
 MED_CAPTURE = CAPTURES / "schedule_med_2026-11-25_1015.html"
 
 
-def _object(source, sql: LocalSql | None = None) -> ClinicScheduleReader:
-    worker = ClinicScheduleReader(LocalContext(LocalDurableStorage()), {})
-    worker.fetcher = source
-    worker.open_sql = lambda _: sql or LocalSql()
-    worker.deadline = loop_deadline
-    return worker
+def _object(source, sql: LocalSql | None = None) -> PageReader:
+    return PageReader(
+        PageStore(sql or LocalSql()), source, lambda: NOW, deadline=loop_deadline
+    )
 
 
 def _body(size: int) -> bytes:
@@ -43,8 +38,8 @@ def _in_chunks(body: bytes, size: int) -> StreamedPage:
     )
 
 
-async def _store(worker: ClinicScheduleReader) -> dict:
-    return json.loads(await worker.store_page_rpc("ntuh-main", "MED"))
+async def _store(reader: PageReader) -> dict:
+    return (await reader.read("MED")).figures()
 
 
 @pytest.mark.asyncio

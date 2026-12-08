@@ -78,9 +78,9 @@ the switch itself and the checks right after it (split from #129, 2026-12-08).
   10 ms figure and the accepted exceptions below.
   A reader forced over its memory limit leaves a running tick untouched: fixture/mock
   (#342, #355). Its deployed check was waived by the captain on 2026-12-04, because
-  Staging is not live (#352); the waiver covers the isolation check only. Since #365
-  the Staging reader reads a copy of the 內科 capture through a service binding, so a
-  synthetic page can reach it there, and the store step's CPU is measured on Staging.
+  Staging is not live (#352); the waiver covers the isolation check only. From #365
+  to #395 the Staging reader read a copy of the 內科 capture through a service
+  binding, and the store step's CPU was measured on it.
   #340 (local workerd) measured the single streamed read at 25 to 48.5 ms on 眼科
   and 81.1 to 152.5 ms on 內科, so the read needs bounded steps (#346, decided
   2026-12-03: the organizer page drives each step for Start and the picker, an
@@ -93,12 +93,12 @@ the switch itself and the checks right after it (split from #129, 2026-12-08).
   when every measured invocation ends with outcome `ok` and no `exceededCpu`;
   the figures are still recorded. A page-driven 內科 read completes within
   Start's 30 s, measured end to end (#368 local, #242 Staging).
-- [ ] #365: before Staging goes live, the copy source binding (`SCHEDULE_COPY_SOURCE`),
-  the cron and the `next-is-you-staging-copy-source` Worker are gone from the Staging
-  reader config (`reader-worker.staging.jsonc`, `copy-source-worker.staging.jsonc`),
-  because otherwise Start would check against a stale copy. Remove them once #346's
-  Staging figures are recorded; they are (2026-12-07), and #395 removes them.
-  Evidence label deployed.
+- [ ] #365: before Staging goes live, the deployed Staging has neither the copy
+  source nor the reader's cron, because otherwise Start would check against a
+  stale copy. #395 removed both from the repository once #346's Staging figures
+  were recorded (2026-12-07). Left to check: the
+  `next-is-you-staging-copy-source` Worker is deleted, and the Staging reader
+  shows no cron trigger. Evidence label deployed.
 - [x] #192: an open organizer page stays within the Free plan's daily limits
   around the clock, for Staging and Production together. Evidence: PR #322,
   fixture/mock (at most 1,500 requests in 24 hours from one open page; the daily

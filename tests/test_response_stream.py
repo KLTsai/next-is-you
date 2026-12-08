@@ -1,24 +1,17 @@
-"""The Staging copy source's fetcher and the cron's read (#365).
+"""The streamed read of a JavaScript response body (#365).
 
-Fixture/mock evidence. The service binding is a fake whose responses have the
-shape of a JavaScript `Response`: a status, headers, and a body read by chunk.
+Fixture/mock evidence. The response is a fake with the shape of a JavaScript
+`Response`: a status, headers, and a body read by chunk.
 """
 
 from __future__ import annotations
 
-import json
 import sys
 import types
 
 import pytest
 
-from next_is_you.ntuh_reader import (
-    SELECTOR_PATH,
-    FetchedPage,
-    PageRequest,
-    schedule_page_request,
-)
-from next_is_you.schedule_copy_source import CopySourceFetcher, read_copy_once
+from next_is_you.ntuh_reader import FetchedPage, page_from_response
 
 
 class _Buffer:
@@ -112,35 +105,17 @@ class _Response:
         self.body = _Body(chunks)
 
 
-class _Source:
-    def __init__(self, response: _Response) -> None:
-        self.response = response
-        self.urls: list[str] = []
-
-    async def fetch(self, url: str) -> _Response:
-        self.urls.append(url)
-        return self.response
-
-
 async def _chunks(page: FetchedPage) -> list[bytes]:
     assert page.stream is not None
     return [chunk async for chunk in page.stream]
 
 
 @pytest.mark.asyncio
-async def test_the_schedule_get_reads_the_copy_and_reports_what_the_stream_delivered() -> (
-    None
-):
-    source = _Source(_Response(200, [b"ab", b"cde"], {"Content-Encoding": "gzip"}))
+async def test_a_streamed_page_reports_what_the_stream_delivered() -> None:
+    response = _Response(200, [b"ab", b"cde"], {"Content-Encoding": "gzip"})
 
-    async def hospital(request):
-        raise AssertionError("a request to the hospital")
+    page = await page_from_response(response, stream=True)
 
-    page = await CopySourceFetcher(source, hospital)(schedule_page_request("MED"))
-
-    assert source.urls == [
-        "https://copy-source.invalid/schedule_med_2026-11-25_1015.html"
-    ]
     assert (page.status, page.encoding) == (200, "gzip")
     assert await _chunks(page) == [b"ab", b"cde"]
 
@@ -149,13 +124,8 @@ async def test_the_schedule_get_reads_the_copy_and_reports_what_the_stream_deliv
 async def test_the_body_is_read_in_64_kib_buffers_that_are_reused() -> None:
     big = bytes(range(256)) * 600  # 153,600 bytes
     response = _Response(200, [big])
-    source = _Source(response)
 
-    async def hospital(request):
-        raise AssertionError("a request to the hospital")
-
-    page = await CopySourceFetcher(source, hospital)(schedule_page_request("MED"))
-    chunks = await _chunks(page)
+    chunks = await _chunks(await page_from_response(response, stream=True))
 
     assert b"".join(chunks) == big
     assert [len(c) for c in chunks] == [65_536, 65_536, 22_528]
@@ -165,51 +135,10 @@ async def test_the_body_is_read_in_64_kib_buffers_that_are_reused() -> None:
 @pytest.mark.asyncio
 async def test_an_unfinished_read_cancels_the_body() -> None:
     response = _Response(200, [b"ab", b"cde"])
-    page = await CopySourceFetcher(_Source(response), None)(
-        schedule_page_request("MED")
-    )
+    page = await page_from_response(response, stream=True)
     assert page.stream is not None
 
     await anext(page.stream)
     await page.stream.aclose()
 
     assert response.body._reader.cancelled
-
-
-@pytest.mark.asyncio
-async def test_any_other_request_still_goes_where_it_went() -> None:
-    source = _Source(_Response(200, []))
-    seen: list[PageRequest] = []
-
-    async def hospital(request):
-        seen.append(request)
-        return FetchedPage(200, "selector")
-
-    request = PageRequest(f"{SELECTOR_PATH}?vHospCode=T0")
-    page = await CopySourceFetcher(source, hospital)(request)
-
-    assert (page.body, seen, source.urls) == ("selector", [request], [])
-
-
-@pytest.mark.asyncio
-async def test_the_cron_reads_the_copy_only_where_the_binding_exists() -> None:
-    names: list[str] = []
-
-    class Stub:
-        async def store_page_rpc(self, hospital, department):
-            return json.dumps({"hospital": hospital, "department": department})
-
-    class Namespace:
-        def getByName(self, name):
-            names.append(name)
-            return Stub()
-
-    assert await read_copy_once({"CLINIC_SCHEDULE_READER": Namespace()}) is None
-    assert names == []
-
-    answer = await read_copy_once(
-        {"CLINIC_SCHEDULE_READER": Namespace(), "SCHEDULE_COPY_SOURCE": object()}
-    )
-
-    assert names == ["ntuh-main:MED"]
-    assert json.loads(answer) == {"hospital": "ntuh-main", "department": "MED"}

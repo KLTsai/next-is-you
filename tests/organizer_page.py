@@ -647,10 +647,10 @@ class OrganizerPage:
             "form": self.form_values(),
         }
 
-    def enter_everything(self) -> dict:
+    def enter_everything(self, patient_number: str = "88") -> dict:
         """Fill in every field without saving; returns what is now entered."""
         self.field("member_label").fill("媽媽")
-        self.fill_visit_form()
+        self.fill_visit_form(patient_number)
         entered = self.entered()
         assert entered["member_label"] == "媽媽"
         form = dict(entered["form"])
@@ -659,11 +659,11 @@ class OrganizerPage:
         assert form["date"] == visit_day()
         assert form["clinic_code"] == CLINIC
         assert form["session"] == "afternoon"
-        assert form["patient_number"] == "88"
+        assert form["patient_number"] == patient_number
         assert form["recipient_ids"] == RECIPIENT_ID
         return entered
 
-    def fill_visit_form(self) -> None:
+    def fill_visit_form(self, patient_number: str = "88") -> None:
         department = self.field("department_code")
         department.select_option(
             department.locator("option").last.get_attribute("value")
@@ -672,7 +672,7 @@ class OrganizerPage:
         expect(self.field("clinic_code")).to_be_visible()
         self.field("clinic_code").fill(CLINIC)
         self.field("session").select_option("afternoon")
-        self.field("patient_number").fill("88")
+        self.field("patient_number").fill(patient_number)
         self.field("recipient_ids").check()
 
     # Scrolling

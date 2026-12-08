@@ -547,7 +547,11 @@ class SystemSendGate(_DurableObjectBase):
         if match.kind is MatchKind.SESSION_NOT_OFFERED:
             # The stored draft stays exactly as it is.
             return {"error": RefusalCode.SESSION_NOT_OFFERED}
-        if match.kind in (MatchKind.NOT_SCHEDULED, MatchKind.CANCELLED):
+        if match.kind in (
+            MatchKind.NOT_SCHEDULED,
+            MatchKind.MOVED,
+            MatchKind.CANCELLED,
+        ):
             await repository.set_source_read(
                 visit_id, "scope_mismatch", "scope_mismatch"
             )

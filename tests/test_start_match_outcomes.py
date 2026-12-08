@@ -44,6 +44,14 @@ OUTCOMES = {
         {"error": "doctor_not_scheduled"},
         ("scope_mismatch", "scope_mismatch"),
     ),
+    # The doctor's one clinic that day is in room 03, not 99 (#392).
+    "moved": (
+        "99/合成醫師甲/角膜",
+        None,
+        True,
+        {"error": "doctor_not_scheduled"},
+        ("scope_mismatch", "scope_mismatch"),
+    ),
     "cancelled": (
         "07/合成醫師丙/教學門診",
         None,

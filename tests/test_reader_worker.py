@@ -293,6 +293,30 @@ def test_the_wire_keeps_every_field_of_a_match_and_a_roster() -> None:
     assert wire.decode_match(wire.encode_answer(match)) == match
 
 
+MOVED = ClinicMatch(
+    MatchKind.MOVED, moved_room="03", moved_session=ClinicSession.AFTERNOON
+)
+
+
+def test_a_moved_answer_keeps_its_room_and_session_over_the_wire() -> None:
+    assert wire.decode_match(wire.encode_answer(MOVED)) == MOVED
+
+
+def test_a_main_worker_from_before_moved_still_reads_it_as_not_scheduled() -> None:
+    # The reader deploys first. The previous client reads `kind` and ignores
+    # fields it does not know, so `kind` must stay one it knows.
+    assert json.loads(wire.encode_answer(MOVED))["kind"] == "not_scheduled"
+
+
+def test_an_answer_from_a_reader_before_moved_is_still_not_scheduled() -> None:
+    # A not scheduled answer as the previous version encodes it.
+    previous = (
+        '{"kind":"not_scheduled","clinic_code":"","reason":"","schedule_end":null,'
+        '"release_time":null,"substitute_doctor":false}'
+    )
+    assert wire.decode_match(previous) == ClinicMatch(MatchKind.NOT_SCHEDULED)
+
+
 @pytest.mark.asyncio
 async def test_the_gate_reads_the_schedule_through_the_binding_and_never_itself() -> (
     None
@@ -365,16 +389,22 @@ def _source_read(database, visit_id: str) -> tuple[str, str]:
 
 
 @pytest.mark.asyncio
-async def test_the_main_worker_records_the_source_status_from_the_readers_answer() -> (
-    None
-):
+@pytest.mark.parametrize(
+    "clinic_code",
+    # 11/26 morning: no card names the first doctor; 張逖文's one card is 03 診.
+    ["99/合成醫師Z/角膜", "05/張逖文/網膜"],
+    ids=["not_scheduled", "moved"],
+)
+async def test_the_main_worker_records_the_source_status_from_the_readers_answer(
+    clinic_code: str,
+) -> None:
     from local_d1 import LocalD1
     from next_is_you.scheduler import OutboxScheduler
 
     database = LocalD1()
     listed = capture_match("oph")
     repository = await _draft(
-        database, "v-gone", "99/合成醫師Z/角膜", listed.visit_date, CAPTURE_NOW
+        database, "v-gone", clinic_code, listed.visit_date, CAPTURE_NOW
     )
     paused = a_paused_service()
     worker = _reader_worker(FakeSource(schedule=streamed(capture_body("oph"))))
@@ -388,8 +418,10 @@ async def test_the_main_worker_records_the_source_status_from_the_readers_answer
     await _step_the_read(worker)
     plan = await scheduler.prepare_tick(CAPTURE_NOW)
 
-    assert plan.drafts_scope_mismatch == 1
+    assert (plan.drafts_rechecked, plan.drafts_scope_mismatch) == (1, 1)
     assert _source_read(database, "v-gone") == ("scope_mismatch", "scope_mismatch")
+    # Checked for the day: a later tick does not ask about it again.
+    assert (await scheduler.prepare_tick(CAPTURE_NOW)).drafts_rechecked == 0
 
 
 @pytest.mark.asyncio

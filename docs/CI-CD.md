@@ -823,7 +823,8 @@ row is data loss only after checking that scheduled cleanup did not remove it:
 - Under a recovery hold, cleanup deletes expired drafts, and nothing else.
 - Without one, it also marks interrupted sends `unknown`, ends visits whose
   stop has settled or whose day is over, deletes ended visits once
-  `delete_after` has passed, and erases withdrawn recipients; their visit recipients and outbound events go with them.
+  `delete_after` has passed, and erases lapsed pending invitees and withdrawn
+  recipients; their visit recipients and outbound events go with them.
 
 | What happened | What to do |
 | --- | --- |

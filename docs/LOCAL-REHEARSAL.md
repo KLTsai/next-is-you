@@ -176,7 +176,7 @@ durable; a blank/reset request counter is not deduplication evidence. UI refresh
 shows the saved lifecycle and notification summary.
 
 Select **停止追蹤**. Expected: pending stop, then **已停止** only after confirmation.
-The ended reminder card keeps the same `看診號碼` row as the saved draft.
+The ended visit card keeps the same `看診號碼` row as the saved draft.
 Further ticks cannot begin a new request for that visit. A request that began
 before Stop may settle before confirmation; Stop is not a retraction of it.
 
@@ -202,7 +202,7 @@ withdrawal and recovery holds remain covered by the existing regression tests;
 you need not provoke these faults or generate new data every manual run.
 
 After 23:59 Taipei time on the appointment date, the next scheduled run ends
-an Active reminder and sends no further notices. An ended reminder is final,
+an Active visit and sends no further notices. An ended visit is final,
 whatever its [end reason](END-REASONS.md): its card offers no correction and no restart, and following the clinic again
 means setting up a new reminder. Confirmed
 **停止追蹤** ends monitoring and all later notifications; a notice already in
@@ -212,7 +212,7 @@ cannot accept new recipients. At least one recipient must remain. When only one
 remains, its Remove button is disabled because reminders need a recipient to keep
 monitoring.
 
-Ended reminders are cleaned up 48 hours after they ended; drafts, 48 hours after
+Ended visits are cleaned up 48 hours after they ended; drafts, 48 hours after
 the appointment cutoff at 23:59 Taipei time. A
 genuinely new fixture journey can use an explicit separate state directory,
 without deleting the old one. Live LINE, hospital access and deployment remain

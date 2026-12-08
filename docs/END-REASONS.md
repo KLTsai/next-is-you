@@ -10,11 +10,15 @@ trigger and sentence here.
 
 | End reason | Trigger | Organizer sentence |
 |---|---|---|
-| `organizer_stopped` | The organizer confirms 停止追蹤. The visit is `stopping` while a LINE request is still in flight, then ends. | 已停止追蹤，不會再發新的 LINE 通知。 |
+| `organizer_stopped` | The organizer presses 停止追蹤. The visit is `stopping` while a LINE request is still in flight, then ends. | 已停止追蹤，不會再發新的 LINE 通知。 |
 | `day_over` | An `active` visit reaches 23:59 Taipei time on its date. The next scheduled run ends it, and records the cutoff as the time it ended. | 看診日期已過 |
 | `number_left_list` | Not built yet ([#169](https://github.com/KLTsai/next-is-you/issues/169)). | Not built yet. |
 | `clinic_quiet` | Not built yet ([#138](https://github.com/KLTsai/next-is-you/issues/138)). | Not built yet. |
 | `recipients_removed` | Not built yet ([#244](https://github.com/KLTsai/next-is-you/issues/244)). | Not built yet. |
+
+During a send interruption no visit is ended or deleted by a scheduled run; both
+wait until sending resumes. A visit whose day ended meanwhile still records the
+cutoff.
 
 The sentences on screen come from `END_REASON_TEXTS` in
 [`frontend/src/refusal-texts.js`](../frontend/src/refusal-texts.js), and the

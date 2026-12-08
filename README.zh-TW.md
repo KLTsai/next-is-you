@@ -59,7 +59,7 @@ Reader 只會保留它實際比對到的欄位（診間、醫師、clinic type�
 以下是在 [Issue #22 實測](https://github.com/KLTsai/next-is-you/issues/22)授權真實啟用後，設計上採行的規則。今日服務不會真的讀取醫院叫號頁，也不會真的發送 LINE 訊息；以下規則描述的是啟用後的預期行為。權威細節請見 [docs/NTUH-READER.md](docs/NTUH-READER.md) 與 [docs/HTTPS-SERVICE.md](docs/HTTPS-SERVICE.md)。
 
 - **抓取節奏。** 每分鐘的 cron 只是給 reader 一次嘗試讀取的機會；每一間門診最多每 2 分鐘讀取官方進度列表一次（NTUH reader 指南中擁有者同意的節奏為 2 到 3 分鐘）。觀測在 2 分鐘內視為「夠新」。暫時性失敗以 1、2、4 分鐘的 backoff 重試，伺服器回傳的 `Retry-After` 會被遵守，上限為 10 分鐘。
-- **僅在看診當天讀取。** 看診當天只會在 [docs/NTUH-READER.md](docs/NTUH-READER.md) 所述的硬編碼支援時段視窗內讀取。該視窗內若找不到符合條件的門診列，會視為無資料，不會因此發送提醒。看診日當天台北時間 23:59 之後，提醒即過期，不再發送通知。
+- **僅在看診當天讀取。** 看診當天只會在 [docs/NTUH-READER.md](docs/NTUH-READER.md) 所述的硬編碼支援時段視窗內讀取。該視窗內若找不到符合條件的門診列，會視為無資料，不會因此發送提醒。看診日當天台北時間 23:59 之後，這筆叫號追蹤即結束，不再發送通知。
 - **觸發條件。** 當官方公告的目前叫號比擁有者的號碼早 1 到 3 號之間（near window 距離為 `1..3`）時，一則接近提醒才成為可寄送候選。
 - **連續接近提醒（[#33](https://github.com/KLTsai/next-is-you/issues/33)，已合併）。** 進入 near window、在 window 內往前或往後移動、或往回移動後再次進入，全部都算一次新的觸發；只有「與上一次排程讀到的號碼相同」才會壓住提醒。重複寄出的提醒文字一律相同。
 - **單次看診上限。** 每位收件人在單一次邏輯看診中最多收到 20 則接近提醒（`NEAR_REMINDER_CAP = 20`）。只有未被取代的提醒才會計入上限；被取代（superseded）而尚未送出的提醒不會占用上限額度。同一位收件人若已有尚未送出的接近提醒，新的接近提醒會取代舊的。
@@ -91,7 +91,7 @@ Reader 只會保留它實際比對到的欄位（診間、醫師、clinic type�
 
 停止或保留：
 
-- **停止一筆追蹤**：在 UI 中打開進行中的叫號追蹤，確認 **停止追蹤**。已在送出途中的通知可能會先完成，才確認停止。詳見 [HTTPS 服務文件的停止與復原段落](docs/HTTPS-SERVICE.md#stop-failure-recovery-and-rollback)。
+- **停止一筆追蹤**：在 UI 中打開進行中的叫號追蹤，按下 **停止追蹤**。已在送出途中的通知可能會先完成，才確認停止。詳見 [HTTPS 服務文件的停止與復原段落](docs/HTTPS-SERVICE.md#stop-failure-recovery-and-rollback)。
 - **保留整個服務**（當系統出現異常時）：captain 登入後，透過已授權的狀態 API 設定 recovery hold。對應的 console 片段在 [HTTPS 服務的停止與復原段落](docs/HTTPS-SERVICE.md#stop-failure-recovery-and-rollback)；recovery hold 會跨 Worker 重啟保留，且必須在任何還原或程式碼 rollback 之前先設定。
 - **部署 rollback**：由 captain 以較早的版本號執行 **Promote**，程序見 [CI/CD 指南的 rollback 段落](docs/CI-CD.md#rollback)。Rollback 只還原程式碼。若 Promote 本身無法使用，再退回 [stop, failure recovery and rollback 段落](docs/HTTPS-SERVICE.md#stop-failure-recovery-and-rollback)中原生的 Wrangler 程序。兩者都只能 rollback 到與目前 schema 及已保留的 SQLite class 相容的版本；rollback 不會逆轉 D1 migration，本 README 刻意不重述完整命令。
 
@@ -199,8 +199,8 @@ Next is you 不是任何醫院的官方服務，與任何醫院也沒有關係�
 Next is you 的設計是盡量少留東西：
 
 - **會儲存什麼：** 邀請紀錄、同意紀錄，以及用於排程與去重複的 outbox events。不會留存任何原始醫院 response body；reader 只保留比對到的欄位（診間、醫師、clinic type、目前叫號）給擁有者草稿指定的那一間門診。
-- **當天截止：** 看診日當天台北時間 23:59 之後，active reminders 會結束（`ended`），不再送出任何通知。
-- **active-data 清理：** 已結束的 reminders 不論[結束原因](docs/END-REASONS.md)，都在結束滿 48 小時後的第一次排程執行時清掉；drafts 則在台北 23:59 截止滿 48 小時後清掉。尚未開通的環境清理照常進行。LINE 通知暫停發送期間只清過期的 drafts，其餘資料等恢復發送後再清。
+- **當天截止：** 看診日當天台北時間 23:59 之後，進行中的叫號追蹤會結束，不再送出任何通知。
+- **active-data 清理：** 已結束的叫號追蹤不論[結束原因](docs/END-REASONS.md)，都在結束滿 48 小時後的第一次排程執行時清掉；drafts 則在台北 23:59 截止滿 48 小時後清掉。尚未開通的環境清理照常進行。LINE 通知暫停發送期間只清過期的 drafts，其餘資料等恢復發送後再清。
 - **移除：** 由設定者直接從通知名單移除家人；本階段沒有收件人自助退出功能。家人被移除後，其紀錄即被刪除。
 - **備份：** 備份保留期與 active-data 清理分開管理；相關部署儲存與備份 gate 詳見 [pre-live checklist](docs/PRE-LIVE-CHECKLIST.md)。
 

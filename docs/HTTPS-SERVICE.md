@@ -407,7 +407,7 @@ chunks of 39,180 to 65,536 bytes, no `Content-Encoding`), stored as 8 rows of 7,
 bytes. The default reader took about 85 ms for 1,930 chunks
 (`research/store-step-byob-measure-2026-12-06.md`). The Staging figures and the accepted
 exceptions are recorded in #346 and the pre-live checklist. The copy of the 內科 capture
-that Staging measured them on, and the reader's cron, are removed (#395).
+that Staging measured them on, and the reader's cron, are removed from the repository (#395).
 
 ## Local proof before any remote action
 

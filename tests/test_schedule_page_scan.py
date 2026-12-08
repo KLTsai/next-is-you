@@ -3,7 +3,7 @@
 Fixture/mock evidence on the committed #205 captures of the hospital's real
 pages (ADR 0006). The Durable Object's SQLite is sqlite3 in memory and the
 hospital is a scripted source. Steps are driven through `PageScanner`, and the
-answers through the reader object's `scan_step_rpc` and `answer_rpc`.
+answers through the reader object's `advance_rpc` and `answer_rpc`.
 """
 
 from __future__ import annotations
@@ -280,25 +280,15 @@ def _worker(body: bytes) -> ClinicScheduleReader:
     return worker
 
 
-async def _read_through_the_object(worker: ClinicScheduleReader) -> str:
-    stored = json.loads(await worker.store_page_rpc("ntuh-main", "MED"))
-    step: int | None = 0
-    while step is not None:
-        answer = json.loads(
-            await worker.scan_step_rpc(
-                json.dumps(
-                    {
-                        "hospital": "ntuh-main",
-                        "read_id": stored["read_id"],
-                        "step": step,
-                        "today": TODAY.isoformat(),
-                    }
-                )
-            )
-        )
-        step = answer["next_step"] if answer["outcome"] == ADVANCED else None
-    assert answer["outcome"] == DONE
-    return stored["read_id"]
+async def _read_through_the_object(worker: ClinicScheduleReader) -> None:
+    """Step the page's read as a waiting page does, until it is done."""
+    request = json.dumps(
+        {"hospital": "ntuh-main", "department_code": "MED", "may_fetch": True}
+    )
+    step = wire.READING
+    while step == wire.READING:
+        step = json.loads(await worker.advance_rpc(request))["read"]
+    assert step == wire.DONE
 
 
 @pytest.mark.parametrize("department", ["med", "oph"])
@@ -307,9 +297,10 @@ async def test_the_three_operations_match_a_whole_page_read(department) -> None:
     body = _capture(department)
     code = department.upper()
     worker = _worker(body)
+    now = datetime(2026, 11, 25, 10, 15, tzinfo=timezone(timedelta(hours=8)))
+    worker.clock = lambda: now
     await _read_through_the_object(worker)
     client = ReaderWorkerSchedule(_Namespace(worker))
-    now = datetime(2026, 11, 25, 10, 15, tzinfo=timezone(timedelta(hours=8)))
     direct = NtuhProgressReader(LocalDurableStorage(), _source(body))
     _, whole = parse_schedule(body.decode("utf-8"), TODAY)
     row = next(r for r in whole.rows if r.visit_date > TODAY and r.status == "")
@@ -331,7 +322,7 @@ async def test_the_three_operations_match_a_whole_page_read(department) -> None:
         expected = await wire.run_operation(direct, operation, query, now)
         assert stored is not None
         assert stored.result == expected, operation
-        assert NOW - timedelta(days=1) < stored.fetched_at
+        assert stored.fetched_at == now
 
 
 @pytest.mark.asyncio

@@ -89,19 +89,6 @@ class ClinicScheduleReader(_DurableObjectBase):
         self._scan: PageScanner | None = None
         self._jobs: RecheckJobs | None = None
 
-    async def store_page_rpc(self, hospital: str, department_code: str) -> str:
-        """Fetch a department's whole schedule page and store it: one bounded step.
-
-        Concurrent calls join one read. The answer is the read's figures as JSON.
-        """
-        try:
-            require_registered(hospital)
-        except Exception:
-            return _dump(wire.UNSUPPORTED)
-        result = await self._page_reader().read(department_code)
-        print(log_line(department_code, result))
-        return _dump(result.figures())
-
     def _page_reader(self) -> PageReader:
         if self._pages is None:
             self._pages = PageReader(
@@ -210,23 +197,6 @@ class ClinicScheduleReader(_DurableObjectBase):
         return wire.encode_answer(
             await wire.run_operation(reader, operation, query, now)
         )
-
-    async def scan_step_rpc(self, request_json: str) -> str:
-        """Scan one step of the stored page: compare-and-advance on (read id, step).
-
-        The request names the read, the step and the Taipei date that resolves
-        the page's `MM/DD`. The answer is the step's outcome as JSON.
-        """
-        try:
-            body = json.loads(request_json)
-            require_registered(str(body["hospital"]))
-            read_id, step_no = str(body["read_id"]), int(body["step"])
-            today = date.fromisoformat(str(body["today"]))
-        except Exception:  # a request or hospital id this version does not know
-            return _dump(wire.UNSUPPORTED)
-        result = self._scanner().step(read_id, step_no, today, self.clock())
-        print(json.dumps({"event": "schedule_page_scan_step"} | result.figures()))
-        return _dump(result.figures())
 
     async def answer_rpc(self, request_json: str) -> str:
         """Answer one `ScheduleReader` operation from the stored complete read.

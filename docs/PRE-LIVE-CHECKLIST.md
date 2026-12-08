@@ -78,9 +78,9 @@ the switch itself and the checks right after it (split from #129, 2026-12-08).
   10 ms figure and the accepted exceptions below.
   A reader forced over its memory limit leaves a running tick untouched: fixture/mock
   (#342, #355). Its deployed check was waived by the captain on 2026-12-04, because
-  Staging is not live (#352); the waiver covers the isolation check only. Since #365
-  the Staging reader reads a copy of the 內科 capture through a service binding, so a
-  synthetic page can reach it there, and the store step's CPU is measured on Staging.
+  Staging is not live (#352); the waiver covers the isolation check only. From #365
+  to #395 the Staging reader read a copy of the 內科 capture through a service
+  binding, and the store step's CPU was measured on it.
   #340 (local workerd) measured the single streamed read at 25 to 48.5 ms on 眼科
   and 81.1 to 152.5 ms on 內科, so the read needs bounded steps (#346, decided
   2026-12-03: the organizer page drives each step for Start and the picker, an

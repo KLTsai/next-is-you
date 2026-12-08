@@ -48,6 +48,10 @@ The former local tickets are [inactive historical records](../docs/archive/ticke
 - [firstmate and Matt Pocock's skills workflow](firstmate-and-matt-skills-workflow.md) (2026-11-18): whether firstmate can implement work defined with `grilling`, `to-spec` and `to-tickets`, and where the two workflows conflict. The captain chose Option A: all phases run in this repository's own session, firstmate for exploration only.
 - [Writing a coding standards document for an AI review agent](coding-standards-doc-practices-2026-11-29.md) (2026-11-29): how long a reviewer-facing standards file should be, how to write each rule, what to leave to linters, how to avoid conflicts with ADRs and `AGENTS.md`, and whether a review agent should fix or only report. Supporting evidence for `CODING_STANDARDS.md`.
 
+## Architecture reviews
+
+- [Architecture review verdicts](architecture-review-2026-12-08.md) (2026-12-08): six deepening candidates from a review of the last 80 commits, through the lens of #394 and #400, with each verdict, its evidence, the corrections to the review's figures, and when to reconsider. Adopted work: a visit view and attention reason methods as #394's first commit, `confirmed_mismatch(match)` in #394 for #148, the judged read passed into the reminder decision as #166's first PR, and #409.
+
 ## Local-only supporting material
 
 The local supporting spec is `research/private/mvp-spec-review-2026-09-27-v2.md`; its supporting and archive index is `research/private/README.md`. Both files exist only in the captain primary checkout. They are ignored and untracked, and are not included in this isolated worktree. Use the index to find the spec and archived supporting material; do not treat either as implementation authority unless an active GitHub issue adopts a requirement.

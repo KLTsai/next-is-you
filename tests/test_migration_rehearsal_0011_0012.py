@@ -13,8 +13,6 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = sorted((ROOT / "migrations").glob("*.sql"))
 REHEARSAL = ROOT / "scripts" / "migration-rehearsal"
-ENDED = "0011_visit_ended_state.sql"
-ATTENTION = "0012_attention_reasons.sql"
 # The check #410 runs on the seeded data: 0012 fails on any duplicate key.
 DUPLICATE_KEYS = """
     SELECT hospital, visit_date, clinic_session, clinic_code, patient_number, COUNT(*) AS n
@@ -28,6 +26,8 @@ _spec = importlib.util.spec_from_file_location(
 )
 rehearsal_compare = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(rehearsal_compare)
+ENDED = rehearsal_compare.ENDED_MIGRATION
+ATTENTION = rehearsal_compare.ATTENTION_MIGRATION
 
 
 def _apply(connection, migration):

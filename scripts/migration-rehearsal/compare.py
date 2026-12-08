@@ -103,14 +103,15 @@ def compare(before: list[dict], after: list[dict], *migrations: str) -> list[str
             if new_rows:
                 problems.append(f"foreign key violations after: {new_rows}")
         else:
+            expected = old_rows
             for migration in migrations:
-                old_rows = _expected_after(name, old_rows, migration)
-            if old_rows == new_rows:
+                expected = _expected_after(name, expected, migration)
+            if expected == new_rows:
                 continue
-            missing = [row for row in old_rows if row not in new_rows]
+            missing = [row for row in expected if row not in new_rows]
             problems.append(
                 f"{name}: {len(missing)} row(s) missing or changed, "
-                f"{len(new_rows) - len(old_rows):+d} in count"
+                f"{len(new_rows) - len(expected):+d} in count"
             )
     return problems
 

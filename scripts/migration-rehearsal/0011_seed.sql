@@ -3,14 +3,14 @@
 -- Staging or local only. Every id starts with `rehearsal-11-` so the rows can be
 -- found and removed afterwards.
 --
--- Seed only while the database is in a recovery hold (see 0008_seed.sql): without
+-- Seed only while the database is under a send interruption (see 0008_seed.sql): without
 -- it the scheduler would settle the in-flight events and the comparison would
 -- report changes that the migrations did not cause.
 --
 -- Both migrations rebuild visits, visit_recipients and outbound_events. Shapes
 -- covered: visits in every state (draft, active, stopping, stopped, expired, with
--- stopped_at set and delete_after derived from it), a stored source-read reason
--- each, drafts with a future expiry, both kinds that exist before 0009 in every
+-- stopped_at set and delete_after derived from it), one visit per stored
+-- source-read reason, drafts with a future expiry, both kinds that exist before 0009 in every
 -- outcome, a visit recipient at the cap of 20 near reminders, the reminder kinds
 -- 0009 added (one skipped), and every nullable column both set and NULL.
 -- For 0012: a draft beside a stopped visit and a running visit beside an expired

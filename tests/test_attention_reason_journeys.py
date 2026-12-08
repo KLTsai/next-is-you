@@ -43,13 +43,13 @@ CORRECTED = ClinicRoster(
 )
 
 
-@pytest.mark.parametrize("case", ATTENTION_REASON_CASES, ids=lambda case: case.code)
-def test_a_draft_card_shows_the_reason_until_the_organizer_corrects_it(
-    monkeypatch, screen: dict, case: AttentionReasonCase
-) -> None:
+def a_rechecked_draft(
+    monkeypatch, case: AttentionReasonCase, roster: ClinicRoster
+) -> Journey:
+    """One draft three days out, after the daily recheck answered about it."""
     hospital = (
         FULL_SCHEDULE_ID,
-        scripted_schedule_entry(case.answer, usable_read, roster=CORRECTED),
+        scripted_schedule_entry(case.answer, usable_read, roster=roster),
     )
     monkeypatch.setitem(hospital_registry.HOSPITAL_REGISTRY, *hospital)
     journey = Journey()
@@ -60,12 +60,21 @@ def test_a_draft_card_shows_the_reason_until_the_organizer_corrects_it(
         code=case.code,
         text=case.text,
         hospital=hospital,
+        clinic_code="02/合成醫師甲/角膜",
         visit_day=taipei_day(3),
         now=journey.now,
     )
     asyncio.run(seed_draft(journey, DRAFT_ID, draft))
     # The daily recheck, in its hours.
     asyncio.run(journey.gate.scheduled_tick(journey.now.isoformat()))
+    return journey
+
+
+@pytest.mark.parametrize("case", ATTENTION_REASON_CASES, ids=lambda case: case.code)
+def test_a_draft_card_shows_the_reason_until_the_organizer_corrects_it(
+    monkeypatch, screen: dict, case: AttentionReasonCase
+) -> None:
+    journey = a_rechecked_draft(monkeypatch, case, CORRECTED)
 
     def steps(page: Page) -> None:
         page.get_by_role("button", name="展開草稿").click()
@@ -87,6 +96,37 @@ def test_a_draft_card_shows_the_reason_until_the_organizer_corrects_it(
         page.get_by_role("button", name="儲存草稿").click()
         expect(card.get_by_role("heading")).to_contain_text("09/合成醫師甲/角膜")
         expect(reasons).to_have_count(0)
+
+    run_in_browser(journey, steps, screen)
+
+    assert asyncio.run(journey.line_requests()) == []
+
+
+def test_adding_a_recipient_while_the_clinic_list_is_unreadable_keeps_the_reason(
+    monkeypatch, screen: dict
+) -> None:
+    """The one way to save a draft whose clinic the hospital no longer offers."""
+    cancelled = ATTENTION_REASON_CASES[1]
+    journey = a_rechecked_draft(
+        monkeypatch, cancelled, ClinicRoster(False, (), "timeout")
+    )
+    journey.database.connection.execute(
+        """INSERT INTO recipients (id, line_subject, display_name, consented_at,
+        friendship_checked_at, active, created_at)
+        VALUES ('second', 'U00000000000000000000000000000002', 'Second family',
+        '2026-09-27T00:00:00Z', '2026-09-27T00:00:00Z', 1, '2026-09-27T00:00:00Z')"""
+    )
+
+    def steps(page: Page) -> None:
+        page.get_by_role("button", name="展開草稿").click()
+        card = page.locator(f'article[aria-labelledby="visit-{DRAFT_ID}"]')
+        card.get_by_role("button", name="修正草稿").click()
+        page.get_by_role("checkbox", name="Second family").check()
+        page.get_by_role("button", name="儲存草稿").click()
+        expect(card).to_contain_text("Second family")
+        expect(card.get_by_role("group", name="需要處理")).to_contain_text(
+            cancelled.text
+        )
 
     run_in_browser(journey, steps, screen)
 

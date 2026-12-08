@@ -819,31 +819,45 @@ class VisitRepository:
         doctor_code: str | None,
         room_code: str | None,
     ) -> bool:
-        """Change a draft's setup, clearing its attention reasons in the same write."""
-        corrected, _ = await self._store.batch(
+        """Change a draft's setup in one write with the reasons it makes stale.
+
+        The reasons speak of one clinic: they go when the hospital, date,
+        department, clinic or session changes, and stay when only the patient
+        number does (captain, 2026-12-08).
+        """
+        clinic = (
+            hospital,
+            visit_day.isoformat(),
+            department_code,
+            clinic_code,
+            clinic_session,
+        )
+        _, corrected = await self._store.batch(
             (
+                # First, while the row still holds the clinic the reasons are about.
+                Statement(
+                    """DELETE FROM visit_attention_reasons WHERE visit_id = ?
+                    AND EXISTS (
+                        SELECT 1 FROM visits WHERE id = ? AND state = 'draft'
+                        AND NOT (hospital IS ? AND visit_date IS ?
+                            AND department_code IS ? AND clinic_code IS ?
+                            AND clinic_session IS ?)
+                    )""",
+                    (visit_id, visit_id, *clinic),
+                ),
                 Statement(
                     """UPDATE visits SET hospital = ?, visit_date = ?, department_code = ?,
                         clinic_code = ?, clinic_session = ?, patient_number = ?,
                         doctor_code = ?, room_code = ?, draft_expires_at = ?
                     WHERE id = ? AND state = 'draft'""",
                     (
-                        hospital,
-                        visit_day.isoformat(),
-                        department_code,
-                        clinic_code,
-                        clinic_session,
+                        *clinic,
                         patient_number,
                         doctor_code,
                         room_code,
                         iso_utc(visit_lifecycle.draft_expiry(visit_day)),
                         visit_id,
                     ),
-                ),
-                Statement(
-                    """DELETE FROM visit_attention_reasons WHERE visit_id = ?
-                    AND EXISTS (SELECT 1 FROM visits WHERE id = ? AND state = 'draft')""",
-                    (visit_id, visit_id),
                 ),
             )
         )

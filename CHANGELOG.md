@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.8.0](https://github.com/KLTsai/next-is-you/compare/v0.7.0...v0.8.0) (2026-12-08)
+
+
+### Features
+
+* cancel a visit's pending reminders with its end reason when it ends ([#381](https://github.com/KLTsai/next-is-you/issues/381)) ([ee8680b](https://github.com/KLTsai/next-is-you/commit/ee8680ba3051363980121194c3b74104755fe578))
+* end a visit in one ended state with its end reason and ended-at ([#375](https://github.com/KLTsai/next-is-you/issues/375)) ([b238841](https://github.com/KLTsai/next-is-you/commit/b238841a7e0440f40e3e66d62bb488676449f805))
+* never reopen an ended visit for correction ([#373](https://github.com/KLTsai/next-is-you/issues/373)) ([008103b](https://github.com/KLTsai/next-is-you/commit/008103bebfc525e9f4438dbd45ffe0e49e2c74db))
+* **reader:** scan the stored clinic schedule page in byte-bounded steps ([#383](https://github.com/KLTsai/next-is-you/issues/383)) ([d541e77](https://github.com/KLTsai/next-is-you/commit/d541e773ae1e1642848df89d89c98ab1abac5dcb))
+* **reader:** Start waits on page-driven clinic schedule read steps ([#397](https://github.com/KLTsai/next-is-you/issues/397)) ([8ae512d](https://github.com/KLTsai/next-is-you/commit/8ae512d2087fbeb2991667f8b51dfe4324119517)), closes [#368](https://github.com/KLTsai/next-is-you/issues/368)
+* **reader:** store clinic schedule page in reader Worker on Staging ([#377](https://github.com/KLTsai/next-is-you/issues/377)) ([3c65b1b](https://github.com/KLTsai/next-is-you/commit/3c65b1b23cc44dbf0ff77e7e3b714be4d37fd595))
+* **reader:** the daily recheck steps its clinic schedule read by alarm ([#369](https://github.com/KLTsai/next-is-you/issues/369)) ([#384](https://github.com/KLTsai/next-is-you/issues/384)) ([6aa0220](https://github.com/KLTsai/next-is-you/commit/6aa0220bf52cf87c6a48f6d52d9f1970cc8440d1))
+* show each ended visit's sentence from an end-reason catalog ([#382](https://github.com/KLTsai/next-is-you/issues/382)) ([509fff1](https://github.com/KLTsai/next-is-you/commit/509fff14207f977045ec43cc36b7da76f07fdbb4))
+
+
+### Bug Fixes
+
+* answer started when Start finds the visit already active ([#386](https://github.com/KLTsai/next-is-you/issues/386)) ([b70e454](https://github.com/KLTsai/next-is-you/commit/b70e454c205e86d2c265272238338b71f37224cd))
+* **frontend:** head the visit list 叫號追蹤清單 instead of 進行中 ([#389](https://github.com/KLTsai/next-is-you/issues/389)) ([014fb93](https://github.com/KLTsai/next-is-you/commit/014fb93d85431a2b15e30f2ff9fcebbef28b636a))
+* **reader:** retry a failed daily recheck on a bounded daytime schedule ([#385](https://github.com/KLTsai/next-is-you/issues/385)) ([dbcb220](https://github.com/KLTsai/next-is-you/commit/dbcb220d2b8a9778df4dcd19ae8450d949c15aaa))
+* save and edit an evening draft without reading the clinic schedule ([#396](https://github.com/KLTsai/next-is-you/issues/396)) ([f278756](https://github.com/KLTsai/next-is-you/commit/f27875629820d04dab1dfd5a438727f45bd9f80a))
+
 ## [0.7.0](https://github.com/KLTsai/next-is-you/compare/v0.6.0...v0.7.0) (2026-12-04)
 
 

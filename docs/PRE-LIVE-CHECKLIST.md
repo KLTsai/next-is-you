@@ -58,8 +58,10 @@ the switch itself and the checks right after it (split from #129, 2026-12-08).
 - [x] #135: a visit started before its day sends on the visit day. Evidence: PR
   #158, fixture/mock; migration 0008 rehearsed on Staging, deployed, 2026-11-21
   (#135). Its organizer-page criterion moved to #154.
-- [ ] #136: the new reminder rules, with the clinic and patient number in every
-  message. Its first step, the CPU measurements, is done (#162, #170).
+- [ ] #136's sub-issues closed: the new reminder rules, with the clinic and patient
+  number in every message. Its first step, the CPU measurements, is done (#162,
+  #170). #136's own live-provider criterion is checked in #22, after the switch,
+  so it is not part of this gate.
 - [ ] The held tick's CPU on Staging, measured again after #163 is deployed (it adds
   a cleanup of reader state to every tick): every Durable Object invocation stays
   at or below 10 ms under `wrangler tail`. #242 owns this gate and measures it.

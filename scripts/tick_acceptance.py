@@ -39,7 +39,7 @@ from typing import Callable, Sequence, TextIO
 DEFAULT_REPO = "KLTsai/next-is-you"
 
 # The evidence labels named in AGENTS.md, in their canonical spelling.
-LABELS = ("fixture/mock", "local integration", "live provider")
+LABELS = ("fixture/mock", "local integration", "deployed", "live provider")
 
 # A task-list item: indentation, bullet, box, then the criterion text.
 BOX = re.compile(r"^(?P<lead>\s*[-*+]\s+\[)(?P<mark>[ xX])(?P<sep>\]\s+)(?P<text>.*)$")

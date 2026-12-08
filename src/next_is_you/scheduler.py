@@ -314,7 +314,7 @@ class OutboxScheduler:
                     draft_id, "unavailable", "no_observation"
                 )
             else:
-                # Not scheduled, or cancelled by the hospital.
+                # Not scheduled, moved, or cancelled by the hospital.
                 await self._visits.set_source_read(
                     draft_id, "scope_mismatch", "scope_mismatch"
                 )

@@ -623,7 +623,9 @@ class NtuhProgressReader:
         the schedule's 診別 and the light table's clinic type use different
         vocabularies. A matched answer carries the canonical clinic code of the
         row found, so a same-day draft can be updated to what monitoring reads.
-        A row marked `停診` or `颱風停診` answers as cancelled by the hospital.
+        A row marked `停診` or `颱風停診` answers as cancelled by the hospital. On
+        a future day, a clinic not on the schedule whose doctor is on exactly one
+        running row of that day answers as moved, with that room and session.
         """
         if query.hospital != HOSPITAL_ID:
             return ClinicMatch(MatchKind.UNAVAILABLE, reason="scope_mismatch")
@@ -724,6 +726,16 @@ class NtuhProgressReader:
             return ClinicMatch(MatchKind.UNAVAILABLE, reason="schema_drift")
         if not live:
             return ClinicMatch(MatchKind.UNAVAILABLE, reason="no_observation")
+        # Moved is said only when certain: a card of the day that did not read
+        # could be a second one of this doctor's.
+        elsewhere = [r for r in live if _norm(r.doctor) == _norm(key.doctor)]
+        whole_day = all(day != query.visit_date for day, _ in schedule.unreadable)
+        if whole_day and len(elsewhere) == 1:
+            return ClinicMatch(
+                MatchKind.MOVED,
+                moved_room=elsewhere[0].room,
+                moved_session=elsewhere[0].session,
+            )
         return ClinicMatch(MatchKind.NOT_SCHEDULED)
 
     async def _list_today_roster(self, department_code: str) -> ClinicRoster:

@@ -10,7 +10,10 @@ that merely failed.
 The two Workers deploy apart and can run different versions for a while, so
 this format only grows: a field is added with a default and never renamed,
 retyped or dropped. A reader that gets an operation or a field it does not know
-answers `{"unsupported": true}` and the client reads that as no observation.
+answers `{"unsupported": true}` and the client reads that as no observation. A
+client cannot decode a match kind it does not know, so a kind that narrows an
+older one crosses as the older `kind` plus new fields: `moved` is
+`not_scheduled` with `moved_room` and `moved_session` (#392).
 """
 
 from __future__ import annotations
@@ -157,13 +160,18 @@ def encode_answer(
             "incomplete": result.incomplete,
         }
     elif isinstance(result, ClinicMatch):
+        moved = result.kind is MatchKind.MOVED
         body = {
-            "kind": result.kind.value,
+            "kind": (MatchKind.NOT_SCHEDULED if moved else result.kind).value,
             "clinic_code": result.clinic_code,
             "reason": result.reason,
             "schedule_end": _iso(result.schedule_end),
             "release_time": _iso(result.release_time),
             "substitute_doctor": result.substitute_doctor,
+            "moved_room": result.moved_room,
+            "moved_session": None
+            if result.moved_session is None
+            else result.moved_session.value,
         }
     elif result is None:
         body = {"sessions": None}
@@ -201,13 +209,16 @@ def decode_match(text: str) -> ClinicMatch | SourceRefused:
     body = json.loads(text)
     if body.get("refused"):
         return SourceRefused()
+    session = body.get("moved_session")
     return ClinicMatch(
-        kind=MatchKind(body["kind"]),
+        kind=MatchKind(body["kind"]) if session is None else MatchKind.MOVED,
         clinic_code=str(body.get("clinic_code", "")),
         reason=str(body.get("reason", "")),
         schedule_end=_date(body.get("schedule_end")),
         release_time=_datetime(body.get("release_time")),
         substitute_doctor=bool(body.get("substitute_doctor", False)),
+        moved_room=str(body.get("moved_room", "")),
+        moved_session=None if session is None else ClinicSession(session),
     )
 
 

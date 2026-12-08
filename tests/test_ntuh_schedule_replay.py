@@ -502,3 +502,89 @@ async def test_a_session_whose_cards_do_not_read_is_still_offered() -> None:
     assert await picker.offered_sessions(query, NOW) == {MORNING, EVENING}
     match = await picker.match_clinic(card_query(EVENING, "01/蔡紫薰/一般眼科"), NOW)
     assert match == ClinicMatch(MatchKind.UNAVAILABLE, reason="schema_drift")
+
+
+# A draft whose clinic is not on the schedule, while the doctor is (#392). Cards
+# read off the 眼科 page. 11/26: 張逖文 has one card (上午, 03 診) and 蔡紫薰 one
+# (下午, 01 診). 11/30: 魏以宣 has a 停診 card (上午, 12 診) and a running one
+# (下午, 12 診).
+def moved(room: str, session: ClinicSession) -> ClinicMatch:
+    return ClinicMatch(MatchKind.MOVED, moved_room=room, moved_session=session)
+
+
+@pytest.mark.asyncio
+async def test_a_doctor_listed_in_another_room_answers_moved_there() -> None:
+    picker, _ = reader(schedule_page("oph"))
+    match = await picker.match_clinic(card_query(MORNING, "05/張逖文/網膜"), NOW)
+    assert match == moved("03", MORNING)
+
+
+@pytest.mark.asyncio
+async def test_a_doctor_listed_in_another_session_answers_moved_there() -> None:
+    picker, _ = reader(schedule_page("oph"))
+    match = await picker.match_clinic(card_query(MORNING, "01/蔡紫薰/普通門診"), NOW)
+    assert match == moved("01", AFTERNOON)
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_card_of_the_doctor_does_not_count_beside_the_running_one() -> (
+    None
+):
+    picker, _ = reader(schedule_page("oph"))
+    match = await picker.match_clinic(
+        MatchQuery("ntuh-main", "OPH", date(2026, 11, 30), MORNING, "05/魏以宣/眼整型"),
+        NOW,
+    )
+    assert match == moved("12", AFTERNOON)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "clinic_code",
+    [
+        # 侯鈞賀 has two cards that morning, 05 診 and 06 診.
+        "03/侯鈞賀/成人斜視與屈調",
+        # 王清泓's one card that day is 停診 (下午, 03 診).
+        "05/王清泓/青光眼",
+        # No card of the day names this doctor, though one name begins like it.
+        "05/張逖/網膜",
+    ],
+    ids=["two_rooms", "only_cancelled", "no_card"],
+)
+async def test_a_doctor_not_on_exactly_one_running_card_is_not_scheduled(
+    clinic_code: str,
+) -> None:
+    picker, _ = reader(schedule_page("oph"))
+    match = await picker.match_clinic(card_query(MORNING, clinic_code), NOW)
+    assert match == ClinicMatch(MatchKind.NOT_SCHEDULED)
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_clinic_stays_cancelled_though_the_doctor_runs_another() -> (
+    None
+):
+    picker, _ = reader(schedule_page("oph"))
+    match = await picker.match_clinic(
+        MatchQuery("ntuh-main", "OPH", date(2026, 11, 30), MORNING, "12/魏以宣/眼整型"),
+        NOW,
+    )
+    assert match == ClinicMatch(MatchKind.CANCELLED)
+
+
+@pytest.mark.asyncio
+async def test_an_evening_draft_on_a_day_with_no_evening_stays_not_offered() -> None:
+    # 蔡紫薰 runs one clinic on 11/26, in the afternoon.
+    picker, _ = reader(schedule_page("oph"))
+    match = await picker.match_clinic(card_query(EVENING, "01/蔡紫薰/普通門診"), NOW)
+    assert match == ClinicMatch(MatchKind.SESSION_NOT_OFFERED)
+
+
+@pytest.mark.asyncio
+async def test_a_card_of_the_day_that_does_not_read_leaves_the_doctor_not_moved() -> (
+    None
+):
+    # The unreadable card (蔡紫薰's, 下午, 01 診) could be a second one of 張逖文's,
+    # so one card read is not proof of one card listed.
+    picker, _ = reader(unreadable(schedule_page("oph"), "蔡紫薰 | 01 診"))
+    match = await picker.match_clinic(card_query(MORNING, "05/張逖文/網膜"), NOW)
+    assert match == ClinicMatch(MatchKind.NOT_SCHEDULED)

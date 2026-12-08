@@ -2,7 +2,7 @@
 
 Fixture/mock evidence. The hospital is a scripted source and the Durable
 Object's SQLite storage is sqlite3 in memory. The reader object is driven
-through its public `store_page_rpc`, the call the Staging cron makes.
+through its public `store_page_rpc`.
 """
 
 from __future__ import annotations

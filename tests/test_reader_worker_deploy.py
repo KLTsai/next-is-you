@@ -66,48 +66,30 @@ def test_the_reader_worker_has_no_d1_no_route_and_no_live_switch(
     assert config["name"] != _config(main)["name"]
 
 
-def test_only_the_staging_reader_has_the_copy_source_binding_and_the_cron() -> None:
-    staging = _config("reader-worker.staging.jsonc")
-    production = _config("reader-worker.production.jsonc")
-    source = _config("copy-source-worker.staging.jsonc")
-
-    assert staging["services"] == [
-        {"binding": "SCHEDULE_COPY_SOURCE", "service": source["name"]}
-    ]
-    assert len(staging["triggers"]["crons"]) == 1
-    for name in ("services", "triggers"):
-        assert name not in production
-    assert "SCHEDULE_COPY_SOURCE" not in json.dumps(production)
-
-
-def test_the_copy_source_worker_has_no_public_url_and_serves_one_capture() -> None:
-    config = _config("copy-source-worker.staging.jsonc")
-
-    assert config["workers_dev"] is False and config["preview_urls"] is False
-    assert "routes" not in config and "route" not in config
-    assets = ROOT / config["assets"]["directory"]
-    assert (assets / "schedule_med_2026-11-25_1015.html").is_file()
-    assert (assets / ".assetsignore").read_text().split() == [
-        "*",
-        "!schedule_med_2026-11-25_1015.html",
-        "!.assetsignore",
-    ]
-
-
-def test_ci_deploys_the_copy_source_before_the_staging_reader_and_promote_never_does() -> (
-    None
-):
-    staging = [
-        step.get("name")
-        for step in job_steps(ENVIRONMENTS["staging"][2], "deploy-staging")
-    ]
-    assert staging.index("Deploy copy source Worker (staging)") < staging.index(
-        "Deploy reader Worker (staging)"
+def test_no_deployed_config_has_a_copy_source_or_a_reader_cron() -> None:
+    configs = sorted(
+        path.name
+        for path in ROOT.glob("*.jsonc")
+        if path.name.startswith(("wrangler", "reader-worker", "copy-source"))
     )
-    promote = job_steps(ENVIRONMENTS["production"][2], "deploy")
-    assert not [
-        step for step in promote if any("copy-source" in word for word in argv(step))
-    ]
+
+    assert not [name for name in configs if name.startswith("copy-source")]
+    for name in configs:
+        text = json.dumps(_config(name))
+        assert "SCHEDULE_COPY_SOURCE" not in text, name
+        assert "copy-source" not in text, name
+    for _, reader, _, _ in ENVIRONMENTS.values():
+        config = _config(reader)
+        assert "services" not in config, reader
+        # Only the cron used a binding to the reader's own object (#395).
+        assert "durable_objects" not in config, reader
+        assert not config.get("triggers", {}).get("crons"), reader
+
+
+def test_the_staging_reader_deploy_clears_the_cron_it_had() -> None:
+    # Wrangler leaves deployed cron triggers in place when the config names
+    # none, and removes them only for an explicit empty list (#395).
+    assert _config("reader-worker.staging.jsonc")["triggers"] == {"crons": []}
 
 
 def test_each_environment_has_a_reader_of_its_own() -> None:

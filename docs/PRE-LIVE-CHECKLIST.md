@@ -93,12 +93,12 @@ the switch itself and the checks right after it (split from #129, 2026-12-08).
   when every measured invocation ends with outcome `ok` and no `exceededCpu`;
   the figures are still recorded. A page-driven 內科 read completes within
   Start's 30 s, measured end to end (#368 local, #242 Staging).
-- [ ] #365: before Staging goes live, the copy source binding (`SCHEDULE_COPY_SOURCE`),
-  the cron and the `next-is-you-staging-copy-source` Worker are gone from the Staging
-  reader config (`reader-worker.staging.jsonc`, `copy-source-worker.staging.jsonc`),
-  because otherwise Start would check against a stale copy. Remove them once #346's
-  Staging figures are recorded; they are (2026-12-07), and #395 removes them.
-  Evidence label deployed.
+- [ ] #365: before Staging goes live, the deployed Staging has neither the copy
+  source nor the reader's cron, because otherwise Start would check against a
+  stale copy. #395 removed both from the repository once #346's Staging figures
+  were recorded (2026-12-07). Left to check: the
+  `next-is-you-staging-copy-source` Worker is deleted, and the Staging reader
+  shows no cron trigger. Evidence label deployed.
 - [x] #192: an open organizer page stays within the Free plan's daily limits
   around the clock, for Staging and Production together. Evidence: PR #322,
   fixture/mock (at most 1,500 requests in 24 hours from one open page; the daily

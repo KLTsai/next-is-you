@@ -25,11 +25,6 @@ from next_is_you.hospital_registry import (
     require_registered,
 )
 from next_is_you.ntuh_reader import Fetcher, WorkersFetcher
-from next_is_you.schedule_copy_source import (
-    BINDING as COPY_SOURCE_BINDING,
-    CopySourceFetcher,
-    binding_of,
-)
 from next_is_you.ntuh_clinic_schedule import ClinicSchedule
 from next_is_you.schedule_page_scan import (
     ADVANCED,
@@ -93,10 +88,6 @@ class ClinicScheduleReader(_DurableObjectBase):
         self._store: PageStore | None = None
         self._scan: PageScanner | None = None
         self._jobs: RecheckJobs | None = None
-        copy_source = binding_of(env, COPY_SOURCE_BINDING)
-        if copy_source is not None:
-            # Staging only: the schedule GET reads the copy, not the hospital.
-            self.fetcher = CopySourceFetcher(copy_source, self.fetcher)
 
     async def store_page_rpc(self, hospital: str, department_code: str) -> str:
         """Fetch a department's whole schedule page and store it: one bounded step.

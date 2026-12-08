@@ -12,28 +12,10 @@
 			"storage": "sqlite"
 		}
 	},
-	// Staging only (#365, time-boxed until #346's Staging figures are recorded):
-	// the schedule GET reads a copy of the committed 內科 capture, and a cron
-	// starts one read of it. Both leave before Staging goes live
-	// (docs/PRE-LIVE-CHECKLIST.md).
-	"services": [
-		{
-			"binding": "SCHEDULE_COPY_SOURCE",
-			"service": "next-is-you-staging-copy-source"
-		}
-	],
-	"durable_objects": {
-		"bindings": [
-			{
-				"name": "CLINIC_SCHEDULE_READER",
-				"class_name": "ClinicScheduleReader"
-			}
-		]
-	},
+	// An empty list, not no `triggers`: Wrangler leaves deployed cron triggers
+	// in place unless the config names them, and this clears #365's (#395).
 	"triggers": {
-		"crons": [
-			"*/15 * * * *"
-		]
+		"crons": []
 	},
 	"observability": {
 		"enabled": true

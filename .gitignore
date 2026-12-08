@@ -24,3 +24,4 @@ __pycache__/
 !.claude/settings.json
 .agents/
 .lavish/
+.check.log

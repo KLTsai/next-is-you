@@ -53,6 +53,7 @@ Every open issue carries exactly one state label and at least one `area:*` label
   All of it is built in this repository's own session (see `research/firstmate-and-matt-skills-workflow.md`, Option A).
 - After `/to-tickets` slices a spec, label the parent `blocked` and link each ticket as its sub-issue. This overrides to-tickets' "do not modify the parent". Close the parent when every sub-issue is closed and its own criteria are ticked.
 - `/implement-spec` references the spec and tickets with `Refs #N` in the PR body, never a closing keyword, because an issue closes only once its boxes are ticked with evidence.
+- Under `/implement-spec`, each implementer and merger subagent checks what it changed: the test files it affects, `npm run lint` and `npm run typecheck`. The full `npm run check` runs once on the integration branch, after the code review fixes and before the pull request is marked ready; earlier pushes to the draft pull request rely on CI.
 - Each acceptance criterion names its evidence label (fixture/mock, local integration, live provider) and is ticked only with a pointer to the evidence: a test name, a PR, a log excerpt or a screenshot.
 - A merged PR does not by itself finish an issue. Close it only when every criterion is ticked with evidence; reopen it if `Closes #N` closed it early.
 - When issues are merged into another, comment on each one first with where it went and which decisions moved, list the source issues in the new issue, then close the old ones as not planned.

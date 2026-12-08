@@ -72,7 +72,7 @@ STATE_BY_ID = "SELECT state FROM visits WHERE id = ?"
 WITHDRAW = "UPDATE recipients SET active = 0"
 REMOVE_FROM_VISIT = "DELETE FROM visit_recipients"
 CHECK_REMOVED_EVENTS = "AND recipient_id = ? AND outcome = 'in_flight'"
-STORE_READ = "UPDATE visits SET near_prev_observed_number = ?"
+STORE_READ = "UPDATE visits SET consecutive_unusable_reads = ?"
 STORE_VERDICT = "UPDATE visits SET latest_source_read_status"
 DIGEST_READ = "FROM visits WHERE state != 'draft' ORDER BY id"
 

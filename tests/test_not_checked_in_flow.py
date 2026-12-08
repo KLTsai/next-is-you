@@ -14,13 +14,25 @@ from datetime import datetime
 import pytest
 
 from local_d1 import LocalD1
-from next_is_you.domain import NumberState, NumberStatus, QueueObservation, ReadSkipped
+from next_is_you.domain import (
+    NumberState,
+    NumberStatus,
+    QueueObservation,
+    ReadSkipped,
+)
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.storage import Statement
+from ntuh_reader_support import (
+    DAY,
+    PAGE,
+    TwoPageSource,
+    gate_with_visit,
+    seed_ntuh_at,
+    taipei,
+)
+from ntuh_reads import progress
 from send_gate_support import make_gate
 from tick_read_support import ScriptedReader, minute, queued, running_visit
-
-CLINIC = "SYN-1"
 
 
 def listing(
@@ -207,3 +219,19 @@ async def test_start_records_the_own_status_of_its_read():
     assert await gate.start_visit("v1", "2026-09-27T09:00:00Z") == {"state": "active"}
 
     assert (await repository.reminder_state("v1")).memory.own_status == "not_checked_in"
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("serve_reader_values")
+async def test_start_on_a_clinic_not_started_records_the_status_its_page_lists():
+    """Start waits for the first number, and its page already lists the patient (28)."""
+    source = TwoPageSource(PAGE, progress(numbers=((28, "not_checked_in"),)))
+    database, gate = await gate_with_visit(source)
+    repository = await seed_ntuh_at(database, gate, "v", DAY)
+    assert await gate.start_visit("v", taipei(15, 0).isoformat()) == {"state": "active"}
+    assert (await repository.reminder_state("v")).memory.own_status == "not_checked_in"
+
+    source.detail = progress(current=28, highest=28, numbers=((28, "in_consultation"),))
+    await gate.scheduled_tick(taipei(15, 2).isoformat())
+
+    assert await queued(gate) == [("r1", "passed")]

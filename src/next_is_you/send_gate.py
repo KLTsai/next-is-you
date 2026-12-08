@@ -44,6 +44,7 @@ from next_is_you.hospital_registry import (
     ReaderDeps,
     RegistryHospitalReader,
     capability_of,
+    clinic_name,
     forget_other_days,
     require_registered,
 )
@@ -64,8 +65,8 @@ from next_is_you.refusal_catalog import (
     SourceReadReason,
     SourceReadStatus,
 )
-from next_is_you.read_verdict import judge_read
-from next_is_you.reminder_decision import after_start_read
+from next_is_you.read_verdict import judge_read, judged_read
+from next_is_you.reminder_decision import after_start_read, decide_reminders
 from next_is_you.schedule_check import ScheduleCheck, ScheduleReaders
 from next_is_you.schedule_reader_client import (
     BINDING as SCHEDULE_READER_BINDING,
@@ -469,6 +470,24 @@ class SystemSendGate(_DurableObjectBase):
                 if not await repository.lifecycle.start(visit_id, timestamp):
                     return {"error": RefusalCode.INELIGIBLE_RECIPIENTS}
                 await repository.set_source_read(visit_id, status, reason)
+                # The same rule as a tick's skipped read: a page it carried is
+                # remembered, so the first tick can compare with it.
+                decision = decide_reminders(
+                    expected_scope=scope,
+                    clinic=clinic_name(scope),
+                    patient_number=int(visit["patient_number"]),
+                    read=judged_read(observation, scope, timestamp),
+                    recipients=(),
+                    state=await repository.reminder_state(visit_id),
+                )
+                if decision is not None:
+                    assert observation.progress is not None
+                    await repository.commit_reminders(
+                        visit_id,
+                        decision,
+                        observed_at=_datetime(observation.progress.observed_at),
+                        now=timestamp,
+                    )
                 await self._save_ledger()
                 return {"state": "active"}
             if not verdict.usable:

@@ -620,6 +620,7 @@ class SystemSendGate(_DurableObjectBase):
             await repository.set_source_read(visit_id, "unavailable", source_reason)
             return {"error": RefusalCode.SCHEDULE_UNAVAILABLE}
 
+        await repository.clear_confirmed_mismatch(visit_id)
         if (
             visit_date == today
             and match.clinic_code

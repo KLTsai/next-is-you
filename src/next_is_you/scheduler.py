@@ -300,7 +300,9 @@ class OutboxScheduler:
                 continue
             reason = confirmed_mismatch(match)
             if reason is not None:
-                await self._visits.raise_attention_reason(draft_id, reason, now=now)
+                await self._visits.raise_attention_reason(
+                    draft_id, reason, clinic=query, now=now
+                )
                 mismatched += 1
             elif match.kind is MatchKind.MATCHED:
                 await self._visits.clear_confirmed_mismatch(draft_id)

@@ -12,7 +12,7 @@ import pytest
 
 from local_d1 import LocalD1
 from next_is_you.attention_reasons import AttentionReason
-from next_is_you.domain import ClinicMatch, MatchKind
+from next_is_you.domain import ClinicMatch, ClinicSession, MatchKind, MatchQuery
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.scheduler import OutboxScheduler
 from next_is_you.visit_view import organizer_visit_view
@@ -27,6 +27,17 @@ NEXT_DAY = CAPTURE_NOW + timedelta(days=1)
 
 NOT_SCHEDULED = AttentionReason("clinic_not_scheduled")
 CANCELLED = AttentionReason("clinic_cancelled")
+
+
+def the_draft(clinic_code: str) -> MatchQuery:
+    """The clinic `a_draft` saves by default."""
+    return MatchQuery(
+        hospital="ntuh-main",
+        department_code="OPH",
+        visit_date=date(2026, 11, 27),
+        session=ClinicSession.MORNING,
+        clinic_code=clinic_code,
+    )
 
 
 def answering(answer: ClinicMatch) -> SyntheticScriptedScheduleReader:
@@ -186,7 +197,9 @@ async def test_a_newer_answer_replaces_the_earlier_one_and_a_match_clears_it() -
 async def test_the_captured_clinic_still_listed_clears_a_cancelled_reason() -> None:
     database, repository = await a_draft("02/薛琴/普通門診")
     a_reason_of_another_class(database)
-    await repository.raise_attention_reason("v1", CANCELLED, now=CAPTURE_NOW)
+    await repository.raise_attention_reason(
+        "v1", CANCELLED, clinic=the_draft("02/薛琴/普通門診"), now=CAPTURE_NOW
+    )
     before = await source_read(repository)
 
     plan = await recheck(repository, captured_reader())
@@ -210,7 +223,9 @@ async def test_an_answer_that_says_nothing_of_the_clinic_keeps_the_reason(
     answer: ClinicMatch,
 ) -> None:
     _, repository = await a_draft("02/薛琴/普通門診")
-    await repository.raise_attention_reason("v1", CANCELLED, now=CAPTURE_NOW)
+    await repository.raise_attention_reason(
+        "v1", CANCELLED, clinic=the_draft("02/薛琴/普通門診"), now=CAPTURE_NOW
+    )
 
     await recheck(repository, answering(answer))
 

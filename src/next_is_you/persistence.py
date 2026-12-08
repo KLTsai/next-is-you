@@ -10,6 +10,7 @@ from typing import Any, Mapping, Sequence
 
 from next_is_you import visit_lifecycle
 from next_is_you.attention_reasons import AttentionReason
+from next_is_you.domain import MatchQuery
 from next_is_you.recipient_lifecycle import RecipientLifecycle, may_receive
 from next_is_you.refusal_catalog import (
     ATTENTION_REASON_PRIORITY,
@@ -112,6 +113,24 @@ def _delete_attention_reasons(visit_id: str, codes: Sequence[str]) -> Statement:
     )
 
 
+_STILL_THE_DRAFT_OF = """EXISTS (
+    SELECT 1 FROM visits WHERE id = ? AND state = 'draft'
+    AND hospital IS ? AND visit_date IS ? AND department_code IS ?
+    AND clinic_code IS ? AND clinic_session IS ?
+)"""
+
+
+def _still_the_draft_of(visit_id: str, clinic: MatchQuery) -> tuple[str, ...]:
+    return (
+        visit_id,
+        clinic.hospital,
+        clinic.visit_date.isoformat(),
+        clinic.department_code,
+        clinic.clinic_code,
+        clinic.session.value,
+    )
+
+
 class VisitRepository:
     """Owns the stored visits, not the external send-serialization gate.
 
@@ -189,10 +208,17 @@ class VisitRepository:
         )
 
     async def raise_attention_reason(
-        self, visit_id: str, reason: AttentionReason, *, now: datetime
+        self,
+        visit_id: str,
+        reason: AttentionReason,
+        *,
+        clinic: MatchQuery,
+        now: datetime,
     ) -> None:
-        """Mark the visit with one reason.
+        """Mark the visit with one reason found about `clinic`.
 
+        Nothing is written unless the visit is still a draft for that clinic,
+        so an answer about a clinic the organizer has since changed is dropped.
         A confirmed mismatch replaces any other the visit carries, so it holds at
         most one; reasons of other classes stay. The same code with the same
         detail keeps its row and when it was found.
@@ -204,20 +230,27 @@ class VisitRepository:
             if reason.detail is None
             else json.dumps(dict(reason.detail), sort_keys=True, separators=(",", ":"))
         )
+        still = _still_the_draft_of(visit_id, clinic)
         upsert = Statement(
-            """INSERT INTO visit_attention_reasons (visit_id, reason, detail, found_at)
-            VALUES (?, ?, ?, ?)
+            f"""INSERT INTO visit_attention_reasons (visit_id, reason, detail, found_at)
+            SELECT ?, ?, ?, ? WHERE {_STILL_THE_DRAFT_OF}
             ON CONFLICT (visit_id, reason) DO UPDATE SET
                 detail = excluded.detail, found_at = excluded.found_at
             WHERE visit_attention_reasons.detail IS NOT excluded.detail""",
-            (visit_id, reason.code, detail, iso_utc(now)),
+            (visit_id, reason.code, detail, iso_utc(now), *still),
             OUTSIDE_SEND_RECORD,
         )
         if reason.code not in CONFIRMED_MISMATCHES:
             await self._store.execute(upsert)
             return
         others = sorted(CONFIRMED_MISMATCHES - {reason.code})
-        await self._store.batch((_delete_attention_reasons(visit_id, others), upsert))
+        delete_others = _delete_attention_reasons(visit_id, others)
+        guarded_delete = Statement(
+            f"{delete_others.sql} AND {_STILL_THE_DRAFT_OF}",
+            (*delete_others.values, *still),
+            OUTSIDE_SEND_RECORD,
+        )
+        await self._store.batch((guarded_delete, upsert))
 
     async def clear_confirmed_mismatch(self, visit_id: str) -> None:
         await self._store.execute(

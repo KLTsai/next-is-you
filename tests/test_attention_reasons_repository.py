@@ -14,6 +14,7 @@ import pytest
 
 from local_d1 import LocalStore
 from next_is_you.attention_reasons import AttentionReason
+from next_is_you.domain import ClinicSession, MatchQuery
 from next_is_you.persistence import VisitRepository
 
 NOW = datetime(2026, 11, 25, 2, 0, tzinfo=timezone.utc)
@@ -73,6 +74,14 @@ SAVED = {
     "patient_number": 42,
 }
 OTHER_CLINIC = {"clinic_code": "09/總醫師/普通門診"}
+# What a recheck of the saved draft asked the hospital about.
+READ = MatchQuery(
+    hospital="ntuh-main",
+    department_code="OPH",
+    visit_date=date(2026, 11, 27),
+    session=ClinicSession.MORNING,
+    clinic_code="11/總醫師/普通門診",
+)
 
 
 async def edit(repository: VisitRepository, recipient_ids=("r1",), **changes) -> bool:
@@ -146,9 +155,9 @@ async def test_a_second_confirmed_mismatch_replaces_the_first() -> None:
     a_stored_reason(store, "line_monthly_limit")
 
     await repository.raise_attention_reason(
-        "v1", AttentionReason("clinic_cancelled"), now=NOW
+        "v1", AttentionReason("clinic_cancelled"), clinic=READ, now=NOW
     )
-    await repository.raise_attention_reason("v1", moved("09"), now=LATER)
+    await repository.raise_attention_reason("v1", moved("09"), clinic=READ, now=LATER)
 
     assert await repository.attention_reasons() == {
         "v1": (moved("09"), AttentionReason("line_monthly_limit"))
@@ -159,8 +168,8 @@ async def test_a_second_confirmed_mismatch_replaces_the_first() -> None:
 async def test_the_same_answer_again_keeps_when_it_was_found() -> None:
     store, repository = await a_repository()
 
-    await repository.raise_attention_reason("v1", moved("09"), now=NOW)
-    await repository.raise_attention_reason("v1", moved("09"), now=LATER)
+    await repository.raise_attention_reason("v1", moved("09"), clinic=READ, now=NOW)
+    await repository.raise_attention_reason("v1", moved("09"), clinic=READ, now=LATER)
 
     assert found_at(store) == ["2026-11-25T02:00:00Z"]
 
@@ -169,8 +178,8 @@ async def test_the_same_answer_again_keeps_when_it_was_found() -> None:
 async def test_a_new_detail_replaces_the_reason_and_is_found_anew() -> None:
     store, repository = await a_repository()
 
-    await repository.raise_attention_reason("v1", moved("09"), now=NOW)
-    await repository.raise_attention_reason("v1", moved("11"), now=LATER)
+    await repository.raise_attention_reason("v1", moved("09"), clinic=READ, now=NOW)
+    await repository.raise_attention_reason("v1", moved("11"), clinic=READ, now=LATER)
 
     assert await repository.attention_reasons() == {"v1": (moved("11"),)}
     assert found_at(store) == ["2026-11-26T02:00:00Z"]
@@ -203,7 +212,7 @@ async def test_a_code_outside_the_catalog_cannot_be_raised() -> None:
 
     with pytest.raises(ValueError):
         await repository.raise_attention_reason(
-            "v1", AttentionReason("card_not_found"), now=NOW
+            "v1", AttentionReason("card_not_found"), clinic=READ, now=NOW
         )
 
     assert await repository.attention_reasons() == {}
@@ -313,3 +322,30 @@ async def test_the_setup_change_and_the_clear_are_one_write() -> None:
     assert await repository.attention_reasons() == {
         "v1": (AttentionReason("clinic_cancelled"),)
     }
+
+
+@pytest.mark.asyncio
+async def test_an_answer_about_a_clinic_the_draft_no_longer_holds_is_dropped() -> None:
+    """The organizer changed the clinic while the recheck was reading the old one."""
+    _, repository = await a_repository()
+    await repository.raise_attention_reason("v1", moved("09"), clinic=READ, now=NOW)
+    assert await edit(repository) is True
+
+    await repository.raise_attention_reason(
+        "v1", AttentionReason("clinic_cancelled"), clinic=READ, now=LATER
+    )
+
+    assert await repository.attention_reasons() == {}
+
+
+@pytest.mark.asyncio
+async def test_an_answer_about_a_visit_that_left_draft_is_dropped() -> None:
+    store, repository = await a_repository()
+    a_stored_reason(store, "doctor_moved", '{"room":"09","session":"afternoon"}')
+    store.connection.execute("UPDATE visits SET state = 'active' WHERE id = 'v1'")
+
+    await repository.raise_attention_reason(
+        "v1", AttentionReason("clinic_cancelled"), clinic=READ, now=LATER
+    )
+
+    assert await repository.attention_reasons() == {"v1": (moved("09"),)}

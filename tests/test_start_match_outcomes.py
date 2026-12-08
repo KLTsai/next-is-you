@@ -13,6 +13,7 @@ from datetime import timedelta
 import pytest
 
 from next_is_you.attention_reasons import AttentionReason
+from next_is_you.domain import ClinicSession, MatchQuery
 from ntuh_reads import ScheduleRead, schedule
 from ntuh_reader_support import (
     FakeSource,
@@ -195,7 +196,16 @@ async def test_only_a_matched_start_clears_a_confirmed_mismatch(
     repository = await seed_ntuh_at(
         database, gate, "v", SCHEDULE_FIRST_VISIT, clinic_code=code, session="morning"
     )
-    await repository.raise_attention_reason("v", CANCELLED, now=preflight_now())
+    saved = MatchQuery(
+        hospital="ntuh-main",
+        department_code="OPH",
+        visit_date=SCHEDULE_FIRST_VISIT,
+        session=ClinicSession.MORNING,
+        clinic_code=code,
+    )
+    await repository.raise_attention_reason(
+        "v", CANCELLED, clinic=saved, now=preflight_now()
+    )
     assert await gate.withdraw_recipient("r1", preflight_now().isoformat())
 
     result = await gate.start_visit("v", preflight_now().isoformat())

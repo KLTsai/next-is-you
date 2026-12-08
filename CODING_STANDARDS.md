@@ -4,7 +4,7 @@ The review agent reads this file when it checks a diff. Apply each rule to the l
 
 - **Tooling owns the mechanical rules.** Everything `npm run check` enforces (formatting, lint, types, migrations, diff hygiene) needs no report.
 - **ADRs win in their area.** Tests that read a hospital page follow [ADR 0006](docs/adr/0006-real-hospital-captures-are-test-fixtures.md). When a rule here conflicts with an ADR, the ADR wins and the rule needs fixing.
-- **Evidence rules live in the tracker docs.** What a pull request must show (revert check, proof by kind of change, flaky browser tests) is in [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md). Domain names in code and test names follow [`GLOSSARY.md`](GLOSSARY.md).
+- **Evidence rules live in the tracker docs.** What a pull request must show (red proof, proof by kind of change, flaky browser tests) is in [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md). Domain names in code and test names follow [`GLOSSARY.md`](GLOSSARY.md).
 
 Each rule below names its scope, its kind, and the history that earned it. A **hard** rule is a violation whenever the diff breaks it. A **judgement** rule is a call the reviewer weighs against the surrounding code and reports as a suggestion.
 

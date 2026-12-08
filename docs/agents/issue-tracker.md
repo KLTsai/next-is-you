@@ -60,7 +60,7 @@ Every open issue carries exactly one state label and at least one `area:*` label
 
 ### What proves a change works
 
-- **Revert check** for `feat` and `fix` PRs: remove the fix, name the test that goes red and show its failing output, then restore the fix. `chore`, `refactor` and `docs` PRs are exempt.
+- **Red proof** for every `feat` and `fix` PR: before calling the PR ready to merge, add a `Red proof:` line to its body that names the test, quotes its failure, and says how the red was obtained: run before the change was written, or run with the change removed and then restored. A failure caused only by a missing import or name does not count; disable the call to the new behavior instead. If no test can go red, write `Red proof: none` and why. `chore`, `refactor` and `docs` PRs are exempt.
 - **Proof by kind of change:**
   - Reader or parser: a replay test over a real capture ([ADR 0006](../adr/0006-real-hospital-captures-are-test-fixtures.md)).
   - Scheduling: a fixture test with a fake clock.

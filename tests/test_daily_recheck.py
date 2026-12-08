@@ -1,4 +1,4 @@
-"""Daily pre-flight sweep: once per Taipei day, re-check drafts in the window."""
+"""Daily recheck: once per Taipei day, re-check drafts in the window."""
 
 from __future__ import annotations
 

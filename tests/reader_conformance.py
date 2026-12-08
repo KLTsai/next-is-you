@@ -28,7 +28,7 @@ PROTOCOLS: tuple[type, ...] = (HospitalReader, ScheduleReader)
 
 # "path under tests/::Class" -> why it declares only part of the Protocol.
 PARTIAL_DOUBLES: dict[str, str] = {
-    "test_preflight_sweep.py::FakeRosterReader": "the preflight sweep only calls match_clinic",
+    "test_daily_recheck.py::FakeRosterReader": "the daily recheck only calls match_clinic",
     "test_d1_query_budget.py::ScriptedReader": "the scheduler reads through observe alone",
 }
 

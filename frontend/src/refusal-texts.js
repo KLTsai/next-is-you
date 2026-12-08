@@ -31,8 +31,8 @@ function unpublishedDayText({ hospitalName, scheduleEnd, releaseTime, visitDate 
 
 export const SESSION_NAMES = Object.freeze({ morning: "早診", afternoon: "午診", evening: "晚診" });
 
-// The session and room the clinic schedule now lists the doctor in. The schedule
-// writes a room as `09`; a trailing 診 is not doubled.
+// The session and room the clinic schedule now lists the doctor in. It writes a
+// room as `09`; a trailing 診 is not doubled.
 function movedText({ room, session } = {}) {
   const sessionName = SESSION_NAMES[session];
   if (!room || !sessionName) return "";

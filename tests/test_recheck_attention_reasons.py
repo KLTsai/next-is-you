@@ -12,13 +12,14 @@ import pytest
 
 from local_d1 import LocalD1
 from next_is_you.attention_reasons import AttentionReason
-from next_is_you.domain import ClinicMatch, MatchKind, MatchQuery
+from next_is_you.domain import ClinicMatch, MatchKind
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.scheduler import OutboxScheduler
 from next_is_you.visit_view import organizer_visit_view
 from ntuh_captures_support import capture
 from ntuh_reader_support import FakeSource, reader
 from send_gate_support import a_paused_service, a_schedule_check
+from synthetic_hospital import SyntheticScriptedScheduleReader
 
 TAIPEI = timezone(timedelta(hours=8))
 CAPTURE_NOW = datetime(2026, 11, 25, 10, 15, tzinfo=TAIPEI)
@@ -28,14 +29,9 @@ NOT_SCHEDULED = AttentionReason("clinic_not_scheduled")
 CANCELLED = AttentionReason("clinic_cancelled")
 
 
-class AnsweringReader:
-    """A schedule reader that gives one answer, whatever it is asked."""
-
-    def __init__(self, answer: ClinicMatch) -> None:
-        self.answer = answer
-
-    async def match_clinic(self, query: MatchQuery, now: datetime) -> ClinicMatch:
-        return self.answer
+def answering(answer: ClinicMatch) -> SyntheticScriptedScheduleReader:
+    """A schedule reader that gives one answer; the recheck reads no progress."""
+    return SyntheticScriptedScheduleReader(answer, read=lambda scope, now: None)
 
 
 def captured_reader():
@@ -90,7 +86,7 @@ async def shown_on_the_page(repository: VisitRepository) -> list[str]:
 
 
 CAPTURED = {
-    # 王清泓 is nowhere on the schedule of 11/27.
+    # 王清泓 is nowhere on the clinic schedule of 11/27.
     "not scheduled": (
         "02/王清泓/青光眼",
         date(2026, 11, 27),
@@ -149,7 +145,7 @@ async def test_an_answer_that_cannot_be_had_raises_no_reason(why: str) -> None:
 
     plan = await recheck(
         repository,
-        AnsweringReader(ClinicMatch(MatchKind.UNAVAILABLE, reason=why)),
+        answering(ClinicMatch(MatchKind.UNAVAILABLE, reason=why)),
     )
 
     assert (plan.drafts_rechecked, plan.drafts_confirmed_mismatch) == (1, 0)
@@ -174,17 +170,15 @@ async def test_a_newer_answer_replaces_the_earlier_one_and_a_match_clears_it() -
     )
     a_reason_of_another_class(database)
 
-    await recheck(repository, AnsweringReader(ClinicMatch(MatchKind.NOT_SCHEDULED)))
-    await recheck(
-        repository, AnsweringReader(ClinicMatch(MatchKind.CANCELLED)), NEXT_DAY
-    )
+    await recheck(repository, answering(ClinicMatch(MatchKind.NOT_SCHEDULED)))
+    await recheck(repository, answering(ClinicMatch(MatchKind.CANCELLED)), NEXT_DAY)
     assert await shown_on_the_page(repository) == [
         "clinic_cancelled",
         "line_monthly_limit",
     ]
 
     matched = ClinicMatch(MatchKind.MATCHED, "02/薛琴/普通門診")
-    await recheck(repository, AnsweringReader(matched), CAPTURE_NOW + timedelta(days=2))
+    await recheck(repository, answering(matched), CAPTURE_NOW + timedelta(days=2))
     assert await shown_on_the_page(repository) == ["line_monthly_limit"]
 
 
@@ -218,6 +212,6 @@ async def test_an_answer_that_says_nothing_of_the_clinic_keeps_the_reason(
     _, repository = await a_draft("02/薛琴/普通門診")
     await repository.raise_attention_reason("v1", CANCELLED, now=CAPTURE_NOW)
 
-    await recheck(repository, AnsweringReader(answer))
+    await recheck(repository, answering(answer))
 
     assert await repository.attention_reasons() == {"v1": (CANCELLED,)}

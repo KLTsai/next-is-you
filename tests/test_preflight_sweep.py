@@ -25,6 +25,7 @@ from next_is_you.paused_service import (
 )
 from next_is_you.scheduler import OutboxScheduler
 from send_gate_support import LocalDurableStorage, a_paused_service, a_schedule_check
+from synthetic_hospital import SyntheticScriptedScheduleReader
 
 from next_is_you.persistence import (
     CloudflareD1Store,
@@ -263,9 +264,7 @@ async def test_sweep_flags_a_draft_whose_doctor_is_no_longer_scheduled() -> None
 
 
 @pytest.mark.asyncio
-async def test_sweep_flags_a_draft_whose_doctor_is_cancelled_in_schedule() -> None:
-    """A 停診 row is dropped upstream by the schedule reader, so the sweep
-    sees "doctor not in roster" and marks the draft the same as removal."""
+async def test_sweep_flags_a_draft_the_hospital_cancelled() -> None:
     database = LocalD1()
     repository = await _repo(database)
     now = taipei(2026, 11, 9, 14)
@@ -277,18 +276,13 @@ async def test_sweep_flags_a_draft_whose_doctor_is_cancelled_in_schedule() -> No
         doctor="合成醫師丙",
         now=now,
     )
-    # The reader's _list_future_schedule drops `停診`/`颱風停診`, so the
-    # fake returns a roster without the cancelled doctor to match that.
-    reader = FakeRosterReader(
-        {
-            ("ntuh-main", "OPH", "2026-11-10"): _empty_available(),
-        }
+    reader = SyntheticScriptedScheduleReader(
+        ClinicMatch(MatchKind.CANCELLED), read=lambda scope, at: None
     )
-    scheduler = _scheduler(repository, reader)
-    plan = await scheduler.prepare_tick(now)
+    plan = await _scheduler(repository, reader).prepare_tick(now)
     assert plan.drafts_confirmed_mismatch == 1
     assert await repository.attention_reasons() == {
-        "v-cancelled": (AttentionReason("clinic_not_scheduled"),)
+        "v-cancelled": (AttentionReason("clinic_cancelled"),)
     }
 
 

@@ -821,10 +821,9 @@ Run the same counts again, the same day, and compare the saved ids. A missing
 row is data loss only after checking that scheduled cleanup did not remove it:
 
 - Under a recovery hold, cleanup deletes expired drafts, and nothing else.
-- Without one, it also marks interrupted sends `unknown`, expires and
-  finalizes visits, deletes stopped and
-  expired visits once `delete_after` has passed, and erases withdrawn
-  recipients; their visit recipients and outbound events go with them.
+- Without one, it also marks interrupted sends `unknown`, ends visits whose
+  stop has settled or whose day is over, deletes ended visits once
+  `delete_after` has passed, and erases withdrawn recipients; their visit recipients and outbound events go with them.
 
 | What happened | What to do |
 | --- | --- |

@@ -59,7 +59,7 @@ The reader stores only the matched row's fields (room, doctor, clinic type, curr
 These are the rules the design uses once live operation is authorized by the [Issue #22 pilot](https://github.com/KLTsai/next-is-you/issues/22). Today the service does not poll the live hospital or send real LINE messages; the rules describe the intended behavior. Authoritative detail lives in [docs/NTUH-READER.md](docs/NTUH-READER.md) and [docs/HTTPS-SERVICE.md](docs/HTTPS-SERVICE.md).
 
 - **Polling cadence.** A one-minute scheduler tick offers the reader a chance to check; each clinic is read at most once every 2 minutes (the cadence in the NTUH reader guide). An observation is considered fresh for up to 2 minutes. Transient failures retry at 1, 2, then 4 minutes; a server `Retry-After` is honored up to a 10-minute cap.
-- **Appointment day only.** Reads happen on the appointment day only, as described in [docs/NTUH-READER.md](docs/NTUH-READER.md). A clinic that is not listed sends no progress reminder. After 23:59 Taipei time on the appointment date the reminder expires with no further notice.
+- **Appointment day only.** Reads happen on the appointment day only, as described in [docs/NTUH-READER.md](docs/NTUH-READER.md). A clinic that is not listed sends no progress reminder. After 23:59 Taipei time on the appointment date the reminder ends with no further notice.
 - **Checked-in reminders ([#136](https://github.com/KLTsai/next-is-you/issues/136)).** People ahead are the listed numbers below the owner's number whose status is 已報到 or 看診中. A checked-in number gets (c) when it is first read as checked in after the clinic has called, (d) when 8 or fewer people are ahead, and (e) when 5 or fewer are ahead or the number is listed in 預計叫號. The current number alone triggers nothing, a read that lists no numbers sends nothing (it is never 0 ahead), and nothing is sent while the page is blank after a call or for a number that is not checked in, including one being seen.
 - **Fire once, most urgent first.** Each reminder is sent once per recipient on its first crossing; a later rise does not send it again. When several are due in one read only the most urgent is sent, and the skipped ones count as sent. Every message starts with the clinic and the patient number, and names 已叫最大號 only when the read reports one.
 - **Per-visit cap.** Each recipient receives at most 8 reminders per logical visit (`REMINDER_CAP = 8`); skipped reminders do not count.
@@ -173,6 +173,7 @@ Linked procedures:
 
 - [Complete rehearsal guide](docs/LOCAL-REHEARSAL.md)
 - [NTUH reader guide](docs/NTUH-READER.md)
+- [Why a visit ended: the end reasons](docs/END-REASONS.md)
 - [Pre-live checklist](docs/PRE-LIVE-CHECKLIST.md)
 - [Local manual checklist](docs/NIY-020-LOCAL-MANUAL-CHECKLIST.md)
 - [HTTPS service preparation](docs/HTTPS-SERVICE.md)
@@ -225,8 +226,8 @@ The source research behind these rules is in [research/automated-access-taiwan-l
 Next is you is designed to keep as little as it needs:
 
 - **What is stored:** invitation records, consent records, and outbox events for scheduling and deduplication. No raw hospital response bodies are retained; the reader keeps only the matched row's fields (room, doctor, clinic type, current number and the link to its page) for the clinic the owner's draft names, and what that clinic's own progress page states, including the status of every patient number still on its list. The reader drops its copy when the day ends.
-- **Appointment cutoff:** at 23:59 Taipei time on the appointment date, active reminders expire and no further notices are sent.
-- **Active-data cleanup:** drafts and expired reminders are cleaned up by the first scheduled run at or after 48 hours past the 23:59 Taipei cutoff; stopped reminders, 48 hours after Stop. Cleanup also runs while sends are held. During a send interruption only expired drafts are cleaned up; everything else waits until sending resumes.
+- **Appointment cutoff:** at 23:59 Taipei time on the appointment date, active reminders end and no further notices are sent.
+- **Active-data cleanup:** ended reminders are cleaned up by the first scheduled run at or after 48 hours past the time they ended, whatever the [end reason](docs/END-REASONS.md); drafts, 48 hours past the 23:59 Taipei cutoff. Cleanup also runs in an environment that is not live. During a send interruption only expired drafts are cleaned up; everything else waits until sending resumes.
 - **Removal:** the organizer removes a member directly; there is no recipient-facing self-service withdrawal in this pass. When a member is removed, their record is erased. Someone who signs in from an invitation but does not press 確認加入 is a pending invitee: they can confirm while that sign-in lasts (four hours), and are erased after it. A new invitation works for them at any time.
 - **Backups:** there is no backup outside Cloudflare; D1 Time Travel (7 days) is the only restore path (see Known limitations in the [pre-live checklist](docs/PRE-LIVE-CHECKLIST.md)).
 

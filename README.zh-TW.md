@@ -199,8 +199,8 @@ Next is you 不是任何醫院的官方服務，與任何醫院也沒有關係�
 Next is you 的設計是盡量少留東西：
 
 - **會儲存什麼：** 邀請紀錄、同意紀錄，以及用於排程與去重複的 outbox events。不會留存任何原始醫院 response body；reader 只保留比對到的欄位（診間、醫師、clinic type、目前叫號）給擁有者草稿指定的那一間門診。
-- **當天截止：** 看診日當天台北時間 23:59 之後，active reminders 會過期，不再送出任何通知。
-- **active-data 清理：** drafts 與過期的 reminders 會在台北 23:59 截止滿 48 小時後的第一次排程執行時清掉；停止的 reminders 則在 Stop 滿 48 小時後清掉。暫停發送（send hold）期間清理照常進行。recovery hold 期間只清過期的 drafts，其餘資料等 hold 解除後再清。
+- **當天截止：** 看診日當天台北時間 23:59 之後，active reminders 會結束（`ended`），不再送出任何通知。
+- **active-data 清理：** 已結束的 reminders 不論[結束原因](docs/END-REASONS.md)，都在結束滿 48 小時後的第一次排程執行時清掉；drafts 則在台北 23:59 截止滿 48 小時後清掉。尚未開通的環境清理照常進行。LINE 通知暫停發送期間只清過期的 drafts，其餘資料等恢復發送後再清。
 - **移除：** 由設定者直接從通知名單移除家人；本階段沒有收件人自助退出功能。家人被移除後，其紀錄即被刪除。
 - **備份：** 備份保留期與 active-data 清理分開管理；相關部署儲存與備份 gate 詳見 [pre-live checklist](docs/PRE-LIVE-CHECKLIST.md)。
 

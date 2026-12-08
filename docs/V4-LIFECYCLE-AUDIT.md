@@ -21,14 +21,14 @@ Base: `dada0a0` on `main` (includes the merged correction and draft-transition w
 | 3 | Create draft | "草稿已建立..." and draft count 1, no monitoring, no fake request | "儲存中…" | validation message, API error text | clear unsaved draft | re-submit | Pass |
 | 4 | Edit draft and cancel | prefilled incl. patient number; cancel restores saved values | n/a | unsaved-change guard message | 取消修正 | n/a | Pass (covered by existing tests; draft edit walked in prior suites) |
 | 5 | Start with failing source | stays 草稿 | "正在檢查可信院方觀察…" | reason text | n/a | restore source, Start again | FAIL then fixed: reason only in a page-top banner styled as success. Now shown on the draft card as an alert |
-| 6 | Start with trusted source | same reminder becomes 監控中, leaves draft list | "重新檢查中…" | see 5 | n/a | n/a | Pass |
+| 6 | Start with trusted source | same reminder becomes 追蹤中, leaves draft list | "重新檢查中…" | see 5 | n/a | n/a | Pass |
 | 7 | Active card | status, patient number, current number, last checked, source status, recipients, notification summary | n/a | n/a | n/a | n/a | Pass |
 | 8 | Near notice (fake send) | an accepted notice each time the called number moves inside the window (up to 20 per visit and recipient); summary counts every delivered notice, e.g. "共 1 則；已接受 1 則" after the first and "共 2 則；已接受 2 則" after a second move | n/a | n/a | n/a | a tick reading the same number creates no further event (covered by existing restart test and `test_duplicate_ticks_reading_the_same_number_create_one_near_event`) | Pass |
 | 9 | Stop | 已停止 after confirmation, no later notices | button "停止中" + 停止中 badge | error stays active | n/a | retry | Pass (in-flight ordering covered by `test_rehearsal_stop_shows_stopping_while_fake_line_request_is_in_flight`) |
-| 10 | Stopped reminder | card offers no correction; a stopped visit is final (ADR 0009, #359) | n/a | reopen refused with no write | n/a | set up a new reminder | Pass |
-| 11 | Expiry (tick after 23:59 Taipei on appointment date) | 監控中 becomes 已結束, no notice, no correction offered | n/a | n/a | n/a | set up a new reminder | Pass |
+| 10 | Ended reminder (Stop) | card offers no correction; an ended visit is final (ADR 0009, #359) | n/a | reopen refused with no write | n/a | set up a new reminder | Pass |
+| 11 | Day over (tick after 23:59 Taipei on appointment date) | 追蹤中 becomes 已結束, no notice, no correction offered | n/a | n/a | n/a | set up a new reminder | Pass |
 | 12 | Recipient removal | allowed after start, last recipient locked, add not offered | "移除中…" | error text | n/a | n/a | Pass |
-| 13 | Automatic deletion | drafts/expired 48 h after cutoff, stopped 48 h after Stop | n/a | n/a | n/a | n/a | Not executed in the browser (needs elapsed time). Covered by existing persistence and scheduler tests only |
+| 13 | Automatic deletion | drafts 48 h after cutoff, ended reminders 48 h after they ended | n/a | n/a | n/a | n/a | Not executed in the browser (needs elapsed time). Covered by existing persistence and scheduler tests only |
 | 14 | Mobile layout (390 px) | single column, full width actions, no horizontal scroll | n/a | n/a | n/a | n/a | Pass |
 | 15 | Form field alignment | date and patient number inputs align | n/a | n/a | n/a | n/a | FAIL then fixed: date field was 13 px taller and its input sat 13 px lower |
 
@@ -58,9 +58,9 @@ NIY_REHEARSAL_STATE=.wrangler/audit27 NIY_REHEARSAL_PORT=8791 npm run dev:rehear
 ```
 
 Then follow [LOCAL-REHEARSAL.md](LOCAL-REHEARSAL.md) with port 8791. Expected states:
-seed leaves 監控中, Stop gives 已停止 (reminder list 1, drafts 0); creating a draft
+seed leaves 追蹤中, Stop gives 已停止 (reminder list 1, drafts 0); creating a draft
 gives drafts 1 and no fake request; Start with `{"current_number":null,"trustworthy":false}`
-shows the alert on the card and stays 草稿; Start with `70` gives 監控中 and drafts 0;
+shows the alert on the card and stays 草稿; Start with `70` gives 追蹤中 and drafts 0;
 observation `82` plus `GET /cdn-cgi/local/scheduled` or `POST /__niy006_test/tick`
 gives 1 accepted notice; a tick with `now` after 23:59 Taipei on the appointment
 date gives 已結束 and no new notice.

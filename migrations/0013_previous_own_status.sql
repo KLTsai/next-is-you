@@ -9,6 +9,9 @@
 -- or the latest read that listed numbers did not list it. Stored in a typed
 -- column, as #253 decided for reminder memory. The CHECK lists the states of
 -- `NumberState` (scripts/check_migrations.py compares the two).
+--
+-- Promote only while production holds no non-draft visit: the send gate's
+-- scheduler ledger digest reads this column (docs/CI-CD.md).
 
 ALTER TABLE visits ADD COLUMN previous_own_status TEXT
     CHECK (previous_own_status IN ('not_checked_in', 'first_visit', 'checked_in', 'in_consultation'));

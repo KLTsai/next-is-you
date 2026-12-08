@@ -396,8 +396,8 @@ class VisitRepository:
         visit_statement = Statement(
             f"""SELECT id, hospital, visit_date, department_code, clinic_code,
                 clinic_session, doctor_code, room_code, patient_number, state,
-                roster_frozen, consecutive_unusable_reads, near_last_current_number,
-                latest_observed_at, started_at,
+                roster_frozen, consecutive_unusable_reads, previous_own_status,
+                near_last_current_number, latest_observed_at, started_at,
                 end_reason, ended_at, delete_after
             FROM visits WHERE state != '{visit_lifecycle.DRAFT}' ORDER BY id"""
         )

@@ -711,8 +711,8 @@ Do not edit an applied migration, not even to add comments.
 A migration that rewrites what the send gate's scheduler ledger digest covers
 (the non-draft visits and their state columns) leaves the digest stored in the
 Durable Object out of step, and the next tick holds sending with a ledger
-mismatch. `0011` and `0012` are two: Promote them only while production holds no
-non-draft visit. `0012` also fails to apply if two draft or running visits share
+mismatch. `0011`, `0012` and `0013` are three: Promote them only while production
+holds no non-draft visit (`0013` only adds a column, but the digest reads it). `0012` also fails to apply if two draft or running visits share
 a hospital, date, session, clinic and patient number. If sending is held with a ledger mismatch anyway, the captain checks the
 visits and releases the hold with the existing reconciliation resume
 (`POST /api/organizer/scheduler/resume` with `{"reconciled":true}`, see

@@ -488,7 +488,7 @@ class SystemSendGate(_DurableObjectBase):
                 return {"error": RefusalCode.INELIGIBLE_RECIPIENTS}
             await repository.commit_reminders(
                 visit_id,
-                after_start_read(observation),
+                after_start_read(observation, int(visit["patient_number"])),
                 observed_at=observed_at,
                 now=timestamp,
             )

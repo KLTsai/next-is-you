@@ -188,10 +188,12 @@ def test_a_new_migration_with_a_risk_header_passes(tmp_path: Path) -> None:
     check_migrations.main(directory)
 
 
-def _migrations_with_a_check_edited(tmp_path: Path, old: str, new: str) -> Path:
+def _migrations_with_a_check_edited(
+    tmp_path: Path, old: str, new: str, name: str = "0012_attention_reasons.sql"
+) -> Path:
     directory = tmp_path / "migrations"
     shutil.copytree(ROOT / "migrations", directory)
-    rebuild = directory / "0012_attention_reasons.sql"
+    rebuild = directory / name
     text = rebuild.read_text(encoding="utf-8")
     assert old in text
     rebuild.write_text(text.replace(old, new, 1), encoding="utf-8")
@@ -228,4 +230,29 @@ def test_a_cancel_cause_check_missing_a_confirmed_mismatch_fails(
     )
 
     with pytest.raises(SystemExit, match="missing \\['doctor_moved'\\]"):
+        check_migrations.main(directory)
+
+
+def test_an_own_status_check_missing_a_number_state_fails(tmp_path: Path) -> None:
+    """#166: the reminder memory's own status is the states a listed number has."""
+    directory = _migrations_with_a_check_edited(
+        tmp_path,
+        "'first_visit', 'checked_in'",
+        "'checked_in'",
+        "0013_previous_own_status.sql",
+    )
+
+    with pytest.raises(SystemExit, match="missing \\['first_visit'\\]"):
+        check_migrations.main(directory)
+
+
+def test_an_own_status_check_with_an_unknown_state_fails(tmp_path: Path) -> None:
+    directory = _migrations_with_a_check_edited(
+        tmp_path,
+        "'in_consultation')",
+        "'in_consultation', 'left')",
+        "0013_previous_own_status.sql",
+    )
+
+    with pytest.raises(SystemExit, match="unknown \\['left'\\]"):
         check_migrations.main(directory)

@@ -421,7 +421,7 @@ def test_an_understood_page_keeps_its_highest_called_for_the_organizer(scope):
 
 
 def test_a_start_read_ends_the_unusable_run(scope):
-    decision = after_start_read(observation(scope, 84, highest=27))
+    decision = after_start_read(observation(scope, 84, highest=27), 85)
 
     assert decision.reminders == ()
     assert decision.memory == ReminderMemory(0)
@@ -509,7 +509,7 @@ def test_a_jump_past_the_number_in_one_read_sends_only_the_passed_message(scope)
     decision = decide35(scope, not_checked_in(scope, 40))
 
     assert owed(decision) == (("family-a", "passed"),)
-    assert skipped(decision) == ("check_in_soon",)
+    assert skipped(decision) == ()
 
 
 def test_each_of_them_is_sent_once_and_a_later_read_sends_the_next(scope):

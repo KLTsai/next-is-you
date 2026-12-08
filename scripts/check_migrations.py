@@ -17,6 +17,7 @@ from next_is_you.refusal_catalog import (  # noqa: E402
     SOURCE_READ_STATUSES,
 )
 from next_is_you.reminder_decision import (  # noqa: E402
+    NUMBER_STATES,
     ORGANIZER_NOTICE_KINDS,
     REMINDER_KINDS,
 )
@@ -115,6 +116,7 @@ def main(migrations_dir: Path = ROOT / "migrations") -> None:
     if not {"latest_source_read_status", "latest_source_read_reason"} <= visit_columns:
         raise SystemExit("expected migration columns are missing from visits")
     _check_source_read_vocabulary(connection)
+    _check_own_status_vocabulary(connection)
     _check_cancel_causes(connection)
     _check_reminder_rules(connection)
     _check_hospital_ids_are_open(connection)
@@ -136,6 +138,16 @@ def _check_source_read_vocabulary(connection: sqlite3.Connection) -> None:
         _require_same(
             f"visits.{column} CHECK differs from refusal_catalog", allowed, expected
         )
+
+
+def _check_own_status_vocabulary(connection: sqlite3.Connection) -> None:
+    """The reminder memory's own status admits exactly the states a listed number has."""
+    allowed = _check_values(connection, "visits", "previous_own_status")
+    _require_same(
+        "visits.previous_own_status CHECK differs from NumberState",
+        allowed,
+        set(NUMBER_STATES),
+    )
 
 
 def _check_cancel_causes(connection: sqlite3.Connection) -> None:

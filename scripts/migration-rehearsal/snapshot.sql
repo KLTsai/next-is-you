@@ -2,6 +2,8 @@
 -- Every row of every table, in a fixed order, so two snapshots can be diffed.
 -- Staging or local only: never run it against production, which holds LINE
 -- identifiers. On production, count rows instead (docs/CI-CD.md).
+-- visit_attention_reasons is not read: it does not exist before 0012. The first
+-- later migration to be rehearsed adds it here and to compare.py's SECTIONS.
 SELECT name FROM d1_migrations ORDER BY id;
 SELECT * FROM recipients ORDER BY id;
 SELECT * FROM invitations ORDER BY token_hash;

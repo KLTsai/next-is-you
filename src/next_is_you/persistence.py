@@ -12,6 +12,7 @@ from next_is_you import visit_lifecycle
 from next_is_you.recipient_lifecycle import RecipientLifecycle, may_receive
 from next_is_you.refusal_catalog import SOURCE_READ_REASONS, SOURCE_READ_STATUSES
 from next_is_you.reminder_decision import (
+    ORGANIZER_NOTICE_KINDS,
     REMINDER_CAP,
     ReminderDecision,
     ReminderMemory,
@@ -20,11 +21,13 @@ from next_is_you.reminder_decision import (
 )
 from next_is_you.storage import SqlStore, Statement, iso_utc
 
-# What counts toward the cap: every reminder but the skipped. Old `near` rows are
-# excluded too; #147's rebuild drops them and this exclusion with them.
-_REMINDER_COUNT = """SELECT COUNT(*) FROM outbound_events
+# What counts toward the cap: every reminder but the skipped, and no organizer
+# notice.
+_NOTICE_KINDS = ", ".join(f"'{kind}'" for kind in ORGANIZER_NOTICE_KINDS)
+_REMINDER_COUNT = f"""SELECT COUNT(*) FROM outbound_events
                     WHERE visit_id = ? AND recipient_id = ?
-                        AND event_kind != 'near' AND outcome != 'skipped'"""
+                        AND event_kind NOT IN ({_NOTICE_KINDS})
+                        AND outcome != 'skipped'"""
 
 
 class CloudflareD1Store:
@@ -278,7 +281,7 @@ class VisitRepository:
             f"""SELECT id, hospital, visit_date, department_code, clinic_code,
                 clinic_session, doctor_code, room_code, patient_number, state,
                 roster_frozen, consecutive_unusable_reads, near_last_current_number,
-                near_prev_observed_number, latest_observed_at, started_at,
+                latest_observed_at, started_at,
                 end_reason, ended_at, delete_after
             FROM visits WHERE state != '{visit_lifecycle.DRAFT}' ORDER BY id"""
         )
@@ -293,7 +296,7 @@ class VisitRepository:
         )
         event_sql = """SELECT id, visit_id, recipient_id, event_kind, retry_key,
                     payload_json, outcome, created_at, request_started_at, settled_at,
-                    error_code, first_request_at, attempt_count
+                    error_code, first_request_at, attempt_count, attention_reason
                 FROM outbound_events"""
         event_statement = (
             Statement(f"{event_sql} WHERE id != ? ORDER BY id", (exclude_event_id,))

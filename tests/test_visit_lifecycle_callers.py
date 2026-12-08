@@ -173,7 +173,10 @@ async def test_saving_editing_and_correcting_an_evening_draft_read_no_schedule()
         "recipient_ids": ["r1"],
     }
 
-    saved = await http.post("/api/organizer/visits", headers=headers, json=body)
+    # Another patient number: two drafts cannot hold the same appointment.
+    saved = await http.post(
+        "/api/organizer/visits", headers=headers, json={**body, "patient_number": 88}
+    )
     edited = await http.patch("/api/organizer/visits/v1", headers=headers, json=body)
     loaded = await http.get("/api/organizer/visits/v1/correction", headers=headers)
     corrected = await http.patch(

@@ -105,7 +105,7 @@ async def test_removal_stops_future_membership_but_keeps_recent_event_audit() ->
     store.connection.execute(
         """INSERT INTO outbound_events (
             id, visit_id, recipient_id, event_kind, retry_key, payload_json, outcome, created_at
-        ) VALUES ('e1', 'v1', 'r1', 'near', 'retry-1', '{}', 'accepted', '2026-09-27T00:04:00Z')"""
+        ) VALUES ('e1', 'v1', 'r1', 'passed', 'retry-1', '{}', 'accepted', '2026-09-27T00:04:00Z')"""
     )
 
     assert await repo.lifecycle.remove_recipient("v1", "r1")
@@ -130,7 +130,7 @@ async def test_stop_waits_for_inflight_send_before_terminal_retention_clock() ->
     store.connection.execute(
         """INSERT INTO outbound_events (
             id, visit_id, recipient_id, event_kind, retry_key, payload_json, outcome, created_at
-        ) VALUES ('e1', 'v1', 'r1', 'near', 'retry-1', '{}', 'in_flight', '2026-09-27T00:04:00Z')"""
+        ) VALUES ('e1', 'v1', 'r1', 'passed', 'retry-1', '{}', 'in_flight', '2026-09-27T00:04:00Z')"""
     )
 
     assert await repo.lifecycle.stop("v1", at("2026-09-27T01:00:00Z")) == "stopping"
@@ -185,7 +185,7 @@ async def test_cleanup_does_not_delete_a_terminal_visit_with_an_inflight_event()
     store.connection.execute(
         """INSERT INTO outbound_events (
             id, visit_id, recipient_id, event_kind, retry_key, payload_json, outcome, created_at
-        ) VALUES ('e1', 'v1', 'r1', 'near', 'retry-1', '{}', 'in_flight', '2026-09-27T00:04:00Z')"""
+        ) VALUES ('e1', 'v1', 'r1', 'passed', 'retry-1', '{}', 'in_flight', '2026-09-27T00:04:00Z')"""
     )
     assert await repo.lifecycle.end_day_over_visits(at("2026-09-27T16:00:00Z")) == 1
 
@@ -211,7 +211,7 @@ async def test_withdrawal_disables_recipient_then_erases_after_inflight_send_set
     store.connection.execute(
         """INSERT INTO outbound_events (
             id, visit_id, recipient_id, event_kind, retry_key, payload_json, outcome, created_at
-        ) VALUES ('e1', 'v1', 'r1', 'near', 'retry-1', '{}', 'in_flight', '2026-09-27T00:04:00Z')"""
+        ) VALUES ('e1', 'v1', 'r1', 'passed', 'retry-1', '{}', 'in_flight', '2026-09-27T00:04:00Z')"""
     )
 
     assert await repo.recipients.withdraw("r1")

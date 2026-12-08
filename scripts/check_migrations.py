@@ -12,10 +12,12 @@ ROOT = Path(__file__).resolve().parents[1]
 # The reminder kinds are defined once, in the reminder decision module.
 sys.path.insert(0, str(ROOT / "src"))
 from next_is_you.refusal_catalog import (  # noqa: E402
+    CONFIRMED_MISMATCHES,
     SOURCE_READ_REASONS,
     SOURCE_READ_STATUSES,
 )
 from next_is_you.reminder_decision import REMINDER_KINDS  # noqa: E402
+from next_is_you.visit_lifecycle import READ_NO_LONGER_SUPPORTS  # noqa: E402
 
 MIGRATION_NAME = re.compile(r"^(\d{4})_[a-z0-9_]+\.sql$")
 
@@ -100,23 +102,18 @@ def main(migrations_dir: Path = ROOT / "migrations") -> None:
         "visit_recipients",
         "outbound_events",
         "invitations",
+        "visit_attention_reasons",
     }
     if not required <= tables:
         raise SystemExit(
             f"migration schema is missing tables: {sorted(required - tables)}"
         )
     visit_columns = {row[1] for row in connection.execute("PRAGMA table_info(visits)")}
-    if (
-        not {
-            "latest_source_read_status",
-            "latest_source_read_reason",
-            "near_prev_observed_number",
-        }
-        <= visit_columns
-    ):
+    if not {"latest_source_read_status", "latest_source_read_reason"} <= visit_columns:
         raise SystemExit("expected migration columns are missing from visits")
     _check_source_read_vocabulary(connection)
-    _check_near_reminder_rules(connection)
+    _check_cancel_causes(connection)
+    _check_reminder_rules(connection)
     _check_hospital_ids_are_open(connection)
     print(f"Applied {len(migrations)} migrations; SQLite schema checks passed.")
 
@@ -128,22 +125,48 @@ def _check_source_read_vocabulary(connection: sqlite3.Connection) -> None:
     defines the columns, so a migration that rebuilds `visits` is held to the
     one list in `refusal_catalog`.
     """
-    row = connection.execute(
-        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'visits'"
-    ).fetchone()
-    definition = row[0] if row else ""
     for column, expected in (
         ("latest_source_read_status", SOURCE_READ_STATUSES),
         ("latest_source_read_reason", SOURCE_READ_REASONS),
     ):
-        match = re.search(rf"CHECK\s*\(\s*{column}\s+IN\s*\(([^)]*)\)", definition)
-        allowed = set(re.findall(r"'([^']*)'", match.group(1))) if match else set()
-        if allowed != expected:
-            raise SystemExit(
-                f"visits.{column} CHECK differs from refusal_catalog: "
-                f"missing {sorted(expected - allowed)}, "
-                f"unknown {sorted(allowed - expected)}"
-            )
+        allowed = _check_values(connection, "visits", column)
+        _require_same(
+            f"visits.{column} CHECK differs from refusal_catalog", allowed, expected
+        )
+
+
+def _check_cancel_causes(connection: sqlite3.Connection) -> None:
+    """A message is cancelled only for the causes of ADR 0009.
+
+    Every end reason the visits table admits, every confirmed mismatch of
+    `refusal_catalog`, and the one cause for a visit that keeps running.
+    """
+    expected = (
+        _check_values(connection, "visits", "end_reason")
+        | CONFIRMED_MISMATCHES
+        | {READ_NO_LONGER_SUPPORTS}
+    )
+    allowed = _check_values(connection, "outbound_events", "cancel_cause")
+    _require_same("outbound_events.cancel_cause CHECK differs", allowed, expected)
+
+
+def _check_values(connection: sqlite3.Connection, table: str, column: str) -> set[str]:
+    """The values the CHECK on `table.column` lists, empty without one."""
+    row = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
+    ).fetchone()
+    match = re.search(
+        rf"CHECK\s*\(\s*{column}\s+IN\s*\(([^)]*)\)", row[0] if row else ""
+    )
+    return set(re.findall(r"'([^']*)'", match.group(1))) if match else set()
+
+
+def _require_same(problem: str, allowed: set[str], expected: set[str]) -> None:
+    if allowed != expected:
+        raise SystemExit(
+            f"{problem}: missing {sorted(expected - allowed)}, "
+            f"unknown {sorted(allowed - expected)}"
+        )
 
 
 def _check_risk_header(name: str, text: str) -> None:
@@ -179,8 +202,8 @@ def _statements_that_run_now(text: str) -> str:
     return _TRIGGER.sub(" ", _LEXEMES.sub(neutral, text))
 
 
-def _check_near_reminder_rules(connection: sqlite3.Connection) -> None:
-    """Confirm the repeat near reminder rules are enforced by stored constraints."""
+def _check_reminder_rules(connection: sqlite3.Connection) -> None:
+    """Confirm the reminder rules are enforced by stored constraints."""
     connection.execute(
         "INSERT INTO recipients (id, line_subject, display_name, consented_at, created_at) "
         "VALUES ('cm-r', 'cm-line', 'Check', '2026-09-27T00:00:00Z', '2026-09-27T00:00:00Z')"
@@ -189,27 +212,6 @@ def _check_near_reminder_rules(connection: sqlite3.Connection) -> None:
         "INSERT INTO visits (id, hospital, visit_date, department_code, clinic_code, "
         "clinic_session, patient_number, state, created_at) "
         "VALUES ('cm-v', 'ntuh-main', '2026-09-27', 'MED', 'MED-1', 'afternoon', 85, 'active', '2026-09-27T00:00:00Z')"
-    )
-
-    def insert_near(suffix: str) -> None:
-        connection.execute(
-            "INSERT INTO outbound_events (id, visit_id, recipient_id, event_kind, retry_key, "
-            "payload_json, outcome, created_at) "
-            "VALUES (?, 'cm-v', 'cm-r', 'near', ?, '{}', 'pending', '2026-09-27T00:01:00Z')",
-            (f"cm-near-{suffix}", f"cm-near-key-{suffix}"),
-        )
-
-    for index in range(20):
-        insert_near(str(index))
-    try:
-        insert_near("overflow")
-    except sqlite3.IntegrityError:
-        pass
-    else:
-        raise SystemExit("near reminder cap of 20 is not enforced by the schema")
-
-    connection.execute(
-        "UPDATE outbound_events SET outcome = 'superseded' WHERE id = 'cm-near-0'"
     )
 
     connection.execute(

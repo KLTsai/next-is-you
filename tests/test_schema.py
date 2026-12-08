@@ -17,7 +17,7 @@ def database():
     return connection
 
 
-def test_initial_schema_has_the_five_mvp_tables(database):
+def test_the_schema_has_the_product_tables(database):
     tables = {
         row[0]
         for row in database.execute(
@@ -31,6 +31,7 @@ def test_initial_schema_has_the_five_mvp_tables(database):
         "visits",
         "visit_recipients",
         "outbound_events",
+        "visit_attention_reasons",
     }
 
 
@@ -58,30 +59,6 @@ def _seed_visit_recipient(database):
     )
 
 
-def _insert_near(database, suffix):
-    database.execute(
-        "INSERT INTO outbound_events (id, visit_id, recipient_id, event_kind, retry_key, payload_json, outcome, created_at) "
-        "VALUES (?, 'v1', 'r1', 'near', ?, '{\"kind\":\"near\"}', 'pending', '2026-09-27T09:01:00+08:00')",
-        (f"near-{suffix}", f"retry-near-{suffix}"),
-    )
-
-
-def test_schema_caps_near_reminders_at_twenty_per_recipient_visit(database):
-    _seed_visit_recipient(database)
-
-    for suffix in range(20):
-        _insert_near(database, suffix)
-    assert (
-        database.execute(
-            "SELECT COUNT(*) FROM outbound_events WHERE event_kind = 'near'"
-        ).fetchone()[0]
-        == 20
-    )
-
-    with pytest.raises(sqlite3.IntegrityError):
-        _insert_near(database, 20)
-
-
 def test_schema_still_allows_one_unavailable_per_recipient_visit(database):
     _seed_visit_recipient(database)
     database.execute(
@@ -98,13 +75,13 @@ def test_schema_still_allows_one_unavailable_per_recipient_visit(database):
 
 def test_schema_admits_the_superseded_outcome(database):
     _seed_visit_recipient(database)
-    _insert_near(database, 0)
     database.execute(
-        "UPDATE outbound_events SET outcome = 'superseded' WHERE id = 'near-0'"
+        "INSERT INTO outbound_events (id, visit_id, recipient_id, event_kind, retry_key, payload_json, outcome, created_at) "
+        "VALUES ('p1', 'v1', 'r1', 'passed', 'retry-p1', '{}', 'superseded', '2026-09-27T09:01:00+08:00')"
     )
     assert (
         database.execute(
-            "SELECT outcome FROM outbound_events WHERE id = 'near-0'"
+            "SELECT outcome FROM outbound_events WHERE id = 'p1'"
         ).fetchone()[0]
         == "superseded"
     )
@@ -125,7 +102,7 @@ def test_withdrawing_recipient_cascades_identity_linked_events(database):
     )
     database.execute(
         "INSERT INTO outbound_events (id, visit_id, recipient_id, event_kind, retry_key, payload_json, outcome, created_at) "
-        "VALUES ('e1', 'v1', 'r1', 'near', 'retry-1', '{\"kind\":\"near\"}', 'accepted', '2026-09-27T09:01:00+08:00')"
+        "VALUES ('e1', 'v1', 'r1', 'passed', 'retry-1', '{}', 'accepted', '2026-09-27T09:01:00+08:00')"
     )
 
     database.execute("DELETE FROM recipients WHERE id = 'r1'")

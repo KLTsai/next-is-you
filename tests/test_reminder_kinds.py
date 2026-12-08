@@ -146,9 +146,8 @@ async def test_a_skipped_reminder_stays_skipped_and_no_other_outcome_becomes_it(
                 "UPDATE outbound_events SET outcome = ? WHERE event_kind = ?",
                 (outcome, kind),
             )
-    for kind in ("near", "unavailable"):
-        with pytest.raises(sqlite3.IntegrityError):
-            raw_insert(database, kind, "skipped")
+    with pytest.raises(sqlite3.IntegrityError):
+        raw_insert(database, "unavailable", "skipped")
 
 
 @pytest.mark.asyncio
@@ -164,15 +163,20 @@ async def test_the_schema_refuses_the_ninth_and_an_unknown_kind():
 
 
 @pytest.mark.asyncio
-async def test_old_near_rows_and_the_new_kinds_have_separate_caps():
-    # No code writes near any more; the trigger stays for old rows until #147.
+async def test_organizer_notices_leave_the_whole_cap_to_reminders():
     database, _, repository = await visit_for()
-    for _ in range(20):
-        raw_insert(database, "near")
-    with pytest.raises(sqlite3.IntegrityError, match="cap of 20"):
-        raw_insert(database, "near")
+    for reason in ("clinic_cancelled", "doctor_moved"):
+        for kind in ("first_notice", "final_notice"):
+            database.connection.execute(
+                "INSERT INTO outbound_events (id, visit_id, recipient_id, "
+                "event_kind, retry_key, payload_json, outcome, created_at, "
+                "attention_reason) VALUES (?, 'v1', 'r1', ?, ?, '{}', 'accepted', "
+                "'2026-09-27T00:00:00Z', ?)",
+                (str(uuid.uuid4()), kind, str(uuid.uuid4()), reason),
+            )
     for kind in KINDS[:REMINDER_CAP]:
         assert await create(repository, kind) == 1
+    assert await create(repository, KINDS[REMINDER_CAP]) == 0
 
 
 @pytest.mark.asyncio

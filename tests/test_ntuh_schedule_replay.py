@@ -31,6 +31,7 @@ from next_is_you.domain import (
     ClinicSession,
     MatchKind,
     MatchQuery,
+    MovedTo,
     RosterQuery,
 )
 from next_is_you.ntuh_reader import (
@@ -504,12 +505,12 @@ async def test_a_session_whose_cards_do_not_read_is_still_offered() -> None:
     assert match == ClinicMatch(MatchKind.UNAVAILABLE, reason="schema_drift")
 
 
-# A draft whose clinic is not on the schedule, while the doctor is (#392). Cards
-# read off the 眼科 page. 11/26: 張逖文 has one card (上午, 03 診) and 蔡紫薰 one
+# A draft whose clinic is not on the clinic schedule, while the doctor is (#392).
+# Cards read off the 眼科 page. 11/26: 張逖文 has one card (上午, 03 診) and 蔡紫薰 one
 # (下午, 01 診). 11/30: 魏以宣 has a 停診 card (上午, 12 診) and a running one
 # (下午, 12 診).
 def moved(room: str, session: ClinicSession) -> ClinicMatch:
-    return ClinicMatch(MatchKind.MOVED, moved_room=room, moved_session=session)
+    return ClinicMatch(MatchKind.MOVED, moved_to=MovedTo(room, session))
 
 
 @pytest.mark.asyncio

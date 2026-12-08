@@ -18,6 +18,7 @@ from next_is_you.domain import (
     ClinicSession,
     MatchKind,
     MatchQuery,
+    MovedTo,
     RosterQuery,
     SourceRefused,
 )
@@ -293,9 +294,7 @@ def test_the_wire_keeps_every_field_of_a_match_and_a_roster() -> None:
     assert wire.decode_match(wire.encode_answer(match)) == match
 
 
-MOVED = ClinicMatch(
-    MatchKind.MOVED, moved_room="03", moved_session=ClinicSession.AFTERNOON
-)
+MOVED = ClinicMatch(MatchKind.MOVED, moved_to=MovedTo("03", ClinicSession.AFTERNOON))
 
 
 def test_a_moved_answer_keeps_its_room_and_session_over_the_wire() -> None:

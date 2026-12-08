@@ -30,6 +30,7 @@ from next_is_you.domain import (
     ClinicSession,
     MatchKind,
     MatchQuery,
+    MovedTo,
     RosterQuery,
     ScheduleReader,
     SourceRefused,
@@ -191,6 +192,7 @@ def encode_answer(
         }
     elif isinstance(result, ClinicMatch):
         moved = result.kind is MatchKind.MOVED
+        to = result.moved_to
         body = {
             "kind": (MatchKind.NOT_SCHEDULED if moved else result.kind).value,
             "clinic_code": result.clinic_code,
@@ -198,10 +200,8 @@ def encode_answer(
             "schedule_end": _iso(result.schedule_end),
             "release_time": _iso(result.release_time),
             "substitute_doctor": result.substitute_doctor,
-            "moved_room": result.moved_room,
-            "moved_session": None
-            if result.moved_session is None
-            else result.moved_session.value,
+            "moved_room": "" if to is None else to.room,
+            "moved_session": None if to is None else to.session.value,
         }
     elif result is None:
         body = {"sessions": None}
@@ -247,8 +247,9 @@ def decode_match(text: str) -> ClinicMatch | SourceRefused:
         schedule_end=_date(body.get("schedule_end")),
         release_time=_datetime(body.get("release_time")),
         substitute_doctor=bool(body.get("substitute_doctor", False)),
-        moved_room=str(body.get("moved_room", "")),
-        moved_session=None if session is None else ClinicSession(session),
+        moved_to=None
+        if session is None
+        else MovedTo(str(body.get("moved_room", "")), ClinicSession(session)),
     )
 
 

@@ -278,8 +278,8 @@ class MatchKind(StrEnum):
     # The schedule lists clinics for the department and date, none in the
     # draft's session (#183).
     SESSION_NOT_OFFERED = "session_not_offered"
-    # The draft's clinic is not on the schedule, and its doctor is on it once
-    # that day, in another room or session (#392). Callers treat it as not
+    # The draft's clinic is not on the clinic schedule, and its doctor is on it
+    # once that day, in another room or session (#392). Callers treat it as not
     # scheduled until #394 and #149.
     MOVED = "moved"
     CANCELLED = "cancelled"
@@ -302,6 +302,14 @@ class MatchQuery:
 
 
 @dataclass(frozen=True, slots=True)
+class MovedTo:
+    """Where the clinic schedule lists a moved doctor that day."""
+
+    room: str
+    session: ClinicSession
+
+
+@dataclass(frozen=True, slots=True)
 class ClinicMatch:
     """A reader's answer to "is this draft on the hospital's clinic schedule".
 
@@ -319,9 +327,8 @@ class ClinicMatch:
     release_time: datetime | None = None
     # Set only when matched on the visit day: the card is a substitute doctor's.
     substitute_doctor: bool = False
-    # Set only when moved: where the schedule lists the doctor that day.
-    moved_room: str = ""
-    moved_session: ClinicSession | None = None
+    # Set only when moved.
+    moved_to: MovedTo | None = None
 
 
 class HospitalReader(Protocol):

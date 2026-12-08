@@ -17,6 +17,7 @@ from next_is_you.domain import (
     ClinicSession,
     MatchKind,
     MatchQuery,
+    MovedTo,
 )
 from ntuh_reads import schedule
 from ntuh_reader_support import (
@@ -59,7 +60,7 @@ async def test_the_doctors_other_session_is_not_a_match_but_moved() -> None:
         query("03/合成醫師甲/角膜", ClinicSession.AFTERNOON), TODAY_EVE
     )
     assert match == ClinicMatch(
-        MatchKind.MOVED, moved_room="03", moved_session=ClinicSession.MORNING
+        MatchKind.MOVED, moved_to=MovedTo("03", ClinicSession.MORNING)
     )
 
 

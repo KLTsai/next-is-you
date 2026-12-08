@@ -19,6 +19,7 @@ from next_is_you.domain import (
     ClinicSession,
     MatchKind,
     MatchQuery,
+    MovedTo,
     SourceRefused,
 )
 from next_is_you.ntuh_reader import FetchedPage, NtuhProgressReader
@@ -132,7 +133,7 @@ async def test_a_moved_doctor_is_answered_alike_by_the_stepped_recheck_and_in_pr
     stepped_answer = await harness.tick(query)
 
     assert stepped_answer == ClinicMatch(
-        MatchKind.MOVED, moved_room="03", moved_session=ClinicSession.MORNING
+        MatchKind.MOVED, moved_to=MovedTo("03", ClinicSession.MORNING)
     )
     assert stepped_answer == await in_process.match_clinic(query, START)
 

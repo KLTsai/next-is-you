@@ -56,6 +56,7 @@ from next_is_you.domain import (
     ClinicSession,
     MatchKind,
     MatchQuery,
+    MovedTo,
     QueueObservation,
     ReadFailed,
     ReadSkipped,
@@ -624,8 +625,9 @@ class NtuhProgressReader:
         vocabularies. A matched answer carries the canonical clinic code of the
         row found, so a same-day draft can be updated to what monitoring reads.
         A row marked `停診` or `颱風停診` answers as cancelled by the hospital. On
-        a future day, a clinic not on the schedule whose doctor is on exactly one
-        running row of that day answers as moved, with that room and session.
+        a future day, a clinic not on the clinic schedule whose doctor is on
+        exactly one running row of that day answers as moved, with that room and
+        session.
         """
         if query.hospital != HOSPITAL_ID:
             return ClinicMatch(MatchKind.UNAVAILABLE, reason="scope_mismatch")
@@ -733,8 +735,7 @@ class NtuhProgressReader:
         if whole_day and len(elsewhere) == 1:
             return ClinicMatch(
                 MatchKind.MOVED,
-                moved_room=elsewhere[0].room,
-                moved_session=elsewhere[0].session,
+                moved_to=MovedTo(elsewhere[0].room, elsewhere[0].session),
             )
         return ClinicMatch(MatchKind.NOT_SCHEDULED)
 

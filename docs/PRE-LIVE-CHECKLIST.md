@@ -180,9 +180,9 @@ recipient, and #399 closes when they pass (captain, 2026-12-08).
      not covered by LINE's toolbar, and a resume takes two presses.
 
   Record for each: browser and version, device and OS version, date.
-- [ ] A first organizer notice and an unavailable message, sent on Staging, read
-  on the captain's handset without awkward wraps at LINE's Medium and Large font
-  sizes (#399, moved from #152), evidence label live provider.
+- [ ] A first organizer notice, sent on Staging, read on the captain's handset
+  without awkward wraps at LINE's Medium and Large font sizes (#399, moved from
+  #152), evidence label live provider.
 
 ## While Staging is live
 
@@ -248,8 +248,8 @@ recipient, and #399 closes when they pass (captain, 2026-12-08).
     it are not sent.
   - Edge cases (passed, check-in order, unavailable source, number gone from the
     list) are covered by fixtures.
-- [ ] #400: each visit-day problem has its own family message wording, read on
-  the captain's handset on Staging (captain, 2026-12-08).
+- [ ] #400: each visit-day problem has its own family message wording (captain,
+  2026-12-08).
 - [ ] #131: the security baseline, grilled after #22 passes and finished before
   Production goes live, because release day invites family members.
 - [ ] Production's LINE setup: its Official Account and Messaging API channel

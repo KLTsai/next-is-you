@@ -344,3 +344,24 @@ def test_a_wrapped_criterion_gets_its_evidence_after_its_last_line():
         "- [x] Live provider: a wrapped criterion that\n"
         "      continues here. Evidence (live provider): Staging run 2026-11-23\n",
     )
+
+
+def test_a_box_observed_on_a_deployed_environment_is_ticked_deployed():
+    fake = FakeGh(BODY)
+    code, _, err = run(
+        fake,
+        "98",
+        "--index",
+        "1",
+        "--label",
+        "deployed",
+        "--evidence",
+        "Staging status endpoint, 2026-12-08",
+        "--apply",
+    )
+    assert code == 0, err
+    assert fake.body == BODY.replace(
+        "- [ ] Fixture/mock: the calendar stays open.",
+        "- [x] Fixture/mock: the calendar stays open. "
+        "Evidence (deployed): Staging status endpoint, 2026-12-08",
+    )

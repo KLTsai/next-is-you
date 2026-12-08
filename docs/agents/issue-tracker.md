@@ -19,7 +19,7 @@ Record concrete scope, observable acceptance, dependencies, and non-goals before
 
 ## Ticking acceptance boxes
 
-Tick boxes with `scripts/tick_acceptance.py`, never by rewriting the body with `issue edit --body-file` by hand. It names the box by `--index N` or exact `--box "text"`, requires `--label` (fixture/mock, local integration, live provider) and `--evidence` (a test name, a PR, a run link), and appends ` Evidence (<label>): <evidence>` to the criterion. It dry-runs and prints the diff by default; rerun with `--apply` to write. It refuses an empty fetched body, a shorter body, or any change outside the targeted boxes, then re-reads the issue to verify. Tick the boxes before saying a PR is ready to merge.
+Tick boxes with `scripts/tick_acceptance.py`, never by rewriting the body with `issue edit --body-file` by hand. It names the box by `--index N` or exact `--box "text"`, requires `--label` (fixture/mock, local integration, deployed, live provider) and `--evidence` (a test name, a PR, a run link), and appends ` Evidence (<label>): <evidence>` to the criterion. It dry-runs and prints the diff by default; rerun with `--apply` to write. It refuses an empty fetched body, a shorter body, or any change outside the targeted boxes, then re-reads the issue to verify. Tick the boxes before saying a PR is ready to merge.
 
 ```sh
 python3 scripts/tick_acceptance.py <issue> --index 2 --label 'local integration' --evidence '#<pr>, `test_name`'
@@ -54,7 +54,7 @@ Every open issue carries exactly one state label and at least one `area:*` label
 - After `/to-tickets` slices a spec, label the parent `blocked` and link each ticket as its sub-issue. This overrides to-tickets' "do not modify the parent". Close the parent when every sub-issue is closed and its own criteria are ticked.
 - `/implement-spec` references the spec and tickets with `Refs #N` in the PR body, never a closing keyword, because an issue closes only once its boxes are ticked with evidence.
 - Under `/implement-spec`, each implementer and merger subagent checks what it changed: the test files it affects, `npm run lint` and `npm run typecheck`. The full `npm run check` runs once on the integration branch, after the code review fixes and before the pull request is marked ready; earlier pushes to the draft pull request rely on CI.
-- Each acceptance criterion names its evidence label (fixture/mock, local integration, live provider) and is ticked only with a pointer to the evidence: a test name, a PR, a log excerpt or a screenshot.
+- Each acceptance criterion names its evidence label (fixture/mock, local integration, deployed, live provider) and is ticked only with a pointer to the evidence: a test name, a PR, a log excerpt or a screenshot.
 - A merged PR does not by itself finish an issue. Close it only when every criterion is ticked with evidence; reopen it if `Closes #N` closed it early.
 - When issues are merged into another, comment on each one first with where it went and which decisions moved, list the source issues in the new issue, then close the old ones as not planned.
 

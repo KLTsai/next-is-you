@@ -248,3 +248,17 @@ async def test_a_page_that_waited_hears_the_failure_without_a_second_request():
     assert await harness.step(pressed) == "done"  # the second page's step
 
     assert schedule_requests(harness) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_daily_recheck_does_not_read_again_after_a_start_finished_the_read():
+    harness = await SteppedStartHarness.with_draft()
+    worker = harness.namespace.worker
+    await worker.recheck_rpc(
+        wire.encode_request(wire.MATCH_CLINIC, LISTED, harness.clock.now)
+    )
+    await harness.read_to_the_end()  # before the recheck's first alarm
+
+    await fire_alarms(worker, worker.ctx.storage, harness.clock)
+
+    assert schedule_requests(harness) == 1

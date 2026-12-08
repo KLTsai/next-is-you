@@ -303,6 +303,9 @@ class ClinicScheduleReader(_DurableObjectBase):
             if job.phase == STORE and jobs.asked():
                 # The object restarted during the request: that read failed.
                 jobs.clear()
+            elif job.phase == STORE and self._read_on(job.today):
+                # A page-driven Start finished a read since the job began (#368).
+                jobs.clear()
             elif job.phase == STORE and (page := self._pending_page()) is not None:
                 # A page-driven Start already stored it: step that one (#368).
                 jobs.stored(job, page, at)
@@ -336,6 +339,11 @@ class ClinicScheduleReader(_DurableObjectBase):
             )
             jobs.clear()
         await self._arm()
+
+    def _read_on(self, day: date) -> bool:
+        """Whether the object holds a complete read fetched on this Taipei day."""
+        fetched_at = self._scanner().complete_fetched_at()
+        return fetched_at is not None and fetched_at.astimezone(TAIPEI).date() == day
 
     def _pending_page(self) -> str | None:
         """The read id of a stored page that still waits for its scan."""

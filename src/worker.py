@@ -46,9 +46,14 @@ from next_is_you.domain import (
 from next_is_you.hospital_registry import (
     HOSPITAL_REGISTRY,
     capability_of,
+    offers_department,
     require_registered,
 )
 from next_is_you.progress_links import progress_link
+from next_is_you.schedule_reader_client import (
+    BINDING as SCHEDULE_READER_BINDING,
+    ReaderWorkerSchedule,
+)
 from next_is_you.visit_lifecycle import can_correct
 from next_is_you.refusal_catalog import (
     START_REFUSAL_CODES,
@@ -611,7 +616,14 @@ def create_app(
         gate = _send_gate(request)
         if gate is None:
             return _api_error("service_unavailable", 503)
-        result = await gate.start_visit(visit_id, iso_utc(_now(request)))
+        # "done" or "unfinished" from a page that drove the schedule read (#368).
+        body = await _organizer_body(request)
+        schedule_read = body.get("schedule_read") if body else None
+        if schedule_read not in (None, "done", "unfinished"):
+            return _api_error("invalid_request", 400)
+        result = await gate.start_visit(
+            visit_id, iso_utc(_now(request)), schedule_read or ""
+        )
         if "error" in result:
             code = result["error"]
             status = START_REFUSAL_CODES.get(code)
@@ -633,6 +645,42 @@ def create_app(
                 return _api_error(code, status, visit_date=str(result["visit_date"]))
             return _api_error(code, status)
         return JSONResponse(result)
+
+    @app.post("/api/organizer/schedule-read")
+    async def step_schedule_read(request: Request) -> Response:
+        """One step of a department's clinic schedule read, for a waiting page (#368).
+
+        The step goes to the reader object and not through the send gate, whose
+        lock a running visit's tick needs; the gate is asked, without it, only
+        before the step that requests the hospital.
+        """
+        _, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
+        if denied:
+            return denied
+        body = await _organizer_body(request) or {}
+        hospital = body.get("hospital")
+        department = body.get("department_code")
+        since = body.get("since", "")
+        if not all(isinstance(value, str) for value in (hospital, department, since)):
+            return _api_error("invalid_request", 400)
+        try:
+            require_registered(hospital)
+        except ValueError:
+            return _api_error("invalid_request", 400)
+        if not offers_department(hospital, department):
+            return _api_error("invalid_request", 400)
+        gate = _send_gate(request)
+        reader = _binding_value(request.scope.get("env"), SCHEDULE_READER_BINDING)
+        if gate is None or reader is None:
+            return _api_error("service_unavailable", 503)
+
+        async def may_read_hospital() -> bool:
+            return bool(await gate.may_read_hospital())
+
+        step = await ReaderWorkerSchedule(reader).advance(
+            hospital, department, may_read_hospital, since
+        )
+        return JSONResponse({"read": step})
 
     @app.post("/api/organizer/visits/{visit_id}/stop")
     async def stop_organizer_visit(visit_id: str, request: Request) -> Response:

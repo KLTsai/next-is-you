@@ -21,7 +21,7 @@ from collections.abc import Callable, Iterator
 from contextlib import aclosing
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from next_is_you.ntuh_reader import Fetcher, schedule_page_request
 
@@ -63,7 +63,18 @@ _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS scan_cards ("
     " read_id TEXT NOT NULL, step INTEGER NOT NULL, cards TEXT NOT NULL,"
     " PRIMARY KEY (read_id, step))",
+    # The last page-driven read that failed, for the Start that waited on it (#368).
+    "CREATE TABLE IF NOT EXISTS read_failure ("
+    " id INTEGER PRIMARY KEY CHECK (id = 1), status TEXT NOT NULL,"
+    " failed_at TEXT NOT NULL)",
 )
+
+
+class ReadFailure(NamedTuple):
+    """A read that failed: why, in the schedule read's words, and when."""
+
+    status: str
+    at: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,6 +208,21 @@ class PageStore:
                 index,
             )
             yield bytes(rows[0][0])
+
+    def record_failure(self, status: str, now: datetime) -> None:
+        self._sql.execute(
+            "INSERT OR REPLACE INTO read_failure (id, status, failed_at)"
+            " VALUES (1, ?, ?)",
+            status,
+            now.isoformat(),
+        )
+
+    def failure(self) -> ReadFailure | None:
+        """The last failed read's status and time, or `None` when none failed."""
+        rows = self._sql.execute("SELECT status, failed_at FROM read_failure")
+        if not rows:
+            return None
+        return ReadFailure(str(rows[0][0]), datetime.fromisoformat(rows[0][1]))
 
     def _drop_unfinished(self) -> None:
         self._sql.execute(

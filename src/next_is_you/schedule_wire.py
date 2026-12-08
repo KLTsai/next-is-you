@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from next_is_you.domain import (
@@ -44,6 +44,17 @@ REFUSED = {"refused": True}
 UNSUPPORTED = {"unsupported": True}
 # The answer to a call from a stored read when the object holds no complete read.
 NO_READ = {"no_read": True}
+
+# What one page-driven step of a read came to (`advance_rpc`, #368).
+READING = "reading"
+WAITING = "waiting"
+DONE = "done"
+NEEDS_FETCH = "needs_fetch"
+# Start accepts a read fetched at most this long ago (#188 decision 6).
+START_FRESHNESS = timedelta(seconds=60)
+# A waiting page takes over a stored page only this soon after its fetch, so the
+# page's own 30 s can finish it inside Start's 60 s.
+START_TAKES_OVER_WITHIN = timedelta(seconds=30)
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,7 +102,12 @@ def decode_timed(text: str) -> tuple[datetime, str] | None:
 
 
 def encode_request(
-    operation: str, query: RosterQuery | MatchQuery, now: datetime
+    operation: str,
+    query: RosterQuery | MatchQuery,
+    now: datetime,
+    *,
+    after_read: bool = False,
+    fetched_since: datetime | None = None,
 ) -> str:
     body: dict[str, Any] = {
         "operation": operation,
@@ -103,6 +119,10 @@ def encode_request(
     if isinstance(query, MatchQuery):
         body["session"] = query.session.value
         body["clinic_code"] = query.clinic_code
+    if after_read:
+        body["after_read"] = True
+    if fetched_since is not None:
+        body["fetched_since"] = fetched_since.isoformat()
     return json.dumps(body, separators=(",", ":"))
 
 
@@ -128,6 +148,16 @@ def decode_request(text: str) -> tuple[str, RosterQuery | MatchQuery, datetime]:
             visit_date=visit_date,
         )
     return operation, query, now
+
+
+def is_after_read(text: str) -> bool:
+    """Whether the caller has just driven a read and wants to hear that it failed."""
+    return json.loads(text).get("after_read") is True
+
+
+def fetched_since(text: str) -> datetime | None:
+    """The oldest fetch the caller accepts; an older read is no read to it."""
+    return _datetime(json.loads(text).get("fetched_since"))
 
 
 def encode_answer(

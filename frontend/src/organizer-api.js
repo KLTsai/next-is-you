@@ -18,7 +18,7 @@ function csrfFromCookie() {
   return item ? decodeURIComponent(item.slice("__Host-ny_csrf=".length)) : "";
 }
 
-async function request(path, { method = "GET", body, fetcher = fetch, csrfToken = csrfFromCookie(), csrf = method !== "GET" } = {}) {
+async function request(path, { method = "GET", body, fetcher = fetch, csrfToken = csrfFromCookie(), csrf = method !== "GET", signal } = {}) {
   const headers = { accept: "application/json" };
   if (body !== undefined) headers["content-type"] = "application/json";
   if (csrf && csrfToken) headers["x-csrf-token"] = csrfToken;
@@ -26,6 +26,7 @@ async function request(path, { method = "GET", body, fetcher = fetch, csrfToken 
     method,
     headers,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(signal ? { signal } : {}),
   });
   let payload = null;
   if (response.status !== 204) {
@@ -70,8 +71,17 @@ export function updateVisit(id, input, options = {}) {
   return request(`/api/organizer/visits/${encodeURIComponent(id)}`, { ...options, method: "PATCH", body: input });
 }
 
-export function startVisit(id, options = {}) {
-  return request(`/api/organizer/visits/${encodeURIComponent(id)}/start`, { ...options, method: "POST" });
+// `scheduleRead` is sent by a Start that waited for the read: "done" or "unfinished".
+export function startVisit(id, { scheduleRead, ...options } = {}) {
+  return request(`/api/organizer/visits/${encodeURIComponent(id)}/start`, {
+    ...options,
+    method: "POST",
+    ...(scheduleRead ? { body: { schedule_read: scheduleRead } } : {}),
+  });
+}
+
+export function stepScheduleRead(target, options = {}) {
+  return request("/api/organizer/schedule-read", { ...options, method: "POST", body: target });
 }
 
 export function stopVisit(id, options = {}) {

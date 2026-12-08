@@ -95,6 +95,10 @@ export const REFUSAL_TEXTS = Object.freeze({
     text: "暫時無法驗證醫師排班（院方頁回應異常），請稍後再試。",
     action: "retry_later",
   },
+  schedule_read_unfinished: {
+    text: "門診表還沒讀完，請再按一次重新檢查並開始。",
+    action: "retry_later",
+  },
   visit_date_out_of_schedule_window: { text: unpublishedDayText, action: "wait_for_schedule" },
   start_on_visit_day_only: { text: visitDayOnlyText, action: "start_on_visit_day" },
   hospital_cannot_find_clinic: {

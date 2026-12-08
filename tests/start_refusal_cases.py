@@ -24,8 +24,10 @@ from next_is_you.domain import (
     QueueObservation,
     ReadFailed,
 )
-from next_is_you.hospital_registry import HospitalEntry
+from next_is_you.hospital_registry import HOSPITAL_REGISTRY, HospitalEntry
 from next_is_you.persistence import VisitRepository
+from reader_alarm_support import FakeClock
+from stepped_start_support import ReaderNamespace, schedule_source
 from synthetic_hospital import (
     FULL_SCHEDULE_ID,
     SCRIPTED_SCHEDULE_NAME,
@@ -77,7 +79,7 @@ async def seed_draft(journey: Any, visit_id: str, case: StartRefusalCase) -> Non
         hospital=case.hospital[0],
         visit_day=case.visit_day,
         department_code="OPH",
-        clinic_code=CLINIC_CODE,
+        clinic_code=case.clinic_code,
         clinic_session="afternoon",
         patient_number=85,
         now=case.now,
@@ -94,12 +96,19 @@ def another_visit_is_running(journey: Any, case: StartRefusalCase) -> None:
     asyncio.run(run_another())
 
 
+def reader_whose_reads_are_too_old(journey: Any, case: StartRefusalCase) -> None:
+    """A real reader Worker whose clock is behind, so no read is fresh for Start (#368)."""
+    clock = FakeClock(case.now - timedelta(seconds=61))
+    journey.bind_schedule_reader(ReaderNamespace(schedule_source(), clock))
+
+
 @dataclass(frozen=True, kw_only=True)
 class StartRefusalCase:
     code: str
     text: str
     # The hospital's registry id and entry, registered for this case only.
     hospital: tuple[str, HospitalEntry] = full_schedule_registration()
+    clinic_code: str = CLINIC_CODE
     visit_day: date = TOMORROW
     now: datetime = NOW
     # What else is true before the page is opened.
@@ -188,6 +197,14 @@ START_REFUSAL_CASES: tuple[StartRefusalCase, ...] = (
             )
         ),
         visit_day=UNPUBLISHED_DAY,
+    ),
+    StartRefusalCase(
+        code="schedule_read_unfinished",
+        text="門診表還沒讀完，請再按一次重新檢查並開始。",
+        hospital=("ntuh-main", HOSPITAL_REGISTRY["ntuh-main"]),
+        # NTUH's own clinic code form: room, doctor and clinic type.
+        clinic_code="03/合成醫師甲/角膜",
+        arrange=reader_whose_reads_are_too_old,
     ),
     # The visit-day clinic read of a full-schedule hospital.
     StartRefusalCase(

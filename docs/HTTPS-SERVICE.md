@@ -31,10 +31,10 @@ kind of text:
 
 [Issue #18](https://github.com/KLTsai/next-is-you/issues/18) owns this work.
 Repository preparation covers an isolated native Wrangler production template,
-fail-closed authentication and synthetic controls, a production send hold, and
+fail-closed authentication and synthetic controls, a production that sends nothing, and
 local executable regression evidence. Observable checks are same-origin assets
 and API, rejected synthetic requests, restricted organizer access, a production
-hospital-reader hold that cannot Start, and a recovery hold that survives a
+hospital-reader hold that cannot Start, and a send interruption that survives a
 local Worker restart. The [NTUH reader guide](NTUH-READER.md) owns reader scope
 and rehearsal behavior. Existing retry identity, deduplication, Stop ordering,
 consent, cutoff, and recovery tests remain the behavior seams.
@@ -439,8 +439,8 @@ reader unavailable; a test flag alone cannot enable the rehearsal.
 
 The runtime regression uses this production template with fixture credentials,
 self-signed loopback HTTPS, real local D1/SQLite DO bindings, and current built
-assets. It creates an invitation through the authorized API, sets recovery hold,
-restarts the Worker with the same local state, reads the persisted DO hold, and
+assets. It creates an invitation through the authorized API, sets a send
+interruption, restarts the Worker with the same local state, reads it back from the DO, and
 queries the original D1 invitation count. Fixture identity bypasses LINE solely
 inside the test; production has no synthetic session route. Browser assertions
 check the real login shell, same-origin assets and hidden synthetic login button.
@@ -548,9 +548,9 @@ LINE Login proves nothing about reminder delivery.
    state or code returns `401`. Do not add an unauthorized account to the
    allowlist. Do not capture callback codes, cookies, provider tokens or patient
    information in evidence.
-3. **Recovery hold.** Set `CAPTAIN_LINE_ID` for this environment first, to an
+3. **Send interruption.** Set `CAPTAIN_LINE_ID` for this environment first, to an
    ID that is also in `ORGANIZER_LINE_SUBJECTS`, and sign in as that captain;
-   otherwise the call answers `403`. Set recovery hold through the authorized
+   otherwise the call answers `403`. Set a send interruption through the authorized
    status API and confirm the status endpoint reports `held: true`,
    `live: false`, `recovery_hold: true`, `hospital_reader_available: false`,
    `line_unavailable_reason: "not_live"` and
@@ -576,7 +576,7 @@ LINE Login proves nothing about reminder delivery.
 
    Record that count before and after redeploying the same approved config and
    commit; only the comparison establishes survival across a deployment. Reload
-   the same URL and check recovery hold is still true. Do not rename the Worker,
+   the same URL and check `recovery_hold` is still true. Do not rename the Worker,
    DO class, binding or singleton, and do not replace D1.
 5. **Cron and platform metrics.** Confirm Cron is configured and observe a
    successful held scheduled invocation using native Cloudflare metrics. Record
@@ -598,8 +598,8 @@ already started may settle first. If Stop fails, retry and inspect the saved
 state. It is not a retraction of an accepted LINE notification.
 
 To hold the whole service, the captain (the one `CAPTAIN_LINE_ID` names, see
-[SECRETS.md](SECRETS.md)) signed in on this environment sets recovery hold
-through the authorized status API. The call, and resuming sending, are captain-only: an organizer who
+[SECRETS.md](SECRETS.md)) signed in on this environment sets a send
+interruption through the authorized status API. The call, and resuming sending, are captain-only: an organizer who
 is not the captain gets 403 `not_captain`, and with no captain set (or one not
 on the organizer allowlist) everyone gets 403 `captain_not_configured`, with
 `captain_unavailable_reason` in the status answer saying which. The page has no
@@ -619,10 +619,10 @@ console.log(await (await fetch('/api/organizer/scheduler/status')).json());
 ```
 
 Whether the environment is live comes from its committed config (`NIY_LIVE`,
-[pre-live checklist](PRE-LIVE-CHECKLIST.md#how-an-environment-is-made-live)), and recovery hold is
-stored separately in the named DO, so it survives Worker restarts. Set recovery
-hold before any restore, code rollback or later live experiment and verify the
-status API. While recovery hold is active, the organizer visits response reports
+[pre-live checklist](PRE-LIVE-CHECKLIST.md#how-an-environment-is-made-live)), and a send interruption is
+stored separately in the named DO, so it survives Worker restarts. Set one
+before any restore, code rollback or later live experiment and verify the
+status API. While it is active, the organizer visits response reports
 `sending_interrupted: true`; the organizer page shows **LINE 通知暫停發送** on
 active visits only. Drafts do not show this notice, and it disappears after
 authorized resume. If auth is broken, keep the held version deployed and fix only
@@ -687,7 +687,7 @@ verification.
 | --- | --- |
 | 1 Origin and fail-closed API | **Partly confirmed.** UI and JS/CSS loaded over HTTPS from the same origin, `/api/healthz` returned `{"status":"ok","mode":"held-service"}`, an unauthenticated `POST /api/organizer/invitations` returned `401`, and `/__niy006_test/organizer-session` returned `404`. Other logged-out organizer responses, the `503` for missing or invalid configuration, the `/seed` and `/snapshot` routes and the synthetic login button were not exercised. |
 | 2 LINE round trip | **Partly confirmed, 2026-10-27.** The owner completed a real LINE login and reached organizer access, and the exact callback returned to this origin. The `403` for an account outside the allowlist and the `401` for a callback with missing state or code were not exercised and remain unverified. |
-| 3 Recovery hold | **Confirmed, 2026-10-27.** The owner set recovery hold and the status endpoint reported the four expected values. Not re-checked since that date. |
+| 3 Send interruption | **Confirmed, 2026-10-27.** The owner set it and the status endpoint reported the four expected values. Not re-checked since that date. |
 | 4 D1 persistence | **Partly confirmed, 2026-10-28.** The owner created one unused invitation through the existing API and a direct read-only query against the remote database returned the expected row count. The before/after-redeploy comparison was not repeated, though the service has been redeployed several times since with no indication of data loss. |
 | 5 Cron and platform metrics | **Deferred, not run**, consistent with this issue's acceptance wording, which defers full live workload measurement to acceptance criterion 6 of #22. |
 

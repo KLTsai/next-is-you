@@ -659,7 +659,7 @@ sources are in
   account uses, 30 on Paid. A restore overwrites the whole database, data and
   schema together (including `d1_migrations`), and prints a bookmark that undoes
   it. It does not touch Durable Object state, so after a D1 restore the send
-  gate's ledger no longer matches and the service enters a recovery hold.
+  gate's ledger no longer matches and the service enters a send interruption.
   Source: [D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/).
 - **What production holds.** Read-only counts on 2026-11-18, recorded on issue
   #111: 5 invitations, 1 recipient, 1 visit (a draft), 1 visit recipient and no
@@ -732,7 +732,7 @@ An agent asks once per phase. Every command that writes names
 
 1. **Hold Staging.** Set the repository variable `STAGING_DEPLOY_PAUSED` to
    `true` (`gh variable set STAGING_DEPLOY_PAUSED --body true`) and wait for any
-   staging job already running. Set Staging's recovery hold through its status
+   staging job already running. Set a send interruption on Staging through its status
    API ([HTTPS service guide](HTTPS-SERVICE.md#stop-failure-recovery-and-rollback)).
 2. **Restore Staging to before the migration.** Read when it was applied:
    `SELECT name, applied_at FROM d1_migrations` on Staging. Restore to a minute
@@ -756,7 +756,7 @@ An agent asks once per phase. Every command that writes names
    `scripts/migration-rehearsal/` (see `0009_seed.sql`). Start it with the
    same block that deletes earlier `rehearsal-` rows. Ids start with
    `rehearsal-`, and every state, nullable column and constraint edge the
-   migration touches is covered. The recovery hold from step 1 is what keeps
+   migration touches is covered. The send interruption from step 1 is what keeps
    the rows still: under it, scheduled cleanup deletes only expired drafts, so
    give drafts a future expiry. Seed, then snapshot:
 
@@ -782,7 +782,7 @@ An agent asks once per phase. Every command that writes names
    next seed deletes them before it inserts its own, so they need no manual
    delete.
 7. **Record.** Post the comparison output, the undo bookmark and the run link on
-   the migration's issue. Staging stays in its recovery hold until a release
+   the migration's issue. Staging stays in its send interruption until a release
    path exists (issue #129).
 
 If the comparison fails, the migration does not ship: fix it in a new pull
@@ -820,7 +820,7 @@ afterwards, so they are the step not to skip.
 Run the same counts again, the same day, and compare the saved ids. A missing
 row is data loss only after checking that scheduled cleanup did not remove it:
 
-- Under a recovery hold, cleanup deletes expired drafts, and nothing else.
+- During a send interruption, cleanup deletes expired drafts, and nothing else.
 - Without one, it also marks interrupted sends `unknown`, ends visits whose
   stop has settled or whose day is over, deletes ended visits once
   `delete_after` has passed, and erases lapsed pending invitees and withdrawn
@@ -834,7 +834,7 @@ row is data loss only after checking that scheduled cleanup did not remove it:
 
 Restore after data loss, only on the captain's decision:
 
-1. Confirm production is in a recovery hold (status API), or set it.
+1. Confirm production is in a send interruption (status API), or set it.
 2. Restore production to the restore point:
    `uv run python -m pywrangler d1 time-travel restore next-is-you-production --bookmark=<bookmark> --config wrangler.production.jsonc`.
    Everything written after that moment is gone. Record the undo bookmark.
@@ -845,8 +845,8 @@ Restore after data loss, only on the captain's decision:
 5. Fix the migration in a new pull request: delete the faulty file and add the
    corrected one under a new name, then rehearse it. No database has the faulty
    file applied any more, so this does not edit an applied migration.
-6. The D1 restore leaves the send gate ledger out of step, so the recovery hold
-   stays until the captain reconciles and releases it (issue #129).
+6. The D1 restore leaves the send gate ledger out of step, so the send
+   interruption stays until the captain reconciles and resumes sending (issue #129).
 
 ## Rollback
 

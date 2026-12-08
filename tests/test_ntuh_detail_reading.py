@@ -1202,6 +1202,30 @@ async def test_a_highest_called_stays_stored_through_unusable_reads():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        pytest.param(TimeoutError(), "timeout", id="read-timeout"),
+        # A redirect is the source refusing to be read.
+        pytest.param(FetchedPage(302, ""), "access_denied", id="source-refusal"),
+    ],
+)
+async def test_a_highest_called_stays_stored_through_a_timeout_or_a_refusal(
+    answer, reason
+):
+    source = TwoPageSource(page_with("027"), progress())
+    database, gate = await running_visit(source)
+    await tick_at(gate, 14, 0)
+    source.detail = progress(current=27, highest=27)
+    await tick_at(gate, 14, 2)
+    assert stored_number(database) == 27
+    source.listed = source.detail = answer
+    await tick_at(gate, 14, 4)
+    assert counts(database, "v") == ("unavailable", reason, 1)
+    assert stored_number(database) == 27
+
+
+@pytest.mark.asyncio
 async def test_a_start_read_stores_the_highest_called_not_the_light():
     source = TwoPageSource(PAGE, progress(current=25, highest=30))
     database, gate = await gate_with_visit(source)
@@ -1226,3 +1250,40 @@ async def test_a_start_read_of_a_clinic_no_read_saw_change_keeps_the_stored_valu
     database.connection.execute("UPDATE visits SET near_last_current_number = 12")
     assert await gate.start_visit("v", taipei(15, 3).isoformat()) == {"state": "active"}
     assert stored_number(database) == 12
+
+
+# The legacy near observed number (#391)
+
+
+@pytest.mark.asyncio
+async def test_only_the_ledger_digest_names_the_legacy_near_observed_number():
+    source = TwoPageSource(PAGE, progress(current=25, highest=30))
+    database, gate = await gate_with_visit(source)
+    await seed_ntuh_at(database, gate, "v", DAY)
+    r = gate.hospital_reader()
+    for minute in (0, 2):
+        await r.observe(scope(), taipei(15, minute))
+    source.detail = progress(current=26, highest=31)
+    await r.observe(scope(), taipei(15, 4))
+    statements: list[str] = []
+    database.connection.set_trace_callback(statements.append)
+
+    # Start on a usable read, then a usable scheduled read, a page with no number
+    # and a failed read.
+    assert await gate.start_visit("v", taipei(15, 5).isoformat()) == {"state": "active"}
+    assert stored_number(database) == 31
+    await tick_at(gate, 15, 7)
+    assert counts(database, "v") == ("usable", "none", 0)
+    source.detail = progress()
+    await tick_at(gate, 15, 9)
+    source.listed = source.detail = FetchedPage(503, "")
+    await tick_at(gate, 15, 11)
+    assert counts(database, "v") == ("unavailable", "no_observation", 1)
+
+    # The digest stops selecting the column when it is dropped (#393).
+    (naming,) = {
+        " ".join(sql.split())
+        for sql in statements
+        if "near_prev_observed_number" in sql
+    }
+    assert "FROM visits WHERE state != 'draft' ORDER BY id" in naming

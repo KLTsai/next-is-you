@@ -211,16 +211,16 @@ async def test_a_decision_commits_its_reminders_and_memory_together():
         "v1",
         ReminderDecision(
             (Reminder("r1", "passed", "synthetic"),),
-            ReminderMemory(83, 1),
+            ReminderMemory(1),
             83,
         ),
         observed_at=NOW,
         now=NOW,
     )
     after = await repository.reminder_state("v1")
-    assert state.memory == ReminderMemory(None, 0)
+    assert state.memory == ReminderMemory(0)
     assert stored == 1
-    assert after.memory == ReminderMemory(83, 1)
+    assert after.memory == ReminderMemory(1)
     assert after.stored.outcomes("r1") == {"passed": ("pending",)}
 
 
@@ -258,10 +258,10 @@ async def test_a_tick_cut_off_before_its_commit_stores_each_reminder_once():
     database.cut_off = True
     with pytest.raises(ConnectionError):
         await scheduler.prepare_tick(NOW)
-    # Nothing was stored, and the number was not remembered as read.
+    # Nothing was stored.
     state = await repository.reminder_state("v1")
     assert state.stored.outcomes("r1") == {}
-    assert state.memory == ReminderMemory(None, 0)
+    assert state.memory == ReminderMemory(0)
 
     first = await scheduler.prepare_tick(NOW)
     second = await scheduler.prepare_tick(NOW)

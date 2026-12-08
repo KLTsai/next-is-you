@@ -172,11 +172,11 @@ class OutboxScheduler:
                         )
                     if observation.progress is not None:
                         # A page was read and understood, so it ends a run of
-                        # unusable reads and no earlier number stays shown.
-                        state = await self._visits.reminder_state(visit_id)
+                        # unusable reads. The stored highest called stays unless
+                        # this page shows one.
                         await self._visits.commit_reminders(
                             visit_id,
-                            after_page_understood(state.memory, observation.progress),
+                            after_page_understood(observation.progress),
                             observed_at=_parse_time(observation.progress.observed_at),
                             now=sample_time,
                         )

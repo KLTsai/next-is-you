@@ -360,8 +360,7 @@ class VisitRepository:
         memory_rows, reminder_rows = await self._store.fetch_batch(
             (
                 Statement(
-                    """SELECT near_prev_observed_number, consecutive_unusable_reads
-                    FROM visits WHERE id = ?""",
+                    "SELECT consecutive_unusable_reads FROM visits WHERE id = ?",
                     (visit_id,),
                 ),
                 Statement(
@@ -374,14 +373,8 @@ class VisitRepository:
         )
         if not memory_rows:
             raise LookupError(visit_id)
-        # `near_prev_observed_number` is the last observed light; the checked-in
-        # reminders do not read it, and #147 slice A keeps or drops the column.
-        previous = memory_rows[0]["near_prev_observed_number"]
         return ReminderState(
-            ReminderMemory(
-                int(previous) if previous is not None else None,
-                int(memory_rows[0]["consecutive_unusable_reads"]),
-            ),
+            ReminderMemory(int(memory_rows[0]["consecutive_unusable_reads"])),
             StoredReminders.from_rows(
                 (str(row["recipient_id"]), str(row["event_kind"]), str(row["outcome"]))
                 for row in reminder_rows
@@ -424,8 +417,8 @@ class VisitRepository:
     ) -> bool:
         """Record the number shown for a running visit, apart from its reminders.
 
-        `near_last_current_number` is the column name only; #147 slice A keeps or
-        renames it, and the slice "Store highest called" changes what it holds.
+        `near_last_current_number` is a legacy name the column keeps (#391): the
+        reminder commit stores the highest called (已叫最大號) in it (#331).
         """
         return (
             await self._store.execute(
@@ -505,13 +498,11 @@ class VisitRepository:
             )
         statements.append(
             Statement(
-                """UPDATE visits SET near_prev_observed_number = ?,
-                    consecutive_unusable_reads = ?,
+                """UPDATE visits SET consecutive_unusable_reads = ?,
                     near_last_current_number = COALESCE(?, near_last_current_number),
                     latest_observed_at = ?
                 WHERE id = ? AND state = 'active'""",
                 (
-                    decision.memory.last_observed_number,
                     decision.memory.unusable_reads,
                     decision.highest_called,
                     iso_utc(observed_at),

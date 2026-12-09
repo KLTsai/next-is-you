@@ -71,9 +71,9 @@ from next_is_you.login_error_page import (
     UNAVAILABLE,
     login_error_page,
 )
+from next_is_you.organizer_recipient import record_organizer_sign_in
 from next_is_you.line_login import (
     LineOAuthClient,
-    VerifiedLineIdentity,
     WorkersLineOAuthClient,
 )
 from next_is_you.line_messaging import (
@@ -333,7 +333,15 @@ def create_app(
                 response = login_error_page(NOT_MANAGER)
                 _clear_login_cookie(response)
                 return response
-            await _record_organizer_recipient(request, identity)
+            organizer_repository = _identity_repository(request)
+            if organizer_repository is not None:
+                await record_organizer_sign_in(
+                    organizer_repository.recipients,
+                    _friendship_client(request),
+                    line_subject=identity.subject,
+                    user_access_token=identity.user_access_token,
+                    now=_now(request),
+                )
             subject = identity.subject
             role = session_role(ActorKind.ORGANIZER)
             destination = "/"
@@ -1187,33 +1195,6 @@ def _binding_value(env: Any, name: str, default: Any = None) -> Any:
     if isinstance(env, Mapping):
         return env.get(name, default)
     return getattr(env, name, default) if env is not None else default
-
-
-async def _record_organizer_recipient(
-    request: Request, identity: VerifiedLineIdentity
-) -> None:
-    """Make the signed-in organizer a recipient, whatever the friendship check says.
-
-    A missing client, a failed check and a non-friend all leave the record
-    without a friendship result, so it cannot be sent to. None of them refuses
-    the sign-in (#257).
-    """
-    repository = _identity_repository(request)
-    if repository is None:
-        return
-    checked_at = _now(request)
-    is_friend: bool | None = None
-    friendship = _friendship_client(request)
-    if friendship is not None:
-        try:
-            is_friend = (
-                await friendship.check_friendship(identity.user_access_token)
-            ).is_friend
-        except Exception:
-            is_friend = None
-    await repository.recipients.organizer_signed_in(
-        identity.subject, checked_at, checked_at if is_friend else None
-    )
 
 
 def _friendship_client(request: Request) -> LineFriendshipClient | None:

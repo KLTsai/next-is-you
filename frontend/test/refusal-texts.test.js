@@ -161,3 +161,12 @@ test("the three 403 causes never share a sentence", () => {
   assert.equal(new Set(texts).size, 3);
   assert.ok(texts.every((text) => text !== ""));
 });
+
+test("a visit whose state changed reads the reload text, and a refused resume has its own text", () => {
+  assert.equal(
+    visitErrorMessage("visit_action_not_allowed"),
+    "這筆追蹤的狀態已經變了，請重新載入看最新狀態。",
+  );
+  assert.equal(visitErrorMessage("invalid_lifecycle_state"), "");
+  assert.equal(visitErrorMessage("send_resume_refused"), "還不能恢復發送，暫停的原因仍然存在。");
+});

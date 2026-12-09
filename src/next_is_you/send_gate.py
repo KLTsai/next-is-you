@@ -65,6 +65,7 @@ from next_is_you.refusal_catalog import (
     SourceReadStatus,
 )
 from next_is_you.read_verdict import judge_read, judged_read
+from next_is_you.request_errors import RequestError, catalog_code
 from next_is_you.reminder_decision import after_start_read, decide_reminders
 from next_is_you import schedule_wire as wire
 from next_is_you.schedule_check import ScheduleCheck, ScheduleReaders
@@ -235,7 +236,7 @@ class SystemSendGate(_DurableObjectBase):
         answer = await self._stop_visit(visit_id, _datetime(now))
         if answer is None or answer in {STOPPING, ENDED}:
             return answer
-        return RefusalCode(answer).value
+        return catalog_code(answer)
 
     async def _stop_visit(self, visit_id: str, timestamp: datetime) -> str | None:
         async with self._stop_transition_lock:
@@ -259,7 +260,7 @@ class SystemSendGate(_DurableObjectBase):
             if visit is None:
                 return None
             if not can_stop(visit["state"]):
-                return RefusalCode.INVALID_LIFECYCLE_STATE
+                return RequestError.VISIT_ACTION_NOT_ALLOWED
             state = await repository.lifecycle.stop(visit_id, timestamp)
             await self._save_ledger()
             return state
@@ -347,7 +348,7 @@ class SystemSendGate(_DurableObjectBase):
         if result.get("state") == ACTIVE:
             await self._set_alarm(timestamp + ACTIVE_ALARM_DELAY, only_if_earlier=True)
         if "error" in result:
-            result["error"] = RefusalCode(result["error"]).value
+            result["error"] = catalog_code(result["error"])
         return result
 
     async def _start_visit(
@@ -357,11 +358,11 @@ class SystemSendGate(_DurableObjectBase):
             repository = self._step_repository()
             visit = await repository.get_visit(visit_id)
             if visit is None:
-                return {"error": RefusalCode.VISIT_NOT_FOUND}
+                return {"error": RequestError.VISIT_NOT_FOUND}
             if start_already_done(visit["state"]):
                 return {"state": ACTIVE}
             if not can_start(visit["state"]):
-                return {"error": RefusalCode.INVALID_LIFECYCLE_STATE}
+                return {"error": RequestError.VISIT_ACTION_NOT_ALLOWED}
             # One running visit at a time (#172): the tick is not split per
             # visit yet, so a second one would exceed the Free plan CPU limit.
             # Checked under the gate lock before anything is read or stored.
@@ -372,7 +373,7 @@ class SystemSendGate(_DurableObjectBase):
             if visit_date < today:
                 return {"error": RefusalCode.VISIT_DATE_PAST}
             if timestamp >= visit_cutoff(visit_date):
-                return {"error": RefusalCode.INVALID_LIFECYCLE_STATE}
+                return {"error": RequestError.VISIT_ACTION_NOT_ALLOWED}
             if not await self._check_ledger():
                 return {"error": RefusalCode.SCHEDULER_HELD}
             if schedule_read == "unfinished":

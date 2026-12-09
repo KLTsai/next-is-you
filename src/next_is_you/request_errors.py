@@ -19,10 +19,7 @@ from typing import Mapping
 from fastapi.responses import JSONResponse
 
 from next_is_you.access import Refusal
-from next_is_you.refusal_catalog import (
-    START_REFUSAL_CODES,
-    START_REFUSAL_FALLBACK,
-)
+from next_is_you.refusal_catalog import START_REFUSAL_CODES
 
 
 class RequestError(StrEnum):
@@ -38,6 +35,14 @@ class RequestError(StrEnum):
     # Captain-only refusals (#238).
     NOT_CAPTAIN = "not_captain"
     CAPTAIN_NOT_CONFIGURED = "captain_not_configured"
+    # A binding the route needs is missing, so the service cannot answer.
+    SERVICE_UNAVAILABLE = "service_unavailable"
+    VISIT_NOT_FOUND = "visit_not_found"
+    # The visit's state no longer allows this action: Start, Stop, correction,
+    # draft edit (and recipient removal, #430). Reload to see the current state.
+    VISIT_ACTION_NOT_ALLOWED = "visit_action_not_allowed"
+    # The captain asked to resume sending but the interruption is still in force.
+    SEND_RESUME_REFUSED = "send_resume_refused"
 
 
 REQUEST_ERROR_STATUSES = MappingProxyType(
@@ -51,18 +56,21 @@ REQUEST_ERROR_STATUSES = MappingProxyType(
         RequestError.HOSPITAL_UNSUPPORTED: 400,
         RequestError.NOT_CAPTAIN: 403,
         RequestError.CAPTAIN_NOT_CONFIGURED: 403,
+        RequestError.SERVICE_UNAVAILABLE: 503,
+        RequestError.VISIT_NOT_FOUND: 404,
+        RequestError.VISIT_ACTION_NOT_ALLOWED: 409,
+        RequestError.SEND_RESUME_REFUSED: 409,
     }
 )
 
-# The code each access refusal answers with. `service_unavailable` is still a
-# Start refusal code until #429 moves it here.
+# The code each access refusal answers with.
 ACCESS_REFUSAL_ERRORS = MappingProxyType(
     {
         Refusal.LOGIN_NOT_CONFIGURED: RequestError.LOGIN_NOT_CONFIGURED,
         Refusal.SIGNED_OUT: RequestError.SESSION_EXPIRED,
         Refusal.NOT_ALLOWED: RequestError.NOT_AN_ORGANIZER,
         Refusal.CSRF_REJECTED: RequestError.PAGE_EXPIRED,
-        Refusal.IDENTITY_UNAVAILABLE: START_REFUSAL_FALLBACK,
+        Refusal.IDENTITY_UNAVAILABLE: RequestError.SERVICE_UNAVAILABLE,
         Refusal.NOT_AN_ACTIVE_RECIPIENT: RequestError.NOT_AN_ACTIVE_RECIPIENT,
     }
 )
@@ -72,6 +80,22 @@ def status_of(code: str) -> int:
     """The HTTP status of a request error or a Start refusal; unknown codes raise."""
     statuses: Mapping[str, int] = {**START_REFUSAL_CODES, **REQUEST_ERROR_STATUSES}
     return statuses[code]
+
+
+def is_catalog_code(code: str) -> bool:
+    """Whether the code is a Start refusal or a request error."""
+    return code in START_REFUSAL_CODES or code in REQUEST_ERROR_STATUSES
+
+
+def catalog_code(code: str) -> str:
+    """The code as a plain string; a code in neither kind raises `ValueError`.
+
+    The send gate answers Start and Stop through this, so a code the catalog
+    does not list stops at the gate instead of reaching the organizer unlisted.
+    """
+    if not is_catalog_code(code):
+        raise ValueError(f"{code!r} is not a catalog error code")
+    return str(code)
 
 
 def api_error(code: str, **details: str) -> JSONResponse:

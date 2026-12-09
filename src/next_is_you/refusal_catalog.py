@@ -17,10 +17,8 @@ from types import MappingProxyType
 
 
 class RefusalCode(StrEnum):
-    """Every code the send gate or the worker can refuse Start or Stop with."""
+    """Every code only Start refuses with, and Stop for `scheduler_held`."""
 
-    VISIT_NOT_FOUND = "visit_not_found"
-    INVALID_LIFECYCLE_STATE = "invalid_lifecycle_state"
     ANOTHER_VISIT_RUNNING = "another_visit_running"
     OBSERVATION_UNAVAILABLE = "observation_unavailable"
     OBSERVATION_STALE = "observation_stale"
@@ -39,17 +37,10 @@ class RefusalCode(StrEnum):
     START_ON_VISIT_DAY_ONLY = "start_on_visit_day_only"
     HOSPITAL_CANNOT_FIND_CLINIC = "hospital_cannot_find_clinic"
     HOSPITAL_PAGE_UNREACHABLE = "hospital_page_unreachable"
-    SERVICE_UNAVAILABLE = "service_unavailable"
 
-
-# The worker also answers `service_unavailable` when the gate is missing, so it
-# is a Start refusal the organizer can see too.
-START_REFUSAL_FALLBACK = RefusalCode.SERVICE_UNAVAILABLE
 
 START_REFUSAL_CODES = MappingProxyType(
     {
-        RefusalCode.VISIT_NOT_FOUND: 404,
-        RefusalCode.INVALID_LIFECYCLE_STATE: 409,
         RefusalCode.ANOTHER_VISIT_RUNNING: 409,
         RefusalCode.OBSERVATION_UNAVAILABLE: 503,
         RefusalCode.OBSERVATION_STALE: 409,
@@ -68,7 +59,6 @@ START_REFUSAL_CODES = MappingProxyType(
         RefusalCode.START_ON_VISIT_DAY_ONLY: 409,
         RefusalCode.HOSPITAL_CANNOT_FIND_CLINIC: 409,
         RefusalCode.HOSPITAL_PAGE_UNREACHABLE: 503,
-        START_REFUSAL_FALLBACK: 503,
     }
 )
 

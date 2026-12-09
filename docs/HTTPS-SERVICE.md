@@ -106,11 +106,11 @@ Cron Triggers and alarms still run, so the budget keeps every limit under 50%.
 | One page opening (the page, its files, four API reads) | about 10 | about 2 | 0 | about 1,000 | 0 |
 | The organizer's own actions (estimate: 20 a day, five requests each) | 100 | 20 | 0 | about 10,000 | about 60 |
 | Family pages, LINE login and webhooks (estimate) | 100 | 20 | 0 | about 1,000 | about 20 |
-| Calls into the reader Worker (estimate: 10 drafts, 10 picker loads, 2 Starts) | about 40 | about 40 | about 1 | 0 | 0 |
-| **One environment** | **about 2,000** | **about 3,300** | **about 390** | **about 760,000** | **about 4,400** |
-| **Staging and Production together** | **about 4,000** | **about 6,600** | **about 780** | **about 1,520,000** | **about 8,800** |
+| Clinic schedule reads and calls into the reader Worker ([estimate below](#clinic-schedule-read-budget-issue-372): two department pages, 9 reads each, 10 drafts, 10 picker loads) | about 680 | about 850 | about 50 | 0 | 0 |
+| **One environment** | **about 2,700** | **about 4,100** | **about 430** | **about 760,000** | **about 4,400** |
+| **Staging and Production together** | **about 5,400** | **about 8,200** | **about 860** | **about 1,520,000** | **about 8,800** |
 | Free limit | 100,000 | 100,000 | 13,000 | 5,000,000 | 100,000 |
-| Share of the limit | 4% | 7% | 6% | 30% | 9% |
+| Share of the limit | 5% | 8% | 7% | 30% | 9% |
 
 Where each number comes from:
 
@@ -144,27 +144,17 @@ Where each number comes from:
   `tests/test_d1_query_budget.py`, most of them by key), a Cron data cleanup 50,
   and the visits list 200 (visits, recipients and events joined, at household
   size with 48 hours of retention). Writes: about 3 rows a tick for the latest
-  observation and read status, plus a few for sends and actions. The Durable
-  Object's own SQLite storage is tiny (alarm and digest bookkeeping) and far
-  under its 5,000,000 read and 100,000 write limits.
-- **Reader Worker calls (estimate, #352).** Each call from the main Worker to the
-  reader Worker is one Durable Object request. A draft's daily recheck is one call,
-  a picker load two (the roster, then the offered sessions), a Start one:
-  10 + 20 + 2 = 32, rounded up to 40. Saving or editing a draft calls none (#370). The
-  Worker column counts them too, because the docs do not say whether a call into
-  another script's object also counts as a Worker request. GB-s assumes 0.1 s a
-  call. The worst case is the hospital unreadable all day without a refusal: a
-  draft that cannot be rechecked is asked again on every tick from 06:00 to 22:00
-  (#343), so 10 drafts cost 960 ticks x 10 = 9,600 calls with a visit running, or
-  192 x 10 = 1,920 without one. Both environments in that case add about 19,000,
-  which leaves the DO requests under 40% of the limit. Those calls do not each read the hospital: a
-  failing page is read at most 6 times a day (#343). A refusal's reading stop does not hold the
-  recheck today (#179), so those calls go on. The calls are counted in the main Worker's subrequests too, and each
-  draft is one call plus LINE's account lookup on a new object, so the platform
-  stops a tick's recheck at about 49 drafts. Nothing in the code caps it: the
-  refused calls read as no observation, the drafts left over stay unchecked, and
-  the next tick takes them. D1 queries are not the limit there, at about two for a
-  draft (`tests/test_reader_worker_free_plan.py`).
+  observation and read status, plus a few for sends and actions. The send
+  gate's own SQLite storage is tiny (alarm and digest bookkeeping). The reader
+  object's SQLite rows are counted in the
+  [clinic schedule read budget](#clinic-schedule-read-budget-issue-372).
+- **Reader Worker calls and reads (estimate, #352, #372).** Each call from the main
+  Worker to the reader Worker is one Durable Object request, and a read is
+  stepped (#366), so it is many requests. The counts per read, the day's totals
+  and the worst case are in the
+  [clinic schedule read budget](#clinic-schedule-read-budget-issue-372). The
+  Worker column counts these calls too, because the docs do not say whether a
+  call into another script's object also counts as a Worker request.
 - **Not counted.** The per-invocation Free limits (D1 queries, subrequests, CPU)
   are in the table above (#298). Requests from other applications in the same
   account, and anyone who reaches the public address (#131).
@@ -174,6 +164,94 @@ active or stopping at a time ([#172](https://github.com/KLTsai/next-is-you/issue
 so the alarm row does not multiply. The Staging check in #192 (`wrangler tail`
 for 15 minutes) confirms the poll rate. Replace the estimates with Cloudflare's
 dashboard figures when Staging has run for a day.
+
+### Clinic schedule read budget (Issue #372)
+
+The reader's Durable Object (one per department page) reads a department's
+schedule page in steps ([#366](https://github.com/KLTsai/next-is-you/issues/366),
+`STEP_BYTES` = 128 KiB). Every figure below is labelled **measured** (observed
+on a run), **from the code** (counted from the statements and the call graph), or
+**estimate**. No SQLite row count here is measured: the Durable Object bills rows
+read and written, and neither the local workerd nor `wrangler tail` reports them.
+Replace them with the dashboard figures when Staging has run a day of reads.
+
+**Per read, one department page.** A read is one store step (the page into 1 MiB
+rows) and then scan steps. Both driving paths take the same steps.
+
+| Per read | 內科 (7,903,500 bytes) | 眼科 (2,275,042 bytes) |
+| --- | --- | --- |
+| Steps (measured on Staging 2026-12-07 for 內科: 61 scan steps; PR #384 for 眼科: 19 alarms) | 1 store + 61 scan | 1 store + 18 scan |
+| Page rows stored (`ROW_BYTES` = 1 MiB; from the code) | 8 | 3 |
+| Page-driven (Start, picker): Worker requests | about 63 | about 20 |
+| Page-driven: reader Durable Object requests (steps, plus the store step asked twice and the answers) | about 65 | about 21 |
+| Page-driven: send gate requests (`may_read_hospital`, store step only) | 1 | 1 |
+| Alarm-stepped (daily recheck): alarm invocations (measured: 62 over about 70 s for 內科, 19 for 眼科) | 62 | 19 |
+| SQLite rows written, page-driven (from the code: 2 per scan step, `page_reads` 2, page rows, deletes of the older read) | about 200 | about 65 |
+| SQLite rows written, alarm-stepped (adds the `recheck_job` rewrite and one alarm set per invocation) | about 330 | about 105 |
+| SQLite rows read, either path (from the code: about 8 lookups per step, plus 61 or 18 card rows when the stored read answers) | about 565 | about 165 |
+
+A call that answers from the stored read (`answer_rpc`, or `recheck_rpc` with
+today's read) reads every card row of the read: about 65 rows for 內科 and 22 for
+眼科. Rows deleted count as rows written, which is the conservative reading.
+
+**One day at the pilot's expected use, one environment (estimate).** Two
+department pages, 內科 and 眼科, each read nine times: the daily recheck's read,
+6 picker-driven reads (the most the picker's 4-hour reuse allows in a day, #371)
+and 2 Starts. Ten drafts, ten picker loads, two Starts. The picker, Start and the
+recheck share a read when they can, so nine is a ceiling.
+
+| What | Worker requests | DO requests | DO SQLite rows written | DO SQLite rows read | Alarm invocations |
+| --- | --- | --- | --- | --- | --- |
+| 內科: 1 alarm-stepped read, 8 page-driven | about 505 | about 590 | about 1,930 | about 5,100 | 62 |
+| 眼科: 1 alarm-stepped read, 8 page-driven | about 160 | about 190 | about 630 | about 1,500 | 19 |
+| 10 draft rechecks, 10 picker loads (3 calls each), 2 Starts | about 10 | about 70 | about 20 | about 2,000 | 0 |
+| **One environment** | **about 680** | **about 850** | **about 2,600** | **about 8,600** | **81** |
+| **Staging and Production together** | **about 1,360** | **about 1,700** | **about 5,200** | **about 17,000** | **162** |
+| Free limit | 100,000 | 100,000 | 100,000 | 5,000,000 | none stated |
+| Share of the limit | 1% | 2% | 5% | under 1% | |
+
+The Worker and DO request columns are the "reader" row of the table above, and
+the main table's totals include them. The DO SQLite columns are not in that
+table: they are the reader objects' own storage, and the Free limits are per
+account for all Durable Objects. DO GB-s is an estimate of 4 GB-s a 內科 read
+(about 10 s of store step waiting on the hospital, then 0.3 s a scan step, at
+0.125 GB) and 1.5 for 眼科.
+
+**Worst case, one environment (estimate).** The hospital page unreadable all day
+with a visit running and 10 drafts that cannot be rechecked:
+
+- **Calls.** 960 ticks x 10 drafts = 9,600 `recheck_rpc` calls (1,920 without a
+  running visit). Each reads the stored cards of a read of an earlier day, about
+  65 rows for 內科, so about 620,000 SQLite rows read, 12% of the limit, 25% for both
+  environments. Those calls do not each read the hospital: a failing page is read
+  at most 6 times a Taipei day, and a retry starts at the next call at or after
+  its time (#343, ADR 0008).
+- **Failed reads.** Six reads a day for each of the two pages, each failing at
+  the last step: 6 x 62 + 6 x 19 = about 490 alarm invocations, about 2,700 rows
+  written (a failed read writes about 340 for 內科, which includes the discard
+  of its page and cards).
+- **Both environments.** About 8,200 DO requests from the table above, plus
+  19,200 calls and 980 alarm invocations, is about 28,400: 28% of the limit.
+  SQLite rows written are about 5,200 + 5,400 = 10,600: 11%. Rows read are about
+  1,260,000: 25%. Worker requests rise by the calls too: about 5,400 + 19,200 = 24,600:
+  25%.
+
+**Verdict.** Every column stays under 50% of its Free limit, both in the expected
+use (at most 8%) and in the worst case (at most 28%). The gap that matters is
+not a limit but an unmeasured figure: the SQLite row counts and whether an
+alarm invocation counts as a Durable Object request. The row counts are from the
+code, and the table counts alarms as requests, the conservative choice. The
+dashboard figures after a day of Staging reads settle both. A change to the read
+to make it fit is not needed (#372 non-goal).
+
+Other per-invocation facts from the earlier budget still hold. A draft's recheck is one
+call plus LINE's account lookup on a new object, so a tick's recheck is stopped
+by the platform at about 49 drafts (50 subrequests), and nothing in the code
+caps it: the refused calls read as no observation, the drafts left over stay
+unchecked, and the next tick takes them. D1 queries are not the limit there, at
+about two a draft (`tests/test_reader_worker_free_plan.py`). Saving or editing a
+draft calls the reader none (#370). A refusal's reading stop does not hold the
+recheck today (#179), so those calls go on.
 
 ### Detail-page reader CPU check (Issue #162, 2026-11-21)
 

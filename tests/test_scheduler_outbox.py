@@ -565,7 +565,7 @@ async def test_visit_recipient_removal_cannot_remove_the_last_recipient() -> Non
     await gate.release_test_request()
 
     await sending
-    assert not await removing
+    assert await removing == "visit_action_not_allowed"
     assert (
         database.connection.execute("SELECT COUNT(*) FROM outbound_events").fetchone()[
             0
@@ -614,7 +614,7 @@ async def test_visit_recipient_removal_cannot_block_the_only_recipient() -> None
     )
     sending = asyncio.create_task(tick(gate, "2026-09-27T13:01:00Z"))
 
-    assert not await removing
+    assert await removing == "visit_action_not_allowed"
     await sending
 
     snapshot = await gate.test_snapshot()
@@ -683,7 +683,7 @@ async def test_removal_waits_for_draft_update_and_wins_roster_ordering() -> None
     continue_update.set()
 
     assert await updating
-    assert await removing
+    assert await removing == "done"
     assert await repository.selected_recipient_ids("draft-v1") == {"r2"}
 
 

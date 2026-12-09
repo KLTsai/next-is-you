@@ -83,7 +83,7 @@ test("recipient removal uses the existing ordered route with CSRF", async () => 
     },
     csrfToken: "csrf-local",
   });
-  assert.equal(call[0], "/api/visits/visit%2Fone/recipients/recipient%20one");
+  assert.equal(call[0], "/api/organizer/visits/visit%2Fone/recipients/recipient%20one");
   assert.equal(call[1].method, "DELETE");
   assert.equal(call[1].headers["x-csrf-token"], "csrf-local");
 });

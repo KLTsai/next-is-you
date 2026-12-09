@@ -318,6 +318,7 @@ async def test_tick_fails_after_ending_a_visit_between_reads(monkeypatch) -> Non
 
     await failing_tick(database, gate, EVENT_KINDS, None)
 
+    assert database.hooks == {}, "the statement was never reached"
     assert database.state("v1") == "ended"
     await assert_not_interrupted(gate, PAST_CUTOFF)
 
@@ -341,6 +342,7 @@ async def test_tick_fails_after_ending_a_visit_instead_of_sending(monkeypatch) -
     with contextlib.suppress(StorageFailed):
         await gate.scheduled_tick(None)
 
+    assert database.hooks == {}, "the statement was never reached"
     assert database.state() == "ended"
     assert await sent(gate) == []
     await assert_not_interrupted(gate, PAST_CUTOFF)
@@ -368,6 +370,8 @@ async def test_tick_fails_while_abandoning_an_attempt_at_the_cutoff(
 
     await failing_tick(database, gate, ABORT_ATTEMPT, None)
 
+    assert database.hooks == {}, "the statement was never reached"
+
     assert database.state() == "ended"
     assert await sent(gate) == []
     await assert_not_interrupted(gate, PAST_CUTOFF)
@@ -386,6 +390,7 @@ async def test_tick_fails_clearing_a_request_after_its_result_is_checked() -> No
     with pytest.raises(StorageFailed):
         await gate.scheduled_tick(NOW)
 
+    assert database.hooks == {}, "the statement was never reached"
     await assert_not_interrupted(gate)
     keys = await sent(gate)
     assert len(keys) == 2 and keys[0] != keys[1]
@@ -401,6 +406,7 @@ async def test_a_digest_read_that_fails_once_after_an_own_write_is_retried() -> 
 
     await gate.scheduled_tick(NOW)
 
+    assert database.hooks == {}, "the statement was never reached"
     assert database.digest_failures == 0, "the digest read was never failed"
     await assert_not_interrupted(gate)
     assert len(await sent(gate)) == 1
@@ -414,6 +420,7 @@ async def test_a_digest_read_that_keeps_failing_leaves_the_digest_unsaved() -> N
     with pytest.raises(StatementFailed):
         await gate.scheduled_tick(NOW)
 
+    assert database.hooks == {}, "the statement was never reached"
     # Immediate and bounded: a few failed reads, so the gate lock is not held long.
     failed_reads = 1000 - database.digest_failures
     assert failed_reads == 3

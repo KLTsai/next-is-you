@@ -20,6 +20,7 @@ from line_identity_support import (
 )
 from local_d1 import LocalD1, LocalStore
 from next_is_you.identity import IdentityRepository
+from next_is_you.organizer_recipient import record_organizer_sign_in
 from next_is_you.persistence import VisitRepository
 from send_gate_support import make_gate, seed, set_checked_in, tick
 from worker import create_app
@@ -106,6 +107,52 @@ def test_organizer_still_signs_in_when_the_friendship_check_fails():
                 assert not await IdentityRepository(store).recipient_is_active(
                     ORGANIZER
                 )
+
+    run(scenario())
+
+
+def test_an_unverified_friendship_is_logged_without_the_line_id(capsys):
+    class Raising:
+        async def check_friendship(self, _token: str):
+            raise RuntimeError("secret detail")
+
+    async def scenario():
+        for friendship, reason in (
+            (Raising(), "check_failed"),
+            (FakeFriendship(None), "check_inconclusive"),
+            (None, "no_friendship_client"),
+        ):
+            store = LocalStore()
+            capsys.readouterr()
+            recipients = IdentityRepository(store).recipients
+            friend = await record_organizer_sign_in(
+                recipients,
+                friendship,  # type: ignore[arg-type]
+                line_subject=ORGANIZER,
+                user_access_token="transient-user-token",
+                now=NOW,
+            )
+            assert friend is False
+            out = capsys.readouterr().out
+            assert json.loads(out)["reason"] == reason
+            assert ORGANIZER not in out and "transient" not in out
+            assert "secret detail" not in out
+
+    run(scenario())
+
+
+def test_a_friend_is_not_logged(capsys):
+    async def scenario():
+        recipients = IdentityRepository(LocalStore()).recipients
+        friend = await record_organizer_sign_in(
+            recipients,
+            FakeFriendship(True),
+            line_subject=ORGANIZER,
+            user_access_token="t",
+            now=NOW,
+        )
+        assert friend is True
+        assert capsys.readouterr().out == ""
 
     run(scenario())
 

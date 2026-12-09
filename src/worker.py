@@ -333,15 +333,13 @@ def create_app(
                 response = login_error_page(NOT_MANAGER)
                 _clear_login_cookie(response)
                 return response
-            organizer_repository = _identity_repository(request)
-            if organizer_repository is not None:
-                await record_organizer_sign_in(
-                    organizer_repository.recipients,
-                    _friendship_client(request),
-                    line_subject=identity.subject,
-                    user_access_token=identity.user_access_token,
-                    now=_now(request),
-                )
+            await record_organizer_sign_in(
+                _send_gate(request),
+                _friendship_client(request),
+                line_subject=identity.subject,
+                user_access_token=identity.user_access_token,
+                now=_now(request),
+            )
             subject = identity.subject
             role = session_role(ActorKind.ORGANIZER)
             destination = "/"

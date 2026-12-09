@@ -681,6 +681,31 @@ class SystemSendGate(_DurableObjectBase):
             await self._save_ledger()
             return withdrawn
 
+    async def organizer_signed_in(
+        self,
+        line_subject: str,
+        now: str | None = None,
+        friendship_checked_at: str | None = None,
+    ) -> None:
+        """An organizer's sign-in writes their recipient record under the gate (#434).
+
+        The record's friendship time and active flag are part of the send
+        record's digest, so the write is a guarded one like a withdrawal.
+        """
+        async with self._lock:
+            timestamp = _datetime(now)
+            repository = self._step_repository()
+            await self._check_ledger()
+            await repository.recover_in_flight_events(timestamp)
+            await repository.recipients.organizer_signed_in(
+                line_subject,
+                timestamp,
+                None
+                if friendship_checked_at is None
+                else _datetime(friendship_checked_at),
+            )
+            await self._save_ledger()
+
     async def hold_for_reconciliation(self) -> bool:
         async with self._lock:
             timestamp = datetime.now(timezone.utc)

@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from typing import Any
 
 from next_is_you.line_messaging import LineFriendshipClient
-from next_is_you.recipient_lifecycle import RecipientLifecycle
+from next_is_you.storage import iso_utc
 
 
 async def record_organizer_sign_in(
-    recipients: RecipientLifecycle,
+    gate: Any | None,
     friendship: LineFriendshipClient | None,
     *,
     line_subject: str,
@@ -26,7 +27,10 @@ async def record_organizer_sign_in(
 
     A missing client, a check that raised and an answer that said nothing all
     leave the record without a friendship result, and each is logged so a
-    persistent LINE problem shows up. Neither the LINE ID nor the token is logged.
+    persistent LINE problem shows up. The write goes through the send gate, whose
+    lock keeps it from changing the send record unseen (#434); a failed write is
+    logged the same way and never refuses the sign-in.
+    Neither the LINE ID nor the token is logged.
     """
     is_friend: bool | None = None
     if friendship is None:
@@ -39,7 +43,15 @@ async def record_organizer_sign_in(
         else:
             if is_friend is None:
                 _log("check_inconclusive")
-    await recipients.organizer_signed_in(line_subject, now, now if is_friend else None)
+    if gate is None:
+        _log("no_send_gate")
+        return is_friend is True
+    try:
+        await gate.organizer_signed_in(
+            line_subject, iso_utc(now), iso_utc(now) if is_friend else None
+        )
+    except Exception as error:
+        _log("record_failed", error=type(error).__name__)
     return is_friend is True
 
 

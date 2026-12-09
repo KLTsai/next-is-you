@@ -570,6 +570,38 @@ def test_creating_an_invitation_shows_the_link_and_keeps_the_scroll_position(org
     expect(organizer.field("member_label")).to_have_value("")
 
 
+def test_signing_out_shows_the_login_screen_and_a_reload_does_not_bring_the_page_back(
+    organizer,
+):
+    organizer.open("ended")
+    organizer.press(organizer.button("登出"))
+    expect(organizer.page.get_by_role("link", name="使用 LINE Login")).to_be_visible()
+    expect(organizer.page.locator("#visit-form")).to_have_count(0)
+    assert organizer.count_sent("POST", "/auth/logout") == 1
+    organizer.page.reload()
+    expect(organizer.page.get_by_role("link", name="使用 LINE Login")).to_be_visible()
+    expect(organizer.page.locator("#visit-form")).to_have_count(0)
+
+
+def test_a_failed_sign_out_keeps_the_page_signed_in_says_so_and_the_next_sign_out_works(
+    organizer,
+):
+    [visit] = organizer.open("ended")
+    entered = organizer.enter_everything()
+    with organizer.failing("POST", "/auth/logout"):
+        organizer.press(organizer.button("登出"))
+        expect(organizer.page.get_by_role("alert")).to_have_text(REQUEST_FAILED_TEXT)
+        expect(
+            organizer.page.get_by_role("link", name="使用 LINE Login")
+        ).to_have_count(0)
+        expect(organizer.state(visit)).to_have_text("已停止")
+        assert organizer.entered() == entered
+
+    organizer.press(organizer.button("登出"))
+    expect(organizer.page.get_by_role("link", name="使用 LINE Login")).to_be_visible()
+    expect(organizer.page.get_by_text(REQUEST_FAILED_TEXT)).to_have_count(0)
+
+
 # Pending
 
 

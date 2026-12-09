@@ -128,3 +128,4 @@ export function stopVisit(id: string, options?: object): Promise<{ state: "stopp
 export function removeVisitRecipient(visitId: string, recipientId: string, options?: object): Promise<null>;
 export function createInvitation(memberLabel: string, options?: object): Promise<{ invitation_url: string; expires_at: string }>;
 export function withdrawMember(recipientId: string, options?: object): Promise<null>;
+export function signOut(options?: object): Promise<null>;

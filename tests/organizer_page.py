@@ -89,6 +89,7 @@ class FakeBackend:
         self.stop_settles = True
         self.sending_interrupted = False
         self.day_over_before_stop: str | None = None
+        self.signed_in = True
 
     def open(self, page) -> None:
         page.goto(self.origin)
@@ -100,6 +101,10 @@ class FakeBackend:
         """Answer the request; `edit` may change a JSON answer before it is sent."""
         request = route.request
         path = urlsplit(request.url).path
+        if (request.method, path) == ("POST", "/auth/logout"):
+            self.signed_in = False
+            route.fulfill(status=204)
+            return
         if not path.startswith("/api/"):
             file = self.dist / (path.lstrip("/") or "index.html")
             if not file.is_file():
@@ -110,7 +115,7 @@ class FakeBackend:
             return
         body = request.post_data_json if request.post_data else None
         status, payload = self._answer_api(request.method, path, body)
-        if edit:
+        if edit and status < 400:
             edit(payload)
         route.fulfill(
             status=status, content_type="application/json", body=json.dumps(payload)
@@ -119,6 +124,8 @@ class FakeBackend:
     def _answer_api(self, method: str, path: str, body) -> tuple[int, dict]:
         if (method, path) == ("GET", "/api/healthz"):
             return 200, {"status": "ok", "mode": "deployed"}
+        if not self.signed_in:
+            return 401, {"error": {"code": "session_expired"}}
         if (method, path) == ("GET", "/api/organizer/visits"):
             return 200, {
                 "visits": self.visits,
@@ -294,6 +301,10 @@ class RehearsalBackend:
     def close(self) -> None:
         if self.page is None:
             return  # never opened
+        # A test may have signed out; the cleanup below needs the session.
+        self.page.evaluate(
+            "() => fetch('/__niy006_test/organizer-session', { method: 'POST' })"
+        )
         self.settle_stop()
         for visit in self._call("GET", "/api/organizer/visits")["visits"]:
             if visit["state"] == "active":

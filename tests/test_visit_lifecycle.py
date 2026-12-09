@@ -13,7 +13,6 @@ import pytest
 from local_d1 import LocalStore
 from next_is_you import visit_lifecycle
 from next_is_you.persistence import VisitRepository
-from next_is_you.request_errors import REQUEST_ERROR_STATUSES
 from next_is_you.storage import iso_utc
 from next_is_you.visit_lifecycle import RecipientRemoval
 from visit_states import (
@@ -403,14 +402,6 @@ async def test_a_refused_removal_state_is_not_allowed_and_writes_nothing(
     )
 
     assert stored(store) == before
-
-
-@pytest.mark.parametrize("outcome", RecipientRemoval)
-def test_a_removal_outcome_that_is_not_done_is_a_request_error_code(
-    outcome: RecipientRemoval,
-) -> None:
-    if outcome is not RecipientRemoval.DONE:
-        assert outcome.value in REQUEST_ERROR_STATUSES
 
 
 # The 48-hour deletion

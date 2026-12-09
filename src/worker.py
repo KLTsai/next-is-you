@@ -8,11 +8,13 @@ import uuid
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Callable, Mapping
 from urllib.parse import urlencode, urlsplit
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from starlette.routing import Match
 
 from next_is_you.access import (
     AccessConfig,
@@ -49,6 +51,7 @@ from next_is_you.hospital_registry import (
     require_registered,
 )
 from next_is_you.progress_links import progress_link
+from next_is_you.refusal_catalog import RefusalCode
 from next_is_you.schedule_reader_client import (
     BINDING as SCHEDULE_READER_BINDING,
     ReaderWorkerSchedule,
@@ -96,6 +99,8 @@ except ModuleNotFoundError as error:
     asgi = None
 
 STATIC_ASSET_ROOT = Path(__file__).resolve().parents[1] / "dist"
+# The two catch-all routes: they answer whatever no other route does.
+CATCH_ALL_PATHS = ("/api/{path:path}", "/{path:path}")
 
 
 # Local test mode only: `organizer-session` signs in as one of these.
@@ -499,19 +504,19 @@ def create_app(
         department = request.query_params.get("department")
         day = request.query_params.get("date")
         if not department or len(department) > 64 or not day:
-            return api_error("invalid_request")
+            return api_error(RequestError.INVALID_REQUEST)
         try:
             require_registered(hospital)
             date.fromisoformat(day)
         except (ValueError, TypeError):
-            return api_error("invalid_request")
+            return api_error(RequestError.INVALID_REQUEST)
         gate = _send_gate(request)
         if gate is None:
             return api_error(RequestError.SERVICE_UNAVAILABLE)
         # "done" or "unfinished" from a page that drove the schedule read (#371).
         schedule_read = request.query_params.get("schedule_read", "")
         if schedule_read not in ("", "done", "unfinished"):
-            return api_error("invalid_request")
+            return api_error(RequestError.INVALID_REQUEST)
         roster = await gate.list_clinics(
             hospital, department, day, iso_utc(_now(request)), schedule_read
         )
@@ -534,9 +539,9 @@ def create_app(
                 visit_id=visit_id, now=_now(request), **parsed
             )
         except Exception:
-            return api_error("ineligible_recipients")
+            return api_error(RefusalCode.INELIGIBLE_RECIPIENTS)
         if not created:
-            return api_error("ineligible_recipients")
+            return api_error(RefusalCode.INELIGIBLE_RECIPIENTS)
         return JSONResponse({"id": visit_id, "state": "draft"}, status_code=201)
 
     @app.patch("/api/organizer/visits/{visit_id}")
@@ -595,7 +600,7 @@ def create_app(
         body = await _organizer_body(request)
         schedule_read = body.get("schedule_read") if body else None
         if schedule_read not in (None, "done", "unfinished"):
-            return api_error("invalid_request")
+            return api_error(RequestError.INVALID_REQUEST)
         result = await gate.start_visit(
             visit_id, iso_utc(_now(request)), schedule_read or ""
         )
@@ -637,13 +642,13 @@ def create_app(
         if not all(
             isinstance(value, str) for value in (hospital, department, since, purpose)
         ) or purpose not in ("", FOR_PICKER):
-            return api_error("invalid_request")
+            return api_error(RequestError.INVALID_REQUEST)
         try:
             require_registered(hospital)
         except ValueError:
-            return api_error("invalid_request")
+            return api_error(RequestError.INVALID_REQUEST)
         if not offers_department(hospital, department):
-            return api_error("invalid_request")
+            return api_error(RequestError.INVALID_REQUEST)
         gate = _send_gate(request)
         reader = _binding_value(request.scope.get("env"), SCHEDULE_READER_BINDING)
         if gate is None or reader is None:
@@ -904,12 +909,27 @@ def create_app(
         """Serve the recipient consent landing page built by the UI build."""
         return await _serve_named_asset(request, "recipient-consent.html")
 
-    @app.api_route("/api/{path:path}", methods=["POST", "PUT", "PATCH", "DELETE"])
-    async def unknown_api_route() -> Response:
-        """A route that was removed is gone: 404, not the static page's 405."""
+    @app.api_route(CATCH_ALL_PATHS[0], methods=["POST", "PUT", "PATCH", "DELETE"])
+    async def unknown_api_route(request: Request) -> Response:
+        """404 for a path no route answers, so a removed route is gone.
+
+        A live route called with the wrong method keeps its 405: this catch-all
+        takes such a call from the router, so it hands the 405 back.
+        """
+        allowed: set[str] = set()
+        for route in request.app.routes:
+            if route.path in CATCH_ALL_PATHS:
+                continue
+            match, _ = route.matches(request.scope)
+            if match is Match.PARTIAL:
+                allowed |= getattr(route, "methods", None) or set()
+        if allowed:
+            return Response(
+                status_code=405, headers={"allow": ", ".join(sorted(allowed))}
+            )
         return Response(status_code=404)
 
-    @app.get("/{path:path}")
+    @app.get(CATCH_ALL_PATHS[1])
     async def serve_static_asset(path: str, request: Request) -> Response:
         """Proxy non-API requests to Workers Static Assets after the UI build."""
         return await _serve_named_asset(request, path or "index.html")
@@ -1050,9 +1070,9 @@ def _draft_input(body: Mapping[str, Any] | None) -> dict[str, Any] | Response:
     """
     parsed = _visit_input(body) if body is not None else None
     if parsed is None:
-        return api_error("invalid_request")
+        return api_error(RequestError.INVALID_REQUEST)
     if capability_of(parsed["hospital"]) is SourceCapability.UNSUPPORTED:
-        return api_error("hospital_unsupported")
+        return api_error(RequestError.HOSPITAL_UNSUPPORTED)
     return parsed
 
 
@@ -1068,16 +1088,24 @@ def _stop_answer(state: str | None) -> JSONResponse:
         return api_error(RequestError.VISIT_NOT_FOUND)
     if state == RequestError.VISIT_ACTION_NOT_ALLOWED:
         return api_error(RequestError.VISIT_ACTION_NOT_ALLOWED)
-    if state == "scheduler_held":
-        return api_error("scheduler_held")
+    if state == RefusalCode.SCHEDULER_HELD:
+        return api_error(RefusalCode.SCHEDULER_HELD)
     return JSONResponse({"state": state})
 
 
-def _removal_answer(outcome: str) -> Response:
+_REMOVAL_REFUSALS = MappingProxyType(
+    {
+        RecipientRemoval.VISIT_NOT_FOUND: RequestError.VISIT_NOT_FOUND,
+        RecipientRemoval.NOT_ALLOWED: RequestError.VISIT_ACTION_NOT_ALLOWED,
+    }
+)
+
+
+def _removal_answer(outcome: RecipientRemoval) -> Response:
     """What the removal route answers for the send gate's outcome."""
-    if outcome == RecipientRemoval.DONE:
+    if outcome is RecipientRemoval.DONE:
         return Response(status_code=204)
-    return api_error(outcome)
+    return api_error(_REMOVAL_REFUSALS[outcome])
 
 
 def _binding(env: Any, name: str) -> str:

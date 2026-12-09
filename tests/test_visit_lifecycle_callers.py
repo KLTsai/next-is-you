@@ -19,6 +19,7 @@ from next_is_you.domain import ClinicSession
 from next_is_you.identity import IdentityRepository
 from next_is_you.persistence import VisitRepository
 from next_is_you.send_gate import SystemSendGate
+from next_is_you.visit_lifecycle import RecipientRemoval
 from ntuh_reader_support import (
     SCHEDULE_FIRST_VISIT,
     FakeSource,
@@ -117,7 +118,9 @@ async def test_the_gate_and_the_removal_route_follow_the_removal_rule(
     from_gate = await gate.remove_visit_recipient("v1", "r2", BEFORE_CUTOFF)
     answer = await http.delete(REMOVAL, headers=headers)
 
-    assert from_gate == ("visit_action_not_allowed" if changed else "done")
+    assert from_gate is (
+        RecipientRemoval.NOT_ALLOWED if changed else RecipientRemoval.DONE
+    )
     assert (answer.status_code, answer.content) == (
         (409, answer.content) if changed else (204, b"")
     )
@@ -216,10 +219,10 @@ async def test_the_legacy_visit_routes_are_gone(method: str, path: str) -> None:
 
     assert answer.status_code == 404
     assert await repository.selected_recipient_ids("v1") == {"r1", "r2"}
-    assert (
-        database.connection.execute("SELECT state FROM visits").fetchone()[0]
-        == "active"
-    )
+    listed = await http.get("/api/organizer/visits", headers=headers)
+    assert [(v["id"], v["state"]) for v in listed.json()["visits"]] == [
+        ("v1", "active")
+    ]
 
 
 @pytest.mark.asyncio

@@ -53,14 +53,13 @@ class RecipientRemoval(StrEnum):
     """What taking a recipient off a visit came to.
 
     A recipient who is not on the visit is `DONE`: the person is off it, which is
-    all the organizer asked for. The other two values are the request error codes
-    the route answers with.
+    all the organizer asked for. The route decides what each outcome answers.
     """
 
     DONE = "done"
     VISIT_NOT_FOUND = "visit_not_found"
     # The visit's state does not allow it, or the person is its last recipient.
-    NOT_ALLOWED = "visit_action_not_allowed"
+    NOT_ALLOWED = "not_allowed"
 
 
 @dataclass(frozen=True, slots=True)

@@ -93,6 +93,7 @@ function text(value: string | number | null | undefined): string {
 }
 
 function recipientLabel(recipient: Recipient): string {
+  if (recipient.is_organizer) return "設定者（你）";
   const label = recipient.display_name.trim();
   return label || `未命名 · ${recipient.id.slice(0, 6)}`;
 }

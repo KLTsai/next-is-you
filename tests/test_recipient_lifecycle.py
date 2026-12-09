@@ -197,3 +197,131 @@ async def test_erasing_settled_withdrawals_leaves_pending_invitees_and_recipient
     await identity.recipients.opt_in(SUBJECT, T1)
     assert await identity.recipients.erase_settled_withdrawals() == 0
     assert await identity.recipient_is_active(SUBJECT)
+
+
+ORGANIZER = "line-organizer"
+
+
+def _organizer_row(store: LocalStore, subject: str = ORGANIZER):
+    return store.connection.execute(
+        "SELECT * FROM recipients WHERE line_subject = ?", (subject,)
+    ).fetchone()
+
+
+@pytest.mark.asyncio
+async def test_an_organizer_first_sign_in_creates_an_agreed_recipient_with_the_friendship_result() -> (
+    None
+):
+    store = LocalStore()
+    identity = IdentityRepository(store)
+    await identity.recipients.organizer_signed_in(ORGANIZER, T0, T0)
+
+    row = _organizer_row(store)
+    assert row["active"] == 1
+    assert row["is_organizer"] == 1
+    assert row["consented_at"] is not None
+    assert row["friendship_checked_at"] is not None
+    assert row["display_name"] == ""
+    assert await identity.recipient_is_active(ORGANIZER)
+
+
+@pytest.mark.asyncio
+async def test_a_later_organizer_sign_in_updates_the_friendship_result() -> None:
+    store = LocalStore()
+    identity = IdentityRepository(store)
+    await identity.recipients.organizer_signed_in(ORGANIZER, T0, T0)
+    first_id = _organizer_row(store)["id"]
+
+    await identity.recipients.organizer_signed_in(ORGANIZER, T1, None)
+    row = _organizer_row(store)
+    assert row["id"] == first_id
+    assert row["friendship_checked_at"] is None
+    assert not await identity.recipient_is_active(ORGANIZER)
+
+    await identity.recipients.organizer_signed_in(ORGANIZER, T1, T1)
+    assert await identity.recipient_is_active(ORGANIZER)
+
+
+@pytest.mark.asyncio
+async def test_an_organizer_who_is_not_a_friend_gets_a_record_that_cannot_be_sent_to() -> (
+    None
+):
+    store = LocalStore()
+    identity = IdentityRepository(store)
+    await identity.recipients.organizer_signed_in(ORGANIZER, T0, None)
+
+    row = _organizer_row(store)
+    assert row["is_organizer"] == 1
+    assert row["friendship_checked_at"] is None
+    assert not await identity.recipient_is_active(ORGANIZER)
+
+
+@pytest.mark.asyncio
+async def test_an_organizer_who_withdrew_stays_withdrawn_after_later_sign_ins() -> None:
+    store = LocalStore()
+    identity = IdentityRepository(store)
+    await identity.recipients.organizer_signed_in(ORGANIZER, T0, T0)
+    assert await identity.recipients.withdraw(_organizer_row(store)["id"])
+    assert _organizer_row(store) is None
+
+    await identity.recipients.organizer_signed_in(ORGANIZER, T1, T1)
+
+    assert _organizer_row(store) is None
+    assert not await identity.recipient_is_active(ORGANIZER)
+
+
+@pytest.mark.asyncio
+async def test_an_organizer_withdrawal_with_a_send_in_flight_is_not_undone_by_sign_in() -> (
+    None
+):
+    store = LocalStore()
+    identity = IdentityRepository(store)
+    await identity.recipients.organizer_signed_in(ORGANIZER, T0, T0)
+    recipient_id = _organizer_row(store)["id"]
+    store.connection.execute("PRAGMA foreign_keys = OFF")
+    store.connection.execute(
+        "INSERT INTO outbound_events (id, visit_id, recipient_id, event_kind,"
+        " retry_key, payload_json, outcome, created_at)"
+        " VALUES ('e1', 'v1', ?, 'getting_close', 'k1', '{}', 'in_flight',"
+        " '2026-09-27T09:00:00Z')",
+        (recipient_id,),
+    )
+    assert await identity.recipients.withdraw(recipient_id)
+
+    await identity.recipients.organizer_signed_in(ORGANIZER, T1, T1)
+
+    row = _organizer_row(store)
+    assert row["active"] == 0
+    assert not await identity.recipient_is_active(ORGANIZER)
+
+
+@pytest.mark.asyncio
+async def test_withdrawing_a_family_member_keeps_no_trace_of_their_line_id() -> None:
+    store = LocalStore()
+    identity = IdentityRepository(store)
+    recipient_id = await _recipient(identity)
+    assert await identity.recipients.withdraw(recipient_id)
+
+    assert (
+        store.connection.execute("SELECT * FROM withdrawn_organizers").fetchall() == []
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_organizer_pending_from_an_invitation_becomes_the_organizer_recipient() -> (
+    None
+):
+    store = LocalStore()
+    identity = IdentityRepository(store)
+    assert await identity.recipients.accept_invitation(
+        token_hash=await _invite(identity),
+        line_subject=ORGANIZER,
+        now=T0,
+        friendship_checked_at=T0,
+    )
+    await identity.recipients.organizer_signed_in(ORGANIZER, T1, T1)
+
+    row = _organizer_row(store)
+    assert row["is_organizer"] == 1
+    assert row["active"] == 1
+    assert row["consented_at"] is not None

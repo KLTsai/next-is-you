@@ -61,6 +61,9 @@ export type SourceReadReason = "none" | "no_observation" | "timeout" | "stale_sa
 export interface Recipient {
   id: string;
   display_name: string;
+  // The recipient record of a signed-in organizer (#257). It has no name; the
+  // entry is found by this role, so a family member called 設定者 is never it.
+  is_organizer?: boolean;
 }
 
 export interface AttentionReason {

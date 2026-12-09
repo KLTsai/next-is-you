@@ -11,6 +11,11 @@ and names no column combination of its own.
   pending invitee can become one.
 - withdrawn: a recipient who left. Inactive but still consented, so it can never
   be mistaken for a pending invitee. Kept only while a send to them is in flight.
+- organizer recipient: an organizer who signed in. Active and consented without an
+  invitation or a confirm step, marked `is_organizer`. The friendship result is
+  kept current on every sign-in and may be missing, which means the record cannot
+  be sent to. An organizer who withdraws stays off: their LINE ID is kept in
+  `withdrawn_organizers` and later sign-ins add nothing (#257).
 - erased: the row is gone, for a withdrawn recipient once nothing is in flight
   and for a pending invitee once the sign-in from their invitation has lapsed.
 
@@ -142,12 +147,64 @@ class RecipientLifecycle:
         )
         return changed == 1
 
+    async def organizer_signed_in(
+        self,
+        line_subject: str,
+        now: datetime,
+        friendship_checked_at: datetime | None,
+    ) -> None:
+        """An organizer's sign-in creates or updates their recipient record.
+
+        Signing in counts as agreeing. `friendship_checked_at` is None when the
+        organizer is not a friend of the official account or the check failed:
+        the record then cannot be sent to. An organizer who withdrew as a
+        recipient stays withdrawn, and a withdrawal not yet erased is left alone.
+        Someone still pending from an invitation becomes the organizer's record.
+        """
+        await self._store.execute(
+            Statement(
+                """INSERT INTO recipients (
+                    id, line_subject, display_name, consented_at,
+                    friendship_checked_at, active, created_at, is_organizer
+                ) SELECT ?, ?, '', ?, ?, 1, ?, 1
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM withdrawn_organizers WHERE line_subject = ?
+                )
+                ON CONFLICT (line_subject) DO UPDATE SET
+                    friendship_checked_at = excluded.friendship_checked_at,
+                    consented_at = COALESCE(recipients.consented_at, excluded.consented_at),
+                    active = 1,
+                    is_organizer = 1
+                WHERE recipients.active = 1 OR recipients.consented_at IS NULL""",
+                (
+                    secrets.token_urlsafe(18),
+                    line_subject,
+                    iso_utc(now),
+                    None
+                    if friendship_checked_at is None
+                    else iso_utc(friendship_checked_at),
+                    iso_utc(now),
+                    line_subject,
+                ),
+            )
+        )
+
     async def withdraw(self, recipient_id: str) -> bool:
-        """A recipient leaves, and is erased in the same batch unless a send is in flight."""
+        """A recipient leaves, and is erased in the same batch unless a send is in flight.
+
+        An organizer who leaves is remembered by LINE ID, so signing in again
+        does not add them back.
+        """
         changes = await self._store.batch(
             (
                 Statement(
                     "UPDATE recipients SET active = 0 WHERE id = ? AND active = 1",
+                    (recipient_id,),
+                ),
+                Statement(
+                    f"""INSERT OR IGNORE INTO withdrawn_organizers (line_subject)
+                    SELECT line_subject FROM recipients
+                    WHERE id = ? AND is_organizer = 1 AND {_WITHDRAWN}""",
                     (recipient_id,),
                 ),
                 self._erase_settled_withdrawals(),

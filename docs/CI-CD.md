@@ -79,7 +79,7 @@ gates still report their own result:
 | Gate | What it runs |
 | --- | --- |
 | Formatting and lint | `ruff format --check`, `ruff check`, and actionlint on `.github/workflows/` (pinned version, checksum-verified download, shellcheck on `run:` scripts) |
-| Type check | `npm run typecheck` |
+| Type check | `npm run typecheck` (`tsc` on the frontend, `pyright` on `src/next_is_you`; needs `uv sync --group dev --locked` first) |
 | Frontend tests | `npm run test:ui` |
 | Build | `npm run build` |
 | Migration check | `scripts/check_migrations.py` |

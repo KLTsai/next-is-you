@@ -97,12 +97,14 @@ class SteppedReader(SteppedRecheck, SteppedStart, SteppedPicker, Protocol):
     """A reader that is asked only through page-driven steps, such as the reader object's client."""
 
 
+# Either kind of reader: the in-process one, or one asked through steps.
+AnyScheduleReader = ScheduleReader | SteppedReader
+
+
 class ScheduleReaders(Protocol):
     """Where the schedule check finds the adapter that reads a hospital's schedule."""
 
-    def schedule_reader(
-        self, hospital: HospitalId
-    ) -> ScheduleReader | SteppedReader | None: ...
+    def schedule_reader(self, hospital: HospitalId) -> AnyScheduleReader | None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,7 +163,7 @@ class ScheduleCheck:
         assert entry in _MATCH_ENTRIES
 
         def read(
-            reader: ScheduleReader | SteppedReader,
+            reader: AnyScheduleReader,
         ) -> Awaitable[ClinicMatch | SourceRefused]:
             if isinstance(reader, SteppedRecheck):
                 assert entry is ReadEntry.DAILY_RECHECK  # Start asks `start_clinic`
@@ -178,7 +180,7 @@ class ScheduleCheck:
         """Start's match, or `None` when the schedule page has to be read first."""
 
         def read(
-            reader: ScheduleReader | SteppedReader,
+            reader: AnyScheduleReader,
         ) -> Awaitable[ClinicMatch | SourceRefused | None]:
             if isinstance(reader, SteppedStart):
                 return reader.start_clinic(query, now, after_read)
@@ -192,7 +194,7 @@ class ScheduleCheck:
         now: datetime,
         entry: ReadEntry,
         read: Callable[
-            [ScheduleReader | SteppedReader],
+            [AnyScheduleReader],
             Awaitable[ClinicMatch | SourceRefused | None],
         ],
     ) -> ClinicMatch | None:
@@ -211,7 +213,7 @@ class ScheduleCheck:
             return ClinicMatch(MatchKind.UNAVAILABLE, reason=_REFUSED)
         return result
 
-    def _reader(self, query: RosterQuery) -> ScheduleReader | SteppedReader | None:
+    def _reader(self, query: RosterQuery) -> AnyScheduleReader | None:
         if capability_of(query.hospital) is not SourceCapability.FULL_SCHEDULE:
             return None
         if not offers_department(query.hospital, query.department_code):

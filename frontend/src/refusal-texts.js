@@ -61,7 +61,8 @@ export const SOURCE_READ_TEXTS = Object.freeze({
 // Codes only the frontend raises: our own service could not be reached, so no
 // response carries a code. The catalog test leaves them out of "every text has
 // a backend code" and fails when one equals a backend code, or has no text here.
-export const FRONTEND_ONLY_CODES = Object.freeze(["service_unreachable"]);
+export const SERVICE_UNREACHABLE = "service_unreachable";
+export const FRONTEND_ONLY_CODES = Object.freeze([SERVICE_UNREACHABLE]);
 
 export const REFUSAL_TEXTS = Object.freeze({
   // Request errors: any organizer API call can answer with these.
@@ -91,7 +92,7 @@ export const REFUSAL_TEXTS = Object.freeze({
   },
   service_unavailable: { text: "目前無法使用提醒服務。", action: "retry_later" },
   // Frontend-only (FRONTEND_ONLY_CODES): the request got no response at all.
-  service_unreachable: { text: "連不到叫號追蹤服務，請稍後再試。", action: "retry_later" },
+  [SERVICE_UNREACHABLE]: { text: "連不到叫號追蹤服務，請稍後再試。", action: "retry_later" },
   visit_not_found: { text: "找不到這筆追蹤，請重新載入。", action: "reload" },
   visit_action_not_allowed: {
     text: "這筆追蹤的狀態已經變了，請重新載入看最新狀態。",

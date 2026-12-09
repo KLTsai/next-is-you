@@ -52,6 +52,9 @@ export interface ClinicRoster {
   // clinic schedule covers, and when the hospital says the day will be added.
   schedule_end?: string | null;
   release_time?: string | null;
+  // Set by the page, never by the backend: the request for the day's clinics
+  // failed, and this is what the picker says about it.
+  failure_text?: string;
   // When the stored read behind the answer was made (#344 shows it).
   schedule_read_at?: string;
 }

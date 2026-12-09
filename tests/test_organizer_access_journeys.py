@@ -1,4 +1,5 @@
-"""What an organizer reads when access to the organizer page is refused (#428).
+"""What an organizer reads when access to the organizer page is refused (#428),
+and what signing out does (#433).
 
 Local integration (browser) evidence: the built page and the real Worker app over
 SQLite, on a desktop and a phone screen. The LINE sign-in page is answered by the
@@ -138,6 +139,53 @@ def test_a_failed_csrf_check_reads_the_page_expired_text_and_a_reload_recovers(
         page.reload()
         expect(page.locator("#visit-form")).to_be_visible()
         expect(page.get_by_text(PAGE_EXPIRED)).to_have_count(0)
+
+    run_in_browser(journey, steps, screen)
+
+
+def test_signing_out_ends_the_session_and_a_reload_does_not_bring_it_back(
+    screen: dict,
+) -> None:
+    journey = Journey()
+
+    def steps(page: Page) -> None:
+        page.get_by_role("button", name="登出", exact=True).click()
+        expect(page.get_by_role("link", name="使用 LINE Login")).to_be_visible()
+        expect(page.locator("#visit-form")).to_have_count(0)
+        page.reload()
+        expect(page.get_by_role("link", name="使用 LINE Login")).to_be_visible()
+        expect(page.locator("#visit-form")).to_have_count(0)
+        # The organizer API itself no longer answers this browser.
+        refused = page.evaluate(
+            """async () => {
+                const response = await fetch("/api/organizer/visits");
+                return [response.status, (await response.json()).error.code];
+            }"""
+        )
+        assert refused == [401, "session_expired"]
+
+    run_in_browser(journey, steps, screen)
+
+
+def test_a_sign_out_refused_for_a_failed_csrf_check_says_the_page_expired_and_stays_signed_in(
+    screen: dict,
+) -> None:
+    journey = Journey()
+
+    def steps(page: Page) -> None:
+        token = set_csrf_cookie(page, "token-of-an-older-sign-in")
+        page.get_by_role("button", name="登出", exact=True).click()
+        expect(page.get_by_role("alert")).to_have_text(PAGE_EXPIRED)
+        expect(page.get_by_role("link", name="使用 LINE Login")).to_have_count(0)
+        expect(page.locator("#visit-form")).to_be_visible()
+        # Nothing was signed out: a reload still shows the organizer page, and
+        # the next sign-out works.
+        set_csrf_cookie(page, token)
+        page.reload()
+        expect(page.locator("#visit-form")).to_be_visible()
+        expect(page.get_by_text(PAGE_EXPIRED)).to_have_count(0)
+        page.get_by_role("button", name="登出", exact=True).click()
+        expect(page.get_by_role("link", name="使用 LINE Login")).to_be_visible()
 
     run_in_browser(journey, steps, screen)
 

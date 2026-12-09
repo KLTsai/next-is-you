@@ -9,6 +9,7 @@ import {
   listRecipients,
   listVisits,
   removeVisitRecipient,
+  signOut,
   startVisit,
   stepScheduleRead,
   stopVisit,
@@ -49,6 +50,8 @@ let hospitals: HospitalCatalogEntry[] = [];
 let roster: ClinicRoster | null = null;
 let rosterLoading = false;
 let rosterKey = "";
+// The roster reason when the request to our own service failed (a frontend-only code).
+const SERVICE_UNREACHABLE = "service_unreachable";
 let formErrors: Record<string, string> = {};
 let authorized = false;
 let localTestMode = false;
@@ -81,6 +84,8 @@ let draftsCollapsed = true;
 let invitationUrl: string | null = null;
 let invitationCreating = false;
 let invitationError = "";
+let signingOut = false;
+let signOutError = "";
 let copyFeedback = "";
 const pendingMemberWithdrawals = new Set<string>();
 
@@ -163,8 +168,16 @@ function endSessionOnAccessError(error: unknown): boolean {
   if (error.status !== 401 && error.code !== "session_expired" && error.code !== "not_an_organizer") {
     return false;
   }
+  showLoginScreen(errorText(error));
+  return true;
+}
+
+// Back to the login screen, dropping what only a signed-in page holds. `reason`
+// is the text beside the LINE login button; a sign-out the organizer asked for
+// needs none.
+function showLoginScreen(reason: string): void {
   authorized = false;
-  message = errorText(error);
+  message = reason;
   editing = null;
   formValues = null;
   initialPatientNumber = null;
@@ -172,7 +185,9 @@ function endSessionOnAccessError(error: unknown): boolean {
   memberLabelDraft = "";
   invitationUrl = null;
   invitationError = "";
-  return true;
+  signOutError = "";
+  recipients = [];
+  visits = [];
 }
 
 function startFailureText(error: unknown, item: OrganizerVisit): string {
@@ -342,6 +357,10 @@ function clinicSectionMarkup(
     );
   }
 
+  if (useRoster && rosterReady && roster?.reason === SERVICE_UNREACHABLE) {
+    return `<div class="inline-state inline-error picker-unreachable" role="alert"><p>${escapeHtml(visitErrorMessage(SERVICE_UNREACHABLE))}</p><button class="secondary-button" id="retry-clinics" type="button">再試一次</button></div>`;
+  }
+
   // Manual entry: a day the hospital has not published, past date (defensive),
   // a held or unavailable roster, or a current-number-only source. Reuse the
   // per-hospital source link and show a live parse preview so the user can
@@ -452,7 +471,8 @@ function formMarkup(): string {
   const rosterPending = Boolean(entry) && capability === "full_schedule" && Boolean(selectedDept) && Boolean(selectedDate)
     && selectedDate >= todayTaipei()
     && !(roster !== null && rosterKey === selectionKey(selectedHospital, selectedDept, selectedDate));
-  const submitDisabled = formSaving || rosterPending || !entry || capability === "unsupported" || hospitals.length === 0;
+  const rosterUnreachable = roster !== null && roster.reason === SERVICE_UNREACHABLE && rosterKey === selectionKey(selectedHospital, selectedDept, selectedDate);
+  const submitDisabled = formSaving || rosterPending || rosterUnreachable || !entry || capability === "unsupported" || hospitals.length === 0;
 
   return `<section class="panel" aria-labelledby="setup-heading">
     <div class="panel-heading"><div><p class="eyebrow">草稿設定</p><h2 id="setup-heading">${formTitle}</h2></div><span class="step-count">${item ? formatVisitState(item.state) : "新草稿"}</span></div>
@@ -499,6 +519,7 @@ function attentionNotice(item: OrganizerVisit): string {
 // The next action makes the last one's outcome old news.
 function clearActionOutcome(): void {
   message = "";
+  signOutError = "";
   departedStartFailure = null;
 }
 
@@ -694,7 +715,8 @@ function renderDashboard(preserveCurrentForm = true): void {
   }
   const { drafts, reminders, reminderCount } = projectDashboardVisits(visits);
   const fieldFocus = captureFieldFocus();
-  app.innerHTML = `<div class="dashboard-top"><h1>叫號追蹤</h1><button class="secondary-button refresh-button" id="refresh" type="button" ${loading ? "disabled" : ""}>重新整理</button></div>
+  app.innerHTML = `<div class="dashboard-top"><h1>叫號追蹤</h1><div class="dashboard-actions"><button class="secondary-button refresh-button" id="refresh" type="button" ${loading ? "disabled" : ""}>重新整理</button><button class="secondary-button sign-out-button" id="sign-out" type="button" ${signingOut ? "disabled" : ""}>${signingOut ? "登出中…" : "登出"}</button></div></div>
+    ${signOutError ? `<p class="message message-warning" role="alert">${escapeHtml(signOutError)}</p>` : ""}
     ${message ? `<p class="message" role="status">${escapeHtml(message)}</p>` : ""}
     ${refreshWarning ? `<p class="message message-warning" role="status">${escapeHtml(refreshWarning)}</p>` : ""}
     ${membersPanel()}
@@ -767,8 +789,15 @@ async function maybeFetchRoster(): Promise<void> {
       ask: (scheduleRead) => listClinics(hospital, department, date, { scheduleRead }),
       step: (target, signal) => stepScheduleRead(target, { signal }),
     });
-  } catch {
-    roster = { available: false, reason: "no_observation", clinics: [] };
+  } catch (error) {
+    if (endSessionOnAccessError(error)) {
+      rosterLoading = false;
+      renderDashboard();
+      return;
+    }
+    // Our own service gave no answer: say so. The hospital had no say, and
+    // saving would fail too, so there is no manual-entry fallback (#431).
+    roster = { available: false, reason: SERVICE_UNREACHABLE, clinics: [] };
   }
   rosterKey = key;
   rosterLoading = false;
@@ -943,10 +972,34 @@ function bindActions(): void {
     renderDashboard();
     document.querySelector<HTMLButtonElement>("[data-drafts-toggle]")?.focus();
   });
+  document.querySelector<HTMLButtonElement>("#sign-out")?.addEventListener("click", async () => {
+    if (signingOut) return;
+    signingOut = true;
+    clearActionOutcome();
+    renderDashboard();
+    try {
+      await signOut();
+      showLoginScreen("");
+      // Signed out: nothing is left to poll for.
+      visitsPoller.answered({ stopping: false, interrupted: false });
+    } catch (error) {
+      // Still signed in, so the page stays as it was and says what went wrong.
+      signOutError = errorText(error);
+    } finally {
+      signingOut = false;
+      renderDashboard();
+    }
+  });
   document.querySelector<HTMLButtonElement>("#refresh")?.addEventListener("click", () => {
     clearActionOutcome();
     refreshWarning = "";
     void loadDashboard();
+  });
+  document.querySelector<HTMLButtonElement>("#retry-clinics")?.addEventListener("click", () => {
+    rememberFormValues();
+    roster = null;
+    rosterKey = "";
+    renderDashboard(false);
   });
   document.querySelector<HTMLButtonElement>("#cancel-edit")?.addEventListener("click", () => {
     editing = null;

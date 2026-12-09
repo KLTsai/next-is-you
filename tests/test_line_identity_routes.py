@@ -185,9 +185,10 @@ DRAFT_BODY = {
 }
 
 
-def visit_recipients(store: LocalStore) -> int:
-    return store.connection.execute("SELECT COUNT(*) FROM visit_recipients").fetchone()[
-        0
+async def recipient_ids_per_visit(store: LocalStore) -> list[str]:
+    """The recipient id on each (visit, recipient) row of the organizer's list."""
+    return [
+        row["recipient_id"] for row in await VisitRepository(store).organizer_visits()
     ]
 
 
@@ -230,7 +231,7 @@ def test_server_side_roles_and_selection_require_active_enrollment_and_consent()
             assert not_yet_eligible.json() == {
                 "error": {"code": "ineligible_recipients"}
             }
-            assert visit_recipients(store) == 0
+            assert await recipient_ids_per_visit(store) == []
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="https://family.example"
@@ -250,7 +251,7 @@ def test_server_side_roles_and_selection_require_active_enrollment_and_consent()
             )
             assert selected.status_code == 201
             assert friendship.tokens == []
-            assert visit_recipients(store) == 1
+            assert await recipient_ids_per_visit(store) == [recipient_id]
 
     run(scenario())
 

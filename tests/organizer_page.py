@@ -458,6 +458,8 @@ class OrganizerPage:
         self.sent: list[tuple[str, str]] = []
         self._poll_number = 0
         self._failing: dict[tuple[str, str], int | None] = {}
+        # The catalog code a failing route answers with; none means a bare `{}`.
+        self._failing_codes: dict[tuple[str, str], str] = {}
         self._held: dict[tuple[str, str], list] = {}
         self._published_day: dict | None = None
         page.clock.install()
@@ -499,8 +501,13 @@ class OrganizerPage:
                 if status is None:
                     route.abort("connectionrefused")
                 else:
+                    code = self._failing_codes.get(key)
                     route.fulfill(
-                        status=status, content_type="application/json", body="{}"
+                        status=status,
+                        content_type="application/json",
+                        body="{}"
+                        if code is None
+                        else json.dumps({"error": {"code": code}}),
                     )
                 return
         if self._published_day and path.endswith("/clinics"):
@@ -523,12 +530,18 @@ class OrganizerPage:
             visit["poll"] = self._poll_number
 
     @contextmanager
-    def failing(self, method: str, path: str, status: int = 503):
+    def failing(
+        self, method: str, path: str, status: int = 503, code: str | None = None
+    ):
+        """Answer matching requests with `status`, and `code` when one is given."""
         self._failing[(method, path)] = status
+        if code is not None:
+            self._failing_codes[(method, path)] = code
         try:
             yield
         finally:
             del self._failing[(method, path)]
+            self._failing_codes.pop((method, path), None)
 
     @contextmanager
     def unreachable(self, method: str, path: str):

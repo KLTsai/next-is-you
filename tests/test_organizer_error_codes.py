@@ -75,7 +75,13 @@ def body(response) -> Any:
 
 
 def assert_catalog_answer(response, context: str) -> None:
-    """The answer carries a catalog code and the status the catalog gives it."""
+    """The answer carries a catalog code and the status the catalog gives it.
+
+    A 404 for a path no route serves has no body; one that carries a `detail`
+    (or anything else that is not a catalog answer) fails like any other.
+    """
+    if response.status_code == 404 and not response.content:
+        return
     answer = body(response)
     assert isinstance(answer, dict) and set(answer) == {"error"}, (
         f"{context}: {response.status_code} {answer!r} carries no catalog code"
@@ -87,6 +93,10 @@ def assert_catalog_answer(response, context: str) -> None:
     )
 
 
+# Sign-out is not under /api/organizer/, and the organizer page calls it.
+LOGOUT = ("POST", "/auth/logout")
+
+
 def organizer_routes(app) -> list[tuple[str, str]]:
     inner = app.app if isinstance(app, WithEnv) else app
     return [
@@ -94,7 +104,7 @@ def organizer_routes(app) -> list[tuple[str, str]]:
         for route in inner.routes
         if route.path.startswith("/api/organizer/")
         for method in sorted(route.methods - {"HEAD", "OPTIONS"})
-    ]
+    ] + [LOGOUT]
 
 
 def filled(path: str) -> str:
@@ -127,6 +137,8 @@ async def failures(app, method: str, path: str):
             ("json that is not an object", b"[]"),
             ("empty object", b"{}"),
         ):
+            # A call that succeeds (sign-out) clears the session: sign in again.
+            set_session(browser, ORGANIZER, "organizer")
             answers.append(
                 (
                     name,
@@ -142,13 +154,13 @@ async def failures(app, method: str, path: str):
 def test_no_organizer_api_error_answers_a_bare_detail(bound):
     app = build(bound=bound)
     routes = organizer_routes(app)
-    assert len(routes) >= 14, f"the sweep found too few routes: {routes}"
+    assert len(routes) >= 15, f"the sweep found too few routes: {routes}"
 
     async def sweep():
         checked = 0
         for method, path in routes:
             for context, response in await failures(app, method, path):
-                if response.status_code >= 400 and response.status_code != 404:
+                if response.status_code >= 400:
                     assert_catalog_answer(response, context)
                     checked += 1
         return checked
@@ -263,3 +275,80 @@ def test_the_resume_route_answers_send_resume_refused_while_the_interruption_sta
         409,
         {"error": {"code": "send_resume_refused"}},
     )
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/api/organizer/recipients"),
+        ("DELETE", "/api/organizer/visits"),
+        ("PUT", "/api/healthz"),
+        ("PATCH", "/api/organizer/visits/v1/stop"),
+    ],
+)
+def test_the_wrong_method_on_a_live_api_route_answers_405_not_404(method, path):
+    async def call():
+        async with client(build(bound=True)) as browser:
+            return await browser.request(method, path)
+
+    response = asyncio.run(call())
+    assert response.status_code == 405
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
+def test_a_path_that_matches_no_api_route_answers_404(method):
+    async def call():
+        async with client(build(bound=True)) as browser:
+            return await browser.request(method, "/api/organizer/nothing/here")
+
+    assert asyncio.run(call()).status_code == 404
+
+
+DRAFT = {
+    "hospital": "ntuh-main",
+    "date": "2099-01-05",
+    "department_code": "MED",
+    "clinic_code": "MED-A",
+    "session": "morning",
+    "patient_number": 45,
+    "recipient_ids": ["nobody"],
+}
+UNKNOWN_VISIT = "/api/organizer/visits/unknown"
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "request_body", "status", "code"),
+    [
+        ("GET", f"{UNKNOWN_VISIT}/correction", None, 404, "visit_not_found"),
+        # The edit answers one code for a missing visit and one that cannot change.
+        ("PATCH", UNKNOWN_VISIT, DRAFT, 409, "visit_action_not_allowed"),
+        ("POST", f"{UNKNOWN_VISIT}/start", {}, 404, "visit_not_found"),
+        ("POST", f"{UNKNOWN_VISIT}/stop", None, 404, "visit_not_found"),
+        ("DELETE", f"{UNKNOWN_VISIT}/recipients/nobody", None, 404, "visit_not_found"),
+        ("POST", "/api/organizer/visits", DRAFT, 409, "ineligible_recipients"),
+    ],
+    ids=[
+        "correction of an unknown visit",
+        "edit of a visit that is not there",
+        "start of an unknown visit",
+        "stop of an unknown visit",
+        "removal from an unknown visit",
+        "draft for recipients who cannot be notified",
+    ],
+)
+def test_a_domain_refusal_answers_its_catalog_code(
+    method, path, request_body, status, code
+):
+    async def call():
+        async with client(build(bound=True)) as browser:
+            set_session(browser, ORGANIZER, "organizer")
+            return await browser.request(
+                method, path, headers=csrf(browser), json=request_body
+            )
+
+    response = asyncio.run(call())
+    assert (response.status_code, body(response)) == (
+        status,
+        {"error": {"code": code}},
+    )
+    assert_catalog_answer(response, f"{method} {path}")

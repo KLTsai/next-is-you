@@ -38,6 +38,7 @@ from rehearsal_support import rehearsal
 from worktree_bootstrap import require_frontend_toolchain
 
 REQUEST_FAILED_TEXT = "操作未完成，請重新載入後再試。"
+SIGN_OUT_FAILED_TEXT = "登出未完成，請再按一次登出。"
 OUT_OF_DATE_TEXT = "畫面可能不是最新狀態，將自動重試。"
 INVITATION_LINK = re.compile(r"/auth/line\?invite=.+")
 STOP_HINT = "看完診或不需要時按，停止後無法恢復。"
@@ -591,7 +592,8 @@ def test_a_failed_sign_out_keeps_the_page_signed_in_says_so_and_the_next_sign_ou
     entered = organizer.enter_everything()
     with organizer.failing("POST", "/auth/logout"):
         organizer.press(organizer.button("登出"))
-        expect(organizer.page.get_by_role("alert")).to_have_text(REQUEST_FAILED_TEXT)
+        # No catalog code came back, so the text names the next step: press again.
+        expect(organizer.page.get_by_role("alert")).to_have_text(SIGN_OUT_FAILED_TEXT)
         expect(
             organizer.page.get_by_role("link", name="使用 LINE Login")
         ).to_have_count(0)
@@ -600,7 +602,7 @@ def test_a_failed_sign_out_keeps_the_page_signed_in_says_so_and_the_next_sign_ou
 
     organizer.press(organizer.button("登出"))
     expect(organizer.page.get_by_role("link", name="使用 LINE Login")).to_be_visible()
-    expect(organizer.page.get_by_text(REQUEST_FAILED_TEXT)).to_have_count(0)
+    expect(organizer.page.get_by_text(SIGN_OUT_FAILED_TEXT)).to_have_count(0)
 
 
 # Pending
@@ -758,11 +760,15 @@ def test_a_failed_save_says_so_and_the_next_save_works(organizer):
     entered = organizer.enter_everything(next(SAVED_NUMBERS))
     with organizer.failing("POST", "/api/organizer/visits"):
         organizer.press(organizer.button("建立草稿"))
-        organizer.expect_status(REQUEST_FAILED_TEXT)
+        # A failure is an alert in the warning style, not the success banner.
+        alert = organizer.page.get_by_role("alert")
+        expect(alert).to_have_text(REQUEST_FAILED_TEXT)
+        expect(alert).to_have_class("message message-warning")
         assert organizer.entered() == entered
 
     organizer.press(organizer.button("建立草稿"))
     organizer.expect_status("草稿已建立。建立草稿不會開始追蹤或傳送通知。")
+    expect(organizer.page.get_by_text(REQUEST_FAILED_TEXT)).to_have_count(0)
     organizer.expect_never_reloaded()
 
 
@@ -803,6 +809,44 @@ def test_an_unreachable_service_is_said_in_the_picker_and_what_was_typed_stays(
     expect(organizer.page.get_by_text(UNREACHABLE_TEXT, exact=True)).to_have_count(0)
     assert dict(organizer.entered()["form"])["patient_number"] == "88"
     organizer.expect_never_reloaded()
+
+
+def _type_a_day_and_fail_the_picker(organizer, **failure):
+    organizer.open("ended", "stopping")
+    department = organizer.field("department_code")
+    department.select_option(department.locator("option").last.get_attribute("value"))
+    organizer.field("patient_number").fill("88")
+    organizer.field("recipient_ids").check()
+    return organizer.failing("GET", "/clinics", **failure)
+
+
+def test_an_answer_with_a_catalog_code_shows_its_own_text_in_the_picker(organizer):
+    with _type_a_day_and_fail_the_picker(organizer, code="service_unavailable"):
+        organizer.field("date").fill(visit_day())
+        expect(
+            organizer.page.get_by_text("目前無法使用提醒服務。", exact=True)
+        ).to_be_visible()
+        expect(organizer.page.get_by_text(UNREACHABLE_TEXT, exact=True)).to_have_count(
+            0
+        )
+        expect(organizer.page.get_by_label("診間代碼")).to_have_count(0)
+        expect(organizer.button("建立草稿")).to_be_disabled()
+    organizer.publish_the_day()
+    organizer.press(organizer.button("再試一次"))
+    expect(organizer.field("clinic_code").locator("option")).to_have_count(3)
+    organizer.expect_never_reloaded()
+
+
+def test_an_answer_without_a_catalog_code_is_not_called_unreachable(organizer):
+    with _type_a_day_and_fail_the_picker(organizer, status=500):
+        organizer.field("date").fill(visit_day())
+        expect(
+            organizer.page.get_by_text("操作未完成，請重新載入後再試。", exact=True)
+        ).to_be_visible()
+        expect(organizer.page.get_by_text(UNREACHABLE_TEXT, exact=True)).to_have_count(
+            0
+        )
+        expect(organizer.button("再試一次")).to_be_visible()
 
 
 # Cancellation and stop

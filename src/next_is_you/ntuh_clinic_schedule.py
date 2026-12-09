@@ -36,7 +36,7 @@ for the log.
 from __future__ import annotations
 
 import base64
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import aclosing
 import html
 import json
@@ -359,7 +359,7 @@ def parse_schedule(page: str, today: date) -> tuple[str, ClinicSchedule]:
 
 
 async def read_clinic_schedule(
-    chunks: AsyncIterator[bytes], today: date
+    chunks: AsyncGenerator[bytes, None], today: date
 ) -> tuple[str, ClinicSchedule]:
     """Scan a schedule page as it streams in: `("ok", schedule)` or why not.
 

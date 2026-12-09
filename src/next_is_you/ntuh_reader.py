@@ -41,7 +41,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from contextlib import aclosing
-from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Protocol
+from typing import Any, AsyncGenerator, Awaitable, Callable, Mapping, Protocol
 from urllib.parse import parse_qs, urlencode, urlparse
 
 from next_is_you.clinic_memory import ClinicMemory, PageFacts
@@ -182,7 +182,7 @@ class FetchedPage:
     cookies: tuple[str, ...] = ()
     # The body's bytes as they arrive, for a request that asked to stream. A
     # source that has the whole body already may give `body` instead.
-    stream: AsyncIterator[bytes] | None = None
+    stream: AsyncGenerator[bytes, None] | None = None
     # The response's `Content-Encoding`, as the source said it. The runtime
     # decodes the body before the stream gives it, so this says what crossed the
     # wire, not what the stream's bytes are.
@@ -392,7 +392,7 @@ def parse_request_token(html: str) -> str | None:
     return collector.token
 
 
-async def _body_bytes(page: FetchedPage) -> AsyncIterator[bytes]:
+async def _body_bytes(page: FetchedPage) -> AsyncGenerator[bytes, None]:
     """The page's body as bytes: its stream, or a body a source gave whole."""
     if page.stream is not None:
         async with aclosing(page.stream):
@@ -496,7 +496,7 @@ class NtuhProgressReader:
         self,
         state: ReaderState,
         fetch: Fetcher,
-        stored_schedule: Callable[[], ClinicSchedule] | None = None,
+        stored_schedule: Callable[[], tuple[str, ClinicSchedule]] | None = None,
     ) -> None:
         self._state = state
         self._fetch = fetch
@@ -1709,7 +1709,7 @@ async def page_from_response(response: Any, *, stream: bool) -> FetchedPage:
 READ_BYTES = 65_536
 
 
-async def _response_bytes(response: Any) -> AsyncIterator[bytes]:
+async def _response_bytes(response: Any) -> AsyncGenerator[bytes, None]:
     """A JavaScript response body in reads of up to `READ_BYTES`, cancelled if left unfinished."""
     if response.body is None:
         return
@@ -1729,6 +1729,7 @@ async def _response_bytes(response: Any) -> AsyncIterator[bytes]:
                 # The read transferred the buffer: the view's buffer is the next one to fill.
                 buffer = result.value.buffer
             if not done:
+                assert result.value is not None  # a read that is not done has bytes
                 yield result.value.to_bytes()
     finally:
         if not done:

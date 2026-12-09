@@ -23,10 +23,10 @@ from next_is_you.domain import (
     MatchKind,
     MatchQuery,
     RosterQuery,
-    ScheduleReader,
     SourceRefused,
 )
 from next_is_you.hospital_registry import HOSPITAL_REGISTRY
+from next_is_you.schedule_check import SteppedReader
 
 BINDING = "SCHEDULE_READER"
 _NO_OBSERVATION = "no_observation"
@@ -205,7 +205,7 @@ class ReaderWorkerReaders:
     def __init__(self, namespace: Any) -> None:
         self._schedule = ReaderWorkerSchedule(namespace)
 
-    def schedule_reader(self, hospital: HospitalId) -> ScheduleReader | None:
+    def schedule_reader(self, hospital: HospitalId) -> SteppedReader | None:
         entry = HOSPITAL_REGISTRY.get(hospital)
         if entry is None or entry.schedule_reader_type is None:
             return None

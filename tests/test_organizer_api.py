@@ -141,7 +141,13 @@ def test_organizer_reads_eligible_roster_and_creates_draft_with_auth_and_csrf(
             assert missing_csrf.status_code == 403
             recipients = await http.get("/api/organizer/recipients")
             assert recipients.json() == {
-                "recipients": [{"id": "eligible", "display_name": "Family Name"}]
+                "recipients": [
+                    {
+                        "id": "eligible",
+                        "display_name": "Family Name",
+                        "is_organizer": False,
+                    }
+                ]
             }
             body = {
                 "hospital": "ntuh-main",
@@ -192,7 +198,11 @@ def test_organizer_reads_eligible_roster_and_creates_draft_with_auth_and_csrf(
                     "reason": "no_observation",
                 }
                 assert visit["recipients"] == [
-                    {"id": "eligible", "display_name": "Family Name"}
+                    {
+                        "id": "eligible",
+                        "display_name": "Family Name",
+                        "is_organizer": False,
+                    }
                 ]
             assert "private-subject" not in repr(listing.json())
             assert "retry_key" not in repr(listing.json())

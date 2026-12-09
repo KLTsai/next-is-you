@@ -32,6 +32,7 @@ def test_the_schema_has_the_product_tables(database):
         "visit_recipients",
         "outbound_events",
         "visit_attention_reasons",
+        "withdrawn_organizers",
     }
 
 

@@ -71,7 +71,11 @@ from next_is_you.login_error_page import (
     UNAVAILABLE,
     login_error_page,
 )
-from next_is_you.line_login import LineOAuthClient, WorkersLineOAuthClient
+from next_is_you.line_login import (
+    LineOAuthClient,
+    VerifiedLineIdentity,
+    WorkersLineOAuthClient,
+)
 from next_is_you.line_messaging import (
     LineFriendshipClient,
     WorkersLineFriendshipClient,
@@ -228,17 +232,20 @@ def create_app(
             if not config.organizer_login_ready:
                 return login_error_page(UNAVAILABLE)
             transaction = issue_login_transaction(config.session_secret, now=now)
-        scope = "openid profile" if transaction.flow == "recipient" else "openid"
-        query = urlencode(
-            {
-                "response_type": "code",
-                "client_id": config.channel_id,
-                "redirect_uri": config.redirect_uri,
-                "state": transaction.state,
-                "scope": scope,
-                "nonce": transaction.nonce,
-            }
-        )
+        # Both flows ask for the friendship status, which needs the profile scope.
+        parameters = {
+            "response_type": "code",
+            "client_id": config.channel_id,
+            "redirect_uri": config.redirect_uri,
+            "state": transaction.state,
+            "scope": "openid profile",
+            "nonce": transaction.nonce,
+        }
+        if transaction.flow == "organizer":
+            # Offers to add the environment's official account as a friend. The
+            # organizer is a recipient too (#257), but never refused for it.
+            parameters["bot_prompt"] = "normal"
+        query = urlencode(parameters)
         response = RedirectResponse(f"{LINE_AUTHORIZE_URL}?{query}", status_code=302)
         response.set_cookie(
             LOGIN_TRANSACTION_COOKIE_NAME,
@@ -326,6 +333,7 @@ def create_app(
                 response = login_error_page(NOT_MANAGER)
                 _clear_login_cookie(response)
                 return response
+            await _record_organizer_recipient(request, identity)
             subject = identity.subject
             role = session_role(ActorKind.ORGANIZER)
             destination = "/"
@@ -410,7 +418,13 @@ def create_app(
         if repository is None:
             return _api_error("service_unavailable", 503)
         rows = await repository.eligible_recipients()
-        return JSONResponse({"recipients": [dict(row) for row in rows]})
+        return JSONResponse(
+            {
+                "recipients": [
+                    {**row, "is_organizer": bool(row["is_organizer"])} for row in rows
+                ]
+            }
+        )
 
     @app.post("/api/organizer/recipients/{recipient_id}/withdraw")
     async def organizer_withdraw_recipient(
@@ -1173,6 +1187,33 @@ def _binding_value(env: Any, name: str, default: Any = None) -> Any:
     if isinstance(env, Mapping):
         return env.get(name, default)
     return getattr(env, name, default) if env is not None else default
+
+
+async def _record_organizer_recipient(
+    request: Request, identity: VerifiedLineIdentity
+) -> None:
+    """Make the signed-in organizer a recipient, whatever the friendship check says.
+
+    A missing client, a failed check and a non-friend all leave the record
+    without a friendship result, so it cannot be sent to. None of them refuses
+    the sign-in (#257).
+    """
+    repository = _identity_repository(request)
+    if repository is None:
+        return
+    checked_at = _now(request)
+    is_friend: bool | None = None
+    friendship = _friendship_client(request)
+    if friendship is not None:
+        try:
+            is_friend = (
+                await friendship.check_friendship(identity.user_access_token)
+            ).is_friend
+        except Exception:
+            is_friend = None
+    await repository.recipients.organizer_signed_in(
+        identity.subject, checked_at, checked_at if is_friend else None
+    )
 
 
 def _friendship_client(request: Request) -> LineFriendshipClient | None:

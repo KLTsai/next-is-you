@@ -137,7 +137,7 @@ def test_failed_or_unknown_friendship_check_does_not_consume_invitation():
     run(scenario())
 
 
-def test_recipient_flow_requests_profile_scope_while_organizer_flow_is_unchanged():
+def test_only_the_organizer_flow_offers_the_official_account_as_a_friend():
     async def scenario():
         store = LocalStore()
         friendship = FakeFriendship(True)
@@ -161,7 +161,9 @@ def test_recipient_flow_requests_profile_scope_while_organizer_flow_is_unchanged
             organizer_params = parse_qs(
                 urlparse(organizer_start.headers["location"]).query
             )
-            assert organizer_params["scope"] == ["openid"]
+            assert organizer_params["scope"] == ["openid profile"]
+            assert organizer_params["bot_prompt"] == ["normal"]
+            assert "bot_prompt" not in recipient_params
 
         assert not hasattr(VerifiedLineIdentity, "display_name")
         assert not hasattr(VerifiedLineIdentity, "picture_url")

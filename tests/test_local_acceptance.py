@@ -92,8 +92,16 @@ def test_local_http_acceptance_journey() -> None:
             recipients = await http.get("/api/organizer/recipients")
             assert recipients.json() == {
                 "recipients": [
-                    {"id": "selected-family", "display_name": "Selected family"},
-                    {"id": "unselected-family", "display_name": "Unselected family"},
+                    {
+                        "id": "selected-family",
+                        "display_name": "Selected family",
+                        "is_organizer": False,
+                    },
+                    {
+                        "id": "unselected-family",
+                        "display_name": "Unselected family",
+                        "is_organizer": False,
+                    },
                 ],
             }
 

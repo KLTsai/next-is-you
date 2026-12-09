@@ -70,6 +70,7 @@ def organizer_visit_view(
                 {
                     "id": str(row["recipient_id"]),
                     "display_name": str(row["display_name"]),
+                    "is_organizer": bool(row["is_organizer"]),
                 }
             )
     return list(grouped.values())

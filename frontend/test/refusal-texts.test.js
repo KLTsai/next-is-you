@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { REFUSAL_TEXTS, startRefusalMessage, visitErrorMessage } from "../src/refusal-texts.js";
+import { FRONTEND_ONLY_CODES, REFUSAL_TEXTS, startRefusalMessage, visitErrorMessage } from "../src/refusal-texts.js";
 import { unpublishedDayNotice } from "../src/schedule-window.js";
 
 test("visitErrorMessage maps the backend's Start-time error codes to user-facing text", () => {
@@ -169,4 +169,9 @@ test("a visit whose state changed reads the reload text, and a refused resume ha
   );
   assert.equal(visitErrorMessage("invalid_lifecycle_state"), "");
   assert.equal(visitErrorMessage("send_resume_refused"), "還不能恢復發送，暫停的原因仍然存在。");
+});
+
+test("an unreachable service has its own text and is not a backend refusal", () => {
+  assert.equal(visitErrorMessage("service_unreachable"), "連不到叫號追蹤服務，請稍後再試。");
+  assert.deepEqual(FRONTEND_ONLY_CODES, ["service_unreachable"]);
 });

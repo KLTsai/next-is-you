@@ -91,7 +91,15 @@ export const REFUSAL_TEXTS = Object.freeze({
   },
   service_unavailable: { text: "目前無法使用提醒服務。", action: "retry_later" },
   visit_not_found: { text: "找不到這筆追蹤，請重新載入。", action: "reload" },
-  invalid_lifecycle_state: { text: "這筆追蹤的狀態已變更，請重新載入。", action: "reload" },
+  visit_action_not_allowed: {
+    text: "這筆追蹤的狀態已經變了，請重新載入看最新狀態。",
+    action: "reload",
+  },
+  // Invented wording (#429); #241 shows it when resuming sending fails.
+  send_resume_refused: {
+    text: "還不能恢復發送，暫停的原因仍然存在。",
+    action: "retry_later",
+  },
   another_visit_running: {
     text: "目前已有一筆追蹤在進行中，請先停止它再開始這一筆。",
     action: "stop_running_visit",

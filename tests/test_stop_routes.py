@@ -154,5 +154,5 @@ async def test_a_draft_answers_409(route: str) -> None:
 
     assert await stop(database, gate, route, created.json()["id"]) == (
         409,
-        {"error": {"code": "invalid_lifecycle_state"}},
+        {"error": {"code": "visit_action_not_allowed"}},
     )

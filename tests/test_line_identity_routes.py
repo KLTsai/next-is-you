@@ -275,8 +275,8 @@ def test_organizer_allowlist_and_csrf_are_rechecked_for_each_mutation():
             malformed_body = await client.post(
                 "/api/organizer/invitations", headers=csrf(client), content=b"{"
             )
-            assert empty_body.status_code == 422
-            assert malformed_body.status_code == 422
+            assert empty_body.status_code == 400
+            assert malformed_body.status_code == 400
             created = await client.post(
                 "/api/organizer/invitations",
                 headers=csrf(client),

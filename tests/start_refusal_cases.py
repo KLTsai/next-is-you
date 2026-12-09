@@ -1,8 +1,10 @@
-"""One browser journey case for every Start refusal (#146).
+"""One browser journey case for every answer Start can give (#146, #429).
 
 `test_start_refusal_journeys.py` presses Start once per case, and
 `test_refusal_catalog.py` fails when this list and the backend catalog differ,
-so a new Start refusal code needs a case here. A case states what makes the real
+so a new Start refusal code needs a case here. Start looks codes up in both the
+Start refusals and the request errors, so the request errors it can answer have
+a case too (`START_REQUEST_ERRORS`). A case states what makes the real
 backend answer with its code and the text the organizer must then read.
 
 `journey` is the in-process harness of
@@ -120,6 +122,12 @@ class StartRefusalCase:
     before_press: Callable[[Any], None] = lambda journey: None
 
 
+# The request errors a Start can answer: the gate is missing, the visit is gone,
+# or its state no longer allows Start.
+START_REQUEST_ERRORS = frozenset(
+    {"service_unavailable", "visit_not_found", "visit_action_not_allowed"}
+)
+
 START_REFUSAL_CASES: tuple[StartRefusalCase, ...] = (
     StartRefusalCase(
         code="service_unavailable",
@@ -135,8 +143,8 @@ START_REFUSAL_CASES: tuple[StartRefusalCase, ...] = (
         arrange=lambda journey, case: journey.hide_visits_from_gate(),
     ),
     StartRefusalCase(
-        code="invalid_lifecycle_state",
-        text="這筆追蹤的狀態已變更，請重新載入。",
+        code="visit_action_not_allowed",
+        text="這筆追蹤的狀態已經變了，請重新載入看最新狀態。",
         visit_day=TODAY,
         now=CUTOFF,
     ),

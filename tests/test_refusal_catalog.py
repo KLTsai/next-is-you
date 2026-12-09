@@ -33,7 +33,7 @@ from next_is_you.request_errors import (
     status_of,
 )
 from next_is_you.access import Refusal
-from start_refusal_cases import START_REFUSAL_CASES
+from start_refusal_cases import START_REFUSAL_CASES, START_REQUEST_ERRORS
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -122,18 +122,23 @@ def test_catalog_has_no_overlap_between_refusals_and_attention_reasons():
 
 @pytest.mark.parametrize("code", sorted(START_REFUSAL_CODES))
 def test_each_start_refusal_has_an_http_status(code):
-    assert START_REFUSAL_CODES[code] in {409, 503, 404}
+    assert START_REFUSAL_CODES[code] in {409, 503}
 
 
 @pytest.mark.parametrize("code", sorted(REQUEST_ERROR_STATUSES))
 def test_each_request_error_has_an_http_status_and_the_helper_finds_it(code):
-    assert REQUEST_ERROR_STATUSES[code] in {400, 401, 403, 503}
+    assert REQUEST_ERROR_STATUSES[code] in {400, 401, 403, 404, 409, 503}
     assert status_of(code) == REQUEST_ERROR_STATUSES[code]
 
 
 def test_the_status_lookup_still_finds_every_start_refusal_and_refuses_unknown_codes():
     assert status_of("another_visit_running") == 409
     assert status_of("service_unavailable") == 503
+    assert status_of("visit_not_found") == 404
+    assert status_of("visit_action_not_allowed") == 409
+    assert status_of("send_resume_refused") == 409
+    with pytest.raises(KeyError):
+        status_of("invalid_lifecycle_state")
     with pytest.raises(KeyError):
         status_of("not_a_catalog_code")
 
@@ -161,13 +166,22 @@ def test_every_attention_reason_has_exactly_one_browser_journey_case():
     assert cases == sorted(ATTENTION_REASONS)
 
 
-def test_every_start_refusal_has_exactly_one_browser_journey_case():
-    """test_start_refusal_journeys.py runs one journey per case (#146)."""
+def test_every_start_answer_has_exactly_one_browser_journey_case():
+    """test_start_refusal_journeys.py runs one journey per case (#146, #429).
+
+    Start looks codes up in both kinds: every Start refusal, and the request
+    errors a Start can answer.
+    """
     cases = sorted(case.code for case in START_REFUSAL_CASES)
-    assert cases == sorted(START_REFUSAL_CODES), (
-        f"codes without a case: {sorted(set(START_REFUSAL_CODES) - set(cases))}; "
-        f"cases without a code: {sorted(set(cases) - set(START_REFUSAL_CODES))}"
+    answers = set(START_REFUSAL_CODES) | START_REQUEST_ERRORS
+    assert cases == sorted(answers), (
+        f"codes without a case: {sorted(answers - set(cases))}; "
+        f"cases without a code: {sorted(set(cases) - answers)}"
     )
+
+
+def test_the_request_errors_start_answers_are_request_errors():
+    assert START_REQUEST_ERRORS <= set(REQUEST_ERROR_STATUSES)
 
 
 def frontend_source_read_text_codes() -> set[str]:

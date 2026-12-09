@@ -99,7 +99,7 @@ async def test_the_gate_and_the_stop_routes_follow_the_stop_rule(
         for path in ("/api/organizer/visits/v1/stop", "/api/visits/v1/stop")
     ]
 
-    assert from_gate == ("invalid_lifecycle_state" if changed else "ended")
+    assert from_gate == ("visit_action_not_allowed" if changed else "ended")
     assert [answer.status_code for answer in answers] == [409 if changed else 200] * 2
 
 
@@ -205,7 +205,7 @@ async def test_the_gate_follows_the_start_rule(monkeypatch, changed: bool) -> No
     result = await gate.start_visit("v1", BEFORE_CUTOFF)
 
     assert result == (
-        {"error": "invalid_lifecycle_state"} if changed else {"state": "active"}
+        {"error": "visit_action_not_allowed"} if changed else {"state": "active"}
     )
 
 

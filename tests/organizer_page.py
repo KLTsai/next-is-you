@@ -167,7 +167,7 @@ class FakeBackend:
             if visit["state"] == "active":
                 return 200, {"state": "active"}
             if visit["state"] != "draft":
-                return 409, {"error": {"code": "invalid_lifecycle_state"}}
+                return 409, {"error": {"code": "visit_action_not_allowed"}}
             if not self.source_readable:
                 return 409, {"error": {"code": "observation_unavailable"}}
             visit["state"] = "active"

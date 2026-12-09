@@ -181,7 +181,7 @@ def test_a_background_poll_answering_401_signs_the_page_out(organizer):
     open_page(organizer, "stopping")
     with organizer.failing(*VISITS, status=401):
         expect_next_poll_after(organizer, 2000)
-        expect(organizer.page.get_by_text("請登入已授權的設定者帳號。")).to_be_visible()
+        expect(organizer.page.get_by_text("登入已過期，請重新登入。")).to_be_visible()
         expect(organizer.page.locator("#visit-form")).to_have_count(0)
     before = len(organizer.sent)
     jump(organizer, 10 * 60_000)

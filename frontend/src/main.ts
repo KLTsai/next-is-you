@@ -146,16 +146,33 @@ function formatCheckedAt(value: string | null | undefined): string {
 
 function errorText(error: unknown): string {
   if (!(error instanceof OrganizerApiError)) return "連線失敗，請確認服務後重試。";
-  // Start refusal texts live in the one map in refusal-texts.js; these two codes
-  // come from the setup endpoints, not from Start.
-  const labels: Record<string, string> = {
-    invalid_request: "資料不完整或格式不正確，請檢查後再試。",
-    hospital_unsupported: "這家醫院目前無法設定叫號追蹤，請改選其他醫院。",
-  };
-  if (error.status === 401 || error.status === 403) return "登入已失效或目前帳號沒有管理權限。";
+  // Every code the backend sends has its text in the one map in refusal-texts.js.
   const refusalText = visitErrorMessage(error.code, { visitDate: error.visitDate });
   if (refusalText) return refusalText;
-  return labels[error.code] || "操作未完成，請重新載入後再試。";
+  // A 401 that carries no code (from a proxy, say) still means the sign-in lapsed.
+  if (error.status === 401) return visitErrorMessage("session_expired");
+  return "操作未完成，請重新載入後再試。";
+}
+
+// A lapsed sign-in, or a LINE account that is not an organizer: nothing on the
+// dashboard can work, so the page goes back to the login screen with the reason
+// beside the LINE login button. What was typed and not saved is dropped; saved
+// drafts live on the server and are listed again after the next sign-in.
+function endSessionOnAccessError(error: unknown): boolean {
+  if (!(error instanceof OrganizerApiError)) return false;
+  if (error.status !== 401 && error.code !== "session_expired" && error.code !== "not_an_organizer") {
+    return false;
+  }
+  authorized = false;
+  message = errorText(error);
+  editing = null;
+  formValues = null;
+  initialPatientNumber = null;
+  formErrors = {};
+  memberLabelDraft = "";
+  invitationUrl = null;
+  invitationError = "";
+  return true;
 }
 
 function startFailureText(error: unknown, item: OrganizerVisit): string {
@@ -710,9 +727,7 @@ async function pollVisits(): Promise<{ stopping: boolean; interrupted: boolean }
     pausedServices = projection.paused_services ?? [];
     refreshWarning = "";
   } catch (error) {
-    if (error instanceof OrganizerApiError && (error.status === 401 || error.status === 403)) {
-      authorized = false;
-      message = "請登入已授權的設定者帳號。";
+    if (endSessionOnAccessError(error)) {
       renderDashboard();
       // Signed out: nothing is left to poll for.
       return { stopping: false, interrupted: false };
@@ -782,9 +797,8 @@ async function loadDashboard(preserveSaveConfirmation = false): Promise<void> {
     authorized = true;
     refreshWarning = "";
   } catch (error) {
-    if (error instanceof OrganizerApiError && (error.status === 401 || error.status === 403)) {
-      authorized = false;
-      message = "請登入已授權的設定者帳號。";
+    if (endSessionOnAccessError(error)) {
+      // The login screen shows the reason.
     } else {
       serviceStatus.textContent = "服務不可用";
       serviceStatus.className = "status status-pending";
@@ -888,7 +902,7 @@ function bindActions(): void {
       invitationUrl = result.invitation_url;
       memberLabelDraft = "";
     } catch (error) {
-      invitationError = errorText(error);
+      if (!endSessionOnAccessError(error)) invitationError = errorText(error);
     } finally {
       invitationCreating = false;
       renderDashboard();
@@ -1018,7 +1032,7 @@ function bindActions(): void {
       renderDashboard(false);
     } catch (error) {
       formSaving = false;
-      message = errorText(error);
+      if (!endSessionOnAccessError(error)) message = errorText(error);
       renderDashboard();
     }
   });
@@ -1037,7 +1051,7 @@ function bindActions(): void {
       renderDashboard(false);
       document.querySelector("#setup-heading")?.scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (error) {
-      message = errorText(error);
+      if (!endSessionOnAccessError(error)) message = errorText(error);
       renderDashboard();
     }
   }));

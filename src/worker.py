@@ -19,7 +19,6 @@ from next_is_you.access import (
     Action,
     Actor,
     ActorKind,
-    Refusal,
     authenticate_session,
     authorize,
     may_sign_in_as_organizer,
@@ -60,8 +59,8 @@ from next_is_you.visit_view import organizer_visit_view
 from next_is_you.refusal_catalog import (
     START_REFUSAL_CODES,
     START_REFUSAL_FALLBACK,
-    RefusalCode,
 )
+from next_is_you.request_errors import RequestError, access_refusal_error, api_error
 from next_is_you.login_error_page import (
     FRIENDSHIP_MISSING,
     FRIENDSHIP_UNVERIFIABLE,
@@ -373,7 +372,7 @@ def create_app(
             now=int(request.app.state.clock()),
         )
         if claims is None:
-            return Response(status_code=403)
+            return api_error(RequestError.PAGE_EXPIRED)
         response = Response(status_code=204)
         _clear_session_cookies(response)
         return response
@@ -422,7 +421,7 @@ def create_app(
             return denied
         repository = _visit_repository(request)
         if repository is None:
-            return _api_error("service_unavailable", 503)
+            return api_error("service_unavailable")
         rows = await repository.eligible_recipients()
         return JSONResponse(
             {
@@ -456,7 +455,7 @@ def create_app(
             return denied
         repository = _visit_repository(request)
         if repository is None:
-            return _api_error("service_unavailable", 503)
+            return api_error("service_unavailable")
         gate = _send_gate(request)
         sending_interrupted = gate is not None and await gate.sending_interrupted()
         rows = await repository.organizer_visits()
@@ -509,19 +508,19 @@ def create_app(
         department = request.query_params.get("department")
         day = request.query_params.get("date")
         if not department or len(department) > 64 or not day:
-            return _api_error("invalid_request", 400)
+            return api_error("invalid_request")
         try:
             require_registered(hospital)
             date.fromisoformat(day)
         except (ValueError, TypeError):
-            return _api_error("invalid_request", 400)
+            return api_error("invalid_request")
         gate = _send_gate(request)
         if gate is None:
-            return _api_error("service_unavailable", 503)
+            return api_error("service_unavailable")
         # "done" or "unfinished" from a page that drove the schedule read (#371).
         schedule_read = request.query_params.get("schedule_read", "")
         if schedule_read not in ("", "done", "unfinished"):
-            return _api_error("invalid_request", 400)
+            return api_error("invalid_request")
         roster = await gate.list_clinics(
             hospital, department, day, iso_utc(_now(request)), schedule_read
         )
@@ -537,16 +536,16 @@ def create_app(
             return parsed
         repository = _visit_repository(request)
         if repository is None:
-            return _api_error("service_unavailable", 503)
+            return api_error("service_unavailable")
         visit_id = str(uuid.uuid4())
         try:
             created = await repository.create_organizer_draft(
                 visit_id=visit_id, now=_now(request), **parsed
             )
         except Exception:
-            return _api_error("ineligible_recipients", 409)
+            return api_error("ineligible_recipients")
         if not created:
-            return _api_error("ineligible_recipients", 409)
+            return api_error("ineligible_recipients")
         return JSONResponse({"id": visit_id, "state": "draft"}, status_code=201)
 
     @app.patch("/api/organizer/visits/{visit_id}")
@@ -559,7 +558,7 @@ def create_app(
             return parsed
         gate = _send_gate(request)
         if gate is None:
-            return _api_error("service_unavailable", 503)
+            return api_error("service_unavailable")
         rpc_request = json.dumps(
             {
                 "visit_id": visit_id,
@@ -575,7 +574,7 @@ def create_app(
             separators=(",", ":"),
         )
         if not await gate.update_draft_rpc(rpc_request):
-            return _api_error("invalid_lifecycle_state", 409)
+            return api_error("invalid_lifecycle_state")
         return JSONResponse({"id": visit_id, "state": "draft"})
 
     @app.get("/api/organizer/visits/{visit_id}/correction")
@@ -585,12 +584,12 @@ def create_app(
             return denied
         repository = _visit_repository(request)
         if repository is None:
-            return _api_error("service_unavailable", 503)
+            return api_error("service_unavailable")
         visit = await repository.get_visit(visit_id)
         if visit is None:
-            return _api_error("visit_not_found", 404)
+            return api_error("visit_not_found")
         if not can_correct(visit["state"]):
-            return _api_error("invalid_lifecycle_state", 409)
+            return api_error("invalid_lifecycle_state")
         return JSONResponse({"patient_number": int(visit["patient_number"])})
 
     @app.post("/api/organizer/visits/{visit_id}/start")
@@ -600,35 +599,31 @@ def create_app(
             return denied
         gate = _send_gate(request)
         if gate is None:
-            return _api_error("service_unavailable", 503)
+            return api_error("service_unavailable")
         # "done" or "unfinished" from a page that drove the schedule read (#368).
         body = await _organizer_body(request)
         schedule_read = body.get("schedule_read") if body else None
         if schedule_read not in (None, "done", "unfinished"):
-            return _api_error("invalid_request", 400)
+            return api_error("invalid_request")
         result = await gate.start_visit(
             visit_id, iso_utc(_now(request)), schedule_read or ""
         )
         if "error" in result:
             code = result["error"]
-            status = START_REFUSAL_CODES.get(code)
-            if status is None:
+            if code not in START_REFUSAL_CODES:
                 code = START_REFUSAL_FALLBACK
-                status = START_REFUSAL_CODES[code]
             if code == "visit_date_out_of_schedule_window":
                 detail = {
                     key: result[key]
                     for key in ("schedule_end", "release_time")
                     if result.get(key)
                 }
-                return JSONResponse(
-                    {"error": {"code": code, **detail}}, status_code=status
-                )
+                return api_error(code, **detail)
             if code == "start_on_visit_day_only" and "visit_date" in result:
                 # Only the visit date rides along: it is what the organizer needs
                 # to know when the refusal says "start on the visit day".
-                return _api_error(code, status, visit_date=str(result["visit_date"]))
-            return _api_error(code, status)
+                return api_error(code, visit_date=str(result["visit_date"]))
+            return api_error(code)
         return JSONResponse(result)
 
     @app.post("/api/organizer/schedule-read")
@@ -651,17 +646,17 @@ def create_app(
         if not all(
             isinstance(value, str) for value in (hospital, department, since, purpose)
         ) or purpose not in ("", FOR_PICKER):
-            return _api_error("invalid_request", 400)
+            return api_error("invalid_request")
         try:
             require_registered(hospital)
         except ValueError:
-            return _api_error("invalid_request", 400)
+            return api_error("invalid_request")
         if not offers_department(hospital, department):
-            return _api_error("invalid_request", 400)
+            return api_error("invalid_request")
         gate = _send_gate(request)
         reader = _binding_value(request.scope.get("env"), SCHEDULE_READER_BINDING)
         if gate is None or reader is None:
-            return _api_error("service_unavailable", 503)
+            return api_error("service_unavailable")
 
         async def may_read_hospital() -> bool:
             return bool(await gate.may_read_hospital())
@@ -678,7 +673,7 @@ def create_app(
             return denied
         gate = _send_gate(request)
         if gate is None:
-            return _api_error("service_unavailable", 503)
+            return api_error("service_unavailable")
         state = await gate.stop_visit(visit_id, iso_utc(_now(request)))
         return _stop_answer(state)
 
@@ -791,7 +786,7 @@ def create_app(
             return denied
         gate = _send_gate(request)
         if gate is None:
-            return _api_error("service_unavailable", 503)
+            return api_error("service_unavailable")
         reason = _access_config(
             request, _login_settings(request)
         ).captain_unavailable_reason
@@ -1112,9 +1107,9 @@ def _draft_input(body: Mapping[str, Any] | None) -> dict[str, Any] | Response:
     """
     parsed = _visit_input(body) if body is not None else None
     if parsed is None:
-        return _api_error("invalid_request", 400)
+        return api_error("invalid_request")
     if capability_of(parsed["hospital"]) is SourceCapability.UNSUPPORTED:
-        return _api_error("hospital_unsupported", 400)
+        return api_error("hospital_unsupported")
     return parsed
 
 
@@ -1124,18 +1119,14 @@ def _bounded_code(value: Any) -> str:
     return value.strip()
 
 
-def _api_error(code: str, status_code: int, **details: str) -> JSONResponse:
-    return JSONResponse({"error": {"code": code, **details}}, status_code=status_code)
-
-
 def _stop_answer(state: str | None) -> JSONResponse:
     """What every Stop route answers for the send gate's outcome."""
     if state is None:
-        return _api_error("visit_not_found", 404)
+        return api_error("visit_not_found")
     if state == "invalid_lifecycle_state":
-        return _api_error("invalid_lifecycle_state", 409)
+        return api_error("invalid_lifecycle_state")
     if state == "scheduler_held":
-        return _api_error("scheduler_held", 503)
+        return api_error("scheduler_held")
     return JSONResponse({"state": state})
 
 
@@ -1223,7 +1214,7 @@ async def _authorized(
     )
     if decision.refusal is None:
         return decision.actor, None
-    return None, _refusal_response(decision.refusal)
+    return None, access_refusal_error(decision.refusal)
 
 
 def _access_config(request: Request, config: LineLoginSettings) -> AccessConfig:
@@ -1239,22 +1230,10 @@ def _captain_only_denial(request: Request, actor: Actor) -> Response | None:
     """The 403 for a captain-only action this actor may not take, else None."""
     config = _access_config(request, _login_settings(request))
     if config.captain_unavailable_reason is not None:
-        return _api_error(RefusalCode.CAPTAIN_NOT_CONFIGURED, 403)
+        return api_error(RequestError.CAPTAIN_NOT_CONFIGURED)
     if not may_change_send_interruption(actor):
-        return _api_error(RefusalCode.NOT_CAPTAIN, 403)
+        return api_error(RequestError.NOT_CAPTAIN)
     return None
-
-
-def _refusal_response(refusal: Refusal) -> Response:
-    if refusal is Refusal.LOGIN_NOT_CONFIGURED:
-        return JSONResponse({"detail": "LINE Login is not configured"}, status_code=503)
-    if refusal is Refusal.SIGNED_OUT:
-        return Response(status_code=401)
-    if refusal is Refusal.IDENTITY_UNAVAILABLE:
-        return JSONResponse(
-            {"detail": "Recipient identity is unavailable"}, status_code=503
-        )
-    return Response(status_code=403)
 
 
 def _clear_login_cookie(response: Response) -> None:

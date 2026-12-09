@@ -62,6 +62,9 @@ class Journey:
         )
         # A test changes these before the server starts.
         self.now = NOW
+        # Extra Worker settings, such as a configured LINE Login (#428).
+        self.settings: dict[str, Any] = {}
+        self.line_client: Any = None
         self.gate = SystemSendGate(
             LocalContext(),
             {
@@ -77,7 +80,9 @@ class Journey:
             settings={
                 "session_secret": SECRET,
                 "organizer_subjects": {"niy006-synthetic-organizer"},
+                **self.settings,
             },
+            line_client=self.line_client,
             identity_repository=IdentityRepository(self.database),
             visit_repository=VisitRepository(self.database),
             send_gate=self.gate,
@@ -141,7 +146,14 @@ class Journey:
         ).fetchone()[0]
 
 
-def run_in_browser(journey: Journey, steps: Any, screen: dict) -> None:
+def run_in_browser(
+    journey: Journey, steps: Any, screen: dict, *, sign_in: bool = True
+) -> None:
+    """Serve the journey's app, open it in Chromium and run `steps(page)`.
+
+    `sign_in` presses the local synthetic login first; a journey about signing
+    in passes False and starts on the login screen.
+    """
     with loopback_listener() as (listener, origin):
         server = uvicorn.Server(
             uvicorn.Config(journey.app(), log_level="error", lifespan="off")
@@ -172,8 +184,9 @@ def run_in_browser(journey: Journey, steps: Any, screen: dict) -> None:
                     "request", lambda request: journey.requested.append(request.url)
                 )
                 page.goto(origin, wait_until="networkidle")
-                page.get_by_role("button", name="本機合成測試登入").click()
-                page.locator("#visit-form").wait_for()
+                if sign_in:
+                    page.get_by_role("button", name="本機合成測試登入").click()
+                    page.locator("#visit-form").wait_for()
                 steps(page)
                 browser.close()
         finally:

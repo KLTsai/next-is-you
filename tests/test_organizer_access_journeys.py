@@ -1,0 +1,221 @@
+"""What an organizer reads when access to the organizer page is refused (#428).
+
+Local integration (browser) evidence: the built page and the real Worker app over
+SQLite, on a desktop and a phone screen. The LINE sign-in page is answered by the
+test itself (a redirect back to the Worker's callback), so no request leaves the
+local test server. It is not evidence about LINE: how LINE answers a real sign-in
+is a live provider check.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import replace
+from datetime import date
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+from playwright.sync_api import Page, expect
+
+from browser_journey_support import Journey, run_in_browser
+from line_identity_support import FakeOAuth
+from local_acceptance_support import NOW
+from next_is_you.auth import CSRF_COOKIE_NAME
+from next_is_you.persistence import VisitRepository
+
+pytestmark = pytest.mark.usefixtures("built_ui")
+
+SESSION_EXPIRED = "登入已過期，請重新登入。"
+NOT_AN_ORGANIZER = "這個 LINE 帳號不是設定者，請聯絡服務負責人。"
+PAGE_EXPIRED = "頁面已過期，請重新載入。"
+LINE_AUTHORIZE = "https://access.line.me/oauth2/v2.1/authorize"
+READY_LINE_LOGIN = {
+    "line_login_channel_id": "local-channel",
+    "line_login_channel_secret": "local-channel-secret",
+    "line_login_redirect_uri": "https://family.example/auth/line/callback",
+}
+DRAFT_ID = "saved-draft"
+RECIPIENT_ID = "selected-family"
+
+
+def seed_saved_draft(journey: Journey) -> None:
+    async def seed() -> None:
+        visits = VisitRepository(journey.database)
+        await visits.create_draft(
+            visit_id=DRAFT_ID,
+            hospital="ntuh-main",
+            visit_day=date(2026, 9, 28),
+            department_code="MED",
+            clinic_code="MED-A",
+            clinic_session="afternoon",
+            patient_number=85,
+            now=NOW,
+        )
+        assert await visits.add_recipient(DRAFT_ID, RECIPIENT_ID, NOW)
+
+    asyncio.run(seed())
+
+
+def refresh(page: Page) -> None:
+    page.get_by_role("button", name="重新整理", exact=True).click()
+
+
+def set_csrf_cookie(page: Page, value: str) -> str:
+    """Set the page's CSRF cookie; returns the value it had."""
+    return page.evaluate(
+        """([name, value]) => {
+            const before = document.cookie.split("; ").find((c) => c.startsWith(name + "="));
+            document.cookie = `${name}=${value}; Path=/; Secure; SameSite=Lax`;
+            return before ? before.slice(name.length + 1) : "";
+        }""",
+        [CSRF_COOKIE_NAME, value],
+    )
+
+
+def remove_from_organizer_list(journey: Journey) -> None:
+    """The captain takes the signed-in account off the organizer list."""
+    settings = journey.web.state.line_login_settings
+    journey.web.state.line_login_settings = replace(
+        settings, organizer_subjects=frozenset({"line-someone-else"})
+    )
+
+
+def test_a_lapsed_sign_in_returns_to_the_login_screen_and_keeps_saved_drafts(
+    screen: dict,
+) -> None:
+    journey = Journey()
+    seed_saved_draft(journey)
+
+    def steps(page: Page) -> None:
+        page.locator("#member-label").fill("媽媽")
+        page.context.clear_cookies()
+        refresh(page)
+        expect(page.get_by_text(SESSION_EXPIRED)).to_be_visible()
+        expect(page.get_by_role("link", name="使用 LINE Login")).to_be_visible()
+        expect(page.locator("#visit-form")).to_have_count(0)
+        # Signing in again: what was typed is gone, the saved draft is not.
+        page.get_by_role("button", name="本機合成測試登入").click()
+        expect(page.locator("#visit-form")).to_be_visible()
+        expect(page.locator("#member-label")).to_have_value("")
+        page.get_by_role("button", name="展開草稿").click()
+        expect(
+            page.locator(f'article[aria-labelledby="visit-{DRAFT_ID}"]')
+        ).to_be_visible()
+
+    run_in_browser(journey, steps, screen)
+
+
+def test_an_account_that_is_not_an_organizer_reads_the_not_an_organizer_text(
+    screen: dict,
+) -> None:
+    journey = Journey()
+
+    def steps(page: Page) -> None:
+        remove_from_organizer_list(journey)
+        refresh(page)
+        expect(page.get_by_text(NOT_AN_ORGANIZER)).to_be_visible()
+        expect(page.get_by_role("link", name="使用 LINE Login")).to_be_visible()
+        expect(page.get_by_text(SESSION_EXPIRED)).to_have_count(0)
+        expect(page.locator("#visit-form")).to_have_count(0)
+
+    run_in_browser(journey, steps, screen)
+
+
+def test_a_failed_csrf_check_reads_the_page_expired_text_and_a_reload_recovers(
+    screen: dict,
+) -> None:
+    journey = Journey()
+
+    def steps(page: Page) -> None:
+        token = set_csrf_cookie(page, "token-of-an-older-sign-in")
+        page.locator("#member-label").fill("媽媽")
+        page.get_by_role("button", name="邀請家人").click()
+        expect(page.get_by_text(PAGE_EXPIRED)).to_be_visible()
+        expect(page.get_by_text(NOT_AN_ORGANIZER)).to_have_count(0)
+        # Still on the organizer page: nothing but the request was refused.
+        expect(page.locator("#visit-form")).to_be_visible()
+        set_csrf_cookie(page, token)
+        page.reload()
+        expect(page.locator("#visit-form")).to_be_visible()
+        expect(page.get_by_text(PAGE_EXPIRED)).to_have_count(0)
+
+    run_in_browser(journey, steps, screen)
+
+
+def open_line_sign_in(page: Page, origin: str, callback_query: str) -> None:
+    """Press 使用 LINE Login, with LINE's own page replaced by a return to the callback.
+
+    The Worker answers `/auth/line` for real (its redirect to LINE and the
+    sign-in cookie). The test then sends the browser back to the callback with
+    `callback_query`, where `{state}` stands for the state the Worker put in the
+    LINE address. The browser never requests LINE.
+    """
+
+    def line_answers(route) -> None:
+        worker = route.fetch(max_redirects=0)
+        assert worker.status == 302
+        redirect = worker.headers["location"]
+        assert redirect.startswith(LINE_AUTHORIZE)
+        state = parse_qs(urlsplit(redirect).query)["state"][0]
+        query = callback_query.format(state=state)
+        route.fulfill(
+            response=worker,
+            headers={
+                **worker.headers,
+                "location": f"{origin}/auth/line/callback?{query}",
+            },
+        )
+
+    page.route("**/auth/line", line_answers)
+    page.get_by_role("link", name="使用 LINE Login").click()
+
+
+def test_the_login_error_page_for_a_sign_in_that_is_not_configured(
+    screen: dict,
+) -> None:
+    journey = Journey()
+
+    def steps(page: Page) -> None:
+        with page.expect_response("**/auth/line") as sent:
+            page.get_by_role("link", name="使用 LINE Login").click()
+        assert sent.value.status == 503
+        expect(page.get_by_text("LINE 登入目前無法使用。")).to_be_visible()
+        expect(page.get_by_text("請稍後再試，或聯絡設定者。")).to_be_visible()
+
+    run_in_browser(journey, steps, screen, sign_in=False)
+
+
+def test_the_login_error_page_for_a_sign_in_that_cannot_be_verified(
+    screen: dict,
+) -> None:
+    journey = Journey()
+    journey.settings = READY_LINE_LOGIN
+
+    def steps(page: Page) -> None:
+        origin = page.url.rstrip("/")
+        # The organizer cancels on LINE's page, so LINE returns an error.
+        with page.expect_response("**/auth/line/callback**") as sent:
+            open_line_sign_in(page, origin, "error=access_denied&state={state}")
+        assert sent.value.status == 401
+        expect(page.get_by_text("無法確認你的 LINE 登入。")).to_be_visible()
+        expect(page.get_by_text("請重新開啟邀請連結再試一次")).to_be_visible()
+
+    run_in_browser(journey, steps, screen, sign_in=False)
+
+
+def test_the_login_error_page_for_a_line_account_that_is_not_an_organizer(
+    screen: dict,
+) -> None:
+    journey = Journey()
+    journey.settings = READY_LINE_LOGIN
+    journey.line_client = FakeOAuth("line-someone-else")
+
+    def steps(page: Page) -> None:
+        origin = page.url.rstrip("/")
+        with page.expect_response("**/auth/line/callback**") as sent:
+            open_line_sign_in(page, origin, "code=c&state={state}")
+        assert sent.value.status == 403
+        expect(page.get_by_text("這個 LINE 帳號不是設定者。")).to_be_visible()
+        expect(page.get_by_text("如果你是受邀的家人")).to_be_visible()
+
+    run_in_browser(journey, steps, screen, sign_in=False)

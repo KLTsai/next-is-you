@@ -113,6 +113,10 @@ const KNOWN_ACTIONS = new Set([
   "check_clinic_code",
   "stop_running_visit",
   "book_another_day",
+  "contact_captain",
+  "contact_organizer",
+  "sign_in_again",
+  "check_input",
 ]);
 
 test("every refusal text names a known action and is a string or a function of facts", () => {
@@ -141,4 +145,19 @@ test("a moved doctor's room is written with one 診, and is not worded without i
   );
   assert.equal(visitErrorMessage("doctor_moved", { room: "09" }), "");
   assert.equal(visitErrorMessage("doctor_moved", { session: "morning" }), "");
+});
+
+test("each request error has the sentence that names the organizer's situation", () => {
+  assert.equal(visitErrorMessage("session_expired"), "登入已過期，請重新登入。");
+  assert.equal(visitErrorMessage("not_an_organizer"), "這個 LINE 帳號不是設定者，請聯絡服務負責人。");
+  assert.equal(visitErrorMessage("page_expired"), "頁面已過期，請重新載入。");
+  assert.equal(visitErrorMessage("login_not_configured"), "登入服務尚未設定，請聯絡服務負責人。");
+  assert.equal(visitErrorMessage("invalid_request"), "資料不完整或格式不正確，請檢查後再試。");
+  assert.equal(visitErrorMessage("hospital_unsupported"), "這家醫院目前無法設定叫號追蹤，請改選其他醫院。");
+});
+
+test("the three 403 causes never share a sentence", () => {
+  const texts = ["not_an_organizer", "page_expired", "not_an_active_recipient"].map((code) => visitErrorMessage(code));
+  assert.equal(new Set(texts).size, 3);
+  assert.ok(texts.every((text) => text !== ""));
 });

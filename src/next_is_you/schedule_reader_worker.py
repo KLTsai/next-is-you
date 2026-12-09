@@ -57,7 +57,8 @@ from next_is_you.schedule_recheck import (
 from next_is_you.storage import TAIPEI
 
 try:
-    from workers import DurableObject as _DurableObjectBase
+    # The local stand-in below is not the Workers class's subtype.
+    from workers import DurableObject as _DurableObjectBase  # pyright: ignore[reportAssignmentType]
 except ModuleNotFoundError as error:
     if error.name != "js":
         raise

@@ -52,14 +52,6 @@ _REFUSED = "access_denied"
 _MATCH_ENTRIES = frozenset((ReadEntry.START_SCHEDULE, ReadEntry.DAILY_RECHECK))
 
 
-class ScheduleReaders(Protocol):
-    """Where the schedule check finds the adapter that reads a hospital's schedule."""
-
-    def schedule_reader(
-        self, hospital: HospitalId
-    ) -> ScheduleReader | SteppedPicker | None: ...
-
-
 @runtime_checkable
 class SteppedRecheck(Protocol):
     """A reader whose daily recheck never awaits a whole-page read (#369).
@@ -99,6 +91,18 @@ class SteppedPicker(Protocol):
     async def picker_read(
         self, query: RosterQuery, now: datetime, after_read: bool
     ) -> PickerRead | None: ...
+
+
+class SteppedReader(SteppedRecheck, SteppedStart, SteppedPicker, Protocol):
+    """A reader that is asked only through page-driven steps, such as the reader object's client."""
+
+
+class ScheduleReaders(Protocol):
+    """Where the schedule check finds the adapter that reads a hospital's schedule."""
+
+    def schedule_reader(
+        self, hospital: HospitalId
+    ) -> ScheduleReader | SteppedReader | None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,8 +160,11 @@ class ScheduleCheck:
         """Whether a stored draft is on the clinic schedule, for Start or the recheck."""
         assert entry in _MATCH_ENTRIES
 
-        def read(reader: ScheduleReader) -> Awaitable[ClinicMatch | SourceRefused]:
-            if entry is ReadEntry.DAILY_RECHECK and isinstance(reader, SteppedRecheck):
+        def read(
+            reader: ScheduleReader | SteppedReader,
+        ) -> Awaitable[ClinicMatch | SourceRefused]:
+            if isinstance(reader, SteppedRecheck):
+                assert entry is ReadEntry.DAILY_RECHECK  # Start asks `start_clinic`
                 return reader.recheck_clinic(query, now)
             return reader.match_clinic(query, now)
 
@@ -171,7 +178,7 @@ class ScheduleCheck:
         """Start's match, or `None` when the schedule page has to be read first."""
 
         def read(
-            reader: ScheduleReader,
+            reader: ScheduleReader | SteppedReader,
         ) -> Awaitable[ClinicMatch | SourceRefused | None]:
             if isinstance(reader, SteppedStart):
                 return reader.start_clinic(query, now, after_read)
@@ -184,7 +191,10 @@ class ScheduleCheck:
         query: MatchQuery,
         now: datetime,
         entry: ReadEntry,
-        read: Callable[[ScheduleReader], Awaitable[ClinicMatch | SourceRefused | None]],
+        read: Callable[
+            [ScheduleReader | SteppedReader],
+            Awaitable[ClinicMatch | SourceRefused | None],
+        ],
     ) -> ClinicMatch | None:
         if capability_of(query.hospital) is not SourceCapability.FULL_SCHEDULE:
             return ClinicMatch(MatchKind.NOT_APPLICABLE)
@@ -201,7 +211,7 @@ class ScheduleCheck:
             return ClinicMatch(MatchKind.UNAVAILABLE, reason=_REFUSED)
         return result
 
-    def _reader(self, query: RosterQuery) -> ScheduleReader | None:
+    def _reader(self, query: RosterQuery) -> ScheduleReader | SteppedReader | None:
         if capability_of(query.hospital) is not SourceCapability.FULL_SCHEDULE:
             return None
         if not offers_department(query.hospital, query.department_code):

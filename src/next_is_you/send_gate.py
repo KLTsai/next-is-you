@@ -76,7 +76,8 @@ from next_is_you.scheduler import LifecycleCounts, OutboxScheduler, TickPlan
 from next_is_you.persistence import OUTSIDE_SEND_RECORD, SEND_RESULT
 
 try:
-    from workers import DurableObject as _DurableObjectBase
+    # The local stand-in below is not the Workers class's subtype.
+    from workers import DurableObject as _DurableObjectBase  # pyright: ignore[reportAssignmentType]
 except ModuleNotFoundError as error:
     if error.name != "js":
         raise

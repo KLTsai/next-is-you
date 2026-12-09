@@ -150,6 +150,8 @@ The loop: run `npm test` (about 16 seconds) after each edit, and run the full `n
 
 `npm run check` also writes its output to `.check.log` at the root of the worktree it runs in, ending with its exit status. Read the result there rather than redirecting it to a file other sessions can write.
 
+`npm run typecheck` runs `tsc` on the frontend and `pyright` on `src/next_is_you` (settings in `pyproject.toml`; `typings/js.pyi` stands in for the Workers-only `js` module). Tests are not type checked.
+
 Each gate is also its own script (`npm run lint`, `npm run typecheck`, and so on). The `browser` marker is assigned in `tests/conftest.py` to every test in a module that drives Chromium or starts a local Worker; `uv run pytest -m browser` runs only those. `check:diff` runs `scripts/check_ci_diff.sh` on the commits since `origin/main` and `git diff --check` on uncommitted changes.
 
 These are fixture/mock and local automated evidence; they do not contact a live hospital or LINE, deploy, or prove handset delivery. See the [CI workflow](.github/workflows/ci.yml): each pull request push or push to `main` is one run with seven named gates (formatting and lint, type check, frontend tests, build, migration check, backend and browser tests, diff hygiene) and a summary of each outcome; on `main`, Release Please follows the gates. Tag pushes start no run. [docs/CI-CD.md](docs/CI-CD.md#one-change-one-run) describes it. The backend and browser tests run as four shards on separate runners (pytest-split, balanced by the committed `.test_durations`), and the one job named "Backend and browser tests" fails unless every shard succeeded.

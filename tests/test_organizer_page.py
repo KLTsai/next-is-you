@@ -17,6 +17,7 @@ import re
 import subprocess
 import threading
 import time
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -34,6 +35,7 @@ from organizer_page import (
     visit_day,
 )
 from screens import SCREENS
+from taipei_time import TAIPEI, taipei_day
 from rehearsal_support import rehearsal
 from worktree_bootstrap import require_frontend_toolchain
 
@@ -145,6 +147,21 @@ def test_closing_a_page_while_a_poll_is_answered_leaves_playwright_usable(
         controls.dispose()
         server.shutdown()
         server.server_close()
+
+
+def test_the_page_clock_stays_inside_the_taipei_day_whatever_the_time_is(organizer):
+    """Each repaint jumps the page's clock a minute ahead. Started from the real
+    time, a run in the last minutes before Taipei midnight carried the page into
+    the next day: the date a test chose as tomorrow became today, its form text
+    changed length, and the page grew or shrank under a scroll position (CI run
+    of 13c206a). The page starts at noon instead."""
+    organizer.open("stopping")
+    organizer.wait_for_repaints(3)
+
+    moment = organizer.page.evaluate("() => new Date().toISOString()")
+    now = datetime.fromisoformat(moment).astimezone(TAIPEI)
+    assert now.date() == taipei_day()
+    assert now.hour == 12, now
 
 
 FIELDS = [

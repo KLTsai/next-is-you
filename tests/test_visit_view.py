@@ -29,6 +29,7 @@ def a_row(**changes: Any) -> dict[str, Any]:
         "latest_source_read_reason": "no_observation",
         "recipient_id": "r1",
         "display_name": "Family A",
+        "is_organizer": 0,
         "notification_count": None,
         "accepted_count": None,
         "issue_count": None,
@@ -48,8 +49,8 @@ def test_one_item_per_visit_in_row_order_with_its_recipients() -> None:
 
     assert [visit["id"] for visit in visits] == ["v1", "v0"]
     assert visits[0]["recipients"] == [
-        {"id": "r1", "display_name": "Family A"},
-        {"id": "r2", "display_name": "Family B"},
+        {"id": "r1", "display_name": "Family A", "is_organizer": False},
+        {"id": "r2", "display_name": "Family B", "is_organizer": False},
     ]
     assert visits[1]["recipients"] == []
 
@@ -80,7 +81,7 @@ def test_a_row_becomes_the_item_the_organizer_page_reads() -> None:
         "observation": {"highest_called": 17, "checked_at": "2026-11-27T01:00:00Z"},
         "source_read": {"status": "usable", "reason": "none"},
         "notification": {"count": 3, "accepted": 2, "issues": 1},
-        "recipients": [{"id": "r1", "display_name": "Family A"}],
+        "recipients": [{"id": "r1", "display_name": "Family A", "is_organizer": False}],
         "attention_reasons": [],
         "patient_number": 42,
         "source_url": (

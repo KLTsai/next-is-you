@@ -707,6 +707,48 @@ class OrganizerPage:
             }""",
         )
 
+    def overflow(self) -> dict:
+        """What the page pushes past the screen's width, from one paint.
+
+        `scroll` is how far the page can scroll sideways. `clipped` names each
+        visible control (button, link, field, summary) whose box leaves the
+        screen or a scrolling or clipping ancestor, so part of it cannot be
+        reached.
+        """
+        return self.page.evaluate(
+            """() => {
+                const root = document.documentElement;
+                const width = root.clientWidth;
+                const slack = 0.5;
+                const clipped = [];
+                const controls = document.querySelectorAll(
+                    'button, a[href], input:not([type="hidden"]), select, textarea, summary'
+                );
+                for (const control of controls) {
+                    const box = control.getBoundingClientRect();
+                    if (!box.width || !box.height) continue;
+                    let left = 0, right = width;
+                    for (let up = control.parentElement; up && up !== root; up = up.parentElement) {
+                        const style = getComputedStyle(up);
+                        if (style.overflowX === 'visible') continue;
+                        const edge = up.getBoundingClientRect();
+                        left = Math.max(left, edge.left);
+                        right = Math.min(right, edge.right);
+                    }
+                    if (box.left < left - slack || box.right > right + slack) {
+                        clipped.push({
+                            control: control.outerHTML.slice(0, 80),
+                            left: box.left,
+                            right: box.right,
+                            visibleLeft: left,
+                            visibleRight: right,
+                        });
+                    }
+                }
+                return { scroll: root.scrollWidth - width, clipped };
+            }"""
+        )
+
     def is_off_screen(self, locator) -> bool:
         return self._on_page(
             locator,

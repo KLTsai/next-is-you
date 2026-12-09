@@ -153,7 +153,7 @@ class VisitRepository:
             Statement(
                 f"""SELECT id, display_name, is_organizer FROM recipients
                 WHERE {may_receive()}
-                ORDER BY is_organizer DESC, display_name, id"""
+                ORDER BY display_name, id"""
             )
         )
 

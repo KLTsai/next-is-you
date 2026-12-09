@@ -176,7 +176,6 @@ def test_the_roster_marks_the_organizer_by_role_and_a_namesake_is_a_family_membe
         by_name = {row["display_name"]: row for row in roster}
         assert by_name[""]["is_organizer"] is True
         assert by_name["設定者"]["is_organizer"] is False
-        assert [row["is_organizer"] for row in roster] == [True, False]
 
     run(scenario())
 

@@ -783,10 +783,14 @@ An agent asks once per phase. Every command that writes names
    expects of those migrations) and `PRAGMA foreign_key_check` is empty. Leave the
    `rehearsal-` rows for later checks: they never reach production, and the
    next seed deletes them before it inserts its own, so they need no manual
-   delete.
+   delete between rehearsals.
 7. **Record.** Post the comparison output, the undo bookmark and the run link on
    the migration's issue. Staging stays in its send interruption until a release
    path exists (issue #129).
+8. **Clean up before live.** The `rehearsal-` rows stay on Staging after a
+   rehearsal. Before Staging is made live (#399), delete them under a send
+   interruption and after recording a restore point, so a live Staging never
+   acts on seeded rows.
 
 If the comparison fails, the migration does not ship: fix it in a new pull
 request before the release PR merges, after restoring Staging to before it

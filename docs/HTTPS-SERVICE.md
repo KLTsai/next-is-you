@@ -461,7 +461,10 @@ from before hold no schedule state and are unused. The main Worker
 asks the paused service module first, and records every source
 status and reading stop itself. CI deploys the reader first, so the binding
 always names a Worker that exists; the two may run different versions for a
-while, so the messages between them only grow (`schedule_wire.py`).
+while, so the messages between them only grow (`schedule_wire.py`), with one
+deliberate break: the removal of `read_rpc` (#371, PR #417, ADR 0008). Until the
+main Worker follows a reader deploy, a previous main Worker's picker gets no
+observation and offers manual entry.
 
 | Symptom | Open |
 | --- | --- |

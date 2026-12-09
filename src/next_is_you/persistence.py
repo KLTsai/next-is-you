@@ -396,8 +396,8 @@ class VisitRepository:
         visit_statement = Statement(
             f"""SELECT id, hospital, visit_date, department_code, clinic_code,
                 clinic_session, doctor_code, room_code, patient_number, state,
-                roster_frozen, consecutive_unusable_reads, near_last_current_number,
-                latest_observed_at, started_at,
+                roster_frozen, consecutive_unusable_reads, previous_own_status,
+                near_last_current_number, latest_observed_at, started_at,
                 end_reason, ended_at, delete_after
             FROM visits WHERE state != '{visit_lifecycle.DRAFT}' ORDER BY id"""
         )
@@ -479,7 +479,8 @@ class VisitRepository:
         memory_rows, reminder_rows = await self._store.fetch_batch(
             (
                 Statement(
-                    "SELECT consecutive_unusable_reads FROM visits WHERE id = ?",
+                    """SELECT consecutive_unusable_reads, previous_own_status
+                    FROM visits WHERE id = ?""",
                     (visit_id,),
                 ),
                 Statement(
@@ -493,7 +494,10 @@ class VisitRepository:
         if not memory_rows:
             raise LookupError(visit_id)
         return ReminderState(
-            ReminderMemory(int(memory_rows[0]["consecutive_unusable_reads"])),
+            ReminderMemory(
+                int(memory_rows[0]["consecutive_unusable_reads"]),
+                memory_rows[0]["previous_own_status"],
+            ),
             StoredReminders.from_rows(
                 (str(row["recipient_id"]), str(row["event_kind"]), str(row["outcome"]))
                 for row in reminder_rows
@@ -599,11 +603,13 @@ class VisitRepository:
         statements.append(
             Statement(
                 """UPDATE visits SET consecutive_unusable_reads = ?,
+                    previous_own_status = ?,
                     near_last_current_number = COALESCE(?, near_last_current_number),
                     latest_observed_at = ?
                 WHERE id = ? AND state = 'active'""",
                 (
                     decision.memory.unusable_reads,
+                    decision.memory.own_status,
                     decision.highest_called,
                     iso_utc(observed_at),
                     visit_id,

@@ -1036,6 +1036,24 @@ async def test_a_ledger_mismatch_is_reported_as_a_send_interruption() -> None:
     assert await gate.sending_interrupted() is True
 
 
+@pytest.mark.asyncio
+async def test_a_changed_own_status_is_a_ledger_mismatch() -> None:
+    """The remembered status decides whether the being-seen message goes out (#166)."""
+    database = LocalD1()
+    gate = make_gate(database)
+    await seed(gate)
+    await observe_tick(gate, 12, "2026-09-27T13:00:00Z")
+    assert await gate.sending_interrupted() is False
+
+    database.connection.execute(
+        "UPDATE visits SET previous_own_status = 'not_checked_in' WHERE id = 'v1'"
+    )
+    held = await tick(gate, "2026-09-27T13:01:00Z")
+
+    assert held["held"] is True
+    assert held["reason"] == "d1_ledger_mismatch"
+
+
 def epoch_ms(when: str) -> int:
     return int(datetime.fromisoformat(when.replace("Z", "+00:00")).timestamp() * 1000)
 

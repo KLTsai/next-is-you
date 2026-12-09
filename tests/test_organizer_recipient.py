@@ -124,9 +124,8 @@ def test_an_unverified_friendship_is_logged_without_the_line_id(capsys):
         ):
             store = LocalStore()
             capsys.readouterr()
-            recipients = IdentityRepository(store).recipients
             friend = await record_organizer_sign_in(
-                recipients,
+                FakeSendGate(VisitRepository(store)),
                 friendship,  # type: ignore[arg-type]
                 line_subject=ORGANIZER,
                 user_access_token="transient-user-token",
@@ -143,9 +142,8 @@ def test_an_unverified_friendship_is_logged_without_the_line_id(capsys):
 
 def test_a_friend_is_not_logged(capsys):
     async def scenario():
-        recipients = IdentityRepository(LocalStore()).recipients
         friend = await record_organizer_sign_in(
-            recipients,
+            FakeSendGate(VisitRepository(LocalStore())),
             FakeFriendship(True),
             line_subject=ORGANIZER,
             user_access_token="t",

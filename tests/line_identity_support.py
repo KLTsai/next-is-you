@@ -45,6 +45,17 @@ class FakeSendGate:
     async def withdraw_recipient(self, recipient_id: str, _now: str) -> bool:
         return await self.visits.recipients.withdraw(recipient_id)
 
+    async def organizer_signed_in(
+        self, line_subject: str, now: str, friendship_checked_at: str | None
+    ) -> None:
+        await self.visits.recipients.organizer_signed_in(
+            line_subject,
+            datetime.fromisoformat(now),
+            None
+            if friendship_checked_at is None
+            else datetime.fromisoformat(friendship_checked_at),
+        )
+
     async def hold_for_reconciliation(self) -> bool:
         self.held = True
         return True

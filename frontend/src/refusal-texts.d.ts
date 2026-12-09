@@ -17,6 +17,8 @@ export interface RefusalText {
 
 export const REFUSAL_TEXTS: Readonly<Record<string, RefusalText>>;
 
+export const FRONTEND_ONLY_CODES: readonly string[];
+
 export const SESSION_NAMES: Readonly<Record<"morning" | "afternoon" | "evening", string>>;
 
 export const SOURCE_READ_TEXTS: Readonly<Record<string, string>>;

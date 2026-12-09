@@ -5,7 +5,9 @@ with. Attention reasons are the codes a visit carries while it needs the
 organizer's attention. Source-read reasons are
 a third family: why the latest read of a visit was or was not usable. End
 reasons are a fourth: why an ended visit ended, each with its own organizer
-sentence and no action (#363). No code name appears in two kinds. The
+sentence and no action (#363). Request errors, a fifth kind, are the codes any
+organizer API call can return; they live in `request_errors.py` (#428), and
+Start looks codes up in both. No code name appears in two kinds. The
 frontend keeps one text map keyed by the same codes, and `tests/test_refusal_catalog.py` fails
 when the two drift apart.
 """
@@ -38,9 +40,6 @@ class RefusalCode(StrEnum):
     HOSPITAL_CANNOT_FIND_CLINIC = "hospital_cannot_find_clinic"
     HOSPITAL_PAGE_UNREACHABLE = "hospital_page_unreachable"
     SERVICE_UNAVAILABLE = "service_unavailable"
-    # Captain-only refusals (#238). Not Start refusals: #143 gives them texts.
-    NOT_CAPTAIN = "not_captain"
-    CAPTAIN_NOT_CONFIGURED = "captain_not_configured"
 
 
 # The worker also answers `service_unavailable` when the gate is missing, so it

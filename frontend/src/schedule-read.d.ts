@@ -1,12 +1,12 @@
-import type { ScheduleReadTarget, StartResult } from "./organizer-api.js";
+import type { ScheduleReadTarget } from "./organizer-api.js";
 
 export const SCHEDULE_READ_LIMIT_MS: number;
 
-export function startWithScheduleRead(options: {
-  start: (scheduleRead?: "done" | "unfinished") => Promise<StartResult>;
+export function withScheduleRead<T extends { schedule_read?: ScheduleReadTarget }>(options: {
+  ask: (scheduleRead?: "done" | "unfinished") => Promise<T>;
   step: (target: ScheduleReadTarget, signal: AbortSignal) => Promise<{ read: string }>;
-  onReading: () => void;
+  onReading?: () => void;
   now?: () => number;
   wait?: (ms: number) => Promise<void>;
   limitMs?: number;
-}): Promise<StartResult>;
+}): Promise<T>;

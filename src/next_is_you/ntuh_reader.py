@@ -73,7 +73,6 @@ from next_is_you.ntuh_detail import (
 from next_is_you.page_markers import page_status
 from next_is_you.ntuh_clinic_schedule import ClinicSchedule, read_clinic_schedule
 from next_is_you.read_verdict import FRESH_MAX_AGE
-from next_is_you.schedule_wire import TimedAnswer, run_operation
 from next_is_you.storage import TAIPEI
 
 # Both hosts serve the same application; this one is what the owner opens and
@@ -592,20 +591,6 @@ class NtuhProgressReader:
             }
             self._schedule_memo[memo_key] = (memo_at, status, schedule)
         return status, schedule
-
-    async def answer_with_fetch_time(
-        self, operation: str, query: RosterQuery | MatchQuery, now: datetime
-    ) -> TimedAnswer:
-        """One `ScheduleReader` operation with the fetch time of the read behind it.
-
-        The in-process counterpart of the reader Worker's `answer_rpc` (#366): the
-        same shape, from a whole-page read. The fetch time is when the memo's read
-        was made, or `now` when this call read and kept nothing.
-        """
-        result = await run_operation(self, operation, query, now)
-        today = now.astimezone(TAIPEI).date()
-        memo = self._schedule_memo.get((query.department_code, today))
-        return TimedAnswer(memo[0] if memo is not None else now, result)
 
     async def offered_sessions(
         self, query: RosterQuery, now: datetime

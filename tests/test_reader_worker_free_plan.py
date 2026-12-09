@@ -14,7 +14,7 @@ Two Workers are counted separately, each invocation on its own:
   (`research/cloudflare-free-plan-separate-worker-2026-11-25.md`). Its D1
   queries come from `CountingD1`.
 - The reader Worker's invocation counts the hospital requests of one
-  `read_rpc` call. It has no D1 binding.
+  reader step (an `advance_rpc`, an `answer_rpc` or an alarm). It has no D1 binding.
 
 The Free plan allows 50 external subrequests and 1,000 D1 queries per
 invocation. The limits here are the platform's own, not a tighter budget of this
@@ -31,15 +31,11 @@ import pytest
 from counting_d1_support import CountingD1
 from next_is_you import hospital_registry
 from next_is_you.domain import (
-    ClinicSession,
-    MatchQuery,
-    RosterQuery,
     SupportedDepartment,
 )
 from next_is_you.line_messaging import LinePushHttpResponse
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.schedule_reader_client import (
-    ReaderWorkerReaders,
     ReaderWorkerSchedule,
 )
 from next_is_you.schedule_reader_worker import ClinicScheduleReader
@@ -47,10 +43,7 @@ from next_is_you.send_gate import SystemSendGate
 from ntuh_reader_support import (
     CLINIC,
     PAGE,
-    SCHEDULE_FIXTURE,
-    SCHEDULE_FIRST_VISIT,
     FakeSource,
-    FetchedPage,
     preflight_now,
     seed_ntuh,
     seed_ntuh_at,
@@ -135,8 +128,6 @@ class ReaderBinding:
         self.main = main
         self.reader = Meter(SUBREQUEST_LIMIT)
         self.hospital_requests: list[int] = []
-        self.worker = ClinicScheduleReader(LocalContext(LocalDurableStorage()), {})
-        self.worker.fetcher = CountedFetch(source, self.reader)
         # The stepped read (#369): one object per department page, as deployed,
         # each with its own storage and alarm. `alarm_requests` holds what each
         # alarm invocation asked the hospital.
@@ -181,14 +172,6 @@ class ReaderBinding:
         finally:
             self.hospital_requests.append(self.reader.count)
 
-    async def read_rpc(self, request_json: str) -> str:
-        self.main.hit()
-        self.reader.begin()
-        try:
-            return await self.worker.read_rpc(request_json)
-        finally:
-            self.hospital_requests.append(self.reader.count)
-
 
 class _Object:
     """One reader object as the binding hands it out: the RPC methods only."""
@@ -201,9 +184,6 @@ class _Object:
 
     def __init__(self, binding: ReaderBinding, name: str) -> None:
         self.binding, self.name = binding, name
-
-    async def read_rpc(self, request_json: str) -> str:
-        return await self.binding.read_rpc(request_json)
 
     async def recheck_rpc(self, request_json: str) -> str:
         return await self.binding.recheck_rpc(self.name, request_json)
@@ -257,80 +237,46 @@ def _schedule_requests(source: FakeSource) -> int:
     return len([r for r in source.requests if "Schedule" in r.url])
 
 
-# One reader step
-
-
-def _ask(operation: str):
-    roster = RosterQuery("ntuh-main", "OPH", SCHEDULE_FIRST_VISIT)
-    match = MatchQuery(
-        "ntuh-main", "OPH", SCHEDULE_FIRST_VISIT, ClinicSession.MORNING, SCHEDULE_CLINIC
-    )
-
-    async def call(reader, now):
-        if operation == "match":
-            return await reader.match_clinic(match, now)
-        if operation == "roster":
-            return await reader.list_clinics(roster, now)
-        return await reader.offered_sessions(roster, now)
-
-    return call
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("operation", ["match", "roster", "sessions"])
-@pytest.mark.parametrize(
-    "page",
-    [
-        SCHEDULE_FIXTURE,
-        FetchedPage(403, ""),
-        FetchedPage(500, ""),
-        RuntimeError("connection reset"),
-    ],
-    ids=["read", "refused", "server error", "transport error"],
-)
-async def test_a_reader_step_makes_one_request_to_the_hospital(
-    operation: str, page
-) -> None:
-    binding = ReaderBinding(FakeSource(schedule=page), Meter(SUBREQUEST_LIMIT))
-    reader = ReaderWorkerReaders(binding).schedule_reader("ntuh-main")
-
-    await _ask(operation)(reader, TODAY)
-
-    assert binding.hospital_requests == [1]
-
-
-@pytest.mark.asyncio
-async def test_a_second_step_within_the_memo_makes_no_request() -> None:
-    source = FakeSource(schedule=SCHEDULE_FIXTURE)
-    binding = ReaderBinding(source, Meter(SUBREQUEST_LIMIT))
-    reader = ReaderWorkerReaders(binding).schedule_reader("ntuh-main")
-
-    for operation in ("match", "roster", "sessions"):
-        await _ask(operation)(reader, TODAY + timedelta(seconds=10))
-
-    assert binding.hospital_requests == [1, 0, 0]
-    assert _schedule_requests(source) == 1
-
-
 # The main Worker's invocations
 
 
 @pytest.mark.asyncio
 async def test_one_picker_load_stays_within_the_free_plan() -> None:
-    source = FakeSource(schedule=SCHEDULE_FIXTURE)
+    """The picker's first request, each step request and its second request are their own invocations (#371)."""
+    source = _capture_source()
     deployment = Deployment(source)
+    deployment.binding.clock.now = CAPTURE_NOW
+    day = capture_match("oph").visit_date.isoformat()
 
-    roster, subrequests, queries = await deployment.invoke(
-        deployment.gate.list_clinics(
-            "ntuh-main", "OPH", SCHEDULE_FIRST_VISIT.isoformat(), TODAY.isoformat()
+    def load(schedule_read: str = ""):
+        return deployment.gate.list_clinics(
+            "ntuh-main", "OPH", day, CAPTURE_NOW.isoformat(), schedule_read
         )
-    )
+
+    waiting, subrequests, queries = await deployment.invoke(load())
+
+    assert "schedule_read" in waiting
+    assert deployment.binding.hospital_requests == [0]
+    assert subrequests < SUBREQUEST_LIMIT
+    assert queries < D1_QUERY_LIMIT
+
+    reader = ReaderWorkerSchedule(deployment.binding)
+    for _ in range(100):
+        step, subrequests, queries = await deployment.invoke(
+            reader.advance(
+                "ntuh-main", "OPH", deployment.gate.may_read_hospital, "", True
+            )
+        )
+        assert subrequests < SUBREQUEST_LIMIT
+        assert queries == 0
+        if step == "done":
+            break
+
+    roster, subrequests, queries = await deployment.invoke(load("done"))
 
     assert roster["available"] and roster["clinics"]
-    # The roster and the offered sessions are two calls into the reader Worker,
-    # and the second is served from the reader's memo. The first invocation of a
-    # new object also asks LINE whose token it holds.
-    assert deployment.binding.hospital_requests == [1, 0]
+    assert _schedule_requests(source) == 1
+    assert max(deployment.binding.hospital_requests) == 1
     assert subrequests < SUBREQUEST_LIMIT
     assert queries < D1_QUERY_LIMIT
 

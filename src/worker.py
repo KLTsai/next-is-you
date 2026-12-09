@@ -54,6 +54,7 @@ from next_is_you.schedule_reader_client import (
     BINDING as SCHEDULE_READER_BINDING,
     ReaderWorkerSchedule,
 )
+from next_is_you.schedule_wire import FOR_PICKER
 from next_is_you.visit_lifecycle import can_correct
 from next_is_you.visit_view import organizer_visit_view
 from next_is_you.refusal_catalog import (
@@ -497,8 +498,12 @@ def create_app(
         gate = _send_gate(request)
         if gate is None:
             return _api_error("service_unavailable", 503)
+        # "done" or "unfinished" from a page that drove the schedule read (#371).
+        schedule_read = request.query_params.get("schedule_read", "")
+        if schedule_read not in ("", "done", "unfinished"):
+            return _api_error("invalid_request", 400)
         roster = await gate.list_clinics(
-            hospital, department, day, iso_utc(_now(request))
+            hospital, department, day, iso_utc(_now(request)), schedule_read
         )
         return JSONResponse(roster)
 
@@ -621,7 +626,11 @@ def create_app(
         hospital = body.get("hospital")
         department = body.get("department_code")
         since = body.get("since", "")
-        if not all(isinstance(value, str) for value in (hospital, department, since)):
+        # Whose freshness the read follows: Start's, or the picker's (#371).
+        purpose = body.get("for", "")
+        if not all(
+            isinstance(value, str) for value in (hospital, department, since, purpose)
+        ) or purpose not in ("", FOR_PICKER):
             return _api_error("invalid_request", 400)
         try:
             require_registered(hospital)
@@ -638,7 +647,7 @@ def create_app(
             return bool(await gate.may_read_hospital())
 
         step = await ReaderWorkerSchedule(reader).advance(
-            hospital, department, may_read_hospital, since
+            hospital, department, may_read_hospital, since, purpose == FOR_PICKER
         )
         return JSONResponse({"read": step})
 

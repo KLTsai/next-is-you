@@ -35,6 +35,7 @@ from next_is_you.domain import (
     ScheduleReader,
     SourceRefused,
 )
+from next_is_you.storage import TAIPEI
 
 LIST_CLINICS = "list_clinics"
 OFFERED_SESSIONS = "offered_sessions"
@@ -53,21 +54,32 @@ DONE = "done"
 NEEDS_FETCH = "needs_fetch"
 # Start accepts a read fetched at most this long ago (#188 decision 6).
 START_FRESHNESS = timedelta(seconds=60)
+# The clinic picker accepts a complete read of the same Taipei day at most this
+# old (#371); `advance_rpc` and `answer_rpc` apply the same bound.
+PICKER_FRESHNESS = timedelta(hours=4)
+# `for` in a read target and in a step request: whose freshness the read follows.
+FOR_PICKER = "picker"
 # A waiting page takes over a stored page only this soon after its fetch, so the
 # page's own 30 s can finish it inside Start's 60 s.
 START_TAKES_OVER_WITHIN = timedelta(seconds=30)
 
 
-@dataclass(frozen=True, slots=True)
-class TimedAnswer:
-    """An operation's result with the fetch time of the read it came from (#366).
+def picker_oldest(now: datetime) -> datetime:
+    """The oldest complete read the picker reuses: 4 hours, and never a past Taipei day."""
+    midnight = now.astimezone(TAIPEI).replace(hour=0, minute=0, second=0, microsecond=0)
+    return max(now - PICKER_FRESHNESS, midnight)
 
-    Each caller applies its own freshness rule to `fetched_at`: Start accepts a
-    read at most 60 s old, the daily recheck one of the same Taipei day.
+
+@dataclass(frozen=True, slots=True)
+class PickerRead:
+    """The picker's roster and offered sessions, with when the stored read behind them was made.
+
+    `fetched_at` is `None` for an answer that came from no stored read.
     """
 
-    fetched_at: datetime
-    result: Any
+    roster: ClinicRoster | SourceRefused
+    sessions: frozenset[ClinicSession] | SourceRefused | None
+    fetched_at: datetime | None
 
 
 async def run_operation(

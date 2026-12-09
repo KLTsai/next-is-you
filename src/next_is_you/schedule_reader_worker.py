@@ -7,7 +7,10 @@ the match result and with a refusal as a refusal; the main Worker records the
 draft's source status and the reading stop. It does not ask the paused service
 module either: the main Worker did, before it called.
 
-One object serves every call, so the reader and its 60 s memo outlive a call.
+One object serves each department page. It reads the schedule page only in
+steps (the main Worker's `advance_rpc`, or its own alarm) and answers the
+clinic picker, Start and the daily recheck from the complete read it stores;
+no call reads a whole page (#371).
 """
 
 from __future__ import annotations
@@ -18,12 +21,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from next_is_you import schedule_wire as wire
-from next_is_you.hospital_registry import (
-    HOSPITAL_REGISTRY,
-    ReaderDeps,
-    RegistryHospitalReader,
-    require_registered,
-)
+from next_is_you.hospital_registry import HOSPITAL_REGISTRY, require_registered
 from next_is_you.ntuh_reader import Fetcher, WorkersFetcher
 from next_is_you.ntuh_clinic_schedule import ClinicSchedule
 from next_is_you.schedule_page_scan import (
@@ -83,7 +81,6 @@ class ClinicScheduleReader(_DurableObjectBase):
 
     def __init__(self, ctx: Any, env: Any) -> None:
         super().__init__(ctx, env)
-        self._registry: RegistryHospitalReader | None = None
         self._pages: PageReader | None = None
         self._store: PageStore | None = None
         self._scan: PageScanner | None = None
@@ -105,7 +102,9 @@ class ClinicScheduleReader(_DurableObjectBase):
         The object picks the step, so a page keeps no read id: `reading` after a
         step with more to do, `waiting` when another invocation's fetch is out,
         `done` once the read is complete or has failed (Start then asks
-        `answer_rpc` which). The store step asks the hospital, so it runs only
+        `answer_rpc` which). A complete read counts as done within Start's 60 s,
+        or for the clinic picker (`for` "picker", #371) within 4 hours of the
+        same Taipei day. The store step asks the hospital, so it runs only
         with `may_fetch`; without it the answer is `needs_fetch`, and the main
         Worker checks that this environment may read before it asks again.
         """
@@ -116,19 +115,26 @@ class ClinicScheduleReader(_DurableObjectBase):
             may_fetch = body.get("may_fetch") is True
             since = body.get("since")
             pressed = datetime.fromisoformat(since) if since else None
+            picker = body.get("for") == wire.FOR_PICKER
         except Exception:
             return _dump(wire.UNSUPPORTED)
-        step = await self._advance(department_code, may_fetch, pressed)
+        step = await self._advance(department_code, may_fetch, pressed, picker)
         return _dump({"read": step})
 
     async def _advance(
-        self, department_code: str, may_fetch: bool, pressed: datetime | None
+        self,
+        department_code: str,
+        may_fetch: bool,
+        pressed: datetime | None,
+        picker: bool,
     ) -> str:
         at = self.clock()
         scanner = self._scanner()
         scanner.expire(at)
         fetched_at = scanner.complete_fetched_at()
-        if fetched_at is not None and at - fetched_at <= wire.START_FRESHNESS:
+        if fetched_at is not None and fetched_at >= (
+            wire.picker_oldest(at) if picker else at - wire.START_FRESHNESS
+        ):
             return wire.DONE
         page = self._page_store().stored()
         if (
@@ -180,23 +186,6 @@ class ClinicScheduleReader(_DurableObjectBase):
     def _note_failure(self, status: str, at: datetime | None = None) -> None:
         """Keep why the read failed, for the pages that were waiting for it."""
         self._page_store().record_failure(status, at or self.clock())
-
-    async def read_rpc(self, request_json: str) -> str:
-        """Answer one `ScheduleReader` operation, as a JSON string (`schedule_wire`)."""
-        try:
-            operation, query, now = wire.decode_request(request_json)
-        except (KeyError, ValueError, TypeError):
-            return _dump(wire.UNSUPPORTED)
-        try:
-            hospital = require_registered(query.hospital)
-        except Exception:  # an id this version does not know
-            return _dump(wire.UNSUPPORTED)
-        reader = self._reader().schedule_reader(hospital)
-        if reader is None:
-            return _dump(wire.UNSUPPORTED)
-        return wire.encode_answer(
-            await wire.run_operation(reader, operation, query, now)
-        )
 
     async def answer_rpc(self, request_json: str) -> str:
         """Answer one `ScheduleReader` operation from the stored complete read.
@@ -372,13 +361,6 @@ class ClinicScheduleReader(_DurableObjectBase):
         if self._store is None:
             self._store = PageStore(self.open_sql(self.ctx.storage.sql))
         return self._store
-
-    def _reader(self) -> RegistryHospitalReader:
-        if self._registry is None:
-            self._registry = RegistryHospitalReader(
-                ReaderDeps(storage=self.ctx.storage, fetch=self.fetcher)
-            )
-        return self._registry
 
 
 class _NoStoredRead(Exception):

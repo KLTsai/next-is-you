@@ -8,7 +8,7 @@ Durable Object binding does, and the hospital is a scripted source.
 from __future__ import annotations
 
 import json
-from datetime import date, timedelta
+from datetime import date
 
 import pytest
 
@@ -37,7 +37,6 @@ from ntuh_reader_support import (
     FakeSource,
     taipei,
 )
-from ntuh_reads import schedule
 from reader_alarm_support import (
     CAPTURE_NOW,
     FakeClock,
@@ -98,36 +97,37 @@ def _client(source: FakeSource) -> tuple[ReaderWorkerSchedule, _Namespace]:
     return reader, namespace
 
 
+async def _read_to_the_end(
+    client: ReaderWorkerSchedule, department: str = "OPH"
+) -> None:
+    """Step the department page's read as the organizer's page does, for the picker."""
+
+    async def may_read() -> bool:
+        return True
+
+    for _ in range(100):
+        if await client.advance("ntuh-main", department, may_read, "", True) == "done":
+            return
+    raise AssertionError("the read does not end")
+
+
 @pytest.mark.asyncio
-async def test_each_operation_answers_as_the_in_process_reader_does() -> None:
-    client, _ = _client(FakeSource(schedule=SCHEDULE_FIXTURE))
+async def test_the_picker_answers_as_the_in_process_reader_does() -> None:
+    client, _ = _client(FakeSource(schedule=streamed(capture_body("oph"))))
     direct = NtuhProgressReader(
-        LocalDurableStorage(), FakeSource(schedule=SCHEDULE_FIXTURE)
+        LocalDurableStorage(),
+        FakeSource(schedule=FetchedPage(200, capture_body("oph").decode())),
     )
+    query = RosterQuery("ntuh-main", "OPH", capture_match("oph").visit_date)
+    assert await client.picker_read(query, CAPTURE_NOW, False) is None
+    await _read_to_the_end(client)
 
-    assert await client.match_clinic(_match(), NOW) == await direct.match_clinic(
-        _match(), NOW
-    )
-    assert await client.list_clinics(_roster(), NOW) == await direct.list_clinics(
-        _roster(), NOW
-    )
-    assert await client.offered_sessions(
-        _roster(), NOW
-    ) == await direct.offered_sessions(_roster(), NOW)
+    picked = await client.picker_read(query, CAPTURE_NOW, False)
 
-
-@pytest.mark.asyncio
-async def test_the_reader_is_one_object_per_department_page_whose_memo_outlives_a_call() -> (
-    None
-):
-    source = FakeSource(schedule=SCHEDULE_FIXTURE)
-    client, namespace = _client(source)
-
-    await client.match_clinic(_match(), NOW)
-    await client.offered_sessions(_roster(), NOW + timedelta(seconds=30))
-
-    assert set(namespace.names) == {"ntuh-main:OPH"}
-    assert len([r for r in source.requests if "Schedule" in r.url]) == 1
+    assert picked is not None
+    assert picked.roster == await direct.list_clinics(query, CAPTURE_NOW)
+    assert picked.sessions == await direct.offered_sessions(query, CAPTURE_NOW)
+    assert picked.fetched_at == CAPTURE_NOW
 
 
 @pytest.mark.asyncio
@@ -143,11 +143,12 @@ async def test_the_reader_is_one_object_per_department_page_whose_memo_outlives_
 )
 async def test_a_refusal_crosses_the_binding_as_a_refusal(page) -> None:
     client, _ = _client(FakeSource(schedule=page))
+    await _read_to_the_end(client)
 
-    assert isinstance(await client.match_clinic(_match(), NOW), SourceRefused)
-    assert isinstance(
-        await client.list_clinics(_roster(), NOW + timedelta(minutes=5)), SourceRefused
-    )
+    picked = await client.picker_read(_roster(), NOW, True)
+
+    assert picked is not None and isinstance(picked.roster, SourceRefused)
+    assert isinstance(await client.recheck_clinic(_match(), NOW), ClinicMatch)
 
 
 @pytest.mark.asyncio
@@ -183,55 +184,29 @@ async def test_two_departments_reach_two_objects_and_one_department_reaches_one(
     client = ReaderWorkerSchedule(namespace)
     other = RosterQuery("ntuh-main", "MED", SCHEDULE_FIRST_VISIT)
 
-    await client.list_clinics(_roster(), NOW)
-    await client.offered_sessions(_roster(), NOW)
-    await client.match_clinic(_match(), NOW)
-    assert namespace.names == ["ntuh-main:OPH"] * 3
+    await client.picker_read(_roster(), NOW, False)
+    await client.picker_read(_roster(), NOW, False)
+    assert namespace.names == ["ntuh-main:OPH"] * 2
 
-    await client.list_clinics(other, NOW)
+    await client.picker_read(other, NOW, False)
     assert namespace.names[-1] == "ntuh-main:MED"
 
 
-# Captured from the client on main before #364, so a reader on the previous
-# version and a main Worker on this one keep reading each other's messages.
-_PREVIOUS_REQUESTS = (
-    '{"operation":"list_clinics","hospital":"ntuh-main","department_code":"OPH",'
-    '"visit_date":"2026-11-10","now":"2026-11-09T14:00:00+08:00"}',
-    '{"operation":"offered_sessions","hospital":"ntuh-main","department_code":"OPH",'
-    '"visit_date":"2026-11-10","now":"2026-11-09T14:00:00+08:00"}',
-    '{"operation":"match_clinic","hospital":"ntuh-main","department_code":"OPH",'
-    '"visit_date":"2026-11-10","now":"2026-11-09T14:00:00+08:00",'
-    r'"session":"morning","clinic_code":"03/\u5408\u6210\u91ab\u5e2b\u7532/\u89d2\u819c"}',
-)
-
-
 @pytest.mark.asyncio
-async def test_the_requests_are_the_ones_the_previous_version_sent() -> None:
-    sent: list[str] = []
+async def test_the_pickers_request_asks_for_a_read_of_its_own_freshness() -> None:
+    sent: list[dict] = []
 
     class Recording:
-        async def read_rpc(self, request_json: str) -> str:
-            sent.append(request_json)
+        async def answer_rpc(self, request_json: str) -> str:
+            sent.append(json.loads(request_json))
             return json.dumps(wire.UNSUPPORTED)
 
     client = ReaderWorkerSchedule(_Namespace(Recording()))
-    day = date(2026, 11, 10)
-    await client.list_clinics(RosterQuery("ntuh-main", "OPH", day), NOW)
-    await client.offered_sessions(RosterQuery("ntuh-main", "OPH", day), NOW)
-    await client.match_clinic(
-        MatchQuery("ntuh-main", "OPH", day, ClinicSession.MORNING, CLINIC), NOW
-    )
+    await client.picker_read(_roster(), NOW, True)
 
-    assert sent == list(_PREVIOUS_REQUESTS)
-
-
-@pytest.mark.asyncio
-async def test_the_reader_answers_the_previous_version_requests() -> None:
-    worker = _reader_worker(FakeSource(schedule=SCHEDULE_FIXTURE))
-
-    for request in _PREVIOUS_REQUESTS:
-        answer = json.loads(await worker.read_rpc(request))
-        assert answer != wire.UNSUPPORTED
+    assert [request["operation"] for request in sent] == ["offered_sessions"]
+    assert sent[0]["fetched_since"] == wire.picker_oldest(NOW).isoformat()
+    assert sent[0]["after_read"] is True
 
 
 @pytest.mark.asyncio
@@ -242,25 +217,32 @@ async def test_a_reader_that_fails_is_no_observation_and_never_raises_into_the_c
         async def recheck_rpc(self, request_json: str) -> str:
             raise MemoryError("Worker exceeded memory limit")
 
+        async def answer_rpc(self, request_json: str) -> str:
+            raise MemoryError("Worker exceeded memory limit")
+
     client = ReaderWorkerSchedule(_Namespace(Overrun()))
 
-    assert await client.match_clinic(_match(), NOW) == ClinicMatch(
+    assert await client.recheck_clinic(_match(), NOW) == ClinicMatch(
         MatchKind.UNAVAILABLE, reason="no_observation"
     )
-    roster = await client.list_clinics(_roster(), NOW)
-    assert not roster.available and roster.reason == "no_observation"
-    assert await client.offered_sessions(_roster(), NOW) is None
+    assert await client.picker_read(_roster(), NOW, False) is None
 
 
 @pytest.mark.asyncio
 async def test_a_reader_that_does_not_know_the_operation_is_no_observation() -> None:
     class Older:
-        async def read_rpc(self, request_json: str) -> str:
+        async def recheck_rpc(self, request_json: str) -> str:
             return json.dumps(wire.UNSUPPORTED)
 
-    assert await ReaderWorkerSchedule(_Namespace(Older())).match_clinic(
-        _match(), NOW
-    ) == ClinicMatch(MatchKind.UNAVAILABLE, reason="no_observation")
+        async def answer_rpc(self, request_json: str) -> str:
+            return json.dumps(wire.UNSUPPORTED)
+
+    client = ReaderWorkerSchedule(_Namespace(Older()))
+
+    assert await client.recheck_clinic(_match(), NOW) == ClinicMatch(
+        MatchKind.UNAVAILABLE, reason="no_observation"
+    )
+    assert await client.picker_read(_roster(), NOW, False) is None
 
 
 @pytest.mark.asyncio
@@ -268,20 +250,10 @@ async def test_a_request_the_reader_cannot_decode_is_unsupported_not_a_crash() -
     worker = _reader_worker(FakeSource())
 
     for text in ("not json", json.dumps({"operation": "list_doctors"}), "{}"):
-        assert json.loads(await worker.read_rpc(text)) == wire.UNSUPPORTED
-
-
-@pytest.mark.asyncio
-async def test_an_unreadable_page_is_a_reason_not_a_refusal() -> None:
-    client, _ = _client(FakeSource(schedule=schedule(status="unreadable")))
-
-    match = await client.match_clinic(_match(), NOW)
-
-    assert isinstance(match, ClinicMatch) and match.kind is MatchKind.UNAVAILABLE
+        assert json.loads(await worker.answer_rpc(text)) == wire.UNSUPPORTED
 
 
 def test_the_wire_keeps_every_field_of_a_match_and_a_roster() -> None:
-    from datetime import date
 
     match = ClinicMatch(
         MatchKind.NOT_YET_PUBLISHED,
@@ -328,7 +300,7 @@ async def test_the_gate_reads_the_schedule_through_the_binding_and_never_itself(
         async def __call__(self, request):
             raise AssertionError("the send gate fetched a page itself")
 
-    source = FakeSource(schedule=SCHEDULE_FIXTURE)
+    source = FakeSource(schedule=streamed(capture_body("oph")))
     namespace = _Namespace(_reader_worker(source))
     gate = SystemSendGate(
         LocalContext(LocalDurableStorage()),
@@ -341,10 +313,14 @@ async def test_the_gate_reads_the_schedule_through_the_binding_and_never_itself(
         },
     )
     gate.ntuh_fetcher = NoRead()
+    day = capture_match("oph").visit_date.isoformat()
+    now = CAPTURE_NOW.isoformat()
 
-    roster = await gate.list_clinics(
-        "ntuh-main", "OPH", "2026-11-10", "2026-11-09T06:00:00Z"
-    )
+    # The picker's first request reads no page; the page's steps do.
+    asked = await gate.list_clinics("ntuh-main", "OPH", day, now)
+    assert "schedule_read" in asked and not source.requests
+    await _read_to_the_end(ReaderWorkerSchedule(namespace))
+    roster = await gate.list_clinics("ntuh-main", "OPH", day, now, "done")
 
     assert roster["available"] and roster["clinics"]
     assert set(namespace.names) == {"ntuh-main:OPH"}
@@ -354,10 +330,12 @@ async def test_the_gate_reads_the_schedule_through_the_binding_and_never_itself(
 @pytest.mark.asyncio
 async def test_an_answer_this_version_cannot_read_is_no_observation() -> None:
     class Newer:
-        async def read_rpc(self, request_json: str) -> str:
-            return json.dumps({"kind": "a_kind_from_the_future"})
+        async def recheck_rpc(self, request_json: str) -> str:
+            return wire.encode_timed(
+                NOW, json.dumps({"kind": "a_kind_from_the_future"})
+            )
 
-    assert await ReaderWorkerSchedule(_Namespace(Newer())).match_clinic(
+    assert await ReaderWorkerSchedule(_Namespace(Newer())).recheck_clinic(
         _match(), NOW
     ) == ClinicMatch(MatchKind.UNAVAILABLE, reason="no_observation")
 
@@ -481,7 +459,7 @@ async def test_a_reader_that_runs_out_of_memory_does_not_stop_a_running_visits_t
         def getByName(self, name):
             return Overrun()
 
-    from datetime import date, datetime, timezone
+    from datetime import datetime, timezone
 
     from next_is_you.hospital_registry import ReaderDeps, RegistryHospitalReader
     from next_is_you.local_test_runtime import LocalTestHospitalReader

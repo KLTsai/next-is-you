@@ -20,6 +20,7 @@ from next_is_you.domain import HospitalReader, ScheduleReader
 from next_is_you.hospital_registry import HOSPITAL_REGISTRY, RegistryHospitalReader
 from next_is_you.local_test_runtime import LocalTestHospitalReader
 from next_is_you.ntuh_reader import NtuhProgressReader
+from next_is_you.schedule_check import SteppedPicker, SteppedRecheck, SteppedStart
 from next_is_you.schedule_reader_client import ReaderWorkerSchedule
 
 
@@ -57,12 +58,12 @@ def test_every_real_reader_has_what_the_protocols_declare() -> None:
     assert not problems, "\n".join(problems)
 
 
-def test_the_reader_worker_client_has_what_the_schedule_reader_protocol_declares() -> (
-    None
-):
-    problems = mismatches(
-        "ReaderWorkerSchedule", _methods_of(ReaderWorkerSchedule), ScheduleReader
-    )
+def test_the_reader_worker_client_has_what_the_stepped_protocols_declare() -> None:
+    problems = []
+    for protocol in (SteppedRecheck, SteppedStart, SteppedPicker):
+        problems += mismatches(
+            "ReaderWorkerSchedule", _methods_of(ReaderWorkerSchedule), protocol
+        )
     assert not problems, "\n".join(problems)
 
 

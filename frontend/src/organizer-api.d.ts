@@ -52,6 +52,8 @@ export interface ClinicRoster {
   // clinic schedule covers, and when the hospital says the day will be added.
   schedule_end?: string | null;
   release_time?: string | null;
+  // When the stored read behind the answer was made (#344 shows it).
+  schedule_read_at?: string;
 }
 export type SourceReadStatus = "usable" | "unavailable" | "stale" | "untrusted" | "scope_mismatch" | "invalid";
 export type SourceReadReason = "none" | "no_observation" | "timeout" | "stale_sample" | "untrusted_source" | "scope_mismatch" | "empty_result" | "schema_drift" | "access_denied" | "ambiguous_match" | "invalid_data" | "card_not_found" | "substitute_doctor" | "clinic_not_started";
@@ -109,11 +111,12 @@ export class OrganizerApiError extends Error {
 export function listRecipients(options?: object): Promise<{ recipients: Recipient[] }>;
 export function listVisits(options?: object): Promise<{ visits: OrganizerVisit[]; sending_interrupted: boolean; paused_services?: string[] }>;
 export function listHospitals(options?: object): Promise<{ hospitals: HospitalCatalogEntry[] }>;
-export function listClinics(hospital: string, department: string, date: string, options?: object): Promise<ClinicRoster>;
+// Without a stored read of the day the answer is only `schedule_read`: the page to step (#371).
+export function listClinics(hospital: string, department: string, date: string, options?: object): Promise<ClinicRoster & { schedule_read?: ScheduleReadTarget }>;
 export function getVisitCorrection(id: string, options?: object): Promise<{ patient_number: number }>;
 export function createVisit(input: VisitInput, options?: object): Promise<{ id: string; state: "draft" }>;
 export function updateVisit(id: string, input: VisitInput, options?: object): Promise<{ id: string; state: "draft" }>;
-export interface ScheduleReadTarget { hospital: string; department_code: string; since: string }
+export interface ScheduleReadTarget { hospital: string; department_code: string; since: string; for?: "picker" }
 // A Start that has to wait for the clinic schedule answers with what to read.
 export interface StartResult { state: "active" | "draft"; schedule_read?: ScheduleReadTarget }
 export function startVisit(id: string, options?: object): Promise<StartResult>;

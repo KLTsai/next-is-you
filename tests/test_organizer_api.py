@@ -46,11 +46,6 @@ class Gate:
             now=datetime.fromisoformat(str(request["now"]).replace("Z", "+00:00")),
         )
 
-    async def add_visit_recipient(
-        self, visit_id: str, recipient_id: str, now: datetime
-    ):
-        return await self.visits.add_recipient(visit_id, recipient_id, now)
-
     async def start_visit(self, visit_id: str, _now: str, _schedule_read: str = ""):
         scripted = {
             "unpublished": {

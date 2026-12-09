@@ -373,7 +373,10 @@ class VisitRepository:
             ):
                 return False
         for rid in current_ids - set(wanted):
-            if not await self.lifecycle.remove_recipient(visit_id, rid):
+            if (
+                await self.lifecycle.remove_recipient(visit_id, rid)
+                is not visit_lifecycle.RecipientRemoval.DONE
+            ):
                 return False
         return True
 

@@ -21,6 +21,7 @@ from next_is_you.visit_lifecycle import (
     ACTIVE,
     ENDED,
     STOPPING,
+    RecipientRemoval,
     can_start,
     can_stop,
     start_already_done,
@@ -305,12 +306,6 @@ class SystemSendGate(_DurableObjectBase):
             recipient_ids=tuple(str(value) for value in request["recipient_ids"]),
             now=_datetime(str(request["now"])),
         )
-
-    async def add_visit_recipient(
-        self, visit_id: str, recipient_id: str, now: datetime
-    ) -> bool:
-        async with self._lock:
-            return await self._repository().add_recipient(visit_id, recipient_id, now)
 
     async def start_visit(
         self, visit_id: str, now: str | None = None, schedule_read: str = ""
@@ -656,19 +651,20 @@ class SystemSendGate(_DurableObjectBase):
 
     async def remove_visit_recipient(
         self, visit_id: str, recipient_id: str, now: str | None = None
-    ) -> bool:
+    ) -> RecipientRemoval:
+        """Take a recipient off a visit; the lifecycle module gives the outcome."""
         async with self._lock:
             timestamp = _datetime(now)
             repository = self._step_repository()
             await self._check_ledger()
             await repository.recover_in_flight_events(timestamp)
-            removed = await repository.lifecycle.remove_recipient(
+            outcome = await repository.lifecycle.remove_recipient(
                 visit_id, recipient_id
             )
-            if removed:
+            if outcome is RecipientRemoval.DONE:
                 await repository.erase_removed_recipient_events(visit_id, recipient_id)
             await self._save_ledger()
-            return removed
+            return outcome
 
     async def withdraw_recipient(
         self, recipient_id: str, now: str | None = None

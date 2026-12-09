@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import fields
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlparse
 
 from httpx import ASGITransport, AsyncClient
@@ -175,6 +175,22 @@ def test_only_the_organizer_flow_offers_the_official_account_as_a_friend():
     run(scenario())
 
 
+DRAFT_BODY = {
+    "hospital": "ntuh-main",
+    "date": "2026-09-28",
+    "department_code": "MED",
+    "clinic_code": "MED-A",
+    "session": "morning",
+    "patient_number": 45,
+}
+
+
+def visit_recipients(store: LocalStore) -> int:
+    return store.connection.execute("SELECT COUNT(*) FROM visit_recipients").fetchone()[
+        0
+    ]
+
+
 def test_server_side_roles_and_selection_require_active_enrollment_and_consent():
     async def scenario():
         store = LocalStore()
@@ -190,27 +206,16 @@ def test_server_side_roles_and_selection_require_active_enrollment_and_consent()
             now=datetime.fromtimestamp(900, timezone.utc),
             friendship_checked_at=datetime.fromtimestamp(900, timezone.utc),
         )
-        visits = VisitRepository(store)
-        await visits.create_draft(
-            visit_id="visit-1",
-            hospital="ntuh-main",
-            visit_day=date(2026, 9, 28),
-            department_code="MED",
-            clinic_code="MED-A",
-            clinic_session="morning",
-            patient_number=45,
-            now=datetime.fromtimestamp(1_000, timezone.utc),
-        )
         recipient_id = await identity_repo.recipient_id("line-recipient")
         assert recipient_id
+        body = DRAFT_BODY | {"recipient_ids": [recipient_id]}
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="https://family.example"
         ) as recipient:
             set_session(recipient, "line-recipient", "recipient")
             forbidden = await recipient.post(
-                f"/api/visits/visit-1/recipients/{recipient_id}",
-                headers=csrf(recipient),
+                "/api/organizer/visits", json=body, headers=csrf(recipient)
             )
             assert forbidden.status_code == 403
 
@@ -219,10 +224,13 @@ def test_server_side_roles_and_selection_require_active_enrollment_and_consent()
         ) as organizer:
             set_session(organizer, "line-organizer", "organizer")
             not_yet_eligible = await organizer.post(
-                f"/api/visits/visit-1/recipients/{recipient_id}",
-                headers=csrf(organizer),
+                "/api/organizer/visits", json=body, headers=csrf(organizer)
             )
             assert not_yet_eligible.status_code == 409
+            assert not_yet_eligible.json() == {
+                "error": {"code": "ineligible_recipients"}
+            }
+            assert visit_recipients(store) == 0
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="https://family.example"
@@ -238,17 +246,11 @@ def test_server_side_roles_and_selection_require_active_enrollment_and_consent()
         ) as organizer:
             set_session(organizer, "line-organizer", "organizer")
             selected = await organizer.post(
-                f"/api/visits/visit-1/recipients/{recipient_id}",
-                headers=csrf(organizer),
+                "/api/organizer/visits", json=body, headers=csrf(organizer)
             )
-            assert selected.status_code == 204
+            assert selected.status_code == 201
             assert friendship.tokens == []
-            assert (
-                store.connection.execute(
-                    "SELECT COUNT(*) FROM visit_recipients WHERE visit_id = 'visit-1'"
-                ).fetchone()[0]
-                == 1
-            )
+            assert visit_recipients(store) == 1
 
     run(scenario())
 
@@ -409,18 +411,6 @@ def test_organizer_can_withdraw_recipient_from_roster_and_block_future_sends():
         )
         recipient_id = await identity_repo.recipient_id("line-recipient")
         assert recipient_id
-        visits = VisitRepository(store)
-        await visits.create_draft(
-            visit_id="visit-1",
-            hospital="ntuh-main",
-            visit_day=date(2026, 9, 28),
-            department_code="MED",
-            clinic_code="MED-A",
-            clinic_session="morning",
-            patient_number=45,
-            now=datetime.fromtimestamp(1_000, timezone.utc),
-        )
-
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="https://family.example"
         ) as client:
@@ -447,16 +437,18 @@ def test_organizer_can_withdraw_recipient_from_roster_and_block_future_sends():
                 f"/api/organizer/recipients/{recipient_id}/withdraw",
                 headers=csrf(client),
             )
-            assert already_withdrawn.status_code == 404
+            assert already_withdrawn.status_code == 204
 
             roster = await client.get("/api/organizer/recipients")
             assert roster.json() == {"recipients": []}
 
             blocked = await client.post(
-                f"/api/visits/visit-1/recipients/{recipient_id}",
+                "/api/organizer/visits",
+                json=DRAFT_BODY | {"recipient_ids": [recipient_id]},
                 headers=csrf(client),
             )
             assert blocked.status_code == 409
+            assert blocked.json() == {"error": {"code": "ineligible_recipients"}}
 
         assert (
             store.connection.execute("SELECT COUNT(*) FROM recipients").fetchone()[0]

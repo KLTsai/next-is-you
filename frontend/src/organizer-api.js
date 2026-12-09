@@ -90,7 +90,7 @@ export function stopVisit(id, options = {}) {
 }
 
 export function removeVisitRecipient(visitId, recipientId, options = {}) {
-  return request(`/api/visits/${encodeURIComponent(visitId)}/recipients/${encodeURIComponent(recipientId)}`, {
+  return request(`/api/organizer/visits/${encodeURIComponent(visitId)}/recipients/${encodeURIComponent(recipientId)}`, {
     ...options,
     method: "DELETE",
   });

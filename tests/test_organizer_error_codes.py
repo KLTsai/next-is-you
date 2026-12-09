@@ -38,9 +38,6 @@ INVITATIONS = ("POST", "/api/organizer/invitations")
 RESUME = ("POST", "/api/organizer/scheduler/resume")
 TEST_GATE_ENV = {"NIY006_LOCAL_TEST_MODE": "1", "NIY_ENVIRONMENT": "local-test"}
 
-# The routes #430 still owns: the withdraw route answers a bare `detail` until
-# it moves to the catalog there.
-UNTIL_430 = {("POST", "/api/organizer/recipients/{recipient_id}/withdraw")}
 TEST_GATE_OPERATIONS = ("seed", "stop", "remove", "snapshot")
 
 
@@ -92,13 +89,12 @@ def assert_catalog_answer(response, context: str) -> None:
 
 def organizer_routes(app) -> list[tuple[str, str]]:
     inner = app.app if isinstance(app, WithEnv) else app
-    routes = [
+    return [
         (method, route.path)
         for route in inner.routes
         if route.path.startswith("/api/organizer/")
         for method in sorted(route.methods - {"HEAD", "OPTIONS"})
     ]
-    return [route for route in routes if route not in UNTIL_430]
 
 
 def filled(path: str) -> str:
@@ -214,6 +210,28 @@ def test_invitation_create_answers_invalid_request_for_a_bad_request(
         400,
         {"error": {"code": "invalid_request"}},
     )
+
+
+WITHDRAW = "/api/organizer/recipients/someone/withdraw"
+
+
+async def withdraw(app):
+    async with client(app) as browser:
+        set_session(browser, ORGANIZER, "organizer")
+        return await browser.post(WITHDRAW, headers=csrf(browser))
+
+
+def test_removal_from_the_recipient_list_answers_service_unavailable_without_the_gate():
+    response = asyncio.run(withdraw(build(bound=False)))
+    assert (response.status_code, body(response)) == (
+        503,
+        {"error": {"code": "service_unavailable"}},
+    )
+
+
+def test_removing_someone_who_is_not_on_the_recipient_list_answers_done():
+    response = asyncio.run(withdraw(build(bound=True)))
+    assert (response.status_code, response.content) == (204, b"")
 
 
 async def resume(app, **request):

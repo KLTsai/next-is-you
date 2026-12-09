@@ -54,7 +54,7 @@ from next_is_you.schedule_reader_client import (
     ReaderWorkerSchedule,
 )
 from next_is_you.schedule_wire import FOR_PICKER
-from next_is_you.visit_lifecycle import can_correct
+from next_is_you.visit_lifecycle import RecipientRemoval, can_correct
 from next_is_you.visit_view import organizer_visit_view
 from next_is_you.request_errors import (
     RequestError,
@@ -434,12 +434,9 @@ def create_app(
             return denied
         gate = _send_gate(request)
         if gate is None:
-            return JSONResponse(
-                {"detail": "Recipient send ordering is unavailable"}, status_code=503
-            )
-        withdrawn = await gate.withdraw_recipient(recipient_id, iso_utc(_now(request)))
-        if not withdrawn:
-            return JSONResponse({"detail": "Recipient was not active"}, status_code=404)
+            return api_error(RequestError.SERVICE_UNAVAILABLE)
+        # Off the list is done, whether removed now, earlier or never on it.
+        await gate.withdraw_recipient(recipient_id, iso_utc(_now(request)))
         return Response(status_code=204)
 
     @app.get("/api/organizer/visits")
@@ -712,47 +709,9 @@ def create_app(
         await gate.withdraw_recipient(recipient_id, iso_utc(_now(request)))
         return Response(status_code=204)
 
-    @app.post("/api/visits/{visit_id}/recipients/{recipient_id}")
-    async def select_recipient(
-        visit_id: str, recipient_id: str, request: Request
-    ) -> Response:
-        _, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
-        if denied:
-            return denied
-        identity = _identity_repository(request)
-        gate = _send_gate(request)
-        if identity is None or gate is None:
-            return JSONResponse(
-                {"detail": "Recipient eligibility checks are unavailable"},
-                status_code=503,
-            )
-        subject = await identity.recipient_subject(recipient_id)
-        if subject is None:
-            return JSONResponse(
-                {"detail": "Recipient is not opted in"}, status_code=409
-            )
-        now = _now(request)
-        if not await gate.add_visit_recipient(visit_id, recipient_id, now):
-            return JSONResponse(
-                {"detail": "Recipient could not be selected for this visit"},
-                status_code=409,
-            )
-        return Response(status_code=204)
-
-    @app.post("/api/visits/{visit_id}/stop")
-    async def stop_visit(visit_id: str, request: Request) -> Response:
-        _, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
-        if denied:
-            return denied
-        gate = _send_gate(request)
-        if gate is None:
-            return JSONResponse(
-                {"detail": "Visit send ordering is unavailable"}, status_code=503
-            )
-        state = await gate.stop_visit(visit_id, iso_utc(_now(request)))
-        return _stop_answer(state)
-
-    @app.delete("/api/visits/{visit_id}/recipients/{recipient_id}", status_code=204)
+    @app.delete(
+        "/api/organizer/visits/{visit_id}/recipients/{recipient_id}", status_code=204
+    )
     async def remove_visit_recipient(
         visit_id: str, recipient_id: str, request: Request
     ) -> Response:
@@ -761,17 +720,11 @@ def create_app(
             return denied
         gate = _send_gate(request)
         if gate is None:
-            return JSONResponse(
-                {"detail": "Recipient send ordering is unavailable"}, status_code=503
-            )
-        removed = await gate.remove_visit_recipient(
+            return api_error(RequestError.SERVICE_UNAVAILABLE)
+        outcome = await gate.remove_visit_recipient(
             visit_id, recipient_id, iso_utc(_now(request))
         )
-        if not removed:
-            return JSONResponse(
-                {"detail": "Recipient was not selected for this visit"}, status_code=404
-            )
-        return Response(status_code=204)
+        return _removal_answer(outcome)
 
     @app.get("/api/organizer/scheduler/status")
     async def scheduler_status(request: Request) -> Response:
@@ -912,12 +865,12 @@ def create_app(
             state = await gate.stop_visit(str(body["visit_id"]), str(body["now"]))
             return JSONResponse({"state": state})
         if operation == "remove":
-            removed = await gate.remove_visit_recipient(
+            removal = await gate.remove_visit_recipient(
                 str(body["visit_id"]),
                 str(body["recipient_id"]),
                 str(body["now"]),
             )
-            return JSONResponse({"removed": removed})
+            return JSONResponse({"removal": removal})
         if operation == "withdraw":
             withdrawn = await gate.withdraw_recipient(
                 str(body["recipient_id"]), str(body["now"])
@@ -950,6 +903,11 @@ def create_app(
     async def recipient_consent_page(request: Request) -> Response:
         """Serve the recipient consent landing page built by the UI build."""
         return await _serve_named_asset(request, "recipient-consent.html")
+
+    @app.api_route("/api/{path:path}", methods=["POST", "PUT", "PATCH", "DELETE"])
+    async def unknown_api_route() -> Response:
+        """A route that was removed is gone: 404, not the static page's 405."""
+        return Response(status_code=404)
 
     @app.get("/{path:path}")
     async def serve_static_asset(path: str, request: Request) -> Response:
@@ -1113,6 +1071,13 @@ def _stop_answer(state: str | None) -> JSONResponse:
     if state == "scheduler_held":
         return api_error("scheduler_held")
     return JSONResponse({"state": state})
+
+
+def _removal_answer(outcome: str) -> Response:
+    """What the removal route answers for the send gate's outcome."""
+    if outcome == RecipientRemoval.DONE:
+        return Response(status_code=204)
+    return api_error(outcome)
 
 
 def _binding(env: Any, name: str) -> str:

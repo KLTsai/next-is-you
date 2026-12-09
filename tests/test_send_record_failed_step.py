@@ -567,7 +567,7 @@ async def test_recipient_removal_fails_after_removing_the_recipient() -> None:
         database,
         gate,
         CHECK_REMOVED_EVENTS,
-        "/api/visits/v1/recipients/r2",
+        "/api/organizer/visits/v1/recipients/r2",
         method="DELETE",
     )
 
@@ -585,7 +585,7 @@ async def test_recipient_removal_fails_after_recovering_an_interrupted_send() ->
         database,
         gate,
         REMOVE_FROM_VISIT,
-        "/api/visits/v1/recipients/r2",
+        "/api/organizer/visits/v1/recipients/r2",
         method="DELETE",
     )
 

@@ -1,4 +1,4 @@
-"""Both Stop routes answer the send gate's outcome the same way (#265).
+"""The Stop route answers the send gate's outcome (#265).
 
 Fixture/mock evidence: the real API routes over the real send gate and the local
 database, with the local test LINE transport holding a request in flight.
@@ -24,12 +24,12 @@ from worker import create_app
 SECRET = "stop-routes-test-secret-with-at-least-32-bytes"
 NOW = "2026-09-27T13:00:00Z"
 
-ROUTES = ("/api/organizer/visits/{}/stop", "/api/visits/{}/stop")
+ROUTE = "/api/organizer/visits/{}/stop"
 
 
-@pytest.fixture(params=ROUTES, ids=["organizer", "legacy"])
-def route(request: pytest.FixtureRequest) -> str:
-    return request.param
+@pytest.fixture
+def route() -> str:
+    return ROUTE
 
 
 def organizer(database: LocalD1, gate: SystemSendGate) -> AsyncClient:
@@ -154,5 +154,5 @@ async def test_a_draft_answers_409(route: str) -> None:
 
     assert await stop(database, gate, route, created.json()["id"]) == (
         409,
-        {"error": {"code": "invalid_lifecycle_state"}},
+        {"error": {"code": "visit_action_not_allowed"}},
     )

@@ -89,6 +89,7 @@ class FakeBackend:
         self.stop_settles = True
         self.sending_interrupted = False
         self.day_over_before_stop: str | None = None
+        self.signed_in = True
 
     def open(self, page) -> None:
         page.goto(self.origin)
@@ -100,6 +101,10 @@ class FakeBackend:
         """Answer the request; `edit` may change a JSON answer before it is sent."""
         request = route.request
         path = urlsplit(request.url).path
+        if (request.method, path) == ("POST", "/auth/logout"):
+            self.signed_in = False
+            route.fulfill(status=204)
+            return
         if not path.startswith("/api/"):
             file = self.dist / (path.lstrip("/") or "index.html")
             if not file.is_file():
@@ -110,7 +115,7 @@ class FakeBackend:
             return
         body = request.post_data_json if request.post_data else None
         status, payload = self._answer_api(request.method, path, body)
-        if edit:
+        if edit and status < 400:
             edit(payload)
         route.fulfill(
             status=status, content_type="application/json", body=json.dumps(payload)
@@ -119,6 +124,8 @@ class FakeBackend:
     def _answer_api(self, method: str, path: str, body) -> tuple[int, dict]:
         if (method, path) == ("GET", "/api/healthz"):
             return 200, {"status": "ok", "mode": "deployed"}
+        if not self.signed_in:
+            return 401, {"error": {"code": "session_expired"}}
         if (method, path) == ("GET", "/api/organizer/visits"):
             return 200, {
                 "visits": self.visits,
@@ -167,7 +174,7 @@ class FakeBackend:
             if visit["state"] == "active":
                 return 200, {"state": "active"}
             if visit["state"] != "draft":
-                return 409, {"error": {"code": "invalid_lifecycle_state"}}
+                return 409, {"error": {"code": "visit_action_not_allowed"}}
             if not self.source_readable:
                 return 409, {"error": {"code": "observation_unavailable"}}
             visit["state"] = "active"
@@ -294,6 +301,10 @@ class RehearsalBackend:
     def close(self) -> None:
         if self.page is None:
             return  # never opened
+        # A test may have signed out; the cleanup below needs the session.
+        self.page.evaluate(
+            "() => fetch('/__niy006_test/organizer-session', { method: 'POST' })"
+        )
         self.settle_stop()
         for visit in self._call("GET", "/api/organizer/visits")["visits"]:
             if visit["state"] == "active":
@@ -446,7 +457,9 @@ class OrganizerPage:
         self.touch = touch
         self.sent: list[tuple[str, str]] = []
         self._poll_number = 0
-        self._failing: dict[tuple[str, str], int] = {}
+        self._failing: dict[tuple[str, str], int | None] = {}
+        # The catalog code a failing route answers with; none means a bare `{}`.
+        self._failing_codes: dict[tuple[str, str], str] = {}
         self._held: dict[tuple[str, str], list] = {}
         self._published_day: dict | None = None
         page.clock.install()
@@ -485,7 +498,17 @@ class OrganizerPage:
                 return
         for key, status in self._failing.items():
             if self._matches(key, method, path):
-                route.fulfill(status=status, content_type="application/json", body="{}")
+                if status is None:
+                    route.abort("connectionrefused")
+                else:
+                    code = self._failing_codes.get(key)
+                    route.fulfill(
+                        status=status,
+                        content_type="application/json",
+                        body="{}"
+                        if code is None
+                        else json.dumps({"error": {"code": code}}),
+                    )
                 return
         if self._published_day and path.endswith("/clinics"):
             route.fulfill(
@@ -507,8 +530,23 @@ class OrganizerPage:
             visit["poll"] = self._poll_number
 
     @contextmanager
-    def failing(self, method: str, path: str, status: int = 503):
+    def failing(
+        self, method: str, path: str, status: int = 503, code: str | None = None
+    ):
+        """Answer matching requests with `status`, and `code` when one is given."""
         self._failing[(method, path)] = status
+        if code is not None:
+            self._failing_codes[(method, path)] = code
+        try:
+            yield
+        finally:
+            del self._failing[(method, path)]
+            self._failing_codes.pop((method, path), None)
+
+    @contextmanager
+    def unreachable(self, method: str, path: str):
+        """Refuse matching requests at the connection: no response at all."""
+        self._failing[(method, path)] = None
         try:
             yield
         finally:
@@ -705,6 +743,48 @@ class OrganizerPage:
                 const box = button.getBoundingClientRect();
                 return { height: box.height, gap: hint.getBoundingClientRect().top - box.bottom };
             }""",
+        )
+
+    def overflow(self) -> dict:
+        """What the page pushes past the screen's width, from one paint.
+
+        `scroll` is how far the page can scroll sideways. `clipped` names each
+        visible control (button, link, field, summary) whose box leaves the
+        screen or a scrolling or clipping ancestor, so part of it cannot be
+        reached.
+        """
+        return self.page.evaluate(
+            """() => {
+                const root = document.documentElement;
+                const width = root.clientWidth;
+                const slack = 0.5;
+                const clipped = [];
+                const controls = document.querySelectorAll(
+                    'button, a[href], input:not([type="hidden"]), select, textarea, summary'
+                );
+                for (const control of controls) {
+                    const box = control.getBoundingClientRect();
+                    if (!box.width || !box.height) continue;
+                    let left = 0, right = width;
+                    for (let up = control.parentElement; up && up !== root; up = up.parentElement) {
+                        const style = getComputedStyle(up);
+                        if (style.overflowX === 'visible') continue;
+                        const edge = up.getBoundingClientRect();
+                        left = Math.max(left, edge.left);
+                        right = Math.min(right, edge.right);
+                    }
+                    if (box.left < left - slack || box.right > right + slack) {
+                        clipped.push({
+                            control: control.outerHTML.slice(0, 80),
+                            left: box.left,
+                            right: box.right,
+                            visibleLeft: left,
+                            visibleRight: right,
+                        });
+                    }
+                }
+                return { scroll: root.scrollWidth - width, clipped };
+            }"""
         )
 
     def is_off_screen(self, locator) -> bool:

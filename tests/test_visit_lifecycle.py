@@ -14,6 +14,7 @@ from local_d1 import LocalStore
 from next_is_you import visit_lifecycle
 from next_is_you.persistence import VisitRepository
 from next_is_you.storage import iso_utc
+from next_is_you.visit_lifecycle import RecipientRemoval
 from visit_states import (
     SEEDED_AT,
     add_draft,
@@ -341,41 +342,64 @@ async def test_a_recipient_can_be_removed_while_another_remains(state: str) -> N
     _, repository = await visit_in(state, recipient_ids=("r1", "r2"))
 
     assert visit_lifecycle.can_remove_recipient(state)
-    assert await repository.lifecycle.remove_recipient("v1", "r2")
+    assert (
+        await repository.lifecycle.remove_recipient("v1", "r2") is RecipientRemoval.DONE
+    )
 
     assert await repository.selected_recipient_ids("v1") == {"r1"}
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("state", STATES)
-async def test_removing_the_last_recipient_is_refused_and_writes_nothing(
+async def test_removing_the_last_recipient_is_not_allowed_and_writes_nothing(
     state: str,
 ) -> None:
     store, repository = await visit_in(state)
     before = stored(store)
 
-    assert not await repository.lifecycle.remove_recipient("v1", "r1")
+    assert (
+        await repository.lifecycle.remove_recipient("v1", "r1")
+        is RecipientRemoval.NOT_ALLOWED
+    )
 
     assert stored(store) == before
 
 
 @pytest.mark.asyncio
-async def test_removing_someone_not_on_the_visit_writes_nothing() -> None:
+async def test_removing_someone_not_on_the_visit_is_done_and_writes_nothing() -> None:
     store, repository = await visit_in("active", recipient_ids=("r1", "r2"))
     before = stored(store)
 
-    assert not await repository.lifecycle.remove_recipient("v1", "stranger")
+    assert (
+        await repository.lifecycle.remove_recipient("v1", "stranger")
+        is RecipientRemoval.DONE
+    )
 
     assert stored(store) == before
 
 
 @pytest.mark.asyncio
-async def test_a_refused_removal_state_writes_nothing(monkeypatch) -> None:
+async def test_removing_from_a_visit_that_is_not_there_is_not_found() -> None:
+    _, repository = await visit_in("active")
+
+    assert (
+        await repository.lifecycle.remove_recipient("unknown", "r1")
+        is RecipientRemoval.VISIT_NOT_FOUND
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_refused_removal_state_is_not_allowed_and_writes_nothing(
+    monkeypatch,
+) -> None:
     store, repository = await visit_in("active", recipient_ids=("r1", "r2"))
     before = stored(store)
     monkeypatch.setattr(visit_lifecycle, "RECIPIENT_REMOVAL_FROM", ("draft",))
 
-    assert not await repository.lifecycle.remove_recipient("v1", "r2")
+    assert (
+        await repository.lifecycle.remove_recipient("v1", "r2")
+        is RecipientRemoval.NOT_ALLOWED
+    )
 
     assert stored(store) == before
 

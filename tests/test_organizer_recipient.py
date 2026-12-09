@@ -239,6 +239,11 @@ def test_an_organizer_removing_themselves_stays_off_after_signing_in_again():
             )
             assert removed.status_code == 204
             assert _rows(store) == []
+            # Already off the list is done too, not an error.
+            again = await http.post(
+                f"/api/organizer/recipients/{row['id']}/withdraw", headers=csrf(http)
+            )
+            assert again.status_code == 204
 
             assert (await _sign_in(http)).status_code == 303
             assert _rows(store) == []

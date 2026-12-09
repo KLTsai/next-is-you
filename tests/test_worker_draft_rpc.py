@@ -186,7 +186,7 @@ def test_wrangler_draft_save_crosses_real_worker_durable_object_binding(tmp_path
                 authorized,
                 edited,
                 409,
-                "invalid_lifecycle_state",
+                "visit_action_not_allowed",
                 "niy024-local-active",
             ),
         ]

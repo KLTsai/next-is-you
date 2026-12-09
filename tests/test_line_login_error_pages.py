@@ -242,8 +242,8 @@ def test_api_routes_keep_their_json_error_bodies():
         async with client_for(make_app(LocalStore())) as http:
             set_session(http, "line-organizer", "organizer")
             response = await http.post("/api/organizer/invitations", headers=csrf(http))
-        assert response.status_code == 422
+        assert response.status_code == 400
         assert response.headers["content-type"].startswith("application/json")
-        assert "detail" in response.json() or "error" in response.json()
+        assert response.json() == {"error": {"code": "invalid_request"}}
 
     run(scenario())

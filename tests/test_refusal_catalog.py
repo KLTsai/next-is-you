@@ -26,9 +26,14 @@ from next_is_you.refusal_catalog import (
     END_REASONS,
     START_REFUSAL_CODES,
     SOURCE_READ_REASONS,
-    RefusalCode,
 )
-from start_refusal_cases import START_REFUSAL_CASES
+from next_is_you.request_errors import (
+    ACCESS_REFUSAL_ERRORS,
+    REQUEST_ERROR_STATUSES,
+    status_of,
+)
+from next_is_you.access import Refusal
+from start_refusal_cases import START_REFUSAL_CASES, START_REQUEST_ERRORS
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -56,8 +61,27 @@ def frontend_text_codes() -> set[str]:
     return set(codes)
 
 
+def frontend_only_codes() -> set[str]:
+    node = shutil.which("node")
+    assert node, "node is required to read the frontend text map"
+    script = (
+        "import { FRONTEND_ONLY_CODES } from './frontend/src/refusal-texts.js';"
+        "console.log(JSON.stringify(FRONTEND_ONLY_CODES));"
+    )
+    result = subprocess.run(
+        [node, "--input-type=module", "-e", script],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return set(json.loads(result.stdout))
+
+
 def backend_codes() -> set[str]:
-    codes = set(START_REFUSAL_CODES) | set(ATTENTION_REASONS)
+    codes = (
+        set(START_REFUSAL_CODES) | set(ATTENTION_REASONS) | set(REQUEST_ERROR_STATUSES)
+    )
     assert codes, "the backend catalog is empty; the comparison would pass vacuously"
     return codes
 
@@ -68,7 +92,12 @@ def test_every_backend_code_has_a_frontend_text():
 
 
 def test_every_frontend_text_has_a_backend_code_or_a_listed_exception():
-    unreached = frontend_text_codes() - backend_codes() - KNOWN_UNREACHED_TEXTS
+    unreached = (
+        frontend_text_codes()
+        - backend_codes()
+        - KNOWN_UNREACHED_TEXTS
+        - frontend_only_codes()
+    )
     assert not unreached, f"frontend texts no backend code reaches: {sorted(unreached)}"
 
 
@@ -91,18 +120,44 @@ def test_catalog_has_no_overlap_between_refusals_and_attention_reasons():
     assert not set(START_REFUSAL_CODES) & set(ATTENTION_REASONS)
 
 
-# Captain-only 403s (#238): codes of their own, outside the Start refusals,
-# with no frontend text until #143 adds them.
-CAPTAIN_ONLY_CODES = {RefusalCode.NOT_CAPTAIN, RefusalCode.CAPTAIN_NOT_CONFIGURED}
-
-
-def test_captain_only_codes_are_not_start_refusals():
-    assert not CAPTAIN_ONLY_CODES & set(START_REFUSAL_CODES)
-
-
-@pytest.mark.parametrize("code", sorted(set(RefusalCode) - CAPTAIN_ONLY_CODES))
+@pytest.mark.parametrize("code", sorted(START_REFUSAL_CODES))
 def test_each_start_refusal_has_an_http_status(code):
-    assert START_REFUSAL_CODES[code] in {409, 503, 404}
+    assert START_REFUSAL_CODES[code] in {409, 503}
+
+
+@pytest.mark.parametrize("code", sorted(REQUEST_ERROR_STATUSES))
+def test_each_request_error_has_an_http_status_and_the_helper_finds_it(code):
+    assert REQUEST_ERROR_STATUSES[code] in {400, 401, 403, 404, 409, 503}
+    assert status_of(code) == REQUEST_ERROR_STATUSES[code]
+
+
+def test_the_status_lookup_still_finds_every_start_refusal_and_refuses_unknown_codes():
+    assert status_of("another_visit_running") == 409
+    assert status_of("service_unavailable") == 503
+    assert status_of("visit_not_found") == 404
+    assert status_of("visit_action_not_allowed") == 409
+    assert status_of("send_resume_refused") == 409
+    with pytest.raises(KeyError):
+        status_of("invalid_lifecycle_state")
+    with pytest.raises(KeyError):
+        status_of("not_a_catalog_code")
+
+
+def test_every_access_refusal_maps_to_a_catalog_code():
+    assert set(ACCESS_REFUSAL_ERRORS) == set(Refusal)
+    for code in ACCESS_REFUSAL_ERRORS.values():
+        status_of(code)
+
+
+def test_the_three_403_refusals_map_to_three_codes():
+    causes = (
+        Refusal.NOT_ALLOWED,
+        Refusal.CSRF_REJECTED,
+        Refusal.NOT_AN_ACTIVE_RECIPIENT,
+    )
+    codes = {ACCESS_REFUSAL_ERRORS[cause] for cause in causes}
+    assert len(codes) == 3
+    assert {status_of(code) for code in codes} == {403}
 
 
 def test_every_attention_reason_has_exactly_one_browser_journey_case():
@@ -111,13 +166,22 @@ def test_every_attention_reason_has_exactly_one_browser_journey_case():
     assert cases == sorted(ATTENTION_REASONS)
 
 
-def test_every_start_refusal_has_exactly_one_browser_journey_case():
-    """test_start_refusal_journeys.py runs one journey per case (#146)."""
+def test_every_start_answer_has_exactly_one_browser_journey_case():
+    """test_start_refusal_journeys.py runs one journey per case (#146, #429).
+
+    Start looks codes up in both kinds: every Start refusal, and the request
+    errors a Start can answer.
+    """
     cases = sorted(case.code for case in START_REFUSAL_CASES)
-    assert cases == sorted(START_REFUSAL_CODES), (
-        f"codes without a case: {sorted(set(START_REFUSAL_CODES) - set(cases))}; "
-        f"cases without a code: {sorted(set(cases) - set(START_REFUSAL_CODES))}"
+    answers = set(START_REFUSAL_CODES) | START_REQUEST_ERRORS
+    assert cases == sorted(answers), (
+        f"codes without a case: {sorted(answers - set(cases))}; "
+        f"cases without a code: {sorted(set(cases) - answers)}"
     )
+
+
+def test_the_request_errors_start_answers_are_request_errors():
+    assert START_REQUEST_ERRORS <= set(REQUEST_ERROR_STATUSES)
 
 
 def frontend_source_read_text_codes() -> set[str]:
@@ -191,16 +255,94 @@ def test_the_lifecycle_ends_visits_only_with_catalog_end_reasons():
     assert {visit_lifecycle.ORGANIZER_STOPPED, visit_lifecycle.DAY_OVER} <= END_REASONS
 
 
-def test_no_code_name_is_in_two_catalog_kinds():
-    kinds = {
-        "start refusal": set(START_REFUSAL_CODES),
-        "captain-only": {str(code) for code in RefusalCode} - set(START_REFUSAL_CODES),
-        "attention reason": set(ATTENTION_REASONS),
-        "source-read reason": set(SOURCE_READ_REASONS),
-        "end reason": set(END_REASONS),
-    }
+def catalog_problems(
+    kinds: dict[str, set[str]],
+    request_errors: set[str],
+    frontend_texts: set[str],
+    frontend_only: set[str],
+) -> list[str]:
+    """What is wrong with the catalog and the frontend text map, one line each."""
+    problems = []
     names = list(kinds)
     for i, first in enumerate(names):
         for second in names[i + 1 :]:
             shared = kinds[first] & kinds[second]
-            assert not shared, f"{sorted(shared)} is in both {first} and {second}"
+            if shared:
+                problems.append(f"{sorted(shared)} is in both {first} and {second}")
+    backend = set().union(*kinds.values())
+    missing = request_errors - frontend_texts
+    if missing:
+        problems.append(f"request errors without a frontend text: {sorted(missing)}")
+    textless = frontend_only - frontend_texts
+    if textless:
+        problems.append(
+            f"frontend-only codes without a frontend text: {sorted(textless)}"
+        )
+    clash = frontend_only & backend
+    if clash:
+        problems.append(f"frontend-only codes that are backend codes: {sorted(clash)}")
+    return problems
+
+
+def catalog_kinds() -> dict[str, set[str]]:
+    return {
+        "start refusal": set(START_REFUSAL_CODES),
+        "request error": {str(code) for code in REQUEST_ERROR_STATUSES},
+        "attention reason": set(ATTENTION_REASONS),
+        "source-read reason": set(SOURCE_READ_REASONS),
+        "end reason": set(END_REASONS),
+    }
+
+
+def test_the_catalog_has_no_problem():
+    assert (
+        catalog_problems(
+            catalog_kinds(),
+            catalog_kinds()["request error"],
+            frontend_text_codes(),
+            frontend_only_codes(),
+        )
+        == []
+    )
+
+
+def test_the_catalog_check_fails_when_a_request_error_has_no_frontend_text():
+    kinds = catalog_kinds() | {"request error": {"session_expired", "brand_new_error"}}
+    problems = catalog_problems(
+        kinds, kinds["request error"], frontend_text_codes(), frontend_only_codes()
+    )
+    assert problems == ["request errors without a frontend text: ['brand_new_error']"]
+
+
+def test_the_catalog_check_fails_when_a_frontend_only_code_equals_a_backend_code():
+    problems = catalog_problems(
+        catalog_kinds(),
+        set(),
+        frontend_text_codes(),
+        frontend_only_codes() | {"session_expired"},
+    )
+    assert problems == [
+        "frontend-only codes that are backend codes: ['session_expired']"
+    ]
+
+
+def test_the_catalog_check_fails_when_a_frontend_only_code_has_no_text():
+    problems = catalog_problems(
+        catalog_kinds(),
+        set(),
+        frontend_text_codes(),
+        frontend_only_codes() | {"brand_new_unreachable"},
+    )
+    assert problems == [
+        "frontend-only codes without a frontend text: ['brand_new_unreachable']"
+    ]
+
+
+def test_the_catalog_check_fails_when_a_code_is_in_two_kinds():
+    kinds = catalog_kinds() | {"end reason": {"day_over", "session_expired"}}
+    problems = catalog_problems(kinds, set(), frontend_text_codes(), set())
+    assert problems == ["['session_expired'] is in both request error and end reason"]
+
+
+def test_service_unreachable_is_the_one_frontend_only_code():
+    assert frontend_only_codes() == {"service_unreachable"}

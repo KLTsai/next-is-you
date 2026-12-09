@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from enum import StrEnum
 
 from next_is_you.recipient_lifecycle import may_receive
 from next_is_you.refusal_catalog import EndReason
@@ -46,6 +47,19 @@ RECIPIENT_REMOVAL_FROM = STATES
 
 # How long a visit's data is kept after it ends, or a draft after its day ends.
 RETENTION = timedelta(hours=48)
+
+
+class RecipientRemoval(StrEnum):
+    """What taking a recipient off a visit came to.
+
+    A recipient who is not on the visit is `DONE`: the person is off it, which is
+    all the organizer asked for. The route decides what each outcome answers.
+    """
+
+    DONE = "done"
+    VISIT_NOT_FOUND = "visit_not_found"
+    # The visit's state does not allow it, or the person is its last recipient.
+    NOT_ALLOWED = "not_allowed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,7 +240,9 @@ class VisitLifecycle:
         changes = await self._store.batch([stmt for step in steps for stmt in step])
         return sum(changes[::width])
 
-    async def remove_recipient(self, visit_id: str, recipient_id: str) -> bool:
+    async def remove_recipient(
+        self, visit_id: str, recipient_id: str
+    ) -> RecipientRemoval:
         """Take a recipient off a visit; the last one cannot be removed."""
         changes = await self._store.execute(
             Statement(
@@ -244,7 +260,25 @@ class VisitLifecycle:
                 (visit_id, recipient_id, visit_id),
             )
         )
-        return changes == 1
+        if changes == 1:
+            return RecipientRemoval.DONE
+        # Nothing was deleted: the visit or the person is not there, or the
+        # visit refuses it.
+        rows = await self._store.fetch_all(
+            Statement(
+                """SELECT EXISTS (
+                    SELECT 1 FROM visit_recipients
+                    WHERE visit_id = visits.id AND recipient_id = ?
+                ) AS on_visit
+                FROM visits WHERE id = ?""",
+                (recipient_id, visit_id),
+            )
+        )
+        if not rows:
+            return RecipientRemoval.VISIT_NOT_FOUND
+        if not rows[0]["on_visit"]:
+            return RecipientRemoval.DONE
+        return RecipientRemoval.NOT_ALLOWED
 
     async def delete_expired_drafts(self, now: datetime) -> int:
         """Drafts past their expiry, with their messages."""

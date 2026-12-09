@@ -9,6 +9,7 @@ import {
   listRecipients,
   listVisits,
   removeVisitRecipient,
+  signOut,
   startVisit,
   stepScheduleRead,
   stopVisit,
@@ -34,6 +35,7 @@ import {
   unpublishedDayNotice,
 } from "./schedule-window.js";
 import { REFUSAL_TEXTS, SESSION_NAMES as sessionNames, SOURCE_READ_TEXTS, startRefusalMessage as scheduleStartRefusalMessage, visitErrorMessage } from "./refusal-texts.js";
+import { endsSession, errorText, pickerFailure } from "./organizer-errors.js";
 import { withScheduleRead } from "./schedule-read.js";
 
 const app = document.querySelector<HTMLElement>("#app");
@@ -81,6 +83,9 @@ let draftsCollapsed = true;
 let invitationUrl: string | null = null;
 let invitationCreating = false;
 let invitationError = "";
+let signingOut = false;
+// What the last failed action says, in the warning style; the next action clears it.
+let actionError = "";
 let copyFeedback = "";
 const pendingMemberWithdrawals = new Set<string>();
 
@@ -144,18 +149,43 @@ function formatCheckedAt(value: string | null | undefined): string {
   }).format(checkedAt);
 }
 
-function errorText(error: unknown): string {
-  if (!(error instanceof OrganizerApiError)) return "連線失敗，請確認服務後重試。";
-  // Start refusal texts live in the one map in refusal-texts.js; these two codes
-  // come from the setup endpoints, not from Start.
-  const labels: Record<string, string> = {
-    invalid_request: "資料不完整或格式不正確，請檢查後再試。",
-    hospital_unsupported: "這家醫院目前無法設定叫號追蹤，請改選其他醫院。",
-  };
-  if (error.status === 401 || error.status === 403) return "登入已失效或目前帳號沒有管理權限。";
-  const refusalText = visitErrorMessage(error.code, { visitDate: error.visitDate });
-  if (refusalText) return refusalText;
-  return labels[error.code] || "操作未完成，請重新載入後再試。";
+// A lapsed sign-in, or a LINE account that is not an organizer: nothing on the
+// dashboard can work, so the page goes back to the login screen with the reason
+// beside the LINE login button. What was typed and not saved is dropped; saved
+// drafts live on the server and are listed again after the next sign-in.
+function endSessionOnAccessError(error: unknown): boolean {
+  if (!endsSession(error)) return false;
+  showLoginScreen(errorText(error));
+  return true;
+}
+
+// A sign-out that failed with no catalog text: still signed in, so say to try again.
+const SIGN_OUT_NOT_FINISHED = "登出未完成，請再按一次登出。";
+
+// Show a failed action in the warning style, where the organizer reads it as
+// a failure; the success banner (`message`) never carries one. An access error
+// ends the session instead. `fallback` is the sentence for an answer with no
+// catalog text, naming the next step of the action that failed.
+function reportFailure(error: unknown, fallback?: string): void {
+  if (!endSessionOnAccessError(error)) actionError = errorText(error, fallback);
+}
+
+// Back to the login screen, dropping what only a signed-in page holds. `reason`
+// is the text beside the LINE login button; a sign-out the organizer asked for
+// needs none.
+function showLoginScreen(reason: string): void {
+  authorized = false;
+  message = reason;
+  editing = null;
+  formValues = null;
+  initialPatientNumber = null;
+  formErrors = {};
+  memberLabelDraft = "";
+  invitationUrl = null;
+  invitationError = "";
+  actionError = "";
+  recipients = [];
+  visits = [];
 }
 
 function startFailureText(error: unknown, item: OrganizerVisit): string {
@@ -325,6 +355,10 @@ function clinicSectionMarkup(
     );
   }
 
+  if (useRoster && rosterReady && roster?.failure_text) {
+    return `<div class="inline-state inline-error picker-unreachable" role="alert"><p>${escapeHtml(roster.failure_text)}</p><button class="secondary-button" id="retry-clinics" type="button">再試一次</button></div>`;
+  }
+
   // Manual entry: a day the hospital has not published, past date (defensive),
   // a held or unavailable roster, or a current-number-only source. Reuse the
   // per-hospital source link and show a live parse preview so the user can
@@ -435,7 +469,8 @@ function formMarkup(): string {
   const rosterPending = Boolean(entry) && capability === "full_schedule" && Boolean(selectedDept) && Boolean(selectedDate)
     && selectedDate >= todayTaipei()
     && !(roster !== null && rosterKey === selectionKey(selectedHospital, selectedDept, selectedDate));
-  const submitDisabled = formSaving || rosterPending || !entry || capability === "unsupported" || hospitals.length === 0;
+  const rosterFailed = roster !== null && Boolean(roster.failure_text) && rosterKey === selectionKey(selectedHospital, selectedDept, selectedDate);
+  const submitDisabled = formSaving || rosterPending || rosterFailed || !entry || capability === "unsupported" || hospitals.length === 0;
 
   return `<section class="panel" aria-labelledby="setup-heading">
     <div class="panel-heading"><div><p class="eyebrow">草稿設定</p><h2 id="setup-heading">${formTitle}</h2></div><span class="step-count">${item ? formatVisitState(item.state) : "新草稿"}</span></div>
@@ -482,6 +517,7 @@ function attentionNotice(item: OrganizerVisit): string {
 // The next action makes the last one's outcome old news.
 function clearActionOutcome(): void {
   message = "";
+  actionError = "";
   departedStartFailure = null;
 }
 
@@ -677,7 +713,8 @@ function renderDashboard(preserveCurrentForm = true): void {
   }
   const { drafts, reminders, reminderCount } = projectDashboardVisits(visits);
   const fieldFocus = captureFieldFocus();
-  app.innerHTML = `<div class="dashboard-top"><h1>叫號追蹤</h1><button class="secondary-button refresh-button" id="refresh" type="button" ${loading ? "disabled" : ""}>重新整理</button></div>
+  app.innerHTML = `<div class="dashboard-top"><h1>叫號追蹤</h1><div class="dashboard-actions"><button class="secondary-button refresh-button" id="refresh" type="button" ${loading ? "disabled" : ""}>重新整理</button><button class="secondary-button sign-out-button" id="sign-out" type="button" ${signingOut ? "disabled" : ""}>${signingOut ? "登出中…" : "登出"}</button></div></div>
+    ${actionError ? `<p class="message message-warning" role="alert">${escapeHtml(actionError)}</p>` : ""}
     ${message ? `<p class="message" role="status">${escapeHtml(message)}</p>` : ""}
     ${refreshWarning ? `<p class="message message-warning" role="status">${escapeHtml(refreshWarning)}</p>` : ""}
     ${membersPanel()}
@@ -710,9 +747,7 @@ async function pollVisits(): Promise<{ stopping: boolean; interrupted: boolean }
     pausedServices = projection.paused_services ?? [];
     refreshWarning = "";
   } catch (error) {
-    if (error instanceof OrganizerApiError && (error.status === 401 || error.status === 403)) {
-      authorized = false;
-      message = "請登入已授權的設定者帳號。";
+    if (endSessionOnAccessError(error)) {
       renderDashboard();
       // Signed out: nothing is left to poll for.
       return { stopping: false, interrupted: false };
@@ -752,8 +787,16 @@ async function maybeFetchRoster(): Promise<void> {
       ask: (scheduleRead) => listClinics(hospital, department, date, { scheduleRead }),
       step: (target, signal) => stepScheduleRead(target, { signal }),
     });
-  } catch {
-    roster = { available: false, reason: "no_observation", clinics: [] };
+  } catch (error) {
+    if (endSessionOnAccessError(error)) {
+      rosterLoading = false;
+      renderDashboard();
+      return;
+    }
+    // Our own service failed: say how. The hospital had no say, and saving
+    // would fail too, so there is no manual-entry fallback (#431).
+    const failure = pickerFailure(error);
+    roster = { available: false, reason: failure.reason, clinics: [], failure_text: failure.text };
   }
   rosterKey = key;
   rosterLoading = false;
@@ -782,9 +825,8 @@ async function loadDashboard(preserveSaveConfirmation = false): Promise<void> {
     authorized = true;
     refreshWarning = "";
   } catch (error) {
-    if (error instanceof OrganizerApiError && (error.status === 401 || error.status === 403)) {
-      authorized = false;
-      message = "請登入已授權的設定者帳號。";
+    if (endSessionOnAccessError(error)) {
+      // The login screen shows the reason.
     } else {
       serviceStatus.textContent = "服務不可用";
       serviceStatus.className = "status status-pending";
@@ -888,7 +930,7 @@ function bindActions(): void {
       invitationUrl = result.invitation_url;
       memberLabelDraft = "";
     } catch (error) {
-      invitationError = errorText(error);
+      if (!endSessionOnAccessError(error)) invitationError = errorText(error);
     } finally {
       invitationCreating = false;
       renderDashboard();
@@ -918,7 +960,7 @@ function bindActions(): void {
       await withdrawMember(id);
       message = "已從通知名單移除。";
     } catch (error) {
-      message = errorText(error);
+      reportFailure(error);
     } finally {
       pendingMemberWithdrawals.delete(id);
       await loadDashboard();
@@ -929,10 +971,34 @@ function bindActions(): void {
     renderDashboard();
     document.querySelector<HTMLButtonElement>("[data-drafts-toggle]")?.focus();
   });
+  document.querySelector<HTMLButtonElement>("#sign-out")?.addEventListener("click", async () => {
+    if (signingOut) return;
+    signingOut = true;
+    clearActionOutcome();
+    renderDashboard();
+    try {
+      await signOut();
+      showLoginScreen("");
+      // Signed out: nothing is left to poll for.
+      visitsPoller.answered({ stopping: false, interrupted: false });
+    } catch (error) {
+      // Still signed in, so the page stays as it was and says what went wrong.
+      reportFailure(error, SIGN_OUT_NOT_FINISHED);
+    } finally {
+      signingOut = false;
+      renderDashboard();
+    }
+  });
   document.querySelector<HTMLButtonElement>("#refresh")?.addEventListener("click", () => {
     clearActionOutcome();
     refreshWarning = "";
     void loadDashboard();
+  });
+  document.querySelector<HTMLButtonElement>("#retry-clinics")?.addEventListener("click", () => {
+    rememberFormValues();
+    roster = null;
+    rosterKey = "";
+    renderDashboard(false);
   });
   document.querySelector<HTMLButtonElement>("#cancel-edit")?.addEventListener("click", () => {
     editing = null;
@@ -1018,7 +1084,7 @@ function bindActions(): void {
       renderDashboard(false);
     } catch (error) {
       formSaving = false;
-      message = errorText(error);
+      reportFailure(error);
       renderDashboard();
     }
   });
@@ -1037,7 +1103,7 @@ function bindActions(): void {
       renderDashboard(false);
       document.querySelector("#setup-heading")?.scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (error) {
-      message = errorText(error);
+      reportFailure(error);
       renderDashboard();
     }
   }));
@@ -1094,7 +1160,7 @@ function bindActions(): void {
       ended = result.state === "ended";
       if (!ended) message = "停止請求已送出，正在等候關閉確認。";
     } catch (error) {
-      message = errorText(error);
+      reportFailure(error);
     } finally {
       pendingStops.delete(id);
       visitsPoller.stopPressed();
@@ -1123,7 +1189,7 @@ function bindActions(): void {
       await removeVisitRecipient(visitId, recipientId);
       message = "已移除通知對象。";
     } catch (error) {
-      message = errorText(error);
+      reportFailure(error);
     } finally {
       pendingRecipientRemovals.delete(removalKey);
       await loadDashboard();

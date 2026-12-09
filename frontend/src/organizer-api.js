@@ -90,7 +90,7 @@ export function stopVisit(id, options = {}) {
 }
 
 export function removeVisitRecipient(visitId, recipientId, options = {}) {
-  return request(`/api/visits/${encodeURIComponent(visitId)}/recipients/${encodeURIComponent(recipientId)}`, {
+  return request(`/api/organizer/visits/${encodeURIComponent(visitId)}/recipients/${encodeURIComponent(recipientId)}`, {
     ...options,
     method: "DELETE",
   });
@@ -102,4 +102,10 @@ export function createInvitation(memberLabel, options = {}) {
 
 export function withdrawMember(recipientId, options = {}) {
   return request(`/api/organizer/recipients/${encodeURIComponent(recipientId)}/withdraw`, { ...options, method: "POST" });
+}
+
+// Ends the organizer's own session (the backend clears both cookies). A refusal
+// carries the request error code the page words, like any other call.
+export function signOut(options = {}) {
+  return request("/auth/logout", { ...options, method: "POST" });
 }

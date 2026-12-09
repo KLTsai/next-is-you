@@ -36,7 +36,7 @@ async def test_a_refused_stop_answers_a_plain_string_code():
 
     answer = await gate.stop_visit("v1", NOW)
 
-    assert answer == "invalid_lifecycle_state"
+    assert answer == "visit_action_not_allowed"
     assert type(answer) is str
 
 

@@ -19,6 +19,7 @@ from next_is_you.domain import ClinicSession
 from next_is_you.identity import IdentityRepository
 from next_is_you.persistence import VisitRepository
 from next_is_you.send_gate import SystemSendGate
+from next_is_you.visit_lifecycle import RecipientRemoval
 from ntuh_reader_support import (
     SCHEDULE_FIRST_VISIT,
     FakeSource,
@@ -85,7 +86,7 @@ async def visit_in(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("changed", [False, True])
-async def test_the_gate_and_the_stop_routes_follow_the_stop_rule(
+async def test_the_gate_and_the_stop_route_follow_the_stop_rule(
     monkeypatch, changed: bool
 ) -> None:
     database, gate, _ = await visit_in("ended")
@@ -94,13 +95,13 @@ async def test_the_gate_and_the_stop_routes_follow_the_stop_rule(
         monkeypatch.setattr(visit_lifecycle, "STOP_ACCEPTS", ("active", "stopping"))
 
     from_gate = await gate.stop_visit("v1", BEFORE_CUTOFF)
-    answers = [
-        await http.post(path, headers=headers)
-        for path in ("/api/organizer/visits/v1/stop", "/api/visits/v1/stop")
-    ]
+    answer = await http.post("/api/organizer/visits/v1/stop", headers=headers)
 
-    assert from_gate == ("invalid_lifecycle_state" if changed else "ended")
-    assert [answer.status_code for answer in answers] == [409 if changed else 200] * 2
+    assert from_gate == ("visit_action_not_allowed" if changed else "ended")
+    assert answer.status_code == (409 if changed else 200)
+
+
+REMOVAL = "/api/organizer/visits/v1/recipients/r2"
 
 
 @pytest.mark.asyncio
@@ -115,10 +116,113 @@ async def test_the_gate_and_the_removal_route_follow_the_removal_rule(
         monkeypatch.setattr(visit_lifecycle, "RECIPIENT_REMOVAL_FROM", ("draft",))
 
     from_gate = await gate.remove_visit_recipient("v1", "r2", BEFORE_CUTOFF)
-    answer = await http.delete("/api/visits/v1/recipients/r2", headers=headers)
+    answer = await http.delete(REMOVAL, headers=headers)
 
-    assert from_gate is not changed
-    assert answer.status_code == (404 if changed else 204)
+    assert from_gate is (
+        RecipientRemoval.NOT_ALLOWED if changed else RecipientRemoval.DONE
+    )
+    assert (answer.status_code, answer.content) == (
+        (409, answer.content) if changed else (204, b"")
+    )
+    if changed:
+        assert answer.json() == {"error": {"code": "visit_action_not_allowed"}}
+
+
+@pytest.mark.asyncio
+async def test_removing_a_recipient_at_the_organizer_path_takes_them_off_the_visit() -> (
+    None
+):
+    database, gate, repository = await visit_in("active")
+    http, headers = await organizer(database, gate)
+
+    answer = await http.delete(REMOVAL, headers=headers)
+
+    assert answer.status_code == 204
+    assert await repository.selected_recipient_ids("v1") == {"r1"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", visit_lifecycle.STATES)
+async def test_removing_a_recipient_twice_answers_done_both_times(state: str) -> None:
+    database, gate, repository = await visit_in(state)
+    http, headers = await organizer(database, gate)
+
+    first = await http.delete(REMOVAL, headers=headers)
+    again = await http.delete(REMOVAL, headers=headers)
+
+    assert (first.status_code, again.status_code) == (204, 204)
+    assert await repository.selected_recipient_ids("v1") == {"r1"}
+
+
+@pytest.mark.asyncio
+async def test_removing_someone_who_was_never_on_the_visit_answers_done() -> None:
+    database, gate, repository = await visit_in("active")
+    http, headers = await organizer(database, gate)
+
+    answer = await http.delete(
+        "/api/organizer/visits/v1/recipients/stranger", headers=headers
+    )
+
+    assert answer.status_code == 204
+    assert await repository.selected_recipient_ids("v1") == {"r1", "r2"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", visit_lifecycle.STATES)
+async def test_removing_the_last_recipient_answers_visit_action_not_allowed(
+    state: str,
+) -> None:
+    database, gate, repository = await visit_in(state)
+    http, headers = await organizer(database, gate)
+    assert (await http.delete(REMOVAL, headers=headers)).status_code == 204
+
+    answer = await http.delete(
+        "/api/organizer/visits/v1/recipients/r1", headers=headers
+    )
+
+    assert (answer.status_code, answer.json()) == (
+        409,
+        {"error": {"code": "visit_action_not_allowed"}},
+    )
+    assert await repository.selected_recipient_ids("v1") == {"r1"}
+
+
+@pytest.mark.asyncio
+async def test_removing_from_an_unknown_visit_answers_visit_not_found() -> None:
+    database, gate, _ = await visit_in("active")
+    http, headers = await organizer(database, gate)
+
+    answer = await http.delete(
+        "/api/organizer/visits/unknown/recipients/r1", headers=headers
+    )
+
+    assert (answer.status_code, answer.json()) == (
+        404,
+        {"error": {"code": "visit_not_found"}},
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/api/visits/v1/stop"),
+        ("POST", "/api/visits/v1/recipients/r2"),
+        ("DELETE", "/api/visits/v1/recipients/r2"),
+    ],
+)
+async def test_the_legacy_visit_routes_are_gone(method: str, path: str) -> None:
+    database, gate, repository = await visit_in("active")
+    http, headers = await organizer(database, gate)
+
+    answer = await http.request(method, path, headers=headers)
+
+    assert answer.status_code == 404
+    assert await repository.selected_recipient_ids("v1") == {"r1", "r2"}
+    listed = await http.get("/api/organizer/visits", headers=headers)
+    assert [(v["id"], v["state"]) for v in listed.json()["visits"]] == [
+        ("v1", "active")
+    ]
 
 
 @pytest.mark.asyncio
@@ -205,7 +309,7 @@ async def test_the_gate_follows_the_start_rule(monkeypatch, changed: bool) -> No
     result = await gate.start_visit("v1", BEFORE_CUTOFF)
 
     assert result == (
-        {"error": "invalid_lifecycle_state"} if changed else {"state": "active"}
+        {"error": "visit_action_not_allowed"} if changed else {"state": "active"}
     )
 
 

@@ -58,10 +58,51 @@ export const SOURCE_READ_TEXTS = Object.freeze({
   clinic_not_started: "還沒開始叫號",
 });
 
+// Codes only the frontend raises: our own service could not be reached, so no
+// response carries a code. The catalog test leaves them out of "every text has
+// a backend code" and fails when one equals a backend code, or has no text here.
+export const SERVICE_UNREACHABLE = "service_unreachable";
+export const FRONTEND_ONLY_CODES = Object.freeze([SERVICE_UNREACHABLE]);
+
 export const REFUSAL_TEXTS = Object.freeze({
+  // Request errors: any organizer API call can answer with these.
+  login_not_configured: { text: "登入服務尚未設定，請聯絡服務負責人。", action: "contact_captain" },
+  session_expired: { text: "登入已過期，請重新登入。", action: "sign_in_again" },
+  not_an_organizer: {
+    text: "這個 LINE 帳號不是設定者，請聯絡服務負責人。",
+    action: "contact_captain",
+  },
+  page_expired: { text: "頁面已過期，請重新載入。", action: "reload" },
+  not_an_active_recipient: {
+    text: "這個 LINE 帳號不在通知名單上，請聯絡設定者。",
+    action: "contact_organizer",
+  },
+  invalid_request: { text: "資料不完整或格式不正確，請檢查後再試。", action: "check_input" },
+  hospital_unsupported: {
+    text: "這家醫院目前無法設定叫號追蹤，請改選其他醫院。",
+    action: "pick_again",
+  },
+  not_captain: {
+    text: "只有服務負責人可以暫停或恢復發送 LINE 通知。",
+    action: "contact_captain",
+  },
+  captain_not_configured: {
+    text: "尚未設定服務負責人，目前沒有人可以暫停或恢復發送 LINE 通知。",
+    action: "contact_captain",
+  },
   service_unavailable: { text: "目前無法使用提醒服務。", action: "retry_later" },
+  // Frontend-only (FRONTEND_ONLY_CODES): the request got no response at all.
+  [SERVICE_UNREACHABLE]: { text: "連不到叫號追蹤服務，請稍後再試。", action: "retry_later" },
   visit_not_found: { text: "找不到這筆追蹤，請重新載入。", action: "reload" },
-  invalid_lifecycle_state: { text: "這筆追蹤的狀態已變更，請重新載入。", action: "reload" },
+  visit_action_not_allowed: {
+    text: "這筆追蹤的狀態已經變了，請重新載入看最新狀態。",
+    action: "reload",
+  },
+  // Invented wording (#429); #241 shows it when resuming sending fails.
+  send_resume_refused: {
+    text: "還不能恢復發送，暫停的原因仍然存在。",
+    action: "retry_later",
+  },
   another_visit_running: {
     text: "目前已有一筆追蹤在進行中，請先停止它再開始這一筆。",
     action: "stop_running_visit",

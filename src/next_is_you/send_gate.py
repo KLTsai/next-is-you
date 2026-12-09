@@ -21,6 +21,7 @@ from next_is_you.visit_lifecycle import (
     ACTIVE,
     ENDED,
     STOPPING,
+    RecipientRemoval,
     can_start,
     can_stop,
     start_already_done,
@@ -65,6 +66,7 @@ from next_is_you.refusal_catalog import (
     SourceReadStatus,
 )
 from next_is_you.read_verdict import judge_read, judged_read
+from next_is_you.request_errors import RequestError, catalog_code
 from next_is_you.reminder_decision import after_start_read, decide_reminders
 from next_is_you import schedule_wire as wire
 from next_is_you.schedule_check import ScheduleCheck, ScheduleReaders
@@ -235,7 +237,7 @@ class SystemSendGate(_DurableObjectBase):
         answer = await self._stop_visit(visit_id, _datetime(now))
         if answer is None or answer in {STOPPING, ENDED}:
             return answer
-        return RefusalCode(answer).value
+        return catalog_code(answer)
 
     async def _stop_visit(self, visit_id: str, timestamp: datetime) -> str | None:
         async with self._stop_transition_lock:
@@ -259,7 +261,7 @@ class SystemSendGate(_DurableObjectBase):
             if visit is None:
                 return None
             if not can_stop(visit["state"]):
-                return RefusalCode.INVALID_LIFECYCLE_STATE
+                return RequestError.VISIT_ACTION_NOT_ALLOWED
             state = await repository.lifecycle.stop(visit_id, timestamp)
             await self._save_ledger()
             return state
@@ -305,12 +307,6 @@ class SystemSendGate(_DurableObjectBase):
             now=_datetime(str(request["now"])),
         )
 
-    async def add_visit_recipient(
-        self, visit_id: str, recipient_id: str, now: datetime
-    ) -> bool:
-        async with self._lock:
-            return await self._repository().add_recipient(visit_id, recipient_id, now)
-
     async def start_visit(
         self, visit_id: str, now: str | None = None, schedule_read: str = ""
     ) -> dict[str, Any]:
@@ -347,7 +343,7 @@ class SystemSendGate(_DurableObjectBase):
         if result.get("state") == ACTIVE:
             await self._set_alarm(timestamp + ACTIVE_ALARM_DELAY, only_if_earlier=True)
         if "error" in result:
-            result["error"] = RefusalCode(result["error"]).value
+            result["error"] = catalog_code(result["error"])
         return result
 
     async def _start_visit(
@@ -357,11 +353,11 @@ class SystemSendGate(_DurableObjectBase):
             repository = self._step_repository()
             visit = await repository.get_visit(visit_id)
             if visit is None:
-                return {"error": RefusalCode.VISIT_NOT_FOUND}
+                return {"error": RequestError.VISIT_NOT_FOUND}
             if start_already_done(visit["state"]):
                 return {"state": ACTIVE}
             if not can_start(visit["state"]):
-                return {"error": RefusalCode.INVALID_LIFECYCLE_STATE}
+                return {"error": RequestError.VISIT_ACTION_NOT_ALLOWED}
             # One running visit at a time (#172): the tick is not split per
             # visit yet, so a second one would exceed the Free plan CPU limit.
             # Checked under the gate lock before anything is read or stored.
@@ -372,7 +368,7 @@ class SystemSendGate(_DurableObjectBase):
             if visit_date < today:
                 return {"error": RefusalCode.VISIT_DATE_PAST}
             if timestamp >= visit_cutoff(visit_date):
-                return {"error": RefusalCode.INVALID_LIFECYCLE_STATE}
+                return {"error": RequestError.VISIT_ACTION_NOT_ALLOWED}
             if not await self._check_ledger():
                 return {"error": RefusalCode.SCHEDULER_HELD}
             if schedule_read == "unfinished":
@@ -655,19 +651,20 @@ class SystemSendGate(_DurableObjectBase):
 
     async def remove_visit_recipient(
         self, visit_id: str, recipient_id: str, now: str | None = None
-    ) -> bool:
+    ) -> RecipientRemoval:
+        """Take a recipient off a visit; the lifecycle module gives the outcome."""
         async with self._lock:
             timestamp = _datetime(now)
             repository = self._step_repository()
             await self._check_ledger()
             await repository.recover_in_flight_events(timestamp)
-            removed = await repository.lifecycle.remove_recipient(
+            outcome = await repository.lifecycle.remove_recipient(
                 visit_id, recipient_id
             )
-            if removed:
+            if outcome is RecipientRemoval.DONE:
                 await repository.erase_removed_recipient_events(visit_id, recipient_id)
             await self._save_ledger()
-            return removed
+            return outcome
 
     async def withdraw_recipient(
         self, recipient_id: str, now: str | None = None

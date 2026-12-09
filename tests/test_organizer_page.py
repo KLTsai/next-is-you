@@ -25,6 +25,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from organizer_page import (
     CLINIC,
+    RECIPIENT_ID,
     UNREADABLE_SOURCE_TEXT,
     FakeBackend,
     OrganizerPage,
@@ -37,6 +38,7 @@ from rehearsal_support import rehearsal
 from worktree_bootstrap import require_frontend_toolchain
 
 REQUEST_FAILED_TEXT = "操作未完成，請重新載入後再試。"
+SIGN_OUT_FAILED_TEXT = "登出未完成，請再按一次登出。"
 OUT_OF_DATE_TEXT = "畫面可能不是最新狀態，將自動重試。"
 INVITATION_LINK = re.compile(r"/auth/line\?invite=.+")
 STOP_HINT = "看完診或不需要時按，停止後無法恢復。"
@@ -570,6 +572,39 @@ def test_creating_an_invitation_shows_the_link_and_keeps_the_scroll_position(org
     expect(organizer.field("member_label")).to_have_value("")
 
 
+def test_signing_out_shows_the_login_screen_and_a_reload_does_not_bring_the_page_back(
+    organizer,
+):
+    organizer.open("ended")
+    organizer.press(organizer.button("登出"))
+    expect(organizer.page.get_by_role("link", name="使用 LINE Login")).to_be_visible()
+    expect(organizer.page.locator("#visit-form")).to_have_count(0)
+    assert organizer.count_sent("POST", "/auth/logout") == 1
+    organizer.page.reload()
+    expect(organizer.page.get_by_role("link", name="使用 LINE Login")).to_be_visible()
+    expect(organizer.page.locator("#visit-form")).to_have_count(0)
+
+
+def test_a_failed_sign_out_keeps_the_page_signed_in_says_so_and_the_next_sign_out_works(
+    organizer,
+):
+    [visit] = organizer.open("ended")
+    entered = organizer.enter_everything()
+    with organizer.failing("POST", "/auth/logout"):
+        organizer.press(organizer.button("登出"))
+        # No catalog code came back, so the text names the next step: press again.
+        expect(organizer.page.get_by_role("alert")).to_have_text(SIGN_OUT_FAILED_TEXT)
+        expect(
+            organizer.page.get_by_role("link", name="使用 LINE Login")
+        ).to_have_count(0)
+        expect(organizer.state(visit)).to_have_text("已停止")
+        assert organizer.entered() == entered
+
+    organizer.press(organizer.button("登出"))
+    expect(organizer.page.get_by_role("link", name="使用 LINE Login")).to_be_visible()
+    expect(organizer.page.get_by_text(SIGN_OUT_FAILED_TEXT)).to_have_count(0)
+
+
 # Pending
 
 
@@ -725,12 +760,93 @@ def test_a_failed_save_says_so_and_the_next_save_works(organizer):
     entered = organizer.enter_everything(next(SAVED_NUMBERS))
     with organizer.failing("POST", "/api/organizer/visits"):
         organizer.press(organizer.button("建立草稿"))
-        organizer.expect_status(REQUEST_FAILED_TEXT)
+        # A failure is an alert in the warning style, not the success banner.
+        alert = organizer.page.get_by_role("alert")
+        expect(alert).to_have_text(REQUEST_FAILED_TEXT)
+        expect(alert).to_have_class("message message-warning")
         assert organizer.entered() == entered
 
     organizer.press(organizer.button("建立草稿"))
     organizer.expect_status("草稿已建立。建立草稿不會開始追蹤或傳送通知。")
+    expect(organizer.page.get_by_text(REQUEST_FAILED_TEXT)).to_have_count(0)
     organizer.expect_never_reloaded()
+
+
+UNREACHABLE_TEXT = "連不到叫號追蹤服務，請稍後再試。"
+
+
+def test_an_unreachable_service_is_said_in_the_picker_and_what_was_typed_stays(
+    organizer,
+):
+    organizer.open("ended", "stopping")
+    organizer.field("member_label").fill("媽媽")
+    department = organizer.field("department_code")
+    department.select_option(department.locator("option").last.get_attribute("value"))
+    organizer.field("patient_number").fill("88")
+    organizer.field("recipient_ids").check()
+    with organizer.unreachable("GET", "/clinics"):
+        organizer.field("date").fill(visit_day())
+        expect(organizer.page.get_by_text(UNREACHABLE_TEXT, exact=True)).to_be_visible()
+        # No pretence that the hospital had nothing: no manual entry, no saving.
+        expect(organizer.page.get_by_label("診間代碼")).to_have_count(0)
+        expect(organizer.page.get_by_label("診次")).to_have_count(0)
+        expect(organizer.page.get_by_text("已切換為手動輸入")).to_have_count(0)
+        expect(organizer.button("建立草稿")).to_be_disabled()
+        form = dict(organizer.entered()["form"])
+        assert form["date"] == visit_day()
+        assert form["patient_number"] == "88"
+        assert form["recipient_ids"] == RECIPIENT_ID
+        assert organizer.entered()["member_label"] == "媽媽"
+        # Repainting while the service stays down keeps the text and the values.
+        organizer.wait_for_repaints(1)
+        expect(organizer.page.get_by_text(UNREACHABLE_TEXT, exact=True)).to_be_visible()
+        assert dict(organizer.entered()["form"])["patient_number"] == "88"
+
+    # The service is back: asking again lists the day's clinics.
+    organizer.publish_the_day()
+    organizer.press(organizer.button("再試一次"))
+    expect(organizer.field("clinic_code").locator("option")).to_have_count(3)
+    expect(organizer.page.get_by_text(UNREACHABLE_TEXT, exact=True)).to_have_count(0)
+    assert dict(organizer.entered()["form"])["patient_number"] == "88"
+    organizer.expect_never_reloaded()
+
+
+def _type_a_day_and_fail_the_picker(organizer, **failure):
+    organizer.open("ended", "stopping")
+    department = organizer.field("department_code")
+    department.select_option(department.locator("option").last.get_attribute("value"))
+    organizer.field("patient_number").fill("88")
+    organizer.field("recipient_ids").check()
+    return organizer.failing("GET", "/clinics", **failure)
+
+
+def test_an_answer_with_a_catalog_code_shows_its_own_text_in_the_picker(organizer):
+    with _type_a_day_and_fail_the_picker(organizer, code="service_unavailable"):
+        organizer.field("date").fill(visit_day())
+        expect(
+            organizer.page.get_by_text("目前無法使用提醒服務。", exact=True)
+        ).to_be_visible()
+        expect(organizer.page.get_by_text(UNREACHABLE_TEXT, exact=True)).to_have_count(
+            0
+        )
+        expect(organizer.page.get_by_label("診間代碼")).to_have_count(0)
+        expect(organizer.button("建立草稿")).to_be_disabled()
+    organizer.publish_the_day()
+    organizer.press(organizer.button("再試一次"))
+    expect(organizer.field("clinic_code").locator("option")).to_have_count(3)
+    organizer.expect_never_reloaded()
+
+
+def test_an_answer_without_a_catalog_code_is_not_called_unreachable(organizer):
+    with _type_a_day_and_fail_the_picker(organizer, status=500):
+        organizer.field("date").fill(visit_day())
+        expect(
+            organizer.page.get_by_text("操作未完成，請重新載入後再試。", exact=True)
+        ).to_be_visible()
+        expect(organizer.page.get_by_text(UNREACHABLE_TEXT, exact=True)).to_have_count(
+            0
+        )
+        expect(organizer.button("再試一次")).to_be_visible()
 
 
 # Cancellation and stop
@@ -784,6 +900,31 @@ def test_stopping_a_running_visit_follows_it_until_it_has_stopped(organizer):
 
 
 # Layout
+
+
+def test_the_dashboard_fits_the_screen_width_with_no_clipped_control(organizer):
+    # Family members read the organizer page on a 390px phone (#432): the page
+    # never scrolls sideways and no button, link or field leaves the screen.
+    [draft, running] = organizer.open("draft", "active")
+    try:
+        # The recipient list (通知名單) and the form are on the page too.
+        expect(organizer.heading("通知名單")).to_be_visible()
+        organizer.enter_everything()
+        organizer.press(organizer.button("展開草稿"))
+        expect(organizer.card(draft)).to_be_visible()
+        expect(organizer.start_button(draft)).to_be_visible()
+        expect(organizer.stop_button(running)).to_be_visible()
+
+        overflow = organizer.overflow()
+        assert overflow["scroll"] <= 0, overflow
+        assert overflow["clipped"] == [], overflow
+    finally:
+        # The rehearsal Worker is shared: a draft left behind refuses the
+        # same draft of the next screen. Starting it needs the other visit of
+        # its clinic stopped first.
+        organizer.press(organizer.stop_button(running))
+        expect(organizer.state(running)).to_have_text("已停止")
+        organizer.backend.start_elsewhere(draft)
 
 
 def test_the_recipient_list_adds_no_divider_inside_its_field(organizer):

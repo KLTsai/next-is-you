@@ -8,6 +8,7 @@ import {
   listRecipients,
   listVisits,
   removeVisitRecipient,
+  signOut,
   startVisit,
   stopVisit,
   updateVisit,
@@ -83,7 +84,7 @@ test("recipient removal uses the existing ordered route with CSRF", async () => 
     },
     csrfToken: "csrf-local",
   });
-  assert.equal(call[0], "/api/visits/visit%2Fone/recipients/recipient%20one");
+  assert.equal(call[0], "/api/organizer/visits/visit%2Fone/recipients/recipient%20one");
   assert.equal(call[1].method, "DELETE");
   assert.equal(call[1].headers["x-csrf-token"], "csrf-local");
 });
@@ -183,4 +184,29 @@ test("the visit-day refusal exposes the visit date the backend names", async () 
     assert.equal(error.visitDate, "2026-11-20");
     return true;
   });
+});
+
+test("sign-out posts to the logout route with the CSRF token and resolves on 204", async () => {
+  let call;
+  const result = await signOut({
+    fetcher: async (path, options) => {
+      call = [path, options];
+      return response(null, 204);
+    },
+    csrfToken: "csrf-local",
+  });
+  assert.equal(result, null);
+  assert.equal(call[0], "/auth/logout");
+  assert.equal(call[1].method, "POST");
+  assert.equal(call[1].headers["x-csrf-token"], "csrf-local");
+});
+
+test("a refused sign-out throws the code the backend sent", async () => {
+  await assert.rejects(
+    signOut({
+      fetcher: async () => response({ error: { code: "page_expired" } }, 403),
+      csrfToken: "stale",
+    }),
+    (error) => error instanceof OrganizerApiError && error.status === 403 && error.code === "page_expired",
+  );
 });

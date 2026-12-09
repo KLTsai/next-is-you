@@ -750,7 +750,6 @@ async function maybeFetchRoster(): Promise<void> {
     roster = await withScheduleRead({
       ask: (scheduleRead) => listClinics(hospital, department, date, { scheduleRead }),
       step: (target, signal) => stepScheduleRead(target, { signal }),
-      onReading: () => {},
     });
   } catch {
     roster = { available: false, reason: "no_observation", clinics: [] };

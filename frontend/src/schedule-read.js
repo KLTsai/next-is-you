@@ -12,7 +12,7 @@ const RETRY_MS = 1_000;
 export async function withScheduleRead({
   ask,
   step,
-  onReading,
+  onReading = () => {},
   now = () => performance.now(),
   wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   limitMs = SCHEDULE_READ_LIMIT_MS,

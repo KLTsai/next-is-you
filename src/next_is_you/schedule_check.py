@@ -24,7 +24,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Any, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 from next_is_you.domain import (
     ClinicMatch,
@@ -55,7 +55,9 @@ _MATCH_ENTRIES = frozenset((ReadEntry.START_SCHEDULE, ReadEntry.DAILY_RECHECK))
 class ScheduleReaders(Protocol):
     """Where the schedule check finds the adapter that reads a hospital's schedule."""
 
-    def schedule_reader(self, hospital: HospitalId) -> Any | None: ...
+    def schedule_reader(
+        self, hospital: HospitalId
+    ) -> ScheduleReader | SteppedPicker | None: ...
 
 
 @runtime_checkable

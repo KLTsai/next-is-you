@@ -446,7 +446,7 @@ class OrganizerPage:
         self.touch = touch
         self.sent: list[tuple[str, str]] = []
         self._poll_number = 0
-        self._failing: dict[tuple[str, str], int] = {}
+        self._failing: dict[tuple[str, str], int | None] = {}
         self._held: dict[tuple[str, str], list] = {}
         self._published_day: dict | None = None
         page.clock.install()
@@ -485,7 +485,12 @@ class OrganizerPage:
                 return
         for key, status in self._failing.items():
             if self._matches(key, method, path):
-                route.fulfill(status=status, content_type="application/json", body="{}")
+                if status is None:
+                    route.abort("connectionrefused")
+                else:
+                    route.fulfill(
+                        status=status, content_type="application/json", body="{}"
+                    )
                 return
         if self._published_day and path.endswith("/clinics"):
             route.fulfill(
@@ -509,6 +514,15 @@ class OrganizerPage:
     @contextmanager
     def failing(self, method: str, path: str, status: int = 503):
         self._failing[(method, path)] = status
+        try:
+            yield
+        finally:
+            del self._failing[(method, path)]
+
+    @contextmanager
+    def unreachable(self, method: str, path: str):
+        """Refuse matching requests at the connection: no response at all."""
+        self._failing[(method, path)] = None
         try:
             yield
         finally:

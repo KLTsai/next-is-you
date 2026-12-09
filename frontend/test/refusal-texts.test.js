@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { REFUSAL_TEXTS, startRefusalMessage, visitErrorMessage } from "../src/refusal-texts.js";
+import { FRONTEND_ONLY_CODES, REFUSAL_TEXTS, startRefusalMessage, visitErrorMessage } from "../src/refusal-texts.js";
 import { unpublishedDayNotice } from "../src/schedule-window.js";
 
 test("visitErrorMessage maps the backend's Start-time error codes to user-facing text", () => {
@@ -160,4 +160,9 @@ test("the three 403 causes never share a sentence", () => {
   const texts = ["not_an_organizer", "page_expired", "not_an_active_recipient"].map((code) => visitErrorMessage(code));
   assert.equal(new Set(texts).size, 3);
   assert.ok(texts.every((text) => text !== ""));
+});
+
+test("an unreachable service has its own text and is not a backend refusal", () => {
+  assert.equal(visitErrorMessage("service_unreachable"), "連不到叫號追蹤服務，請稍後再試。");
+  assert.deepEqual(FRONTEND_ONLY_CODES, ["service_unreachable"]);
 });

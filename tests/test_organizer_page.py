@@ -25,6 +25,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from organizer_page import (
     CLINIC,
+    RECIPIENT_ID,
     UNREADABLE_SOURCE_TEXT,
     FakeBackend,
     OrganizerPage,
@@ -730,6 +731,45 @@ def test_a_failed_save_says_so_and_the_next_save_works(organizer):
 
     organizer.press(organizer.button("建立草稿"))
     organizer.expect_status("草稿已建立。建立草稿不會開始追蹤或傳送通知。")
+    organizer.expect_never_reloaded()
+
+
+UNREACHABLE_TEXT = "連不到叫號追蹤服務，請稍後再試。"
+
+
+def test_an_unreachable_service_is_said_in_the_picker_and_what_was_typed_stays(
+    organizer,
+):
+    organizer.open("ended", "stopping")
+    organizer.field("member_label").fill("媽媽")
+    department = organizer.field("department_code")
+    department.select_option(department.locator("option").last.get_attribute("value"))
+    organizer.field("patient_number").fill("88")
+    organizer.field("recipient_ids").check()
+    with organizer.unreachable("GET", "/clinics"):
+        organizer.field("date").fill(visit_day())
+        expect(organizer.page.get_by_text(UNREACHABLE_TEXT, exact=True)).to_be_visible()
+        # No pretence that the hospital had nothing: no manual entry, no saving.
+        expect(organizer.page.get_by_label("診間代碼")).to_have_count(0)
+        expect(organizer.page.get_by_label("診次")).to_have_count(0)
+        expect(organizer.page.get_by_text("已切換為手動輸入")).to_have_count(0)
+        expect(organizer.button("建立草稿")).to_be_disabled()
+        form = dict(organizer.entered()["form"])
+        assert form["date"] == visit_day()
+        assert form["patient_number"] == "88"
+        assert form["recipient_ids"] == RECIPIENT_ID
+        assert organizer.entered()["member_label"] == "媽媽"
+        # Repainting while the service stays down keeps the text and the values.
+        organizer.wait_for_repaints(1)
+        expect(organizer.page.get_by_text(UNREACHABLE_TEXT, exact=True)).to_be_visible()
+        assert dict(organizer.entered()["form"])["patient_number"] == "88"
+
+    # The service is back: asking again lists the day's clinics.
+    organizer.publish_the_day()
+    organizer.press(organizer.button("再試一次"))
+    expect(organizer.field("clinic_code").locator("option")).to_have_count(3)
+    expect(organizer.page.get_by_text(UNREACHABLE_TEXT, exact=True)).to_have_count(0)
+    assert dict(organizer.entered()["form"])["patient_number"] == "88"
     organizer.expect_never_reloaded()
 
 

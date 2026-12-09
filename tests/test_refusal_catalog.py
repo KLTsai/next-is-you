@@ -259,6 +259,11 @@ def catalog_problems(
     missing = request_errors - frontend_texts
     if missing:
         problems.append(f"request errors without a frontend text: {sorted(missing)}")
+    textless = frontend_only - frontend_texts
+    if textless:
+        problems.append(
+            f"frontend-only codes without a frontend text: {sorted(textless)}"
+        )
     clash = frontend_only & backend
     if clash:
         problems.append(f"frontend-only codes that are backend codes: {sorted(clash)}")
@@ -304,6 +309,18 @@ def test_the_catalog_check_fails_when_a_frontend_only_code_equals_a_backend_code
     )
     assert problems == [
         "frontend-only codes that are backend codes: ['session_expired']"
+    ]
+
+
+def test_the_catalog_check_fails_when_a_frontend_only_code_has_no_text():
+    problems = catalog_problems(
+        catalog_kinds(),
+        set(),
+        frontend_text_codes(),
+        frontend_only_codes() | {"brand_new_unreachable"},
+    )
+    assert problems == [
+        "frontend-only codes without a frontend text: ['brand_new_unreachable']"
     ]
 
 

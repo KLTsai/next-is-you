@@ -29,7 +29,8 @@ async def record_organizer_sign_in(
     leave the record without a friendship result, and each is logged so a
     persistent LINE problem shows up. The write goes through the send gate, whose
     lock keeps it from changing the send record unseen (#434); a failed write is
-    logged the same way and never refuses the sign-in. Neither the LINE ID nor the token is logged.
+    logged the same way and never refuses the sign-in.
+    Neither the LINE ID nor the token is logged.
     """
     is_friend: bool | None = None
     if friendship is None:

@@ -371,7 +371,6 @@ async def test_tick_fails_while_abandoning_an_attempt_at_the_cutoff(
     await failing_tick(database, gate, ABORT_ATTEMPT, None)
 
     assert database.hooks == {}, "the statement was never reached"
-
     assert database.state() == "ended"
     assert await sent(gate) == []
     await assert_not_interrupted(gate, PAST_CUTOFF)

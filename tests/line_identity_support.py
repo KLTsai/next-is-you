@@ -15,8 +15,11 @@ SECRET = "local-test-secret-with-at-least-32-bytes"
 
 
 class FakeOAuth:
+    def __init__(self, subject: str = "line-recipient") -> None:
+        self.subject = subject
+
     async def verify_login(self, **_kwargs):
-        return VerifiedLineIdentity("line-recipient", "transient-user-token")
+        return VerifiedLineIdentity(self.subject, "transient-user-token")
 
 
 class FakeFriendship:

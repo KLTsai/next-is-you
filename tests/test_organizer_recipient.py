@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from httpx import ASGITransport, AsyncClient
 
 from line_identity_support import (
+    FakeOAuth,
     FakeFriendship,
     FakeSendGate,
     SECRET,
@@ -19,7 +20,6 @@ from line_identity_support import (
 )
 from local_d1 import LocalD1, LocalStore
 from next_is_you.identity import IdentityRepository
-from next_is_you.line_login import VerifiedLineIdentity
 from next_is_you.persistence import VisitRepository
 from send_gate_support import make_gate, seed, set_checked_in, tick
 from worker import create_app
@@ -27,14 +27,6 @@ from worker import create_app
 NOW = datetime(2026, 9, 27, 13, 0, tzinfo=timezone.utc)
 
 ORGANIZER = "line-organizer"
-
-
-class _OAuth:
-    def __init__(self, subject: str) -> None:
-        self.subject = subject
-
-    async def verify_login(self, **_kwargs):
-        return VerifiedLineIdentity(self.subject, "transient-user-token")
 
 
 def _app(store: LocalStore, friendship: FakeFriendship, subject: str = ORGANIZER):
@@ -47,7 +39,7 @@ def _app(store: LocalStore, friendship: FakeFriendship, subject: str = ORGANIZER
             "session_secret": SECRET,
             "organizer_subjects": {ORGANIZER},
         },
-        line_client=_OAuth(subject),
+        line_client=FakeOAuth(subject),
         friendship_client=friendship,
         identity_repository=IdentityRepository(store),
         visit_repository=visits,

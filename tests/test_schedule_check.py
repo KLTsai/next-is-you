@@ -115,8 +115,8 @@ async def test_a_refusal_of_the_picker_read_records_a_stop_and_stops_the_next_re
     source = FakeSource(schedule=FetchedPage(403, ""))
     check = _check(source, _holding(ReadEntry.CLINIC_PICKER))
 
-    first = await check.list_clinics(_roster(SCHEDULE_FIRST_VISIT), NOW)
-    again = await check.list_clinics(_roster(SCHEDULE_FIRST_VISIT), NOW)
+    first = (await check.picker(_roster(SCHEDULE_FIRST_VISIT), NOW)).roster
+    again = (await check.picker(_roster(SCHEDULE_FIRST_VISIT), NOW)).roster
 
     assert not first.available and first.reason == "access_denied"
     assert not again.available and again.reason == "access_denied"
@@ -151,7 +151,7 @@ async def test_a_held_entry_gets_no_schedule_request_and_asks_with_its_own_entry
     check = _check(source, paused)
 
     if entry is ReadEntry.CLINIC_PICKER:
-        await check.list_clinics(_roster(day), NOW)
+        await check.picker(_roster(day), NOW)
     else:
         await check.match_clinic(_match(ClinicSession.MORNING, day), NOW, entry)
 

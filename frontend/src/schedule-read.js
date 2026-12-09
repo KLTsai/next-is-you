@@ -1,6 +1,7 @@
-// A Start that needs a fresh clinic schedule waits here (#368): the page asks
-// for the read one step at a time, then sends Start again. Leaving the page ends
-// the steps, so nothing starts and the draft stays a draft.
+// A request that needs a fresh clinic schedule waits here: Start (#368) and the
+// clinic picker (#371). The page asks for the read one step at a time, then asks
+// again. Leaving the page ends the steps, so nothing starts and the draft stays
+// a draft.
 
 import { OrganizerApiError } from "./organizer-api.js";
 
@@ -8,8 +9,8 @@ export const SCHEDULE_READ_LIMIT_MS = 30_000;
 // Before asking again when a step had nothing to do.
 const RETRY_MS = 1_000;
 
-export async function startWithScheduleRead({
-  start,
+export async function withScheduleRead({
+  ask,
   step,
   onReading,
   now = () => performance.now(),
@@ -17,7 +18,7 @@ export async function startWithScheduleRead({
   limitMs = SCHEDULE_READ_LIMIT_MS,
 }) {
   const deadline = now() + limitMs;
-  const first = await start();
+  const first = await ask();
   if (!first.schedule_read) return first;
   onReading();
   while (now() < deadline) {
@@ -28,12 +29,12 @@ export async function startWithScheduleRead({
       if (error instanceof OrganizerApiError && (error.status === 401 || error.status === 403)) throw error;
     }
     if (now() >= deadline) break;
-    if (read === "done") return start("done");
+    if (read === "done") return ask("done");
     if (read !== "reading") await wait(Math.min(RETRY_MS, deadline - now()));
   }
   // The service records on the draft that the read did not finish.
   try {
-    return await start("unfinished");
+    return await ask("unfinished");
   } catch (error) {
     if (error instanceof OrganizerApiError) throw error;
     throw new OrganizerApiError(503, "schedule_read_unfinished");

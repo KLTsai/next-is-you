@@ -12,17 +12,19 @@ A schedule page the source refused or redirected comes back from the reader as a
 `SourceRefused`; the module records the reading stop from it, as it does for a
 progress read, and answers the caller as an unavailable read (`access_denied`).
 
-The reader behind it is an adapter (ADR 0008): today the in-process one, the
-parser itself, and later the reader Worker client. The adapter keeps the last
-complete read of a day's schedule for 60 s, which is what lets Start reuse a
-read the sweep or the picker just made and nothing older.
+The reader behind it is an adapter (ADR 0008): the in-process one, the
+parser itself (local runs), and the reader Worker client. The in-process
+adapter keeps the last complete read of a day's schedule for 60 s. The reader
+Worker keeps its complete read, which Start reuses for 60 s, the picker for 4
+hours of the same Taipei day (#371) and the daily recheck for the day.
 """
 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from next_is_you.domain import (
     ClinicMatch,
@@ -37,7 +39,13 @@ from next_is_you.domain import (
     SourceRefused,
 )
 from next_is_you.hospital_registry import capability_of, offers_department
-from next_is_you.paused_service import PausedService, ReadEntry, ReadSource
+from next_is_you.paused_service import (
+    PausedService,
+    ReadEntry,
+    ReadingStopReason,
+    ReadSource,
+)
+from next_is_you.schedule_wire import PickerRead
 from next_is_you.storage import TAIPEI
 
 _REFUSED = "access_denied"
@@ -47,7 +55,7 @@ _MATCH_ENTRIES = frozenset((ReadEntry.START_SCHEDULE, ReadEntry.DAILY_RECHECK))
 class ScheduleReaders(Protocol):
     """Where the schedule check finds the adapter that reads a hospital's schedule."""
 
-    def schedule_reader(self, hospital: HospitalId) -> ScheduleReader | None: ...
+    def schedule_reader(self, hospital: HospitalId) -> Any | None: ...
 
 
 @runtime_checkable
@@ -77,42 +85,68 @@ class SteppedStart(Protocol):
     ) -> ClinicMatch | SourceRefused | None: ...
 
 
+@runtime_checkable
+class SteppedPicker(Protocol):
+    """A reader whose clinic picker reads no schedule page: the organizer's page drives it (#371).
+
+    It answers from a complete read of the same Taipei day at most 4 hours
+    old, or `None` when it has none. The in-process reader has no steps and is
+    asked through `list_clinics` and `offered_sessions` as before.
+    """
+
+    async def picker_read(
+        self, query: RosterQuery, now: datetime, after_read: bool
+    ) -> PickerRead | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class PickerAnswer:
+    """What the picker shows, and when the read behind it was made, if it was stored."""
+
+    roster: ClinicRoster
+    sessions: frozenset[ClinicSession] | None
+    fetched_at: datetime | None = None
+
+
 class ScheduleCheck:
     def __init__(self, readers: ScheduleReaders, paused: PausedService) -> None:
         self._readers = readers
         self._paused = paused
 
-    async def list_clinics(self, query: RosterQuery, now: datetime) -> ClinicRoster:
-        """The department's clinics for the picker, or why there are none."""
+    async def picker(
+        self, query: RosterQuery, now: datetime, after_read: bool = False
+    ) -> PickerAnswer | None:
+        """The picker's roster and sessions, or `None` when a page has to read first (#371)."""
         reader = self._reader(query)
         if reader is None:
-            return self._no_reader_roster(query)
+            return PickerAnswer(self._no_reader_roster(query), None)
         source = ReadSource(query.hospital, query.department_code, None)
+
+        async def read() -> PickerRead | SourceRefused | None:
+            if isinstance(reader, SteppedPicker):
+                return await reader.picker_read(query, now, after_read)
+            roster = await reader.list_clinics(query, now)
+            if isinstance(roster, SourceRefused):
+                return PickerRead(roster, None, None)
+            return PickerRead(roster, await reader.offered_sessions(query, now), None)
+
         result = await self._paused.read_schedule(
-            ReadEntry.CLINIC_PICKER,
-            source,
-            _day(now),
-            lambda: reader.list_clinics(query, now),
+            ReadEntry.CLINIC_PICKER, source, _day(now), read
         )
         if isinstance(result, SourceRefused):
-            return ClinicRoster(False, (), _REFUSED)
-        return result
-
-    async def offered_sessions(
-        self, query: RosterQuery, now: datetime
-    ) -> frozenset[ClinicSession] | None:
-        """The sessions the published schedule lists for the picker, or `None`."""
-        reader = self._reader(query)
-        if reader is None:
+            return PickerAnswer(ClinicRoster(False, (), _REFUSED), None)
+        if result is None:
             return None
-        source = ReadSource(query.hospital, query.department_code, None)
-        result = await self._paused.read_schedule(
-            ReadEntry.CLINIC_PICKER,
-            source,
-            _day(now),
-            lambda: reader.offered_sessions(query, now),
-        )
-        return None if isinstance(result, SourceRefused) else result
+        roster, sessions = result.roster, result.sessions
+        if isinstance(roster, SourceRefused):
+            # The reading stop is recorded as for any refused read.
+            await self._paused.stop_reading(
+                source, _day(now), ReadingStopReason.ACCESS_DENIED
+            )
+            return PickerAnswer(ClinicRoster(False, (), _REFUSED), None)
+        if isinstance(sessions, SourceRefused):
+            sessions = None
+        return PickerAnswer(roster, sessions, result.fetched_at)
 
     async def match_clinic(
         self, query: MatchQuery, now: datetime, entry: ReadEntry

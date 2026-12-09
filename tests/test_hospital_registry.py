@@ -89,6 +89,13 @@ def _check(readers) -> ScheduleCheck:
     return ScheduleCheck(readers, a_paused_service())
 
 
+async def _roster_of(readers, query: RosterQuery) -> ClinicRoster:
+    """What the picker lists for a query, through the in-process schedule check."""
+    answer = await _check(readers).picker(query, NOW)
+    assert answer is not None
+    return answer.roster
+
+
 class _CurrentOnlyReader:
     async def observe(self, scope, now):
         return None
@@ -194,8 +201,8 @@ async def test_current_number_only_tier_still_reads(monkeypatch) -> None:
     assert isinstance(observed, QueueObservation)
     # No schedule to list even though the hospital reads: the picker uses manual
     # entry, so the roster is reported unavailable rather than routed.
-    roster = await _check(dispatcher).list_clinics(
-        RosterQuery("shin-kong-taipei", "OPH", date(2026, 9, 27)), NOW
+    roster = await _roster_of(
+        dispatcher, RosterQuery("shin-kong-taipei", "OPH", date(2026, 9, 27))
     )
     assert roster == ClinicRoster(False, (), "unsupported")
 
@@ -218,8 +225,8 @@ async def test_roster_is_routed_to_a_full_schedule_reader(monkeypatch) -> None:
         },
     )
     dispatcher = RegistryHospitalReader(ReaderDeps(storage=object(), fetch=object()))
-    roster = await _check(dispatcher).list_clinics(
-        RosterQuery("ntuh-main", "OPH", date(2026, 9, 27)), NOW
+    roster = await _roster_of(
+        dispatcher, RosterQuery("ntuh-main", "OPH", date(2026, 9, 27))
     )
     assert roster.available and len(roster.clinics) == 1
     assert reader.calls == [("roster", "ntuh-main")]
@@ -228,8 +235,8 @@ async def test_roster_is_routed_to_a_full_schedule_reader(monkeypatch) -> None:
 @pytest.mark.asyncio
 async def test_roster_for_an_unsupported_hospital_is_unavailable() -> None:
     dispatcher = RegistryHospitalReader(ReaderDeps(storage=object(), fetch=object()))
-    roster = await _check(dispatcher).list_clinics(
-        RosterQuery("shin-kong-taipei", "OPH", date(2026, 9, 27)), NOW
+    roster = await _roster_of(
+        dispatcher, RosterQuery("shin-kong-taipei", "OPH", date(2026, 9, 27))
     )
     assert roster == ClinicRoster(False, (), "unsupported")
 
@@ -304,8 +311,8 @@ async def test_retired_hospital_derives_unsupported_and_fails_closed(
     unavailable = ReadFailed("unavailable", "no_observation")
     assert await dispatcher.observe(_scope(), NOW) == unavailable
     assert await dispatcher.observe_for_start(_scope(), NOW) == unavailable
-    roster = await _check(dispatcher).list_clinics(
-        RosterQuery("ntuh-main", "OPH", date(2026, 9, 27)), NOW
+    roster = await _roster_of(
+        dispatcher, RosterQuery("ntuh-main", "OPH", date(2026, 9, 27))
     )
     assert roster == ClinicRoster(False, (), "unsupported")
 
@@ -511,8 +518,8 @@ async def test_a_department_the_registry_does_not_declare_is_not_offered(
     assert await dispatcher.observe(other, NOW) == ReadFailed(
         "scope_mismatch", "scope_mismatch"
     )
-    assert await _check(dispatcher).list_clinics(
-        RosterQuery("ntuh-main", "MED", date(2026, 9, 27)), NOW
+    assert await _roster_of(
+        dispatcher, RosterQuery("ntuh-main", "MED", date(2026, 9, 27))
     ) == ClinicRoster(False, (), "scope_mismatch")
     match = await _check(dispatcher).match_clinic(
         MatchQuery(

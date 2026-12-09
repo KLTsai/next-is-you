@@ -607,7 +607,7 @@ def test_a_hospital_registered_only_in_the_registry_passes_id_validation(
     )
     seen: list[str] = []
 
-    async def list_clinics(self, hospital, department, day, now):
+    async def list_clinics(self, hospital, department, day, now, schedule_read=""):
         seen.append(hospital)
         return {"available": False, "reason": "unsupported", "clinics": []}
 

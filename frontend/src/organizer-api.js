@@ -54,8 +54,9 @@ export function listHospitals(options) {
   return request("/api/organizer/hospitals", options);
 }
 
-export function listClinics(hospital, department, date, options = {}) {
-  const query = new URLSearchParams({ department, date }).toString();
+// `scheduleRead` is sent by a page that drove the read: "done" or "unfinished".
+export function listClinics(hospital, department, date, { scheduleRead, ...options } = {}) {
+  const query = new URLSearchParams({ department, date, ...(scheduleRead ? { schedule_read: scheduleRead } : {}) }).toString();
   return request(`/api/organizer/hospitals/${encodeURIComponent(hospital)}/clinics?${query}`, options);
 }
 

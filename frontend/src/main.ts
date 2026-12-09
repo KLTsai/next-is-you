@@ -34,7 +34,7 @@ import {
   unpublishedDayNotice,
 } from "./schedule-window.js";
 import { REFUSAL_TEXTS, SESSION_NAMES as sessionNames, SOURCE_READ_TEXTS, startRefusalMessage as scheduleStartRefusalMessage, visitErrorMessage } from "./refusal-texts.js";
-import { startWithScheduleRead } from "./schedule-read.js";
+import { withScheduleRead } from "./schedule-read.js";
 
 const app = document.querySelector<HTMLElement>("#app");
 const serviceStatus = document.querySelector<HTMLSpanElement>("#service-status");
@@ -747,7 +747,11 @@ async function maybeFetchRoster(): Promise<void> {
   if (roster !== null && rosterKey === key) return;
   rosterLoading = true;
   try {
-    roster = await listClinics(hospital, department, date);
+    roster = await withScheduleRead({
+      ask: (scheduleRead) => listClinics(hospital, department, date, { scheduleRead }),
+      step: (target, signal) => stepScheduleRead(target, { signal }),
+      onReading: () => {},
+    });
   } catch {
     roster = { available: false, reason: "no_observation", clinics: [] };
   }
@@ -1048,8 +1052,8 @@ function bindActions(): void {
     // No answer reached the page, so the reloaded list says whether it started.
     let answerLost = false;
     try {
-      const result = await startWithScheduleRead({
-        start: (scheduleRead) => startVisit(id, { scheduleRead }),
+      const result = await withScheduleRead({
+        ask: (scheduleRead) => startVisit(id, { scheduleRead }),
         step: (target, signal) => stepScheduleRead(target, { signal }),
         onReading: () => {
           readingClinicSchedules.add(id);

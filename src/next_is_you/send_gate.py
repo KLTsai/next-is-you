@@ -27,7 +27,6 @@ from next_is_you.visit_lifecycle import (
     visit_cutoff,
 )
 from next_is_you.domain import (
-    ClinicRoster,
     ClinicScope,
     ClinicSession,
     HospitalReader,
@@ -67,6 +66,7 @@ from next_is_you.refusal_catalog import (
 )
 from next_is_you.read_verdict import judge_read, judged_read
 from next_is_you.reminder_decision import after_start_read, decide_reminders
+from next_is_you import schedule_wire as wire
 from next_is_you.schedule_check import ScheduleCheck, ScheduleReaders
 from next_is_you.schedule_reader_client import (
     BINDING as SCHEDULE_READER_BINDING,
@@ -838,9 +838,20 @@ class SystemSendGate(_DurableObjectBase):
         )
 
     async def list_clinics(
-        self, hospital: str, department_code: str, visit_date: str, now: str
+        self,
+        hospital: str,
+        department_code: str,
+        visit_date: str,
+        now: str,
+        schedule_read: str = "",
     ) -> dict[str, Any]:
         """Serve the setup picker a department's clinics for a day, or why not.
+
+        The schedule page is never read in this call (#371). Without a complete
+        read of the same Taipei day at most 4 hours old the answer is
+        `schedule_read`, the page to step, and the page asks again with
+        `schedule_read` "done", or "unfinished" when it gave up. A page that
+        gave up, or a read that left nothing, answers as an unavailable roster.
 
         Held the same way reads are: with no reader (production before the Issue
         #22 pilot) the roster is simply unavailable, so the picker degrades to
@@ -859,7 +870,19 @@ class SystemSendGate(_DurableObjectBase):
             when = _datetime(now)
         except (ValueError, TypeError):
             return {"available": False, "reason": "invalid_data", "clinics": []}
-        roster: ClinicRoster = await check.list_clinics(query, when)
+        answer = await check.picker(query, when, after_read=schedule_read == "done")
+        if answer is None:
+            if schedule_read:
+                return {"available": False, "reason": "no_observation", "clinics": []}
+            return {
+                "schedule_read": {
+                    "hospital": query.hospital,
+                    "department_code": department_code,
+                    "since": when.isoformat(),
+                    "for": wire.FOR_PICKER,
+                }
+            }
+        roster = answer.roster
         result: dict[str, Any] = {
             "available": roster.available,
             "reason": roster.reason,
@@ -880,9 +903,11 @@ class SystemSendGate(_DurableObjectBase):
             ],
         }
         # The sessions the published schedule lists for that day, when it says.
-        sessions = await check.offered_sessions(query, when)
-        if sessions is not None:
-            result["offered_sessions"] = sorted(s.value for s in sessions)
+        if answer.sessions is not None:
+            result["offered_sessions"] = sorted(s.value for s in answer.sessions)
+        # When the read behind the answer was made, if a stored read was used.
+        if answer.fetched_at is not None:
+            result["schedule_read_at"] = answer.fetched_at.isoformat()
         # Present only when a clinic of that day did not read, so the list may
         # lack a doctor the hospital lists.
         if roster.incomplete:

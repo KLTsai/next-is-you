@@ -313,16 +313,14 @@ async def test_the_three_operations_match_a_whole_page_read(department) -> None:
         f"{row.room}/{row.doctor}/{row.clinic_type}",
     )
 
-    for operation, query in (
-        (wire.LIST_CLINICS, roster),
-        (wire.OFFERED_SESSIONS, roster),
-        (wire.MATCH_CLINIC, match),
-    ):
-        stored = await client.answer_with_fetch_time(operation, query, now)
-        expected = await wire.run_operation(direct, operation, query, now)
-        assert stored is not None
-        assert stored.result == expected, operation
-        assert stored.fetched_at == now
+    picked = await client.picker_read(roster, now, False)
+    assert picked is not None
+    assert picked.roster == await direct.list_clinics(roster, now)
+    assert picked.sessions == await direct.offered_sessions(roster, now)
+    assert picked.fetched_at == now
+    assert await client.start_clinic(match, now, False) == await direct.match_clinic(
+        match, now
+    )
 
 
 @pytest.mark.asyncio
@@ -331,23 +329,4 @@ async def test_no_complete_read_is_no_answer() -> None:
     # A day after `NOW`, so the answer needs the schedule.
     query = RosterQuery("ntuh-main", "OPH", NOW.date() + timedelta(days=1))
 
-    assert await client.answer_with_fetch_time(wire.LIST_CLINICS, query, NOW) is None
-
-
-@pytest.mark.asyncio
-async def test_the_in_process_reader_answers_in_the_same_shape() -> None:
-    body = _capture("oph")
-    reader = NtuhProgressReader(LocalDurableStorage(), _source(body))
-    now = datetime(2026, 11, 25, 10, 15, tzinfo=timezone(timedelta(hours=8)))
-    _, whole = parse_schedule(body.decode("utf-8"), TODAY)
-    query = RosterQuery(
-        "ntuh-main",
-        "OPH",
-        next(r.visit_date for r in whole.rows if r.visit_date > TODAY),
-    )
-
-    timed = await reader.answer_with_fetch_time(wire.OFFERED_SESSIONS, query, now)
-
-    assert timed.fetched_at == now
-    assert timed.result == await reader.offered_sessions(query, now)
-    assert isinstance(timed.result, frozenset)
+    assert await client.picker_read(query, NOW, False) is None

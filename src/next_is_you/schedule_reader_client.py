@@ -19,8 +19,6 @@ from typing import Any
 from next_is_you import schedule_wire as wire
 from next_is_you.domain import (
     ClinicMatch,
-    ClinicRoster,
-    ClinicSession,
     HospitalId,
     MatchKind,
     MatchQuery,
@@ -48,35 +46,6 @@ class ReaderWorkerSchedule:
 
     def __init__(self, namespace: Any) -> None:
         self._namespace = namespace
-
-    async def list_clinics(
-        self, query: RosterQuery, now: datetime
-    ) -> ClinicRoster | SourceRefused:
-        return await self._ask(
-            wire.LIST_CLINICS,
-            query,
-            now,
-            wire.decode_roster,
-            ClinicRoster(False, (), _NO_OBSERVATION),
-        )
-
-    async def offered_sessions(
-        self, query: RosterQuery, now: datetime
-    ) -> frozenset[ClinicSession] | SourceRefused | None:
-        return await self._ask(
-            wire.OFFERED_SESSIONS, query, now, wire.decode_sessions, None
-        )
-
-    async def match_clinic(
-        self, query: MatchQuery, now: datetime
-    ) -> ClinicMatch | SourceRefused:
-        return await self._ask(
-            wire.MATCH_CLINIC,
-            query,
-            now,
-            wire.decode_match,
-            ClinicMatch(MatchKind.UNAVAILABLE, reason=_NO_OBSERVATION),
-        )
 
     async def recheck_clinic(
         self, query: MatchQuery, now: datetime
@@ -149,8 +118,12 @@ class ReaderWorkerSchedule:
         department_code: str,
         may_read_hospital: Callable[[], Awaitable[bool]],
         since: str = "",
+        for_picker: bool = False,
     ) -> str:
         """One step of a department page's read: `reading`, `waiting` or `done`.
+
+        `for_picker` is the clinic picker's page: its read counts as done
+        within the picker's own freshness (#371).
 
         `since` is when the page pressed Start: a read that failed after it is
         `done` for this page too. `may_read_hospital` is asked only before the
@@ -165,6 +138,7 @@ class ReaderWorkerSchedule:
                 "department_code": department_code,
                 "may_fetch": may_fetch,
                 "since": since,
+                **({"for": wire.FOR_PICKER} if for_picker else {}),
             }
             answer = json.loads(str(await stub.advance_rpc(json.dumps(body))))
             return str(answer["read"])
@@ -179,58 +153,50 @@ class ReaderWorkerSchedule:
         except Exception:
             return wire.WAITING
 
-    async def answer_with_fetch_time(
-        self, operation: str, query: RosterQuery | MatchQuery, now: datetime
-    ) -> wire.TimedAnswer | None:
-        """The operation answered from the reader's stored complete read (#366).
+    async def picker_read(
+        self, query: RosterQuery, now: datetime, after_read: bool
+    ) -> wire.PickerRead | None:
+        """The picker's roster and offered sessions from a stored read, or `None` (#371).
 
-        `None` when the reader holds no complete read or cannot answer; the
-        caller then drives a new read. The answer carries the read's fetch time.
+        The read is a complete one of the same Taipei day at most 4 hours old,
+        whatever made it. The schedule page is never fetched in this call;
+        `None` means the page has to drive a read first, or the reader cannot
+        answer. `after_read` is the page asking again after its steps, so a read
+        that failed answers as that failure does. The sessions are asked first:
+        they need the schedule, so a day without a read costs the hospital
+        nothing here.
         """
-        decode = {
-            wire.LIST_CLINICS: wire.decode_roster,
-            wire.OFFERED_SESSIONS: wire.decode_sessions,
-            wire.MATCH_CLINIC: wire.decode_match,
-        }[operation]
         try:
             stub = self._namespace.getByName(
                 reader_name(query.hospital, query.department_code)
             )
-            text = str(
-                await stub.answer_rpc(wire.encode_request(operation, query, now))
+            oldest = wire.picker_oldest(now)
+
+            async def answer(operation: str) -> tuple[datetime, str] | None:
+                text = str(
+                    await stub.answer_rpc(
+                        wire.encode_request(
+                            operation,
+                            query,
+                            now,
+                            after_read=after_read,
+                            fetched_since=oldest,
+                        )
+                    )
+                )
+                return None if wire.is_unsupported(text) else wire.decode_timed(text)
+
+            sessions = await answer(wire.OFFERED_SESSIONS)
+            roster = await answer(wire.LIST_CLINICS) if sessions else None
+            if sessions is None or roster is None:
+                return None
+            return wire.PickerRead(
+                wire.decode_roster(roster[1]),
+                wire.decode_sessions(sessions[1]),
+                min(sessions[0], roster[0]),
             )
-            if wire.is_unsupported(text):
-                return None
-            timed = wire.decode_timed(text)
-            if timed is None:
-                return None
-            fetched_at, answer = timed
-            return wire.TimedAnswer(fetched_at, decode(answer))
         except Exception:
             return None
-
-    async def _ask(
-        self,
-        operation: str,
-        query: RosterQuery | MatchQuery,
-        now: datetime,
-        decode: Callable[[str], Any],
-        no_observation: Any,
-    ) -> Any:
-        """The decoded answer, or `no_observation` when the reader cannot give one.
-
-        The object lookup, the call and the decoding are inside the guard: a
-        reader on another version may answer in a shape this one cannot read.
-        """
-        name = reader_name(query.hospital, query.department_code)
-        try:
-            stub = self._namespace.getByName(name)
-            answer = str(
-                await stub.read_rpc(wire.encode_request(operation, query, now))
-            )
-            return no_observation if wire.is_unsupported(answer) else decode(answer)
-        except Exception:
-            return no_observation
 
 
 class ReaderWorkerReaders:

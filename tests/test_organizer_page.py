@@ -786,6 +786,31 @@ def test_stopping_a_running_visit_follows_it_until_it_has_stopped(organizer):
 # Layout
 
 
+def test_the_dashboard_fits_the_screen_width_with_no_clipped_control(organizer):
+    # Family members read the organizer page on a 390px phone (#432): the page
+    # never scrolls sideways and no button, link or field leaves the screen.
+    [draft, running] = organizer.open("draft", "active")
+    try:
+        # The recipient list (通知名單) and the form are on the page too.
+        expect(organizer.heading("通知名單")).to_be_visible()
+        organizer.enter_everything()
+        organizer.press(organizer.button("展開草稿"))
+        expect(organizer.card(draft)).to_be_visible()
+        expect(organizer.start_button(draft)).to_be_visible()
+        expect(organizer.stop_button(running)).to_be_visible()
+
+        overflow = organizer.overflow()
+        assert overflow["scroll"] <= 0, overflow
+        assert overflow["clipped"] == [], overflow
+    finally:
+        # The rehearsal Worker is shared: a draft left behind refuses the
+        # same draft of the next screen. Starting it needs the other visit of
+        # its clinic stopped first.
+        organizer.press(organizer.stop_button(running))
+        expect(organizer.state(running)).to_have_text("已停止")
+        organizer.backend.start_elsewhere(draft)
+
+
 def test_the_recipient_list_adds_no_divider_inside_its_field(organizer):
     [visit] = organizer.open("ended")
     wrapper = organizer.card(visit).locator(".recipient-summary").locator("xpath=..")

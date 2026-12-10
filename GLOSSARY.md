@@ -50,6 +50,14 @@ _Avoid_: Watch, reminder setting, appointment, 提醒, 看診提醒, 監聽工�
 Why a visit ended, one of: the organizer stopped it, the patient number left the hospital's list, the clinic ended, every recipient was removed, or its day is over. Each reason has its own sentence on the organizer's page, so the organizer can tell a normal end from a mistake. No end reason lets the visit be reopened. A visit sent back to draft because the hospital confirmed a mismatch has not ended and has no end reason; it carries a reason under needs attention instead.
 _Avoid_: Stop reason, status, closing code
 
+**Taipei day**:
+A calendar day in Taipei time (Asia/Taipei, UTC+8, no daylight saving). Every hospital the product supports is in Taiwan, so this is the only day the product knows: the clock of every visit, the daily recheck, the clinic schedule's `MM/DD` columns and the dates on the organizer's page are all Taipei days, and a day is never taken from UTC or the machine's local clock. An instant, such as a timestamp or a tick time, may be stored in UTC; only the day read from it is Taipei's. Between 00:00 and 08:00 in Taipei the UTC date is still yesterday's. The one exception is the Cloudflare usage report, which counts UTC days because Cloudflare's quota resets at 00:00 UTC.
+_Avoid_: UTC day, local day, server date, today (alone, in code or tests)
+
+**Visit day**:
+The Taipei day a visit is set up for, and the only day the product reads the hospital's progress for it. The visit ends at 23:59 Taipei time on its visit day (its cutoff), and an unstarted draft is deleted 48 hours after that cutoff. Shown to users as 看診日期.
+_Avoid_: Appointment day, appointment date, expiry date
+
 **Patient**:
 The person who is seen at the clinic. A patient need not be an organizer or a recipient, and the product never stores who they are, only their patient number.
 _Avoid_: User, member, 病患資料

@@ -5,7 +5,6 @@ import json
 import re
 import threading
 import time
-from datetime import date, timedelta
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -20,6 +19,7 @@ from next_is_you.persistence import VisitRepository
 from next_is_you.send_gate import SystemSendGate
 from worker import create_app
 from send_gate_support import LocalContext
+from taipei_time import taipei_day
 from local_acceptance_support import (
     LocalTestBindingApp,
     NOW,
@@ -246,7 +246,7 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
     # The cascading form validates against the browser's real date, so use a
     # clearly-future appointment day (manual-entry mode, since the day is not
     # today) and a synthetic clinic in the required 診間/醫師/門診別 format.
-    visit_day = (date.today() + timedelta(days=2)).isoformat()
+    visit_day = taipei_day(2).isoformat()
     clinic_code = "11 診/合成醫師丙/醫師約診"
     heading_text = f"{visit_day} · OPH · {clinic_code}"
     database = LocalD1()

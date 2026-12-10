@@ -18,13 +18,13 @@ import json
 import mimetypes
 import re
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect
 
-from taipei_time import taipei_day
+from taipei_time import TAIPEI, taipei_day
 
 RECIPIENT_ID = "synthetic-recipient"
 CLINIC = "SYN-1 診/合成醫師甲/門診約診"
@@ -75,6 +75,12 @@ def visit_day() -> str:
 def lapsing_day() -> str:
     """Two days ago in Taipei: a draft of that day is deleted from 23:59 today."""
     return taipei_day(-2).isoformat()
+
+
+def taipei_noon() -> datetime:
+    """Noon today in Taipei: far enough from both midnights for a page to jump
+    through a test's repaints without leaving the day."""
+    return datetime.combine(taipei_day(), time(12), TAIPEI)
 
 
 class FakeBackend:
@@ -462,7 +468,10 @@ class OrganizerPage:
         self._failing_codes: dict[tuple[str, str], str] = {}
         self._held: dict[tuple[str, str], list] = {}
         self._published_day: dict | None = None
-        page.clock.install()
+        # Each repaint jumps this clock a minute (POLL_JUMP_MS). From the real
+        # time, a run just before Taipei midnight would turn the day a test
+        # chose as tomorrow into today, and the form's text would change length.
+        page.clock.install(time=taipei_noon())
         page.add_init_script(
             """window.scrollTrail = [];
             document.addEventListener("scroll", () => window.scrollTrail.push(window.scrollY));"""

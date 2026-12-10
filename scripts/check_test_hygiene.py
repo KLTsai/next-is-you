@@ -12,6 +12,12 @@ mechanical part. A test module under tests/ must:
 3. take no day from a UTC clock: `datetime.now(timezone.utc)...date()` is rule 9.
    Every supported hospital is in Taiwan, so a day is a Taipei day
    (`taipei_time.taipei_day`). A UTC instant is fine; only a day taken from it is not.
+4. read no day from the machine's local clock (`date.today()`, `datetime.today()`,
+   `datetime.now()` with no zone): CI runs in UTC, so it is one day behind Taipei
+   from 00:00 to 08:00. Rule 9.
+5. install no browser page clock at the real time: `page.clock.install()` needs
+   `time=`. Each fast-forward moves a page started minutes before Taipei midnight
+   into the next day, and the page's own "today" changes under the test. Rule 9.
 
 scripts/test_hygiene_allowlist.txt records each violation that predates this
 check, one `path::name` per line. A violation missing from the list fails, and so
@@ -120,6 +126,27 @@ def _utc_day(node: ast.Call) -> bool:
     )
 
 
+def _is_local_day(node: ast.Call) -> bool:
+    """`date.today()`, `datetime.today()` or `datetime.now()` with no zone."""
+    func = node.func
+    if not isinstance(func, ast.Attribute) or node.args or node.keywords:
+        return False
+    return func.attr in {"today", "now"}
+
+
+def _is_real_time_page_clock(node: ast.Call) -> bool:
+    """`<page>.clock.install()` given no time."""
+    func = node.func
+    return (
+        isinstance(func, ast.Attribute)
+        and func.attr == "install"
+        and isinstance(func.value, ast.Attribute)
+        and func.value.attr == "clock"
+        and not node.args
+        and not any(keyword.arg == "time" for keyword in node.keywords)
+    )
+
+
 def violations_in(source: str) -> list[tuple[int, str, str]]:
     """(line, name, kind) for each rule 1, rule 4 or rule 9 violation in one module."""
     tree = ast.parse(source)
@@ -158,6 +185,10 @@ def violations_in(source: str) -> list[tuple[int, str, str]]:
         elif isinstance(node, ast.Call):
             if _utc_day(node):
                 found.append((node.lineno, "date", "utc-day"))
+            if _is_local_day(node):
+                found.append((node.lineno, node.func.attr, "local-day"))
+            if _is_real_time_page_clock(node):
+                found.append((node.lineno, "clock.install", "page-clock"))
             name = _string_target_name(node)
             if name is not None and name not in own:
                 private(node.lineno, name)
@@ -190,6 +221,12 @@ def check(tests_dir: Path, allowlist: Path, root: Path) -> list[str]:
             if kind == "test-import":
                 why = f"imports from the test module {name}; move the shared helper to a helper module"
                 rule = "rule 4"
+            elif kind == "local-day":
+                why = f".{name}() reads the machine's local clock; use taipei_time.taipei_day, or give datetime.now() a zone"
+                rule = "rule 9"
+            elif kind == "page-clock":
+                why = "clock.install() starts the page clock at the real time; pass time= so a run near Taipei midnight cannot cross a day"
+                rule = "rule 9"
             elif kind == "utc-day":
                 why = "takes a day from the UTC clock; use taipei_time.taipei_day, since every hospital is in Taiwan"
                 rule = "rule 9"

@@ -8,13 +8,13 @@ Fixture/mock evidence: a fake API and a fake browser clock, at desktop width.
 from __future__ import annotations
 
 import subprocess
-import time
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 from playwright.sync_api import expect, sync_playwright
 
-from organizer_page import POLL_JUMP_MS, FakeBackend, OrganizerPage
+from organizer_page import POLL_JUMP_MS, FakeBackend, OrganizerPage, taipei_noon
 from screens import SCREENS
 from worktree_bootstrap import require_frontend_toolchain
 
@@ -47,7 +47,7 @@ def organizer(browser):
     backend = FakeBackend(dist)
     organizer = OrganizerPage(page, backend, touch=False)
     # Real time must not fire the page's timers: only the test moves the clock.
-    page.clock.pause_at(int((time.time() + 1) * 1000))
+    page.clock.pause_at(taipei_noon() + timedelta(seconds=1))
     try:
         yield organizer
     finally:

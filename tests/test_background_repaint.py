@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from playwright.sync_api import expect, sync_playwright
 
-from organizer_page import POLL_JUMP_MS
+from organizer_page import POLL_JUMP_MS, taipei_noon
 from worktree_bootstrap import require_frontend_toolchain
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,7 +54,7 @@ class Organizer:
     def add_stopping_visit(self) -> None:
         # The page waits 2 to 60 seconds between polls of a stopping visit
         # (#192): the test jumps the clock to the next poll instead of waiting.
-        self.page.clock.install()
+        self.page.clock.install(time=taipei_noon())
         self.visits.append(
             {
                 "id": "synthetic-visit",

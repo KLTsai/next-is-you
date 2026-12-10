@@ -9,7 +9,6 @@ or production. No request leaves the local test server.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import date, timedelta
 
 import pytest
 from playwright.sync_api import Page, expect
@@ -25,6 +24,7 @@ from synthetic_hospital import (
     unsupported_entry,
 )
 from browser_journey_support import Journey, run_in_browser
+from taipei_time import taipei_day
 
 # These journeys serve the built UI from dist/ through create_app.
 pytestmark = pytest.mark.usefixtures("built_ui")
@@ -65,15 +65,15 @@ def test_unsupported_hospital_cannot_be_selected_or_saved(
 def test_failed_clinic_schedule_read_falls_back_to_manual_entry(
     monkeypatch, journey: Journey, screen: dict
 ) -> None:
-    failed_day = (date.today() + timedelta(days=5)).isoformat()
-    unpublished_day = (date.today() + timedelta(days=40)).isoformat()
+    failed_day = taipei_day(5).isoformat()
+    unpublished_day = taipei_day(40).isoformat()
     rosters = {
         failed_day: ClinicRoster(False, (), "timeout"),
         unpublished_day: ClinicRoster(
             False,
             (),
             "visit_date_out_of_schedule_window",
-            schedule_end=date.today() + timedelta(days=14),
+            schedule_end=taipei_day(14),
         ),
     }
     reads: list[str] = []

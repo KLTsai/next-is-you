@@ -119,6 +119,54 @@ def test_a_utc_instant_and_a_taipei_day_pass(tmp_path, expression):
     assert run(tmp_path, f"def test_a():\n    value = {expression}\n") == []
 
 
+@pytest.mark.parametrize(
+    "call",
+    [
+        "page.clock.install()",
+        "self.page.clock.install()",
+        "organizer.page.clock.install(run_for=5)",
+    ],
+)
+def test_a_page_clock_installed_at_the_real_time_fails(tmp_path, call):
+    errors = run(tmp_path, f"def test_a(page):\n    {call}\n")
+
+    assert len(errors) == 1
+    assert "clock.install" in errors[0]
+    assert errors[0].endswith("(CODING_STANDARDS.md rule 9)")
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "page.clock.install(time=NOON)",
+        "page.clock.install(NOON)",
+        "self.page.clock.install(time=taipei_noon())",
+        "page.clock.fast_forward(60_000)",
+        "installer.install()",
+    ],
+)
+def test_a_page_clock_given_a_time_passes(tmp_path, call):
+    assert run(tmp_path, f"def test_a(page):\n    {call}\n") == []
+
+
+@pytest.mark.parametrize(
+    "expression",
+    ["date.today()", "datetime.today()", "datetime.now()"],
+)
+def test_a_day_taken_from_the_local_clock_fails(tmp_path, expression):
+    errors = run(tmp_path, f"def test_a():\n    day = {expression}\n")
+
+    assert len(errors) == 1
+    assert "local clock" in errors[0]
+    assert errors[0].endswith("(CODING_STANDARDS.md rule 9)")
+
+
+def test_an_instant_with_an_explicit_zone_passes(tmp_path):
+    source = "def test_a():\n    moment = datetime.now(TAIPEI)\n"
+
+    assert run(tmp_path, source) == []
+
+
 def test_dunder_names_and_a_helper_module_import_pass(tmp_path):
     source = (
         "from local_d1 import LocalD1\n"

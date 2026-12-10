@@ -92,10 +92,10 @@ When new behaviour has an interface of its own, put it in a new module rather th
 
 ### 9. Take every day from Taipei time
 
-A day in a test, such as the visit day or "tomorrow", comes from `tests/taipei_time.py`. A test never takes a day from the UTC clock (`datetime.now(timezone.utc)...date()`). An instant may be UTC, for a tick time or a timestamp; only the day is Taipei's.
+A day in a test, such as the visit day or "tomorrow", comes from `tests/taipei_time.py`. A test never takes a day from the UTC clock (`datetime.now(timezone.utc)...date()`). An instant may be UTC, for a tick time or a timestamp; only the day is Taipei's. A test never reads a day from the machine's local clock (`date.today()`, `datetime.now()` with no zone) and never starts a browser page clock at the real time: `page.clock.install()` takes a `time=`, and a helper that fast-forwards it starts at noon in Taipei.
 
 - Why: every supported hospital is in Taiwan and the app decides what today is in Taipei time. Between 00:00 and 08:00 in Taipei the UTC date is still yesterday's, so a UTC "tomorrow" is the app's today and the page shows its visit-day wording.
 - Scope: `tests/`.
 - Kind: hard.
-- Check: `scripts/check_test_hygiene.py` (run by `npm run lint`) fails on `.date()` taken from `datetime.now(timezone.utc)`, `datetime.now(UTC)` or `datetime.utcnow()`.
-- History: `visit_day()` in `tests/organizer_page.py` used UTC, so two organizer page tests failed on every CI run from 00:00 to 08:00 Taipei time (#355).
+- Check: `scripts/check_test_hygiene.py` (run by `npm run lint`) fails on `.date()` taken from `datetime.now(timezone.utc)`, `datetime.now(UTC)` or `datetime.utcnow()`, on `date.today()`, `datetime.today()` and a zoneless `datetime.now()`, and on `page.clock.install()` without `time=`.
+- History: `visit_day()` in `tests/organizer_page.py` used UTC, so two organizer page tests failed on every CI run from 00:00 to 08:00 Taipei time (#355). A run just after 00:00 Taipei failed `scroll_y == rest` because each repaint fast-forwards the page clock a minute, which moved a page started from the real time into the next day and changed its form text by one line (CI run 48342484498).

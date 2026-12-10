@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.9.0](https://github.com/KLTsai/next-is-you/compare/v0.8.0...v0.9.0) (2026-12-10)
+
+
+### Features
+
+* drive the clinic picker's schedule read in page-driven steps ([#371](https://github.com/KLTsai/next-is-you/issues/371)) ([#417](https://github.com/KLTsai/next-is-you/issues/417)) ([ac3ffec](https://github.com/KLTsai/next-is-you/commit/ac3ffecff733b1f14835522f0cd9984bc42d6dce))
+* give every organizer action a specific error text and a browser journey ([#143](https://github.com/KLTsai/next-is-you/issues/143)) ([#440](https://github.com/KLTsai/next-is-you/issues/440)) ([13c206a](https://github.com/KLTsai/next-is-you/commit/13c206a9472d4f3f543e07312ed240358fbd9de7))
+* make every organizer a recipient on LINE sign-in ([#419](https://github.com/KLTsai/next-is-you/issues/419)) ([efd62ef](https://github.com/KLTsai/next-is-you/commit/efd62ef0547a18a3d3ce28b0a0a98d2a04bf990c))
+* record why and when each send interruption started and report the last tick time ([#443](https://github.com/KLTsai/next-is-you/issues/443)) ([e8e0174](https://github.com/KLTsai/next-is-you/commit/e8e0174c85fbe52a9c86ddaf04f88cd68e1fc605))
+* remind a number that is not checked in when the clinic nears or passes it ([#415](https://github.com/KLTsai/next-is-you/issues/415)) ([286229c](https://github.com/KLTsai/next-is-you/commit/286229c2311f0b814e62379b04fb6daf91007087))
+* show not scheduled, cancelled and moved from the daily recheck on the draft card ([#413](https://github.com/KLTsai/next-is-you/issues/413)) ([e2fa899](https://github.com/KLTsai/next-is-you/commit/e2fa899f3136d85d858827702dc9f6d91e72a629))
+
+
+### Bug Fixes
+
+* stop saying an ended visit can be restarted in the last-recipient note ([#407](https://github.com/KLTsai/next-is-you/issues/407)) ([775bcd1](https://github.com/KLTsai/next-is-you/commit/775bcd128a0401db4aaeacade9341ab6ab7c0fbf))
+* tell a LINE account that is not on the recipient list to contact the captain ([#444](https://github.com/KLTsai/next-is-you/issues/444)) ([ee31b27](https://github.com/KLTsai/next-is-you/commit/ee31b270b86fff5b2c1f32f18f2ea652262dd113))
+* write the organizer sign-in recipient record under the send gate ([#439](https://github.com/KLTsai/next-is-you/issues/439)) ([89a58ad](https://github.com/KLTsai/next-is-you/commit/89a58ad463019a266acd55eac8e579e43f4a1d29))
+
 ## [0.8.0](https://github.com/KLTsai/next-is-you/compare/v0.7.0...v0.8.0) (2026-12-08)
 
 

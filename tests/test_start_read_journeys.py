@@ -102,7 +102,7 @@ def test_a_read_not_complete_in_30_seconds_leaves_the_draft(screen) -> None:
     journey, hospital = _journey(schedule_source(), held=True)
 
     def steps(page: Page) -> None:
-        page.clock.install()
+        page.clock.install(time=journey.now)
         card, start = _press_start(page, screen)
         expect(card.get_by_text(READING)).to_be_visible()
         page.clock.fast_forward(31_000)

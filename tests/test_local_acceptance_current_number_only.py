@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import threading
 import time
-from datetime import date, timedelta
 
 import pytest
 import uvicorn
@@ -23,6 +22,7 @@ from next_is_you.persistence import VisitRepository
 from next_is_you.send_gate import SystemSendGate
 from synthetic_hospital import SYNTHETIC_ID, SYNTHETIC_NAME, synthetic_entry
 from send_gate_support import LocalContext
+from taipei_time import taipei_day
 from local_acceptance_support import (
     LocalTestBindingApp,
     NOW,
@@ -42,7 +42,7 @@ def test_current_number_only_hospital_goes_straight_to_manual_entry(
     monkeypatch.setitem(
         hospital_registry.HOSPITAL_REGISTRY, SYNTHETIC_ID, synthetic_entry()
     )
-    visit_day = (date.today() + timedelta(days=5)).isoformat()
+    visit_day = taipei_day(5).isoformat()
     database = LocalD1()
     database.connection.execute(
         """INSERT INTO recipients (

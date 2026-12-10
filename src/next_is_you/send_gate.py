@@ -95,8 +95,9 @@ except ModuleNotFoundError as error:
 ACTIVE_ALARM_DELAY = timedelta(minutes=1)
 IDLE_ALARM_DELAY = timedelta(minutes=5)
 
-# ADR 0007, #272: reads of the digest after a gate write, the first one included.
+# The scheduler's last run (#422), for the status endpoint.
 _LAST_TICK_KEY = "last_tick_at"
+# ADR 0007, #272: reads of the digest after a gate write, the first one included.
 _OWN_WRITE_DIGEST_READS = 3
 
 
@@ -728,17 +729,14 @@ class SystemSendGate(_DurableObjectBase):
         paused = self._paused()
         interruption = await paused.send_interruption()
         recovery_hold = interruption is not None
+        reason = interruption.reason if interruption else ""
         line, unavailable = await self._line_sender()
         return {
             "held": unavailable is not None or recovery_hold,
             "live": paused.live,
             "recovery_hold": recovery_hold,
-            "interruption_reason": interruption.reason or None
-            if interruption
-            else None,
-            "interruption_reason_text": reason_text(interruption.reason)
-            if interruption
-            else None,
+            "interruption_reason": reason or None,
+            "interruption_reason_text": reason_text(reason),
             "interruption_started_at": interruption.started_at
             if interruption
             else None,

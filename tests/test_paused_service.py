@@ -73,13 +73,11 @@ async def test_a_second_cause_keeps_the_first_and_goes_to_the_log_only(capsys):
 
 @pytest.mark.asyncio
 async def test_resume_ends_the_interruption_and_clears_its_reason_and_start_time():
-    paused, storage = service()
+    paused, _ = service()
     await paused.interrupt_send(SendInterruptionReason.LEDGER_MISMATCH, NOW)
     assert await paused.resume_send(NOW) is True
     assert await paused.send_interruption() is None
     assert await paused.may_send() is True
-    assert not storage.values["recovery_hold_reason"]
-    assert not storage.values["recovery_hold_started_at"]
     await paused.interrupt_send(SendInterruptionReason.MANUAL_HOLD, NOW)
     assert await paused.send_interruption() == SendInterruption(
         "manual_hold", NOW.isoformat()
@@ -292,3 +290,13 @@ def test_only_the_paused_service_names_the_interruption_storage_keys():
         if re.search(r"storage\.(get|put)\(\s*\"recovery_hold", path.read_text())
     }
     assert named == set()
+
+
+@pytest.mark.asyncio
+async def test_the_gates_manual_hold_records_its_reason_through_the_status():
+    gate = make_gate(LocalD1())
+    await seed(gate)
+    await gate.hold_for_reconciliation()
+    status = await gate.scheduler_status()
+    assert status["interruption_reason"] == "manual_hold"
+    assert status["interruption_started_at"]

@@ -74,8 +74,8 @@ export const REFUSAL_TEXTS = Object.freeze({
   },
   page_expired: { text: "頁面已過期，請重新載入。", action: "reload" },
   not_an_active_recipient: {
-    text: "這個 LINE 帳號不在通知名單上，請聯絡設定者。",
-    action: "contact_organizer",
+    text: "這個 LINE 帳號不在通知名單上，請聯絡服務負責人。",
+    action: "contact_captain",
   },
   invalid_request: { text: "資料不完整或格式不正確，請檢查後再試。", action: "check_input" },
   hospital_unsupported: {

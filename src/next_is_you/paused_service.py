@@ -31,6 +31,7 @@ from next_is_you.domain import ClinicScope, ClinicSession, SourceRefused
 # keep their names (no migration).
 _HOLD_KEY = "recovery_hold"
 _REASON_KEY = "recovery_hold_reason"
+_STARTED_AT_KEY = "recovery_hold_started_at"
 _RECONCILED_AT_KEY = "reconciled_at"
 _READING_STOPS_KEY = "reading_stops"
 
@@ -44,17 +45,53 @@ class DurableStorage(Protocol):
 
 
 class SendInterruptionReason(StrEnum):
-    """Why a send was interrupted, for the causes that record one today."""
+    """Why a send was interrupted: every cause records one."""
 
+    MANUAL_HOLD = "manual_hold"
     LEDGER_MISMATCH = "d1_ledger_mismatch"
     LEDGER_CHANGED_DURING_SEND = "d1_ledger_changed_during_send"
+    OUTBOX_SETTLEMENT_MISSING = "outbox_settlement_missing"
+
+    @property
+    def text(self) -> str:
+        return _REASON_TEXT[self]
+
+
+# Plain wording for the captain. The two ledger texts never say someone changed
+# or restored the send record: the gate's own failed writes (ADR 0007 cases
+# 2-4) enter an interruption too.
+_REASON_TEXT = {
+    SendInterruptionReason.MANUAL_HOLD: "Sending was paused by hand.",
+    SendInterruptionReason.LEDGER_MISMATCH: (
+        "The send record changed in a way the system could not confirm."
+    ),
+    SendInterruptionReason.LEDGER_CHANGED_DURING_SEND: (
+        "The send record changed during a send in a way the system could not confirm."
+    ),
+    SendInterruptionReason.OUTBOX_SETTLEMENT_MISSING: (
+        "A send finished but its result was not recorded."
+    ),
+}
+
+
+def reason_text(reason: str) -> str | None:
+    """The wording for a stored reason code, or None for an unknown or empty one."""
+    try:
+        return SendInterruptionReason(reason).text
+    except ValueError:
+        return None
 
 
 @dataclass(frozen=True, slots=True)
 class SendInterruption:
-    """An interruption in force. The reason is empty when its cause stores none."""
+    """An interruption in force.
+
+    The reason and start time are empty for an interruption stored before they
+    were recorded.
+    """
 
     reason: str
+    started_at: str | None = None
 
 
 class ReadEntry(StrEnum):
@@ -155,7 +192,10 @@ class PausedService:
         """The interruption in force, or None. Not being live is not one."""
         if (await self._storage.get(_HOLD_KEY)) is not True:
             return None
-        return SendInterruption(str(await self._storage.get(_REASON_KEY) or ""))
+        return SendInterruption(
+            str(await self._storage.get(_REASON_KEY) or ""),
+            (await self._storage.get(_STARTED_AT_KEY)) or None,
+        )
 
     async def may_send(self) -> bool:
         """Whether a send may go out now.
@@ -168,12 +208,24 @@ class PausedService:
         return can_send and await self.send_interruption() is None
 
     async def interrupt_send(
-        self, reason: SendInterruptionReason | None = None
-    ) -> None:
-        """Enter an interruption. Without a reason, an earlier reason stays."""
+        self, reason: SendInterruptionReason, now: datetime
+    ) -> bool:
+        """Enter an interruption: the one entry every cause goes through.
+
+        While one is in force, its first reason and start time stay; a later
+        cause goes to the Worker log only, and this returns False.
+        """
+        if await self.send_interruption() is not None:
+            print(
+                json.dumps(
+                    {"event": "send_interruption_ignored", "reason": reason.value}
+                )
+            )
+            return False
         await self._storage.put(_HOLD_KEY, True)
-        if reason is not None:
-            await self._storage.put(_REASON_KEY, reason.value)
+        await self._storage.put(_REASON_KEY, reason.value)
+        await self._storage.put(_STARTED_AT_KEY, now.isoformat())
+        return True
 
     async def can_resume_send(self) -> bool:
         return self.local_test and await self.send_interruption() is not None
@@ -184,6 +236,7 @@ class PausedService:
             return False
         await self._storage.put(_HOLD_KEY, False)
         await self._storage.put(_REASON_KEY, "")
+        await self._storage.put(_STARTED_AT_KEY, "")
         await self._storage.put(_RECONCILED_AT_KEY, now.isoformat())
         return True
 

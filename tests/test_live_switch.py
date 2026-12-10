@@ -135,6 +135,10 @@ async def test_not_live_environment_neither_reads_nor_sends_even_with_a_token(
         "held": True,
         "live": False,
         "recovery_hold": False,
+        "interruption_reason": None,
+        "interruption_reason_text": None,
+        "interruption_started_at": None,
+        "last_tick_at": "2026-10-22T07:02:00+00:00",
         "hospital_reader_available": False,
         "line_unavailable_reason": "not_live",
     }

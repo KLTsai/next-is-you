@@ -55,6 +55,7 @@ from next_is_you.local_test_runtime import (
 from next_is_you.ntuh_reader import WorkersFetcher
 from next_is_you.paused_service import (
     PausedService,
+    reason_text,
     ReadEntry,
     env_field,
     SendInterruptionReason,
@@ -95,6 +96,7 @@ ACTIVE_ALARM_DELAY = timedelta(minutes=1)
 IDLE_ALARM_DELAY = timedelta(minutes=5)
 
 # ADR 0007, #272: reads of the digest after a gate write, the first one included.
+_LAST_TICK_KEY = "last_tick_at"
 _OWN_WRITE_DIGEST_READS = 3
 
 
@@ -147,6 +149,7 @@ class SystemSendGate(_DurableObjectBase):
     async def _scheduled_tick(
         self, tick_time: datetime, fixed_clock: bool
     ) -> dict[str, Any]:
+        await self.ctx.storage.put(_LAST_TICK_KEY, tick_time.isoformat())
         async with self._lock:
             await self._forget_other_days(tick_time)
             # A recovery hold freezes everything the ledger covers until the
@@ -190,14 +193,18 @@ class SystemSendGate(_DurableObjectBase):
                     result["requests_started"] += 1
                     result[outcome.outcome] += 1
                 if not outcome.settled:
-                    await self._paused().interrupt_send()
+                    await self._paused().interrupt_send(
+                        SendInterruptionReason.OUTBOX_SETTLEMENT_MISSING,
+                        datetime.now(timezone.utc),
+                    )
                     result["held"] = True
                     result["reason"] = "outbox_settlement_missing"
                     break
                 if outcome.started:
                     if not await self._request_ledger_matches(event_id):
                         await self._paused().interrupt_send(
-                            SendInterruptionReason.LEDGER_CHANGED_DURING_SEND
+                            SendInterruptionReason.LEDGER_CHANGED_DURING_SEND,
+                            datetime.now(timezone.utc),
                         )
                         result["held"] = True
                         result["reason"] = "d1_ledger_changed_during_send"
@@ -687,7 +694,9 @@ class SystemSendGate(_DurableObjectBase):
             await self._check_ledger()
             await self._repository().recover_in_flight_events(timestamp)
             await self._save_ledger()
-            await self._paused().interrupt_send()
+            await self._paused().interrupt_send(
+                SendInterruptionReason.MANUAL_HOLD, timestamp
+            )
             return True
 
     async def resume_after_reconciliation(self, reconciled: bool) -> bool:
@@ -717,12 +726,23 @@ class SystemSendGate(_DurableObjectBase):
 
     async def scheduler_status(self) -> dict[str, Any]:
         paused = self._paused()
-        recovery_hold = await paused.send_interruption() is not None
+        interruption = await paused.send_interruption()
+        recovery_hold = interruption is not None
         line, unavailable = await self._line_sender()
         return {
             "held": unavailable is not None or recovery_hold,
             "live": paused.live,
             "recovery_hold": recovery_hold,
+            "interruption_reason": interruption.reason or None
+            if interruption
+            else None,
+            "interruption_reason_text": reason_text(interruption.reason)
+            if interruption
+            else None,
+            "interruption_started_at": interruption.started_at
+            if interruption
+            else None,
+            "last_tick_at": await self.ctx.storage.get(_LAST_TICK_KEY) or None,
             "hospital_reader_available": line is not None
             and self._hospital_reader() is not None,
             # Why LINE messages cannot be sent, or None when they can.
@@ -744,7 +764,9 @@ class SystemSendGate(_DurableObjectBase):
             await self.ctx.storage.put("scheduler_ledger_digest", digest)
             return True
         if str(stored) != digest:
-            await self._paused().interrupt_send(SendInterruptionReason.LEDGER_MISMATCH)
+            await self._paused().interrupt_send(
+                SendInterruptionReason.LEDGER_MISMATCH, datetime.now(timezone.utc)
+            )
             return False
         return True
 

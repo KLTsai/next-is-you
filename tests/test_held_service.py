@@ -61,10 +61,15 @@ async def test_non_test_environment_cannot_send_or_resume_even_with_test_flag(
     await gate.hold_for_reconciliation()
     assert not await gate.resume_after_reconciliation(True)
     restarted = SystemSendGate(LocalContext(storage), env)
-    assert await restarted.scheduler_status() == {
+    restarted_status = await restarted.scheduler_status()
+    assert restarted_status == {
         "held": True,
         "live": False,
         "recovery_hold": True,
+        "interruption_reason": "manual_hold",
+        "interruption_reason_text": "Sending was paused by hand.",
+        "interruption_started_at": restarted_status["interruption_started_at"],
+        "last_tick_at": "2026-09-27T13:00:00+00:00",
         "hospital_reader_available": False,
         "line_unavailable_reason": "not_live",
     }

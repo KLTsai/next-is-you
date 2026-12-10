@@ -4,6 +4,8 @@ Fixture/mock evidence: the Worker app over a local gate and local D1, with
 explicit login settings. No network.
 """
 
+from datetime import datetime, timezone
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 
@@ -13,6 +15,8 @@ from next_is_you.paused_service import PausedService, SendInterruptionReason
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from send_gate_support import LocalD1, make_gate, seed
 from worker import LineLoginSettings, create_app
+
+NOW = datetime(2026, 9, 27, 13, 0, tzinfo=timezone.utc)
 
 SECRET = "fixture-session-signing-secret-at-least-32-bytes"
 HOLD = "/api/organizer/scheduler/recovery-hold"
@@ -67,7 +71,7 @@ async def test_an_organizer_who_is_not_the_captain_gets_not_captain_and_nothing_
         assert not await interrupted(gate)
 
         await PausedService(gate.ctx.storage, gate.env).interrupt_send(
-            SendInterruptionReason.LEDGER_MISMATCH
+            SendInterruptionReason.LEDGER_MISMATCH, NOW
         )
         resumed = await client.post(RESUME, headers=headers, json={"reconciled": True})
         assert resumed.status_code == 403

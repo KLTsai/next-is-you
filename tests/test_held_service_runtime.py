@@ -130,10 +130,15 @@ def test_held_native_configuration_and_recovery_hold_persist_across_restart(
             origin, "/api/organizer/scheduler/status", session=session
         )
         assert status == 200
-        assert json.loads(before) == {
+        before_status = json.loads(before)
+        assert before_status == {
             "held": True,
             "live": False,
             "recovery_hold": False,
+            "interruption_reason": None,
+            "interruption_reason_text": None,
+            "interruption_started_at": None,
+            "last_tick_at": before_status["last_tick_at"],
             "hospital_reader_available": False,
             "line_unavailable_reason": "not_live",
             "captain_unavailable_reason": None,

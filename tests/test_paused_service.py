@@ -44,40 +44,79 @@ async def test_a_fresh_environment_has_no_send_interruption():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "reason",
-    [
-        SendInterruptionReason.LEDGER_MISMATCH,
-        SendInterruptionReason.LEDGER_CHANGED_DURING_SEND,
-    ],
-)
-async def test_entering_with_a_reason_records_that_reason(reason):
+@pytest.mark.parametrize("reason", list(SendInterruptionReason))
+async def test_each_cause_records_its_reason_and_start_time(reason):
     paused, _ = service()
-    await paused.interrupt_send(reason)
-    assert await paused.send_interruption() == SendInterruption(reason.value)
+    assert await paused.interrupt_send(reason, NOW) is True
+    assert await paused.send_interruption() == SendInterruption(
+        reason.value, NOW.isoformat()
+    )
     assert await paused.may_send() is False
 
 
 @pytest.mark.asyncio
-async def test_entering_without_a_reason_records_none_and_keeps_an_earlier_one():
+async def test_a_second_cause_keeps_the_first_and_goes_to_the_log_only(capsys):
     paused, _ = service()
-    await paused.interrupt_send()
-    assert await paused.send_interruption() == SendInterruption("")
-    await paused.resume_send(NOW)
-    await paused.interrupt_send(SendInterruptionReason.LEDGER_MISMATCH)
-    await paused.interrupt_send()
-    assert await paused.send_interruption() == SendInterruption("d1_ledger_mismatch")
+    await paused.interrupt_send(SendInterruptionReason.MANUAL_HOLD, NOW)
+    later = datetime(2026, 9, 27, 14, 0, tzinfo=timezone.utc)
+    assert (
+        await paused.interrupt_send(SendInterruptionReason.LEDGER_MISMATCH, later)
+        is False
+    )
+    assert await paused.send_interruption() == SendInterruption(
+        "manual_hold", NOW.isoformat()
+    )
+    logged = capsys.readouterr().out
+    assert "send_interruption_ignored" in logged
+    assert "d1_ledger_mismatch" in logged
 
 
 @pytest.mark.asyncio
-async def test_resume_ends_the_interruption_and_clears_its_reason():
-    paused, _ = service()
-    await paused.interrupt_send(SendInterruptionReason.LEDGER_MISMATCH)
+async def test_resume_ends_the_interruption_and_clears_its_reason_and_start_time():
+    paused, storage = service()
+    await paused.interrupt_send(SendInterruptionReason.LEDGER_MISMATCH, NOW)
     assert await paused.resume_send(NOW) is True
     assert await paused.send_interruption() is None
     assert await paused.may_send() is True
-    await paused.interrupt_send()
-    assert await paused.send_interruption() == SendInterruption("")
+    assert not storage.values["recovery_hold_reason"]
+    assert not storage.values["recovery_hold_started_at"]
+    await paused.interrupt_send(SendInterruptionReason.MANUAL_HOLD, NOW)
+    assert await paused.send_interruption() == SendInterruption(
+        "manual_hold", NOW.isoformat()
+    )
+
+
+def test_the_ledger_reason_texts_never_say_someone_changed_or_restored_the_record():
+    for reason in (
+        SendInterruptionReason.LEDGER_MISMATCH,
+        SendInterruptionReason.LEDGER_CHANGED_DURING_SEND,
+    ):
+        text = reason.text.lower()
+        assert "could not confirm" in text
+        assert "restored" not in text
+        assert "someone" not in text
+
+
+@pytest.mark.asyncio
+async def test_status_reports_the_reason_start_and_last_tick_and_clears_after_resume():
+    gate = make_gate(LocalD1())
+    await seed(gate)
+    assert (await gate.scheduler_status())["last_tick_at"] is None
+    await tick(gate, "2026-09-27T13:00:00Z")
+    first = (await gate.scheduler_status())["last_tick_at"]
+    await PausedService(gate.ctx.storage, gate.env).interrupt_send(
+        SendInterruptionReason.OUTBOX_SETTLEMENT_MISSING, NOW
+    )
+    held = await gate.scheduler_status()
+    assert held["interruption_reason"] == "outbox_settlement_missing"
+    assert held["interruption_started_at"] == NOW.isoformat()
+    await tick(gate, "2026-09-27T13:01:00Z")
+    assert (await gate.scheduler_status())["last_tick_at"] > first
+    await PausedService(gate.ctx.storage, gate.env).resume_send(NOW)
+    cleared = await gate.scheduler_status()
+    assert cleared["interruption_reason"] is None
+    assert cleared["interruption_started_at"] is None
+    assert cleared["interruption_reason_text"] is None
 
 
 @pytest.mark.asyncio
@@ -96,11 +135,13 @@ async def test_resume_outside_the_local_test_environment_is_refused_and_writes_n
     if environment:
         env["NIY_ENVIRONMENT"] = environment
     paused, storage = service(env=env)
-    await paused.interrupt_send(SendInterruptionReason.LEDGER_MISMATCH)
+    await paused.interrupt_send(SendInterruptionReason.LEDGER_MISMATCH, NOW)
     before = dict(storage.values)
     assert await paused.resume_send(NOW) is False
     assert storage.values == before
-    assert await paused.send_interruption() == SendInterruption("d1_ledger_mismatch")
+    assert await paused.send_interruption() == SendInterruption(
+        "d1_ledger_mismatch", NOW.isoformat()
+    )
 
 
 @pytest.mark.asyncio
@@ -118,7 +159,7 @@ async def test_resume_outside_the_local_test_environment_is_refused_and_writes_n
             },
             SendInterruption("d1_ledger_changed_during_send"),
         ),
-        ({"recovery_hold": True}, SendInterruption("")),
+        ({"recovery_hold": True}, SendInterruption("", None)),
         ({"recovery_hold": True, "recovery_hold_reason": ""}, SendInterruption("")),
         ({"recovery_hold": False, "recovery_hold_reason": ""}, None),
         ({}, None),
@@ -185,7 +226,7 @@ async def test_with_an_interruption_entered_the_tick_sends_nothing_until_it_is_r
     await seed(gate)
     await set_checked_in(gate, 12)
     paused = PausedService(gate.ctx.storage, gate.env)
-    await paused.interrupt_send(SendInterruptionReason.LEDGER_MISMATCH)
+    await paused.interrupt_send(SendInterruptionReason.LEDGER_MISMATCH, NOW)
 
     assert (await tick(gate))["held"] is True
     assert (await gate.test_snapshot())["line_requests"] == []
@@ -203,7 +244,7 @@ async def test_the_routes_report_and_end_an_interruption_entered_through_the_mod
     gate = make_gate(database)
     await seed(gate)
     await PausedService(gate.ctx.storage, gate.env).interrupt_send(
-        SendInterruptionReason.LEDGER_CHANGED_DURING_SEND
+        SendInterruptionReason.LEDGER_CHANGED_DURING_SEND, NOW
     )
     settings = LineLoginSettings(
         "fixture-id",

@@ -352,7 +352,7 @@ def parse_schedule(page: str, today: date) -> tuple[str, ClinicSchedule]:
     """Return `("ok", schedule)` or why the whole page cannot be read.
 
     `today` resolves the day-column `MM/DD` to a full date; use the Taipei date
-    the caller is working against (the one that opens the picker's window).
+    the page was fetched on, even when the scan runs after midnight.
     """
     state, rows = ClinicScheduleScan(today).feed(page.encode("utf-8"))
     return state.finish(rows)

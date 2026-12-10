@@ -330,3 +330,71 @@ async def test_no_complete_read_is_no_answer() -> None:
     query = RosterQuery("ntuh-main", "OPH", NOW.date() + timedelta(days=1))
 
     assert await client.picker_read(query, NOW, False) is None
+
+
+# --- a read that is fetched on one Taipei day and scanned on the next --------
+
+_YEAR_END_HEADERS = {
+    "11/25": "12/31",
+    "11/26": "1/1",
+    "11/27": "1/2",
+    "11/30": "1/5",
+    "12/1": "1/6",
+    "12/2": "1/7",
+    "12/3": "1/8",
+    "12/4": "1/9",
+    "12/7": "1/12",
+    "12/8": "1/13",
+    "12/9": "1/14",
+}
+
+
+def _year_end_page() -> bytes:
+    """The 眼科 capture with its day headers moved to a page fetched on 12/31."""
+    body = _capture("oph")
+    for old, new in _YEAR_END_HEADERS.items():
+        header = f">{old}<div class='dot'>".encode()
+        assert body.count(header) == 1, old
+        body = body.replace(header, f">{new}<div class='dot'>".encode())
+    return body
+
+
+@pytest.mark.asyncio
+async def test_a_page_fetched_on_the_last_evening_of_the_year_keeps_its_year_when_scanned_after_midnight() -> (
+    None
+):
+    sql = LocalSql()
+    worker = ClinicScheduleReader(LocalContext(LocalDurableStorage()), {})
+    worker.fetcher = _source(_year_end_page())
+    worker.open_sql = lambda _: sql
+    worker.deadline = loop_deadline
+    taipei = timezone(timedelta(hours=8))
+    request = json.dumps(
+        {"hospital": "ntuh-main", "department_code": "OPH", "may_fetch": True}
+    )
+
+    # Fetched at 23:59:50 on 2026-12-31 in Taipei: stored, not yet scanned.
+    worker.clock = lambda: datetime(2026, 12, 31, 23, 59, 50, tzinfo=taipei)
+    assert json.loads(await worker.advance_rpc(request))["read"] == wire.READING
+    # Scanned from 00:00:10 on 2027-01-01, still inside the 30 s the page waits.
+    worker.clock = lambda: datetime(2027, 1, 1, 0, 0, 10, tzinfo=taipei)
+    step = wire.READING
+    while step == wire.READING:
+        step = json.loads(await worker.advance_rpc(request))["read"]
+
+    read = _scanner(sql).complete_read()
+    assert read is not None
+    days = sorted({row.visit_date for row in read.schedule.rows})
+    assert [day.isoformat() for day in days] == [
+        "2026-12-31",
+        "2027-01-01",
+        "2027-01-02",
+        "2027-01-05",
+        "2027-01-06",
+        "2027-01-07",
+        "2027-01-08",
+        "2027-01-09",
+        "2027-01-12",
+        "2027-01-13",
+        "2027-01-14",
+    ]

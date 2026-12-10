@@ -106,7 +106,11 @@ class PageScanner:
     def step(
         self, read_id: str, step_no: int, today: date, now: datetime
     ) -> StepResult:
-        """Scan step `step_no` of the read's stored page, if it is the next step."""
+        """Scan step `step_no` of the read's stored page, if it is the next step.
+
+        `today` is the Taipei day the page was fetched: the first step resolves the
+        page's year-less `MM/DD` columns against it, and later steps keep that.
+        """
         self.expire(now)
         page = self._store.stored()
         if page is None or page.read_id != read_id:

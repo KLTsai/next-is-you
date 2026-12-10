@@ -146,7 +146,10 @@ class ClinicScheduleReader(_DurableObjectBase):
             step = scanner.step(
                 page.read_id,
                 scanner.next_step(page.read_id),
-                at.astimezone(TAIPEI).date(),
+                # The page's `MM/DD` columns are read against the day the page
+                # was fetched, not the day of this step: a step after midnight
+                # would put a page fetched on 12/31 into the wrong year.
+                page.fetched_at.astimezone(TAIPEI).date(),
                 at,
             )
             print(json.dumps({"event": "schedule_page_scan_step"} | step.figures()))

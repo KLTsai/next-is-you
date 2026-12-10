@@ -26,6 +26,7 @@ import type {
 } from "./organizer-api.js";
 import { canRequestStart, endReasonSentence, endReasonText, formatSourceStatus, formatVisitState, sendInterruptionNotice, visitStatusKey } from "./visit-state.js";
 import { sourceLinkMarkup } from "./source-link.js";
+import { taipeiDay } from "./taipei-day.js";
 import { clinicCodePreview, hasUnsavedChanges, SETUP_FIELDS, setupFormErrors } from "./setup-form.js";
 import { projectDashboardVisits } from "./dashboard-projection.js";
 import { createVisitsPoller } from "./visits-poller.js";
@@ -116,12 +117,7 @@ function firstHospital(): string {
 }
 
 function todayTaipei(): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Taipei",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
+  return taipeiDay();
 }
 
 function selectionKey(hospital: string, department: string, date: string): string {

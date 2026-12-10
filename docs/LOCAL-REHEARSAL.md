@@ -80,7 +80,7 @@ curl --fail-with-body -X POST http://127.0.0.1:8787/__niy006_test/observation \
 
 curl --fail-with-body -X POST http://127.0.0.1:8787/__niy006_test/seed \
   -H 'content-type: application/json' \
-  --data "$(uv run python -c 'import json; from datetime import datetime, timedelta, timezone; now = datetime.now(timezone.utc); print(json.dumps({"visit_id": "rehearsal-setup", "recipient_id": "rehearsal-recipient", "visit_day": (now + timedelta(days=1)).date().isoformat(), "patient_number": 85, "now": now.isoformat()}))')"
+  --data "$(uv run python -c 'import json; from datetime import datetime, timedelta, timezone; now = datetime.now(timezone.utc); taipei = timezone(timedelta(hours=8)); print(json.dumps({"visit_id": "rehearsal-setup", "recipient_id": "rehearsal-recipient", "visit_day": (now.astimezone(taipei) + timedelta(days=1)).date().isoformat(), "patient_number": 85, "now": now.isoformat()}))')"
 ```
 
 Sign in with **本機合成測試登入**, then select **停止追蹤** on the setup visit.

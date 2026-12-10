@@ -218,3 +218,153 @@ def test_the_repository_passes_with_its_allowlist():
     )
 
     assert errors == []
+
+
+# --- production code: a day is a Taipei day (CODING_STANDARDS.md rule 9) -----
+
+
+def run_production(
+    tmp_path: Path, files: dict[str, str], allowlist: str = ""
+) -> list[str]:
+    for name, source in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source, encoding="utf-8")
+    allow = tmp_path / "production_allowlist.txt"
+    allow.write_text(allowlist, encoding="utf-8")
+    return check_test_hygiene.check_production(tmp_path, allow)
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "datetime.now(timezone.utc).date()",
+        "datetime.now(tz=UTC).date()",
+        "(datetime.now(timezone.utc) + timedelta(days=1)).date()",
+        "datetime.utcnow().date()",
+        "datetime.fromtimestamp(1.5, timezone.utc).date()",
+        "moment.astimezone(timezone.utc).date()",
+        "moment.astimezone().date()",
+        "date.fromtimestamp(1.5)",
+        "date.today()",
+        "datetime.today()",
+        "datetime.now()",
+    ],
+)
+def test_production_python_that_takes_a_day_from_utc_or_the_local_clock_fails(
+    tmp_path, expression
+):
+    errors = run_production(
+        tmp_path,
+        {"src/next_is_you/clock.py": f"def f(moment):\n    return {expression}\n"},
+    )
+
+    assert len(errors) == 1
+    assert errors[0].startswith("src/next_is_you/clock.py:2:")
+    assert errors[0].endswith("(CODING_STANDARDS.md rule 9)")
+
+
+def test_production_python_that_takes_a_day_from_a_name_bound_to_a_utc_instant_fails(
+    tmp_path,
+):
+    source = "def f():\n    now = datetime.now(timezone.utc)\n    return now.date()\n"
+
+    errors = run_production(tmp_path, {"src/mod.py": source})
+
+    assert len(errors) == 1
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # An instant may be UTC; only a day taken from it is not.
+        "def f():\n    return datetime.now(timezone.utc)\n",
+        "def f():\n    return datetime.now(timezone.utc).isoformat()\n",
+        "def f(t):\n    return t.astimezone(TAIPEI).date()\n",
+        "def f():\n    return datetime.now(TAIPEI).date()\n",
+        "def f(text):\n    return datetime.fromisoformat(text).date()\n",
+        # A name rebound to Taipei time before the day is read.
+        "def f():\n    now = datetime.now(timezone.utc)\n    now = now.astimezone(TAIPEI)\n    return now.date()\n",
+        # A parameter has no known zone, so its `.date()` is the caller's business.
+        "def f(now):\n    return now.date()\n",
+    ],
+)
+def test_production_python_that_keeps_a_utc_instant_or_a_taipei_day_passes(
+    tmp_path, source
+):
+    assert run_production(tmp_path, {"src/mod.py": source}) == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "const day = new Date().toISOString().slice(0, 10);",
+        "const day = when.toISOString().split('T')[0];",
+        "const day = new Date().toLocaleDateString();",
+        "const day = new Date().toLocaleDateString('en-CA');",
+        "const day = new Date().toDateString();",
+        "const f = new Intl.DateTimeFormat('en-CA', { year: 'numeric' });",
+        "const y = new Date().getFullYear();",
+        "const d = when.getDate();",
+        "const d = when.getUTCDate();",
+        "const d = when.getDay();",
+        "const d = when.getTimezoneOffset();",
+    ],
+)
+@pytest.mark.parametrize("path", ["frontend/src/main.ts", "frontend/src/x.js"])
+def test_production_frontend_that_takes_a_day_from_utc_or_the_local_clock_fails(
+    tmp_path, line, path
+):
+    errors = run_production(tmp_path, {path: f"{line}\n"})
+
+    assert len(errors) == 1
+    assert errors[0].startswith(f"{path}:1:")
+    assert errors[0].endswith("(CODING_STANDARDS.md rule 9)")
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "const f = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' });\n",
+        "const f = new Intl.DateTimeFormat('zh-TW', {\n  timeZone: 'Asia/Taipei',\n  year: 'numeric',\n});\n",
+        "const day = when.toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' });\n",
+        "const at = new Date(value).toISOString();\n",
+        "const n = (1234.5).toLocaleString();\n",
+        "// a comment may say toISOString().slice(0, 10) and date.today()\n",
+        "/* new Date().getDate() */ const x = 1;\n",
+    ],
+)
+def test_production_frontend_with_a_taipei_zone_or_an_instant_passes(tmp_path, source):
+    assert run_production(tmp_path, {"frontend/src/main.ts": source}) == []
+
+
+def test_production_code_outside_src_is_not_checked(tmp_path):
+    source = "def f():\n    return date.today()\n"
+
+    assert run_production(tmp_path, {"scripts/cloudflare_usage.py": source}) == []
+
+
+def test_an_allowlisted_production_exception_passes_and_a_stale_one_fails(tmp_path):
+    files = {"src/mod.py": "def f():\n    return date.today()\n"}
+
+    assert run_production(tmp_path, files, "src/mod.py::local-day\n") == []
+
+    errors = run_production(
+        tmp_path, {"src/mod.py": "x = 1\n"}, "src/mod.py::local-day\n"
+    )
+    assert len(errors) == 1
+    assert "stale" in errors[0]
+
+
+def test_the_production_code_passes_with_its_allowlist():
+    errors = check_test_hygiene.check_production(
+        ROOT, check_test_hygiene.PRODUCTION_ALLOWLIST
+    )
+
+    assert errors == []
+
+
+def test_a_clock_handed_in_and_called_now_is_not_the_local_clock(tmp_path):
+    source = "def f(self):\n    return self.now()\n"
+
+    assert run_production(tmp_path, {"src/mod.py": source}) == []

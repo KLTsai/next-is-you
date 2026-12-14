@@ -70,7 +70,7 @@ from next_is_you.read_verdict import judge_read, judged_read
 from next_is_you.request_errors import RequestError, catalog_code
 from next_is_you.reminder_decision import after_start_read, decide_reminders
 from next_is_you import schedule_wire as wire
-from next_is_you.schedule_check import ScheduleCheck, ScheduleReaders
+from next_is_you.schedule_check import ScheduleCheck
 from next_is_you.schedule_reader_client import (
     BINDING as SCHEDULE_READER_BINDING,
     ReaderWorkerReaders,
@@ -1030,21 +1030,20 @@ class SystemSendGate(_DurableObjectBase):
         )
 
     def _schedule_check(self, reader: HospitalReader | None) -> ScheduleCheck | None:
-        """The one schedule check module, over the readers the registry names.
+        """The one schedule check module, over the reader object's client.
 
         Only the registry's reader has a clinic schedule; a local-test stub or no
         reader has none, so the picker degrades to manual entry and Start skips
-        its pre-flight. With the `SCHEDULE_READER` binding the read happens in the
-        reader Worker; without it (local runs and tests) in this process.
+        its pre-flight. The schedule is read only through the `SCHEDULE_READER`
+        binding, in steps (ADR 0008, #418): the reader Worker when deployed, an
+        in-process `ClinicScheduleReader` in a local run and in a test. Without
+        the binding no hospital has a reader, so every answer is "no
+        observation" and no page is read here.
         """
         if not isinstance(reader, RegistryHospitalReader):
             return None
-        readers: ScheduleReaders = reader
         namespace = env_field(self.env, SCHEDULE_READER_BINDING)
-        if namespace is not None:
-            # Deployed: the schedule is read in the reader Worker (ADR 0008), never here.
-            readers = ReaderWorkerReaders(namespace)
-        return ScheduleCheck(readers, self._paused())
+        return ScheduleCheck(ReaderWorkerReaders(namespace), self._paused())
 
     async def set_test_observation(
         self,

@@ -32,6 +32,7 @@ from next_is_you.identity import IdentityRepository
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.send_gate import SystemSendGate
 from local_d1 import LocalD1
+from scripted_reader_support import ScriptedReaderNamespace
 from send_gate_support import (
     Clock,
     LocalDurableStorage,
@@ -647,6 +648,10 @@ def use_scheduled_hospital(monkeypatch, gate: SystemSendGate) -> None:
         ),
     )
     gate.env["NTUH_READER_ENABLED"] = "1"
+    # Its schedule is answered at the reader object's boundary (#418).
+    gate.env["SCHEDULE_READER"] = ScriptedReaderNamespace(
+        ScheduledClinicReader(None, None)
+    )
 
 
 @pytest.mark.asyncio

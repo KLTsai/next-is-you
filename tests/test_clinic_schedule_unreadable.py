@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-import next_is_you.ntuh_reader as ntuh_reader
+import next_is_you.schedule_page_store as schedule_page_store
 from next_is_you.ntuh_reader import FetchedPage, SCHEDULE_PATH
 from next_is_you.ntuh_clinic_schedule import MAX_CLINIC_SCHEDULE_BYTES
 from ntuh_reader_support import (
@@ -93,9 +93,10 @@ UNREADABLE: dict[str, tuple[Callable[[bytes], StreamedPage], str]] = {
 
 
 @pytest.fixture(autouse=True)
-def short_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The read's time budget, short enough for `too_slow` to run past it."""
-    monkeypatch.setattr(ntuh_reader, "REQUEST_TIMEOUT_SECONDS", 0.5)
+def short_timeout(request, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The store step's lease, short enough for `too_slow` to run past it."""
+    if "too slow" in request.node.name:
+        monkeypatch.setattr(schedule_page_store, "LEASE", timedelta(seconds=0.5))
 
 
 def _schedule_reads(source: FakeSource) -> int:
@@ -134,18 +135,11 @@ async def test_start_on_an_unreadable_page_reports_it_and_keeps_the_draft(
 
 
 @pytest.mark.asyncio
-async def test_a_too_large_page_stops_the_read_at_the_size_bound() -> None:
-    page = too_large(_page())
-    source = FakeSource(schedule=page)
-    _, gate, _ = await _draft(source)
-    await gate.start_visit("d1", NOW.isoformat())
-    # 16,000,000 bytes in 64 KiB chunks: the read stops at the 245th chunk.
-    assert page.chunks_sent == 245
-
-
-@pytest.mark.asyncio
 async def test_the_daily_recheck_of_a_readable_page_marks_the_draft_checked() -> None:
     database, gate, repository = await _draft(FakeSource(schedule=readable(_page())))
+    # The tick starts the reader object's read and goes on; its alarm steps it.
+    await gate.scheduled_tick(NOW.isoformat())
+    await gate.read_in_the_background()
     await gate.scheduled_tick(NOW.isoformat())
     visit = await repository.get_visit("d1")
     assert visit["preflight_last_checked_date"] == "2026-11-25"
@@ -159,6 +153,8 @@ async def test_the_daily_recheck_of_an_unreadable_page_leaves_the_draft(
     source = FakeSource(schedule=make(_page()))
     database, gate, repository = await _draft(source)
     before = await repository.get_visit("d1")
+    await gate.scheduled_tick(NOW.isoformat())
+    await gate.read_in_the_background()
     await gate.scheduled_tick(NOW.isoformat())
     assert await repository.get_visit("d1") == before
     assert _schedule_reads(source) == 1
@@ -181,6 +177,8 @@ async def test_the_picker_on_an_unreadable_page_offers_no_clinic(
 ) -> None:
     _, gate, _ = await _draft(FakeSource(schedule=make(_page())))
     answer = await gate.list_clinics("ntuh-main", "OPH", "2026-11-26", NOW.isoformat())
+    # The failure is kept with the time it was read, like a read that stored.
+    assert datetime.fromisoformat(answer.pop("schedule_read_at")) == NOW
     assert answer == {"available": False, "reason": reason, "clinics": []}
 
 
@@ -212,6 +210,8 @@ async def test_the_daily_recheck_with_the_draft_s_card_unreadable_leaves_it() ->
     source = FakeSource(schedule=readable(_card_unreadable(_page())))
     database, gate, repository = await _draft(source)
     before = await repository.get_visit("d1")
+    await gate.scheduled_tick(NOW.isoformat())
+    await gate.read_in_the_background()
     await gate.scheduled_tick(NOW.isoformat())
     assert await repository.get_visit("d1") == before
 
@@ -254,7 +254,9 @@ async def test_a_running_visit_is_read_and_sent_after_an_unreadable_recheck(
     for minute in (2, 3, 5):
         result = await gate.scheduled_tick(taipei(15, minute).isoformat())
         created += result["events_created"]
-    assert _schedule_reads(source) == 3
+        await gate.read_in_the_background()
+    # The recheck's retry schedule starts one read here, not one per tick (#343).
+    assert _schedule_reads(source) == 1
     assert len(source.urls) == 3
     assert created == 1
     snapshot = await gate.test_snapshot()

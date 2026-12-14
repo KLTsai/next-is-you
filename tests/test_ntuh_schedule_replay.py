@@ -37,7 +37,6 @@ from next_is_you.domain import (
 from next_is_you.ntuh_reader import (
     SCHEDULE_PATH,
     FetchedPage,
-    NtuhProgressReader,
     PageRequest,
     schedule_url,
 )
@@ -47,7 +46,8 @@ from next_is_you.ntuh_clinic_schedule import (
     ScheduleRow,
     parse_schedule,
 )
-from send_gate_support import LocalDurableStorage
+from reader_alarm_support import streamed
+from reader_object_support import ScheduleView
 
 CAPTURES = Path(__file__).parent / "fixtures" / "hospitals" / "ntuh_captures"
 TAIPEI = timezone(timedelta(hours=8))
@@ -276,12 +276,14 @@ class CaptureSource:
     async def __call__(self, request: PageRequest) -> FetchedPage:
         self.requests.append(request)
         assert request.method == "GET" and request.url.startswith(SCHEDULE_PATH)
-        return FetchedPage(200, self.page)
+        # The page streams in, as the Workers fetch API gives it.
+        return streamed(self.page.encode("utf-8")).response()
 
 
-def reader(page: str) -> tuple[NtuhProgressReader, CaptureSource]:
+def reader(page: str) -> tuple[ScheduleView, CaptureSource]:
+    """The reader object's schedule operations over a captured page (#418)."""
     source = CaptureSource(page)
-    return NtuhProgressReader(LocalDurableStorage(), source), source
+    return ScheduleView(source), source
 
 
 @pytest.mark.asyncio

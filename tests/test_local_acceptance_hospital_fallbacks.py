@@ -77,11 +77,9 @@ def test_failed_clinic_schedule_read_falls_back_to_manual_entry(
         ),
     }
     reads: list[str] = []
-    monkeypatch.setitem(
-        hospital_registry.HOSPITAL_REGISTRY,
-        FULL_SCHEDULE_ID,
-        full_schedule_entry(rosters, reads),
-    )
+    entry = full_schedule_entry(rosters, reads)
+    monkeypatch.setitem(hospital_registry.HOSPITAL_REGISTRY, FULL_SCHEDULE_ID, entry)
+    journey.bind_scripted_schedule(entry)
 
     def fill_and_save(page: Page, clinic_code: str) -> None:
         page.locator("input[name=clinic_code]").fill(clinic_code)

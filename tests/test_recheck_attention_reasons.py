@@ -16,8 +16,7 @@ from next_is_you.domain import ClinicMatch, ClinicSession, MatchKind, MatchQuery
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.scheduler import OutboxScheduler
 from next_is_you.visit_view import organizer_visit_view
-from ntuh_captures_support import capture
-from ntuh_reader_support import FakeSource, reader
+from stepped_start_support import completed_read, schedule_source
 from send_gate_support import a_paused_service, a_schedule_check
 from synthetic_hospital import SyntheticScriptedScheduleReader
 
@@ -45,8 +44,9 @@ def answering(answer: ClinicMatch) -> SyntheticScriptedScheduleReader:
     return SyntheticScriptedScheduleReader(answer, read=lambda scope, now: None)
 
 
-def captured_reader():
-    return reader(FakeSource(schedule=capture("schedule_oph_2026-11-25_1015.html")))
+async def captured_reader():
+    """A reader object that has read the committed capture of the clinic schedule."""
+    return await completed_read(schedule_source())
 
 
 async def a_draft(
@@ -131,7 +131,7 @@ async def test_the_recheck_raises_the_reason_the_clinic_schedule_gives(
     _, repository = await a_draft(clinic_code, visit_day=visit_day, session=session)
     before = await source_read(repository)
 
-    plan = await recheck(repository, captured_reader())
+    plan = await recheck(repository, await captured_reader())
 
     assert (plan.drafts_rechecked, plan.drafts_confirmed_mismatch) == (1, 1)
     assert await repository.attention_reasons() == {"v1": (expected,)}
@@ -142,7 +142,7 @@ async def test_the_recheck_raises_the_reason_the_clinic_schedule_gives(
 async def test_a_session_the_day_does_not_offer_is_not_scheduled() -> None:
     _, repository = await a_draft("02/薛琴/普通門診", session="evening")
 
-    plan = await recheck(repository, captured_reader())
+    plan = await recheck(repository, await captured_reader())
 
     assert plan.drafts_confirmed_mismatch == 1
     assert await repository.attention_reasons() == {"v1": (NOT_SCHEDULED,)}
@@ -163,7 +163,7 @@ async def test_an_answer_that_cannot_be_had_raises_no_reason(why: str) -> None:
     assert await repository.attention_reasons() == {}
     assert await source_read(repository) == before
     # Checked for the day: a later tick does not ask about it again.
-    assert (await recheck(repository, captured_reader())).drafts_rechecked == 0
+    assert (await recheck(repository, await captured_reader())).drafts_rechecked == 0
 
 
 def a_reason_of_another_class(database: LocalD1) -> None:
@@ -202,7 +202,7 @@ async def test_the_captured_clinic_still_listed_clears_a_cancelled_reason() -> N
     )
     before = await source_read(repository)
 
-    plan = await recheck(repository, captured_reader())
+    plan = await recheck(repository, await captured_reader())
 
     assert (plan.drafts_rechecked, plan.drafts_confirmed_mismatch) == (1, 0)
     assert await shown_on_the_page(repository) == ["line_monthly_limit"]

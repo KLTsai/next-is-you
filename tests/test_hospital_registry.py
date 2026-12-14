@@ -3,9 +3,11 @@ from datetime import date, datetime, timezone
 import pytest
 
 from next_is_you import hospital_registry
-from send_gate_support import LocalDurableStorage, a_paused_service
-from next_is_you.paused_service import ReadEntry
+from send_gate_support import a_paused_service
 from next_is_you.schedule_check import ScheduleCheck
+from next_is_you.schedule_reader_client import ReaderWorkerReaders
+from reader_object_support import ScheduleView
+from scripted_reader_support import ScriptedReaderNamespace
 from next_is_you.domain import (
     ClinicMatch,
     ClinicOption,
@@ -208,7 +210,9 @@ async def test_current_number_only_tier_still_reads(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_roster_is_routed_to_a_full_schedule_reader(monkeypatch) -> None:
+async def test_roster_is_read_from_a_full_schedule_hospitals_reader_object(
+    monkeypatch,
+) -> None:
     reader = _RecordingReader()
     monkeypatch.setattr(
         hospital_registry,
@@ -224,9 +228,10 @@ async def test_roster_is_routed_to_a_full_schedule_reader(monkeypatch) -> None:
             )
         },
     )
-    dispatcher = RegistryHospitalReader(ReaderDeps(storage=object(), fetch=object()))
+    # The schedule is read by the hospital's reader object (#418).
     roster = await _roster_of(
-        dispatcher, RosterQuery("ntuh-main", "OPH", date(2026, 9, 27))
+        ReaderWorkerReaders(ScriptedReaderNamespace(reader)),
+        RosterQuery("ntuh-main", "OPH", date(2026, 9, 27)),
     )
     assert roster.available and len(roster.clinics) == 1
     assert reader.calls == [("roster", "ntuh-main")]
@@ -234,9 +239,9 @@ async def test_roster_is_routed_to_a_full_schedule_reader(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_roster_for_an_unsupported_hospital_is_unavailable() -> None:
-    dispatcher = RegistryHospitalReader(ReaderDeps(storage=object(), fetch=object()))
     roster = await _roster_of(
-        dispatcher, RosterQuery("shin-kong-taipei", "OPH", date(2026, 9, 27))
+        ReaderWorkerReaders(None),
+        RosterQuery("shin-kong-taipei", "OPH", date(2026, 9, 27)),
     )
     assert roster == ClinicRoster(False, (), "unsupported")
 
@@ -410,7 +415,7 @@ class TestRegistryContract:
             return
         assert hospital in _ROSTER_FIXTURES, "supply a roster fixture"
         make_source, queries, now = _ROSTER_FIXTURES[hospital]()
-        reader = entry.make_reader(ReaderDeps(LocalDurableStorage(), make_source()))
+        reader = ScheduleView(make_source())
         listed = 0
         for query in queries:
             roster = await reader.list_clinics(query, now)
@@ -435,7 +440,7 @@ class TestRegistryContract:
         assert hospital in _ROSTER_FIXTURES, "supply a roster fixture"
         make_source, queries, now = _ROSTER_FIXTURES[hospital]()
         source = make_source()
-        reader = entry.make_reader(ReaderDeps(LocalDurableStorage(), source))
+        reader = ScheduleView(source)
         template = queries[0]
         far = RosterQuery(
             template.hospital, template.department_code, now.date() + timedelta(365)
@@ -518,15 +523,16 @@ async def test_a_department_the_registry_does_not_declare_is_not_offered(
     assert await dispatcher.observe(other, NOW) == ReadFailed(
         "scope_mismatch", "scope_mismatch"
     )
+    readers = ReaderWorkerReaders(None)
     assert await _roster_of(
-        dispatcher, RosterQuery("ntuh-main", "MED", date(2026, 9, 27))
+        readers, RosterQuery("ntuh-main", "MED", date(2026, 9, 27))
     ) == ClinicRoster(False, (), "scope_mismatch")
-    match = await _check(dispatcher).match_clinic(
+    match = await _check(readers).start_clinic(
         MatchQuery(
             "ntuh-main", "MED", date(2026, 9, 27), ClinicSession.MORNING, "11/Wang/x"
         ),
         NOW,
-        ReadEntry.START_SCHEDULE,
+        after_read=False,
     )
     assert match == ClinicMatch(MatchKind.UNAVAILABLE, reason="scope_mismatch")
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Callable, Iterable
+from typing import Any
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qsl
@@ -25,6 +26,8 @@ from next_is_you.persistence import CloudflareD1Store, Statement, VisitRepositor
 from next_is_you.reminder_decision import ReminderDecision, ReminderMemory
 from ntuh_reads import (
     ListRead,
+    ScheduleRead,
+    schedule_page,
     card,
     listing,
     progress,
@@ -33,6 +36,8 @@ from ntuh_reads import (
     slot,
 )
 from send_gate_support import LocalContext, LocalDurableStorage
+from next_is_you.schedule_reader_client import BINDING, ReaderWorkerSchedule
+from next_is_you.schedule_wire import DONE, FOR_PICKER
 from next_is_you.send_gate import SystemSendGate
 
 
@@ -142,6 +147,23 @@ def _page(item) -> FetchedPage:
     return FetchedPage(200, item if isinstance(item, str) else served(item))
 
 
+def _schedule_response(item) -> FetchedPage:
+    """A scripted schedule is served as the page the reader object scans in steps."""
+    if isinstance(item, ScheduleRead):
+        body = schedule_page(item)
+        size = 65_536
+        return StreamedPage(
+            lambda: (body[i : i + size] for i in range(0, len(body), size))
+        ).response()
+    if isinstance(item, str):
+        # A committed capture: the page streams in, as the Workers fetch API gives it.
+        data = item.encode("utf-8")
+        return StreamedPage(
+            lambda: (data[i : i + 65_536] for i in range(0, len(data), 65_536))
+        ).response()
+    return _page(item)
+
+
 class FakeSource:
     """Scripted source.
 
@@ -196,7 +218,7 @@ class FakeSource:
             return self._detail(request)
         if request.method == "GET":
             if request.url.startswith(SCHEDULE_PATH) and self.schedule is not None:
-                return _page(self.schedule)
+                return _schedule_response(self.schedule)
             page = _page(self.selector)
             return replace(page, cookies=self.SESSION_COOKIES)
         self.reads.append(LIGHT_TABLE_URL)
@@ -264,7 +286,122 @@ def reader(source, state: LocalDurableStorage | None = None):
     return NtuhProgressReader(state or LocalDurableStorage(), source)
 
 
-async def gate_with_visit(source: FakeSource, *, enabled: bool = True):
+def schedule_view(source):
+    """The schedule operations of a hospital's reader object, over `source` (#418)."""
+    from reader_object_support import ScheduleView
+
+    return ScheduleView(source)
+
+
+class DrivenSendGate(SystemSendGate):
+    """A send gate whose organizer page steps the schedule read for the test (#418).
+
+    Where the reader object is bound, Start and the clinic picker read no page
+    themselves: they answer with the page to step. This gate does what the
+    organizer page does, one step request after another through the reader's
+    client, then asks again with the read's end, so a test asks for a result as
+    before and gets the one a deployed environment gives.
+    """
+
+    async def start_visit(
+        self, visit_id: str, now: str | None = None, schedule_read: str = ""
+    ) -> dict[str, Any]:
+        answer = await super().start_visit(visit_id, now, schedule_read)
+        if "schedule_read" in answer and not schedule_read:
+            await self._step_read(answer["schedule_read"], now)
+            return await super().start_visit(visit_id, now, "done")
+        return answer
+
+    async def list_clinics(
+        self,
+        hospital: str,
+        department_code: str,
+        visit_date: str,
+        now: str,
+        schedule_read: str = "",
+    ) -> dict[str, Any]:
+        answer = await super().list_clinics(
+            hospital, department_code, visit_date, now, schedule_read
+        )
+        if "schedule_read" in answer and not schedule_read:
+            await self._step_read(answer["schedule_read"], now)
+            return await super().list_clinics(
+                hospital, department_code, visit_date, now, "done"
+            )
+        return answer
+
+    async def scheduled_tick(self, now: str | None = None) -> dict[str, Any]:
+        if now is not None and BINDING in self.env:
+            self.env[BINDING].clock.now = datetime.fromisoformat(now)
+        return await super().scheduled_tick(now)
+
+    async def read_in_the_background(self) -> int:
+        """The reader object's own alarm steps the daily recheck's read to its end."""
+        from reader_alarm_support import fire_alarms
+
+        binding = self.env[BINDING]
+        return await fire_alarms(binding.worker, binding.storage, binding.clock)
+
+    async def _step_read(self, target: dict[str, Any], now: str | None) -> None:
+        namespace = self.env[BINDING]
+        namespace.worker.clock.now = datetime.fromisoformat(str(now))
+        client = ReaderWorkerSchedule(namespace)
+        for _ in range(200):
+            step = await client.advance(
+                target["hospital"],
+                target["department_code"],
+                self.may_read_hospital,
+                target["since"],
+                target.get("for") == FOR_PICKER,
+            )
+            if step == DONE:
+                return
+        raise AssertionError("the read does not end")
+
+
+class _SourceProxy:
+    """The reader object's transport: whatever the gate's source is at the time."""
+
+    def __init__(self, gate: SystemSendGate) -> None:
+        self._gate = gate
+
+    async def __call__(self, request: PageRequest) -> FetchedPage:
+        return await self._gate.ntuh_fetcher(request)
+
+
+class ReaderBinding:
+    """`SCHEDULE_READER`: one real reader object, on a clock the gate's calls set."""
+
+    def __init__(self, gate: SystemSendGate) -> None:
+        from reader_alarm_support import CAPTURE_NOW, FakeClock, stepped
+        from next_is_you.schedule_reader_worker import ClinicScheduleReader
+
+        self.storage = LocalDurableStorage()
+        self.clock = FakeClock(CAPTURE_NOW)
+        self.worker = stepped(
+            ClinicScheduleReader(LocalContext(self.storage), {}), self.clock
+        )
+        self.worker.fetcher = _SourceProxy(gate)
+
+    def getByName(self, name: str) -> Any:
+        return self.worker
+
+
+def driven_gate(context: Any, env: dict[str, Any]) -> DrivenSendGate:
+    """A gate that reads the clinic schedule through a reader object bound to it."""
+    gate = DrivenSendGate(context, env)
+    gate.env[BINDING] = ReaderBinding(gate)
+    return gate
+
+
+async def gate_with_visit(
+    source: FakeSource, *, enabled: bool = True, driven: bool = True
+):
+    """A gate over `source` and its database.
+
+    `driven` binds a reader object and steps the schedule read for each call, as
+    the organizer page does. A test that steps the read itself binds its own.
+    """
     database = LocalD1()
     env = {
         "DB": database,
@@ -273,8 +410,14 @@ async def gate_with_visit(source: FakeSource, *, enabled: bool = True):
     }
     if enabled:
         env["NTUH_READER_ENABLED"] = "1"
-    gate = SystemSendGate(LocalContext(LocalDurableStorage()), env)
+    if not driven:
+        gate = SystemSendGate(LocalContext(LocalDurableStorage()), env)
+        gate.ntuh_fetcher = source
+        return database, gate
+    gate = DrivenSendGate(LocalContext(LocalDurableStorage()), env)
     gate.ntuh_fetcher = source
+    # The clinic schedule is read by a reader object, as in a deployed environment.
+    gate.env[BINDING] = ReaderBinding(gate)
     return database, gate
 
 

@@ -33,6 +33,8 @@ def test_refused_start_shows_its_text_on_the_draft_card(
 ) -> None:
     monkeypatch.setitem(hospital_registry.HOSPITAL_REGISTRY, *case.hospital)
     journey = Journey()
+    if case.hospital[1].build_reader is not None:
+        journey.bind_scripted_schedule(case.hospital[1])
     journey.now = case.now
     asyncio.run(seed_draft(journey, DRAFT_ID, case))
     case.arrange(journey, case)

@@ -59,6 +59,7 @@ from send_gate_support import LocalContext, LocalDurableStorage
 from next_is_you.send_gate import SystemSendGate
 
 from next_is_you.domain import clinic_label  # noqa: E402
+from scripted_reader_support import ScriptedReaderNamespace
 from ntuh_reader_support import (
     schedule_sim_now,
     CAPTURES,
@@ -78,6 +79,7 @@ from ntuh_reader_support import (
     page_with,
     preflight_now,
     reader,
+    schedule_view,
     scope,
     seed_ntuh,
     seed_ntuh_at,
@@ -651,7 +653,7 @@ async def test_future_roster_labels_and_details_match_the_schedule_cards() -> No
     # Fixture/mock: 11/10 schedule page. Card 乙 is 05 診, 一般眼科 | 網膜,
     # tagged 額滿; card 甲 is 03 診, 一般眼科 | 角膜 with no status tag.
     source = FakeSource(schedule=SCHEDULE_FIXTURE)
-    roster = await reader(source).list_clinics(
+    roster = await schedule_view(source).list_clinics(
         RosterQuery("ntuh-main", "OPH", SCHEDULE_FIRST_VISIT),
         schedule_sim_now(),
     )
@@ -730,7 +732,7 @@ async def test_list_clinics_rejects_date_beyond_schedule_window() -> None:
 @pytest.mark.asyncio
 async def test_list_clinics_future_date_filters_schedule_and_drops_cancelled() -> None:
     source = FakeSource(schedule=SCHEDULE_FIXTURE)
-    roster = await reader(source).list_clinics(
+    roster = await schedule_view(source).list_clinics(
         RosterQuery("ntuh-main", "OPH", SCHEDULE_FIRST_VISIT),
         schedule_sim_now(),
     )
@@ -768,7 +770,7 @@ async def test_list_clinics_future_date_reports_no_observation_when_cancelled_on
         )
     )
     source = FakeSource(schedule=only_cancelled)
-    roster = await reader(source).list_clinics(
+    roster = await schedule_view(source).list_clinics(
         RosterQuery("ntuh-main", "OPH", datetime(2026, 11, 12).date()),
         schedule_sim_now(),
     )
@@ -784,7 +786,7 @@ async def test_list_clinics_future_date_timeout_degrades_without_crashing() -> N
             self.requests.append(request)
             raise TimeoutError
 
-    roster = await reader(TimeoutFetch()).list_clinics(
+    roster = await schedule_view(TimeoutFetch()).list_clinics(
         RosterQuery("ntuh-main", "OPH", SCHEDULE_SECOND_VISIT),
         schedule_sim_now(),
     )
@@ -1253,6 +1255,8 @@ async def test_gate_reports_end_date_and_release_time_for_an_unpublished_day() -
         (DAY + timedelta(days=15)).isoformat(),
         taipei(14, 0).isoformat(),
     )
+    # No schedule was needed, so no read is stored and none is requested.
+    assert datetime.fromisoformat(result.pop("schedule_read_at")) == taipei(14, 0)
     assert result == {
         "available": False,
         "reason": "visit_date_out_of_schedule_window",
@@ -1309,6 +1313,8 @@ async def test_gate_reports_no_release_time_when_the_reader_states_none(
         {**hospital_registry.HOSPITAL_REGISTRY, "shin-kong-taipei": entry},
     )
     _, gate = await gate_with_visit(FakeSource(PAGE))
+    # The hospital's reader object answers as scripted.
+    gate.env["SCHEDULE_READER"] = ScriptedReaderNamespace(SyntheticReader(None, None))
     result = await gate.list_clinics(
         "shin-kong-taipei", "ANY", "2026-11-20", taipei(14, 0).isoformat()
     )

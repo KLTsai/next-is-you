@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "next-is-you-niy006-local-test",
-  "main": "src/worker.py",
+  "main": "src/rehearsal_worker.py",
   "compatibility_date": "2026-09-25",
   "compatibility_flags": ["python_workers"],
   "assets": {
@@ -22,11 +22,19 @@
       {
         "name": "SEND_GATE",
         "class_name": "SystemSendGate"
+      },
+      {
+        "name": "SCHEDULE_READER",
+        "class_name": "ClinicScheduleReader"
       }
     ]
   },
   "exports": {
     "SystemSendGate": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    },
+    "ClinicScheduleReader": {
       "type": "durable-object",
       "storage": "sqlite"
     }

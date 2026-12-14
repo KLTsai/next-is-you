@@ -37,7 +37,9 @@ from ntuh_reader_support import (
     FakeSource,
     taipei,
 )
+from next_is_you.ntuh_clinic_schedule import parse_schedule
 from reader_alarm_support import (
+    CAPTURE_DAY,
     CAPTURE_NOW,
     FakeClock,
     capture_body,
@@ -112,11 +114,14 @@ async def _read_to_the_end(
 
 
 @pytest.mark.asyncio
-async def test_the_picker_answers_as_the_in_process_reader_does() -> None:
+async def test_the_picker_answers_as_the_whole_page_parse_does() -> None:
     client, _ = _client(FakeSource(schedule=streamed(capture_body("oph"))))
+    _, whole = parse_schedule(capture_body("oph").decode("utf-8"), CAPTURE_DAY)
+    # The same operations over the schedule the whole page parses to.
     direct = NtuhProgressReader(
         LocalDurableStorage(),
-        FakeSource(schedule=FetchedPage(200, capture_body("oph").decode())),
+        FakeSource(schedule=streamed(capture_body("oph"))),
+        stored_schedule=lambda: ("ok", whole),
     )
     query = RosterQuery("ntuh-main", "OPH", capture_match("oph").visit_date)
     assert await client.picker_read(query, CAPTURE_NOW, False) is None
@@ -517,7 +522,8 @@ async def _gate_over_the_binding(source: FakeSource):
     """A gate whose only way to the schedule is the binding to the reader Worker."""
     from ntuh_reader_support import gate_with_visit
 
-    database, gate = await gate_with_visit(source)
+    # Undriven: the test steps the read itself, as the organizer's page does.
+    database, gate = await gate_with_visit(source, driven=False)
     gate.ntuh_fetcher = _NoSchedulePage(source)
     namespace = _Namespace(_reader_worker(source))
     gate.env["SCHEDULE_READER"] = namespace

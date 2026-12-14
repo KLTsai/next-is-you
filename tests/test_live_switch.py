@@ -16,7 +16,15 @@ import pytest
 from local_d1 import LocalD1
 from next_is_you.line_messaging import LinePushHttpResponse
 from next_is_you.send_gate import SystemSendGate
-from ntuh_reader_support import DAY, FakeSource, PAGE, active_visit, seed_ntuh, taipei
+from ntuh_reader_support import (
+    DAY,
+    FakeSource,
+    PAGE,
+    active_visit,
+    driven_gate,
+    seed_ntuh,
+    taipei,
+)
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from send_gate_support import LocalContext, LocalDurableStorage
 from visit_states import store_reminder
@@ -198,7 +206,7 @@ async def live_draft(**overrides: Any):
     """A live gate holding one draft and no running visit."""
     database = LocalD1()
     source = FakeSource(PAGE)
-    gate = SystemSendGate(
+    gate = driven_gate(
         LocalContext(LocalDurableStorage()), staging_env(database, **overrides)
     )
     gate.ntuh_fetcher = source

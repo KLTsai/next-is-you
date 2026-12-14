@@ -293,7 +293,7 @@ async def _read_through_the_object(worker: ClinicScheduleReader) -> None:
 
 @pytest.mark.parametrize("department", ["med", "oph"])
 @pytest.mark.asyncio
-async def test_the_three_operations_match_a_whole_page_read(department) -> None:
+async def test_the_three_operations_match_the_whole_page_parse(department) -> None:
     body = _capture(department)
     code = department.upper()
     worker = _worker(body)
@@ -301,8 +301,11 @@ async def test_the_three_operations_match_a_whole_page_read(department) -> None:
     worker.clock = lambda: now
     await _read_through_the_object(worker)
     client = ReaderWorkerSchedule(_Namespace(worker))
-    direct = NtuhProgressReader(LocalDurableStorage(), _source(body))
     _, whole = parse_schedule(body.decode("utf-8"), TODAY)
+    # The same operations over the schedule the whole page parses to.
+    direct = NtuhProgressReader(
+        LocalDurableStorage(), _source(body), stored_schedule=lambda: ("ok", whole)
+    )
     row = next(r for r in whole.rows if r.visit_date > TODAY and r.status == "")
     roster = RosterQuery("ntuh-main", code, row.visit_date)
     match = MatchQuery(

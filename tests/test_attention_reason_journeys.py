@@ -53,6 +53,7 @@ def a_rechecked_draft(
     )
     monkeypatch.setitem(hospital_registry.HOSPITAL_REGISTRY, *hospital)
     journey = Journey()
+    journey.bind_scripted_schedule(hospital[1])
     # The page offers a day's clinics by the browser's own date, so the visit is
     # a few days from the real today.
     journey.now = datetime.combine(taipei_day(), time(14), TAIPEI)

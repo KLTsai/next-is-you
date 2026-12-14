@@ -150,18 +150,16 @@ def _page(item) -> FetchedPage:
 def _schedule_response(item) -> FetchedPage:
     """A scripted schedule is served as the page the reader object scans in steps."""
     if isinstance(item, ScheduleRead):
-        body = schedule_page(item)
-        size = 65_536
-        return StreamedPage(
-            lambda: (body[i : i + size] for i in range(0, len(body), size))
-        ).response()
-    if isinstance(item, str):
-        # A committed capture: the page streams in, as the Workers fetch API gives it.
+        data = schedule_page(item)
+    elif isinstance(item, str):
+        # A committed capture.
         data = item.encode("utf-8")
-        return StreamedPage(
-            lambda: (data[i : i + 65_536] for i in range(0, len(data), 65_536))
-        ).response()
-    return _page(item)
+    else:
+        return _page(item)
+    size = 65_536
+    return StreamedPage(
+        lambda: (data[i : i + size] for i in range(0, len(data), size))
+    ).response()
 
 
 class FakeSource:

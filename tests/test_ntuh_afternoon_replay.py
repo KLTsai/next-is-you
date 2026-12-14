@@ -20,6 +20,13 @@ import pytest
 from next_is_you.domain import ClinicScope, ClinicSession, QueueObservation, ReadSkipped
 from next_is_you.ntuh_detail import ExpectedCall
 from next_is_you.ntuh_reader import ListRow
+from next_is_you.read_verdict import judged_read
+from next_is_you.reminder_decision import (
+    ReminderMemory,
+    ReminderState,
+    StoredReminders,
+    decide_reminders,
+)
 
 from ntuh_captures_support import capture, cards, detail, numbers_as_shown
 from ntuh_reader_support import TwoPageSource, reader
@@ -672,14 +679,6 @@ async def test_a_visit_for_the_number_being_seen_in_a_check_in_order_clinic_is_t
     # and lists 19 as 看診中. The light is the number being seen, not a position
     # (#249), so a visit for 19 is owed none of (c), (d), (e), and a visit for a
     # number not checked in is owed (f).
-    from next_is_you.reminder_decision import (
-        ReminderMemory,
-        ReminderState,
-        StoredReminders,
-        decide_reminders,
-    )
-    from next_is_you.read_verdict import judged_read
-
     taipei = timezone(timedelta(hours=8))
     clinic = ClinicScope(
         "ntuh-main",

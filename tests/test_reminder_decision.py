@@ -887,3 +887,15 @@ def test_the_cap_of_8_stops_a_check_in_order_reminder_too(scope):
     decision = decide(scope, waiting(scope, page), current=state(stored=stored))
     assert decision.reminders == ()
     assert decision.cap_blocked == ("family-a",)
+
+
+def test_a_number_remembered_as_checked_in_is_not_told_to_check_in_by_a_list_card(
+    scope,
+):
+    card = check_in_order_page(scope, numbers=None, position=None, called=False)
+    decision = decide(
+        scope,
+        waiting(scope, card, "clinic_not_started"),
+        current=state(own="checked_in"),
+    )
+    assert decision.reminders == ()

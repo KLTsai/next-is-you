@@ -88,7 +88,7 @@ def reminder_text(
         raise ValueError(f"{kind} needs the highest called")
     head = f"{clinic}：{patient_number} 號"
     called = f"已叫最大號 {highest_called}，" if highest_called is not None else ""
-    if check_in_position is not None:
+    if kind in CHECKED_IN_KINDS and check_in_position is not None:
         called = f"報到順序 {check_in_position}，"
     if kind == CHECK_IN_SOON:
         return f"{head}快叫到了（已叫最大號 {highest_called}），請先到診間插卡報到。"
@@ -417,6 +417,11 @@ def _check_in_order_reminders(
     none of them. The decision keeps the memory `understood` already worked out.
     """
     own = own_status_after(page, patient_number, None)
+    previous = state.memory.own_status
+    if own is None and previous in ("checked_in", "in_consultation"):
+        # A card or a page that does not list the number says nothing against a
+        # check-in an earlier read showed.
+        return understood
     if own not in ("checked_in", "in_consultation"):
         due, ahead, position = [CHECK_IN_ORDER], None, None
     elif page.called_in_session is True:

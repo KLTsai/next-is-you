@@ -47,6 +47,23 @@ class ReaderNamespace:
         return self.worker
 
 
+async def completed_read(
+    source: FakeSource, clock: FakeClock | None = None, department: str = "OPH"
+) -> ReaderNamespace:
+    """A reader object that has stepped one read of `source` to its end."""
+    namespace = ReaderNamespace(source, clock or FakeClock(CAPTURE_NOW))
+    client = ReaderWorkerSchedule(namespace)
+
+    async def may_read_hospital() -> bool:
+        return True
+
+    for _ in range(200):
+        step = await client.advance("ntuh-main", department, may_read_hospital)
+        if step == "done":
+            return namespace
+    raise AssertionError("the read does not end")
+
+
 class SteppedStartHarness:
     """One draft, its gate and the reader the gate and the page's steps reach."""
 
@@ -67,7 +84,7 @@ class SteppedStartHarness:
     ) -> "SteppedStartHarness":
         source = source or schedule_source()
         namespace = ReaderNamespace(source, FakeClock(CAPTURE_NOW))
-        database, gate = await gate_with_visit(source)
+        database, gate = await gate_with_visit(source, driven=False)
         gate.env[BINDING] = namespace
         await seed_ntuh_at(
             database,

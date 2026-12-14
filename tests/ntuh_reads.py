@@ -4,7 +4,9 @@ Visit and reminder logic is tested on the values a reader returns, not on HTML:
 a clinic list is `ListRow`s, a detail page is a `ProgressObservation`, and a
 clinic schedule is `ScheduleRow`s. A fake source serves such a value with
 `served(value)`, and while a test runs, the readers in `next_is_you.ntuh_reader`
-return it for that body instead of parsing. A module whose tests serve values
+return it for that body instead of parsing. A clinic schedule is not served that
+way: the reader object scans a real page in steps (#418), so a scripted
+`ScheduleRead` is rendered as a page by `schedule_page`. A module whose tests serve values
 turns this on with
 `pytestmark = pytest.mark.usefixtures("serve_reader_values")`. A body that is not `served` is parsed as usual, so
 a real capture still goes through the real reader.
@@ -34,7 +36,7 @@ from next_is_you.domain import (
 )
 from next_is_you.ntuh_detail import ProgressObservation
 from next_is_you.ntuh_reader import ListRow
-from next_is_you.ntuh_clinic_schedule import ClinicSchedule, ScheduleRow
+from next_is_you.ntuh_clinic_schedule import ScheduleRow
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +57,7 @@ class DetailRead:
 
 @dataclass(frozen=True, slots=True)
 class ScheduleRead:
-    """What `read_clinic_schedule` returns for one department schedule."""
+    """What one department schedule page reads as, rendered by `schedule_page`."""
 
     status: str = "ok"
     rows: tuple[ScheduleRow, ...] = ()
@@ -141,6 +143,63 @@ def schedule(*rows: ScheduleRow, status: str = "ok") -> ScheduleRead:
     return ScheduleRead(status, rows)
 
 
+_SESSION_HEADERS = {
+    ClinicSession.MORNING: "上午門診",
+    ClinicSession.AFTERNOON: "下午門診",
+    ClinicSession.EVENING: "夜間門診",
+}
+_WEEKDAYS = "一二三四五六日"
+
+
+def schedule_page(read: ScheduleRead) -> bytes:
+    """The department schedule page a source would serve for `read`.
+
+    Cards are grouped by day and session as the hospital's page does, with the
+    three legend entries and the end marker a complete page has. A status that is
+    not `ok` is a page that does not read: a challenge or a refusal, or a page of
+    another shape (`schema_drift`).
+    """
+    if read.status == "challenge":
+        return b"<html><body>captcha challenge</body>"
+    if read.status == "denied":
+        return b"<html><body>access denied</body>"
+    if read.status != "ok":
+        return b"<html><body>a page of another shape</body></html>"
+    parts = ["<html><body>"]
+    days = sorted({row.visit_date for row in read.rows})
+    for day in days:
+        weekday = _WEEKDAYS[day.weekday()]
+        parts.append(
+            f'<div class="date" style="text-align:center">'
+            f"{day.month:02d}/{day.day:02d}({weekday})</div>"
+            f"<!-- padding so the date header is whole in any slice -->"
+        )
+        for session in _SESSION_HEADERS:
+            rows = [
+                row
+                for row in read.rows
+                if row.visit_date == day and row.session is session
+            ]
+            if not rows:
+                continue
+            parts.append(f'<span class="me-2 date">{_SESSION_HEADERS[session]}</span>')
+            for row in rows:
+                specialty = (
+                    f"{row.department} | {row.clinic_type}"
+                    if row.department
+                    else row.clinic_type
+                )
+                parts.append(
+                    '<button class="doctor-tag">'
+                    f'<div class="doc-name">{row.doctor} | {row.room} 診</div>'
+                    f'<div class="first-reg">{row.status}</div>'
+                    f'<div class="sub-spec">{specialty}</div></button>'
+                )
+    parts.append('<i class="doctor-tag"></i>' * 3)
+    parts.append("</body></html>")
+    return "".join(parts).encode("utf-8")
+
+
 def slot(
     visit_date: date,
     session: ClinicSession,
@@ -194,7 +253,6 @@ async def _again(first: bytes, rest: AsyncIterator[bytes]) -> AsyncIterator[byte
 def serve_reader_values(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     real_list = ntuh_reader.parse_light_table
     real_detail = ntuh_reader.parse_detail_page
-    real_schedule = ntuh_reader.read_clinic_schedule
 
     def light_table(html: str) -> tuple[str, list[ListRow]]:
         value = _value(html, ListRead)
@@ -204,17 +262,7 @@ def serve_reader_values(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         value = _value(html, DetailRead)
         return real_detail(html) if value is None else (value.status, value.progress)
 
-    async def dept_schedule(
-        chunks: AsyncIterator[bytes], today: date
-    ) -> tuple[str, ClinicSchedule]:
-        first = await anext(chunks, b"")
-        value = _value(first.decode("utf-8", "replace"), ScheduleRead)
-        if value is None:
-            return await real_schedule(_again(first, chunks), today)
-        return value.status, ClinicSchedule(value.rows)
-
     monkeypatch.setattr(ntuh_reader, "parse_light_table", light_table)
     monkeypatch.setattr(ntuh_reader, "parse_detail_page", detail)
-    monkeypatch.setattr(ntuh_reader, "read_clinic_schedule", dept_schedule)
     yield
     _SERVED.clear()

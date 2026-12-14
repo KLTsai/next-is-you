@@ -12,11 +12,13 @@ A schedule page the source refused or redirected comes back from the reader as a
 `SourceRefused`; the module records the reading stop from it, as it does for a
 progress read, and answers the caller as an unavailable read (`access_denied`).
 
-The reader behind it is an adapter (ADR 0008): the in-process one, the
-parser itself (local runs), and the reader Worker client. The in-process
-adapter keeps the last complete read of a day's schedule for 60 s. The reader
-Worker keeps its complete read, which Start reuses for 60 s, the picker for 4
-hours of the same Taipei day (#371) and the daily recheck for the day.
+The reader behind it is the reader Worker client (ADR 0008), over a
+`SCHEDULE_READER` binding. A deployed environment binds the reader Worker; a
+local run and a test bind an in-process `ClinicScheduleReader`. No caller
+reads a whole schedule page in one call (#418), so a green test never rests on
+a path that production does not run. The reader keeps its complete read, which
+Start reuses for 60 s, the picker for 4 hours of the same Taipei day (#371) and
+the daily recheck for the day.
 """
 
 from __future__ import annotations
@@ -34,7 +36,6 @@ from next_is_you.domain import (
     MatchKind,
     MatchQuery,
     RosterQuery,
-    ScheduleReader,
     SourceCapability,
     SourceRefused,
 )
@@ -49,7 +50,6 @@ from next_is_you.schedule_wire import PickerRead
 from next_is_you.storage import TAIPEI
 
 _REFUSED = "access_denied"
-_MATCH_ENTRIES = frozenset((ReadEntry.START_SCHEDULE, ReadEntry.DAILY_RECHECK))
 
 
 @runtime_checkable
@@ -58,7 +58,7 @@ class SteppedRecheck(Protocol):
 
     It answers from a read of the same Taipei day, or answers `no_observation`
     and starts one when its retry schedule allows (`schedule_recheck`). The
-    in-process reader has no steps and is asked through `match_clinic` as before.
+    reader object's client is asked this way and no other.
     """
 
     async def recheck_clinic(
@@ -70,8 +70,7 @@ class SteppedRecheck(Protocol):
 class SteppedStart(Protocol):
     """A reader whose Start reads no schedule page: the organizer's page drives it (#368).
 
-    It answers from a read fetched within 60 s, or `None` when it has none. The
-    in-process reader has no steps and is asked through `match_clinic` as before.
+    It answers from a read fetched within 60 s, or `None` when it has none.
     """
 
     async def start_clinic(
@@ -84,8 +83,7 @@ class SteppedPicker(Protocol):
     """A reader whose clinic picker reads no schedule page: the organizer's page drives it (#371).
 
     It answers from a complete read of the same Taipei day at most 4 hours
-    old, or `None` when it has none. The in-process reader has no steps and is
-    asked through `list_clinics` and `offered_sessions` as before.
+    old, or `None` when it has none.
     """
 
     async def picker_read(
@@ -97,14 +95,10 @@ class SteppedReader(SteppedRecheck, SteppedStart, SteppedPicker, Protocol):
     """A reader that is asked only through page-driven steps, such as the reader object's client."""
 
 
-# Either kind of reader: the in-process one, or one asked through steps.
-AnyScheduleReader = ScheduleReader | SteppedReader
-
-
 class ScheduleReaders(Protocol):
     """Where the schedule check finds the adapter that reads a hospital's schedule."""
 
-    def schedule_reader(self, hospital: HospitalId) -> AnyScheduleReader | None: ...
+    def schedule_reader(self, hospital: HospitalId) -> SteppedReader | None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,16 +124,11 @@ class ScheduleCheck:
             return PickerAnswer(self._no_reader_roster(query), None)
         source = ReadSource(query.hospital, query.department_code, None)
 
-        async def read() -> PickerRead | SourceRefused | None:
-            if isinstance(reader, SteppedPicker):
-                return await reader.picker_read(query, now, after_read)
-            roster = await reader.list_clinics(query, now)
-            if isinstance(roster, SourceRefused):
-                return PickerRead(roster, None, None)
-            return PickerRead(roster, await reader.offered_sessions(query, now), None)
-
         result = await self._paused.read_schedule(
-            ReadEntry.CLINIC_PICKER, source, _day(now), read
+            ReadEntry.CLINIC_PICKER,
+            source,
+            _day(now),
+            lambda: reader.picker_read(query, now, after_read),
         )
         if isinstance(result, SourceRefused):
             return PickerAnswer(ClinicRoster(False, (), _REFUSED), None)
@@ -159,16 +148,14 @@ class ScheduleCheck:
     async def match_clinic(
         self, query: MatchQuery, now: datetime, entry: ReadEntry
     ) -> ClinicMatch:
-        """Whether a stored draft is on the clinic schedule, for Start or the recheck."""
-        assert entry in _MATCH_ENTRIES
+        """Whether a stored draft is on the clinic schedule, for the daily recheck.
 
-        def read(
-            reader: AnyScheduleReader,
-        ) -> Awaitable[ClinicMatch | SourceRefused]:
-            if isinstance(reader, SteppedRecheck):
-                assert entry is ReadEntry.DAILY_RECHECK  # Start asks `start_clinic`
-                return reader.recheck_clinic(query, now)
-            return reader.match_clinic(query, now)
+        Start asks `start_clinic`: its read is driven by the organizer's page.
+        """
+        assert entry is ReadEntry.DAILY_RECHECK
+
+        def read(reader: SteppedReader) -> Awaitable[ClinicMatch | SourceRefused]:
+            return reader.recheck_clinic(query, now)
 
         result = await self._match(query, now, entry, read)
         assert result is not None  # only a Start can be told to wait for a read
@@ -180,11 +167,9 @@ class ScheduleCheck:
         """Start's match, or `None` when the schedule page has to be read first."""
 
         def read(
-            reader: AnyScheduleReader,
+            reader: SteppedReader,
         ) -> Awaitable[ClinicMatch | SourceRefused | None]:
-            if isinstance(reader, SteppedStart):
-                return reader.start_clinic(query, now, after_read)
-            return reader.match_clinic(query, now)
+            return reader.start_clinic(query, now, after_read)
 
         return await self._match(query, now, ReadEntry.START_SCHEDULE, read)
 
@@ -194,7 +179,7 @@ class ScheduleCheck:
         now: datetime,
         entry: ReadEntry,
         read: Callable[
-            [AnyScheduleReader],
+            [SteppedReader],
             Awaitable[ClinicMatch | SourceRefused | None],
         ],
     ) -> ClinicMatch | None:
@@ -213,7 +198,7 @@ class ScheduleCheck:
             return ClinicMatch(MatchKind.UNAVAILABLE, reason=_REFUSED)
         return result
 
-    def _reader(self, query: RosterQuery) -> AnyScheduleReader | None:
+    def _reader(self, query: RosterQuery) -> SteppedReader | None:
         if capability_of(query.hospital) is not SourceCapability.FULL_SCHEDULE:
             return None
         if not offers_department(query.hospital, query.department_code):

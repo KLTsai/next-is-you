@@ -146,18 +146,21 @@ def a_paused_service() -> PausedService:
     )
 
 
-class _OneScheduleReader:
-    """The schedule check's reader lookup, answering one reader for every hospital."""
-
-    def __init__(self, reader: Any) -> None:
-        self._reader = reader
-
-    def schedule_reader(self, hospital: str) -> Any:
-        return self._reader
-
-
 def a_schedule_check(reader: Any, paused: PausedService | None = None):
-    """The schedule check module over one scripted schedule reader."""
-    from next_is_you.schedule_check import ScheduleCheck
+    """The schedule check module over a reader object binding, or one scripted double.
 
-    return ScheduleCheck(_OneScheduleReader(reader), paused or a_paused_service())
+    The double answers at the reader object's boundary, so the check reads it as
+    it reads the reader Worker (#418).
+    """
+    from next_is_you.schedule_check import ScheduleCheck
+    from next_is_you.schedule_reader_client import ReaderWorkerReaders
+    from scripted_reader_support import ScriptedReaderNamespace
+
+    # A reader object's binding is used as it is; a double is scripted behind one.
+    namespace = (
+        reader if hasattr(reader, "getByName") else ScriptedReaderNamespace(reader)
+    )
+    return ScheduleCheck(
+        ReaderWorkerReaders(namespace),
+        paused or a_paused_service(),
+    )

@@ -95,6 +95,14 @@ class Journey:
         self.bindings["SCHEDULE_READER"] = namespace
         self.gate.env["SCHEDULE_READER"] = namespace
 
+    def bind_scripted_schedule(self, entry: Any) -> None:
+        """A reader object that answers a synthetic hospital's schedule as it scripts (#418)."""
+        from next_is_you.hospital_registry import ReaderDeps
+        from scripted_reader_support import ScriptedReaderNamespace
+
+        reader = entry.make_reader(ReaderDeps(storage=None, fetch=None))
+        self.bind_schedule_reader(ScriptedReaderNamespace(reader))
+
     def unbind_gate(self) -> None:
         """The Worker serves on with no send gate binding."""
         self.web.state.send_gate = None

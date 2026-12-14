@@ -21,7 +21,6 @@ from next_is_you.domain import (
     QueueObservation,
     ReadFailed,
     ReadSkipped,
-    ScheduleReader,
     SourceRefused,
     SourceCapability,
     SupportedDepartment,
@@ -101,16 +100,6 @@ class HospitalEntry:
             return self.build_reader(deps)
         return self.reader_type(deps.storage, deps.fetch)
 
-    def make_schedule_reader(
-        self, deps: ReaderDeps, reader: HospitalReader | None
-    ) -> ScheduleReader | None:
-        """This hospital's schedule reader: `reader` itself when it is one, else a new one."""
-        if self.schedule_reader_type is None:
-            return None
-        if isinstance(reader, self.schedule_reader_type):
-            return reader  # type: ignore[return-value]
-        return self.schedule_reader_type(deps.storage, deps.fetch)
-
 
 HOSPITAL_REGISTRY: Mapping[HospitalId, HospitalEntry] = {
     NTUH_MAIN_ID: HospitalEntry(
@@ -166,6 +155,12 @@ def capability_of(hospital: HospitalId) -> SourceCapability:
     return entry.capability if entry is not None else SourceCapability.UNSUPPORTED
 
 
+def has_schedule_reader(hospital: HospitalId) -> bool:
+    """Whether the registry gives `hospital` a clinic schedule reader (ADR 0008)."""
+    entry = HOSPITAL_REGISTRY.get(hospital)
+    return entry is not None and entry.schedule_reader_type is not None
+
+
 def clinic_name(scope: ClinicScope) -> str:
     """The clinic as a reminder names it, for example `台大內科 07診`."""
     entry = HOSPITAL_REGISTRY.get(scope.hospital)
@@ -193,7 +188,6 @@ class RegistryHospitalReader:
     def __init__(self, deps: ReaderDeps) -> None:
         self._deps = deps
         self._readers: dict[HospitalId, HospitalReader] = {}
-        self._schedule_readers: dict[HospitalId, ScheduleReader] = {}
 
     async def observe(
         self, scope: ClinicScope, now: datetime
@@ -214,19 +208,6 @@ class RegistryHospitalReader:
         if not offers_department(scope.hospital, scope.department_code):
             return ReadFailed("scope_mismatch", "scope_mismatch")
         return await reader.observe_for_start(scope, now)
-
-    def schedule_reader(self, hospital: HospitalId) -> ScheduleReader | None:
-        """The reader of this hospital's clinic schedule, or `None` when it has none."""
-        cached = self._schedule_readers.get(hospital)
-        if cached is not None:
-            return cached
-        entry = HOSPITAL_REGISTRY.get(hospital)
-        if entry is None:
-            return None
-        reader = entry.make_schedule_reader(self._deps, self._reader_for(hospital))
-        if reader is not None:
-            self._schedule_readers[hospital] = reader
-        return reader
 
     def _reader_for(self, hospital: HospitalId) -> HospitalReader | None:
         cached = self._readers.get(hospital)

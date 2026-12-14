@@ -26,8 +26,10 @@ from next_is_you.ntuh_reader import FetchedPage, NtuhProgressReader
 from next_is_you.schedule_page_store import LEASE
 from next_is_you.schedule_reader_client import ReaderWorkerSchedule
 from next_is_you.schedule_recheck import ALARM_GAP
+from next_is_you.ntuh_clinic_schedule import parse_schedule
 from ntuh_reader_support import FakeSource
 from reader_alarm_support import (
+    CAPTURE_DAY,
     CAPTURE_NOW as START,
     capture_body,
     capture_match,
@@ -116,7 +118,7 @@ async def test_the_objects_alarm_is_always_its_one_jobs_next_step() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_moved_doctor_is_answered_alike_by_the_stepped_recheck_and_in_process() -> (
+async def test_a_moved_doctor_is_answered_alike_by_the_stepped_recheck_and_the_whole_page_parse() -> (
     None
 ):
     # 11/26 on the 眼科 page: 張逖文's one card is 上午, 03 診.
@@ -124,8 +126,12 @@ async def test_a_moved_doctor_is_answered_alike_by_the_stepped_recheck_and_in_pr
     query = MatchQuery(
         "ntuh-main", "OPH", date(2026, 11, 26), ClinicSession.MORNING, "05/張逖文/網膜"
     )
-    in_process = NtuhProgressReader(
-        LocalDurableStorage(), FakeSource(schedule=streamed(capture_body("oph")))
+    _, whole = parse_schedule(capture_body("oph").decode("utf-8"), CAPTURE_DAY)
+    # The same match over the schedule the whole page parses to.
+    parsed = NtuhProgressReader(
+        LocalDurableStorage(),
+        FakeSource(schedule=streamed(capture_body("oph"))),
+        stored_schedule=lambda: ("ok", whole),
     )
 
     await harness.tick(query)
@@ -135,7 +141,7 @@ async def test_a_moved_doctor_is_answered_alike_by_the_stepped_recheck_and_in_pr
     assert stepped_answer == ClinicMatch(
         MatchKind.MOVED, moved_to=MovedTo("03", ClinicSession.MORNING)
     )
-    assert stepped_answer == await in_process.match_clinic(query, START)
+    assert stepped_answer == await parsed.match_clinic(query, START)
 
 
 def test_the_alarm_gap_is_well_under_the_lease() -> None:

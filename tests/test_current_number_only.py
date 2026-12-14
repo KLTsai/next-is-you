@@ -18,6 +18,7 @@ from next_is_you import hospital_registry
 from next_is_you.domain import ReadFailed, ReadSkipped
 from next_is_you.persistence import CloudflareD1Store, Statement, VisitRepository
 from next_is_you.schedule_check import ScheduleCheck
+from next_is_you.schedule_reader_client import ReaderWorkerReaders
 from next_is_you.scheduler import OutboxScheduler
 from synthetic_hospital import (
     SYNTHETIC_ID,
@@ -217,19 +218,16 @@ async def test_start_names_a_refused_read_by_whether_the_clinic_is_open(
 @pytest.mark.asyncio
 async def test_the_schedule_check_answers_not_applicable_for_a_hospital_without_a_schedule():
     from next_is_you.domain import ClinicSession, MatchKind, MatchQuery
-    from next_is_you.paused_service import ReadEntry
 
-    reader = hospital_registry.RegistryHospitalReader(
-        hospital_registry.ReaderDeps(
-            storage=LocalDurableStorage(), fetch=SyntheticSource()
-        )
-    )
+    # No reader object is bound: a hospital without a schedule needs none.
+    reader = ReaderWorkerReaders(None)
     query = MatchQuery(
         SYNTHETIC_ID, "OPH", TODAY + timedelta(days=3), ClinicSession.MORNING, CLINIC
     )
-    match = await ScheduleCheck(reader, a_paused_service()).match_clinic(
-        query, NOW, ReadEntry.START_SCHEDULE
+    match = await ScheduleCheck(reader, a_paused_service()).start_clinic(
+        query, NOW, after_read=False
     )
+    assert match is not None
     assert match.kind is MatchKind.NOT_APPLICABLE
     assert match.kind is not MatchKind.UNAVAILABLE
 

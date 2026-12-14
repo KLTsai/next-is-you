@@ -25,7 +25,7 @@ from next_is_you.domain import (
     RosterQuery,
     SourceRefused,
 )
-from next_is_you.hospital_registry import HOSPITAL_REGISTRY
+from next_is_you.hospital_registry import has_schedule_reader
 from next_is_you.schedule_check import SteppedReader
 
 BINDING = "SCHEDULE_READER"
@@ -200,13 +200,16 @@ class ReaderWorkerSchedule:
 
 
 class ReaderWorkerReaders:
-    """The schedule check's `ScheduleReaders`, over one reader Worker binding."""
+    """The schedule check's `ScheduleReaders`, over one reader Worker binding.
 
-    def __init__(self, namespace: Any) -> None:
-        self._schedule = ReaderWorkerSchedule(namespace)
+    An environment without the binding has no reader for any hospital, so every
+    schedule answer is "no observation" and nothing is read (#418).
+    """
+
+    def __init__(self, namespace: Any | None) -> None:
+        self._schedule = None if namespace is None else ReaderWorkerSchedule(namespace)
 
     def schedule_reader(self, hospital: HospitalId) -> SteppedReader | None:
-        entry = HOSPITAL_REGISTRY.get(hospital)
-        if entry is None or entry.schedule_reader_type is None:
+        if self._schedule is None or not has_schedule_reader(hospital):
             return None
         return self._schedule

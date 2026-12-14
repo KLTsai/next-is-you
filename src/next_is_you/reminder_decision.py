@@ -414,8 +414,10 @@ def _check_in_order_reminders(
     has moved in this session (`called_in_session`), which is never so when the
     reader cannot tell. A 敬老號 read shows no 報到順序, so the last known one,
     which the reader keeps in clinic memory, stands. A number being seen is owed
-    none of them. The decision keeps the memory `understood` already worked out.
+    none of them, and nothing is owed to a page read before the published start. The decision keeps the memory `understood` already worked out.
     """
+    if page.before_published_start:
+        return understood
     own = own_status_after(page, patient_number, None)
     previous = state.memory.own_status
     if own is None and previous in ("checked_in", "in_consultation"):

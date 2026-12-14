@@ -153,6 +153,9 @@ class QueueObservation:
     # frozen from an earlier session, so a number on it alone does not say so.
     # None when the source cannot tell.
     called_in_session: bool | None = None
+    # The page was read before its session's published start. Scheduled reads begin
+    # an hour earlier (#181), and nothing is sent to a family before the start.
+    before_published_start: bool = False
 
 
 @dataclass(frozen=True, slots=True)

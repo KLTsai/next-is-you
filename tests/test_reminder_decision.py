@@ -899,3 +899,11 @@ def test_a_number_remembered_as_checked_in_is_not_told_to_check_in_by_a_list_car
         current=state(own="checked_in"),
     )
     assert decision.reminders == ()
+
+
+def test_nothing_is_sent_before_the_sessions_published_start(scope):
+    card = check_in_order_page(scope, numbers=None, position=None, called=False)
+    early = replace(card, before_published_start=True)
+    decision = decide(scope, waiting(scope, early, "clinic_not_started"))
+    assert decision.reminders == ()
+    assert decision.memory == ReminderMemory(0, None)

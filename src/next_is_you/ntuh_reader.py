@@ -1042,6 +1042,7 @@ class NtuhProgressReader:
             substitute_doctor=substitute,
             check_in_order=bool(card.check_in_order),
             called_in_session=memory.called,
+            before_published_start=read_at < _published_start(scope),
         )
         if card.check_in_order:
             return ReadSkipped(
@@ -1274,6 +1275,7 @@ class NtuhProgressReader:
             expected=page.expected,
             numbers=page.numbers,
             called_in_session=called,
+            before_published_start=read_at < _published_start(scope),
         )
         if not called:
             if page.check_in_order and any(value is not None for value in signature):

@@ -714,3 +714,31 @@ async def test_a_visit_for_the_number_being_seen_in_a_check_in_order_clinic_is_t
     assert [(item.kind, item.skipped) for item in not_yet.reminders] == [
         ("check_in_order", False)
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_read_an_hour_before_the_published_start_is_marked_early() -> None:
+    # Scheduled reads begin at 12:30 for an afternoon session (#181); a family
+    # hears nothing from a check-in-order clinic before the 13:30 start (#167).
+    taipei = timezone(timedelta(hours=8))
+    clinic = ClinicScope(
+        "ntuh-main",
+        date(2026, 11, 25),
+        "OPH",
+        "07診/王廷明/普通門診",
+        ClinicSession.AFTERNOON,
+    )
+    source = TwoPageSource(
+        capture(list_page("orth", "just_open")),
+        capture("detail_orth07_check_in_order_2026-11-25_1350.html"),
+    )
+    r = reader(source)
+    early = await r.observe(clinic, datetime(2026, 11, 25, 12, 40, tzinfo=taipei))
+    assert isinstance(early, ReadSkipped)
+    assert early.progress is not None
+    assert early.progress.check_in_order is True
+    assert early.progress.before_published_start is True
+    late = await r.observe(clinic, datetime(2026, 11, 25, 13, 50, tzinfo=taipei))
+    assert isinstance(late, ReadSkipped)
+    assert late.progress is not None
+    assert late.progress.before_published_start is False

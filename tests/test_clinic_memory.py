@@ -118,3 +118,28 @@ def test_a_card_number_means_called_and_waiting_has_one_answer():
     assert waiting_reason(called=None, check_in_order=True) == "check_in_order"
     assert waiting_reason(called=True, check_in_order=False) is None
     assert waiting_reason(called=None, check_in_order=False) is None
+
+
+def test_the_last_known_check_in_position_is_kept_when_a_later_page_hides_it():
+    memory = ClinicMemory()
+    memory.observe(facts(light=5, position=12), at(0), proves_call=True)
+    assert memory.last_check_in_position == 12
+    # A 敬老號 read shows no 報到順序: the last known one stands.
+    memory.observe(facts(light=6), at(5))
+    assert memory.last_check_in_position == 12
+    memory.observe(facts(light=7, position=15), at(10))
+    assert memory.last_check_in_position == 15
+
+
+def test_a_check_in_position_waits_for_a_call_and_ignores_one_left_from_before():
+    memory = ClinicMemory()
+    memory.observe(facts(position=9), at(0), proves_call=False)
+    assert memory.last_check_in_position is None
+    memory.observe(
+        facts(light=5, position=9), at(5), proves_call=True, carried_over_position=9
+    )
+    assert memory.last_check_in_position is None
+    memory.observe(facts(light=6, position=11), at(10), carried_over_position=9)
+    assert memory.last_check_in_position == 11
+    memory.forget_page()
+    assert memory.last_check_in_position is None

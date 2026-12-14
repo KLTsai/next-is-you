@@ -1256,6 +1256,7 @@ class NtuhProgressReader:
                 read_at,
                 proves_call=proves_call,
                 carried_over=(entry.get("baseline") or _NO_BASELINE)[1],
+                carried_over_position=(entry.get("baseline") or _NO_BASELINE)[2],
             )
         called = memory.called
         substitute = bool(entry.get("substitute"))
@@ -1269,6 +1270,7 @@ class NtuhProgressReader:
             current_flag=page.current_flag,
             check_in_order=page.check_in_order,
             check_in_position=page.check_in_position,
+            last_check_in_position=memory.last_check_in_position,
             expected=page.expected,
             numbers=page.numbers,
             called_in_session=called,

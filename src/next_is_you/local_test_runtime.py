@@ -33,6 +33,7 @@ def scripted_progress_fields(progress: Mapping[str, Any]) -> dict[str, Any]:
         "current_flag",
         "check_in_order",
         "check_in_position",
+        "last_check_in_position",
         "called_in_session",
         "expected",
         "numbers",
@@ -51,6 +52,7 @@ def scripted_progress_fields(progress: Mapping[str, Any]) -> dict[str, Any]:
     for value in (
         progress.get("highest_called_number"),
         progress.get("check_in_position"),
+        progress.get("last_check_in_position"),
         *(e.number for e in expected),
         *(e.check_in_position for e in expected),
         *(n.number for n in numbers),
@@ -67,6 +69,7 @@ def scripted_progress_fields(progress: Mapping[str, Any]) -> dict[str, Any]:
         "current_flag": flag,
         "check_in_order": check_in_order,
         "check_in_position": progress.get("check_in_position"),
+        "last_check_in_position": progress.get("last_check_in_position"),
         "called_in_session": called,
         "expected": expected,
         "numbers": numbers if "numbers" in progress else None,

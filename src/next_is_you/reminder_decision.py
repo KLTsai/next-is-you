@@ -14,7 +14,7 @@ Notices to an organizer are not reminders: they do not count toward the cap.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable, Mapping, Sequence
+from typing import Callable, Iterable, Mapping, Sequence
 
 from next_is_you.domain import ClinicScope, NumberState, QueueObservation
 from next_is_you.read_verdict import JudgedRead, reads_current_number
@@ -57,6 +57,9 @@ BEING_SEEN = "being_seen"
 _STORED_KIND = {BEING_SEEN: PASSED}
 NOT_CHECKED_IN_STATES = ("not_checked_in", "first_visit")
 BEING_SEEN_STATE = "in_consultation"
+# The reminder of a check-in-order clinic that is not checked in (#136 f). Such a
+# clinic has no highest called, so (a) and (b) never apply to it.
+CHECK_IN_ORDER = "check_in_order"
 UNAVAILABLE_TEXT = "目前無法取得診間候診進度，請留意現場叫號。"
 
 
@@ -67,20 +70,26 @@ def reminder_text(
     patient_number: int,
     ahead: int | None = None,
     highest_called: int | None = None,
+    check_in_position: int | None = None,
 ) -> str:
     """The message of a reminder of a visit that has a number; the one place that words them.
 
-    `kind` is a checked-in reminder, (a), (b) or `BEING_SEEN`. Every message starts
-    with the clinic and the patient number. 已叫最大號 is named only when the read
-    reports one; (a) always names it, so it needs one. The checked-in kinds name
-    `ahead`, so they need it.
+    `kind` is a checked-in reminder, (a), (b), (f) or `BEING_SEEN`. Every message
+    starts with the clinic and the patient number. 已叫最大號 is named only when the
+    read reports one; (a) always names it, so it needs one. The checked-in kinds name
+    `ahead`, so they need it. In a check-in-order clinic `check_in_position` (報到順序)
+    is named where 已叫最大號 would be.
     """
+    if kind == CHECK_IN_ORDER:
+        return f"{clinic}：此診依報到順序看診，請盡早到診間報到。"
     if kind in CHECKED_IN_KINDS and ahead is None:
         raise ValueError(f"{kind} needs the people ahead")
     if kind == CHECK_IN_SOON and highest_called is None:
         raise ValueError(f"{kind} needs the highest called")
     head = f"{clinic}：{patient_number} 號"
     called = f"已叫最大號 {highest_called}，" if highest_called is not None else ""
+    if check_in_position is not None:
+        called = f"報到順序 {check_in_position}，"
     if kind == CHECK_IN_SOON:
         return f"{head}快叫到了（已叫最大號 {highest_called}），請先到診間插卡報到。"
     if kind == PASSED:
@@ -283,7 +292,17 @@ def decide_reminders(
     if read.skip_reason is not None:
         if read.page is None:
             return None
-        return after_page_understood(read.page, own_status)
+        understood = after_page_understood(read.page, own_status)
+        if own_page is None or not own_page.check_in_order:
+            return understood
+        return _check_in_order_reminders(
+            own_page,
+            patient_number=patient_number,
+            clinic=clinic,
+            recipients=recipients,
+            state=state,
+            understood=understood,
+        )
     if patient_number < 1:
         raise ValueError("patient_number must be positive")
     memory = state.memory
@@ -316,12 +335,45 @@ def decide_reminders(
     due = _due(
         observation, patient_number, ahead, state.memory.own_status, highest_shown
     )
+    return _send_most_urgent(
+        due,
+        recipients=recipients,
+        stored=stored,
+        next_memory=next_memory,
+        highest_shown=highest_shown,
+        text=lambda message: reminder_text(
+            message,
+            clinic=clinic,
+            patient_number=patient_number,
+            ahead=ahead,
+            highest_called=(
+                highest_shown
+                if message == CHECK_IN_SOON
+                else observation.highest_called_number
+            ),
+        ),
+    )
+
+
+def _send_most_urgent(
+    due: Sequence[str],
+    *,
+    recipients: Sequence[str],
+    stored: StoredReminders,
+    next_memory: ReminderMemory,
+    highest_shown: int | None,
+    text: Callable[[str], str],
+) -> ReminderDecision:
+    """Send each recipient the most urgent of `due` they were not told, within the cap.
+
+    `due` runs from least to most urgent. The others the recipient is owed are
+    stored as skipped, so they are never sent later.
+    """
     if not due:
         return ReminderDecision((), next_memory, highest_shown)
-    owed = []
-    blocked = []
+    owed: list[Reminder] = []
+    blocked: list[str] = []
     for recipient_id in recipients:
-        # `due` runs from least to most urgent, so the last pending kind is sent.
         pending = [
             message
             for message in due
@@ -337,22 +389,76 @@ def decide_reminders(
             Reminder(
                 recipient_id,
                 _STORED_KIND.get(message, message),
-                reminder_text(
-                    message,
-                    clinic=clinic,
-                    patient_number=patient_number,
-                    ahead=ahead,
-                    highest_called=(
-                        highest_shown
-                        if message == CHECK_IN_SOON
-                        else observation.highest_called_number
-                    ),
-                ),
+                text(message),
                 skipped=message != urgent,
             )
             for message in pending
         )
     return ReminderDecision(tuple(owed), next_memory, highest_shown, tuple(blocked))
+
+
+def _check_in_order_reminders(
+    page: QueueObservation,
+    *,
+    patient_number: int,
+    clinic: str,
+    recipients: Sequence[str],
+    state: ReminderState,
+    understood: ReminderDecision,
+) -> ReminderDecision:
+    """What a check-in-order clinic's skipped read owes (#167).
+
+    Before check-in the patient is owed (f) once, from the session's published
+    start: the page need not show a call. After check-in (c), (d) and (e) follow
+    the people ahead, 報到N minus the clinic's current 報到順序, once the position
+    has moved in this session (`called_in_session`), which is never so when the
+    reader cannot tell. A 敬老號 read shows no 報到順序, so the last known one,
+    which the reader keeps in clinic memory, stands. A number being seen is owed
+    none of them. The decision keeps the memory `understood` already worked out.
+    """
+    own = own_status_after(page, patient_number, None)
+    if own not in ("checked_in", "in_consultation"):
+        due, ahead, position = [CHECK_IN_ORDER], None, None
+    elif page.called_in_session is True:
+        position = (
+            page.check_in_position
+            if page.check_in_position is not None
+            else page.last_check_in_position
+        )
+        ahead = _check_in_order_ahead(page, patient_number, position)
+        due = [] if ahead is None else _checked_in_due(page, patient_number, ahead)
+    else:
+        return understood
+    return _send_most_urgent(
+        due,
+        recipients=recipients,
+        stored=state.stored,
+        next_memory=understood.memory,
+        highest_shown=understood.highest_called,
+        text=lambda message: reminder_text(
+            message,
+            clinic=clinic,
+            patient_number=patient_number,
+            ahead=ahead,
+            check_in_position=position,
+        ),
+    )
+
+
+def _check_in_order_ahead(
+    page: QueueObservation, patient_number: int, position: int | None
+) -> int | None:
+    """People ahead of a checked-in patient: their 報到N minus the clinic's 報到順序."""
+    if position is None or page.numbers is None:
+        return None
+    for item in page.numbers:
+        if (
+            item.number == patient_number
+            and item.state == "checked_in"
+            and item.check_in_position is not None
+        ):
+            return max(item.check_in_position - position, 0)
+    return None
 
 
 def _due(
@@ -373,14 +479,7 @@ def _due(
         return []
     own = own_status_after(observation, patient_number, None)
     if ahead is not None:
-        due = [CHECKED_IN]
-        if ahead <= GETTING_CLOSE_AHEAD:
-            due.append(GETTING_CLOSE)
-        if ahead <= ALMOST_TURN_AHEAD or any(
-            call.number == patient_number for call in observation.expected
-        ):
-            due.append(ALMOST_TURN)
-        return due
+        return _checked_in_due(observation, patient_number, ahead)
     if own in NOT_CHECKED_IN_STATES:
         if highest_called is None:
             return []
@@ -393,6 +492,20 @@ def _due(
     if own == BEING_SEEN_STATE and previous_own in NOT_CHECKED_IN_STATES:
         return [BEING_SEEN]
     return []
+
+
+def _checked_in_due(
+    observation: QueueObservation, patient_number: int, ahead: int
+) -> list[str]:
+    """The checked-in reminders (c), (d) and (e) a checked-in patient is owed."""
+    due = [CHECKED_IN]
+    if ahead <= GETTING_CLOSE_AHEAD:
+        due.append(GETTING_CLOSE)
+    if ahead <= ALMOST_TURN_AHEAD or any(
+        call.number == patient_number for call in observation.expected
+    ):
+        due.append(ALMOST_TURN)
+    return due
 
 
 def _people_ahead(observation: QueueObservation, patient_number: int) -> int | None:

@@ -712,3 +712,178 @@ def test_a_start_read_records_the_status(scope):
     decision = after_start_read(not_checked_in(scope, None, own="first_visit"), 35)
 
     assert decision.memory == ReminderMemory(0, "first_visit")
+
+
+# Check-in-order clinics (#167): (f), and (c), (d), (e) from 報到N minus 報到順序.
+
+
+def check_in_order_page(
+    scope,
+    patient_check_in=None,
+    *,
+    own: NumberState = "checked_in",
+    position: int | None = 20,
+    last_known: int | None = None,
+    called: bool | None = True,
+    numbers="listed",
+    expected: tuple[ExpectedCall, ...] = (),
+    flag=None,
+):
+    listed = (
+        (NumberStatus(85, own, patient_check_in),) if numbers == "listed" else numbers
+    )
+    return QueueObservation(
+        scope=scope,
+        observed_at=READ_AT.isoformat(),
+        current_number=19,
+        check_in_order=True,
+        check_in_position=position,
+        last_check_in_position=last_known,
+        current_flag=flag,
+        numbers=listed,
+        expected=expected,
+        called_in_session=called,
+    )
+
+
+def waiting(scope, page, reason="check_in_order"):
+    return ReadSkipped(reason, progress=page)
+
+
+def test_a_number_not_checked_in_is_told_once_the_clinic_calls_by_check_in_order(scope):
+    page = check_in_order_page(scope, own="not_checked_in")
+    decision = decide(scope, waiting(scope, page))
+
+    assert owed(decision) == (("family-a", "check_in_order"),)
+    assert decision.reminders[0].text == (
+        "台大內科 07診：此診依報到順序看診，請盡早到診間報到。"
+    )
+    assert decision.highest_called is None
+    again = decide(
+        scope, waiting(scope, page), current=state(stored=(sent("check_in_order"),))
+    )
+    assert again.reminders == ()
+
+
+@pytest.mark.parametrize("reason", ["clinic_not_started", "check_in_order"])
+def test_the_check_in_order_reminder_may_come_before_the_clinic_calls(scope, reason):
+    # Today's list card says check-in order and lists no numbers.
+    card = check_in_order_page(scope, numbers=None, position=None, called=False)
+    decision = decide(scope, waiting(scope, card, reason))
+
+    assert owed(decision) == (("family-a", "check_in_order"),)
+
+
+def test_the_check_in_order_reminder_is_sent_when_the_page_does_not_list_the_number(
+    scope,
+):
+    page = check_in_order_page(scope, numbers=(NumberStatus(7, "checked_in", 3),))
+    assert owed(decide(scope, waiting(scope, page))) == (
+        ("family-a", "check_in_order"),
+    )
+
+
+def test_a_number_already_checked_in_is_not_told_to_check_in(scope):
+    page = check_in_order_page(scope, 22, called=False)
+    assert decide(scope, waiting(scope, page, "clinic_not_started")).reminders == ()
+
+
+def test_a_check_in_order_clinic_never_sends_a_or_b(scope):
+    page = check_in_order_page(scope, own="not_checked_in")
+    page = replace(page, highest_called_number=90)
+    decision = decide(scope, waiting(scope, page))
+    assert {item.kind for item in decision.reminders} == {"check_in_order"}
+
+
+def test_people_ahead_are_the_patients_check_in_minus_the_clinics_position(scope):
+    page = check_in_order_page(scope, 32, position=20)
+    decision = decide(scope, waiting(scope, page))
+
+    assert owed(decision) == (("family-a", "checked_in"),)
+    assert decision.reminders[0].text == (
+        "台大內科 07診：85 號已報到，報到順序 20，前面約 12 人。"
+        "叫號順序可能變動，系統會盡量在快輪到時通知你，但可能來不及，離開診間附近前請留意。"
+    )
+
+
+@pytest.mark.parametrize(
+    ("check_in", "kinds"),
+    [
+        (28, ("checked_in", "getting_close")),
+        (25, ("checked_in", "getting_close", "almost_turn")),
+    ],
+)
+def test_getting_close_and_almost_turn_follow_the_people_ahead(scope, check_in, kinds):
+    page = check_in_order_page(scope, check_in, position=20)
+    decision = decide(scope, waiting(scope, page))
+
+    assert tuple(item.kind for item in decision.reminders) == kinds
+    assert tuple(item.skipped for item in decision.reminders) == (
+        (True,) * (len(kinds) - 1) + (False,)
+    )
+    assert decision.reminders[-1].text.startswith("台大內科 07診：85 號")
+    assert "報到順序 20，" in decision.reminders[-1].text
+    assert "已叫最大號" not in decision.reminders[-1].text
+
+
+def test_a_number_in_the_expected_calls_is_almost_turn_whatever_is_ahead(scope):
+    page = check_in_order_page(
+        scope, 40, position=20, expected=(ExpectedCall(85, "check_in", 40),)
+    )
+    kinds = [item.kind for item in decide(scope, waiting(scope, page)).reminders]
+    assert kinds[-1] == "almost_turn"
+
+
+def test_a_senior_read_counts_from_the_last_known_check_in_position(scope):
+    page = check_in_order_page(scope, 25, position=None, last_known=20, flag="senior")
+    decision = decide(scope, waiting(scope, page))
+
+    assert tuple(item.kind for item in decision.reminders) == (
+        "checked_in",
+        "getting_close",
+        "almost_turn",
+    )
+    assert "報到順序 20，" in decision.reminders[-1].text
+
+
+def test_a_senior_read_with_no_known_check_in_position_owes_nothing(scope):
+    page = check_in_order_page(scope, 26, position=None, last_known=None)
+    assert decide(scope, waiting(scope, page)).reminders == ()
+
+
+def test_a_check_in_order_clinic_whose_position_never_moved_sends_nothing(scope):
+    page = check_in_order_page(scope, 22, called=None)
+    decision = decide(scope, waiting(scope, page, "clinic_not_started"))
+    assert decision.reminders == ()
+    assert decision.memory == ReminderMemory(0, "checked_in")
+
+
+def test_a_number_being_seen_in_a_check_in_order_clinic_sends_none(scope):
+    page = check_in_order_page(scope, 27, own="in_consultation", position=27)
+    assert decide(scope, waiting(scope, page)).reminders == ()
+
+
+def test_a_patient_ahead_of_the_clinic_is_not_told_a_negative_count(scope):
+    page = check_in_order_page(scope, 18, position=20)
+    decision = decide(scope, waiting(scope, page))
+    assert "前面約 0 人" in decision.reminders[0].text
+
+
+def test_the_cap_of_8_stops_a_check_in_order_reminder_too(scope):
+    stored = tuple(
+        sent(kind)
+        for kind in (
+            "check_in_soon",
+            "passed",
+            "checked_in",
+            "getting_close",
+            "almost_turn",
+            "left_list",
+            "left_list_not_checked_in",
+            "unavailable",
+        )
+    )
+    page = check_in_order_page(scope, own="not_checked_in")
+    decision = decide(scope, waiting(scope, page), current=state(stored=stored))
+    assert decision.reminders == ()
+    assert decision.cap_blocked == ("family-a",)

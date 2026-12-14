@@ -2,7 +2,8 @@
 
 It is hospital-independent. A reader reports what one page proves; this module
 keeps what several reads of the same clinic say together: whether the clinic has
-called in this session, its highest called so far (as pages prove it), whether anything new changed,
+called in this session, its highest called so far (as pages prove it), its last known
+check-in position (報到順序, which a 敬老號 read hides), whether anything new changed,
 the longest stretch with no change, and whether the clinic ended. Facts about one
 patient are reminder memory and never live here.
 
@@ -66,6 +67,12 @@ class ClinicMemory:
         return int(self._entry.get("top_called") or 0)
 
     @property
+    def last_check_in_position(self) -> int | None:
+        """The clinic's latest 報到順序 a page showed in this session, or None."""
+        value = self._entry.get("check_in_position")
+        return int(value) if value else None
+
+    @property
     def ended(self) -> bool:
         return bool(self._entry.get("ended"))
 
@@ -97,12 +104,14 @@ class ClinicMemory:
         *,
         proves_call: bool = False,
         carried_over: int | None = None,
+        carried_over_position: int | None = None,
     ) -> Observed:
         """Take in one fetched page of this clinic.
 
         `proves_call` is the reader's word that the page shows a call of this
         session. `carried_over` is a highest called the reader knows was left
-        from an earlier session, which is not this session's.
+        from an earlier session, which is not this session's. `carried_over_position`
+        is the same for the check-in position.
         """
         if proves_call:
             self.mark_called()
@@ -112,6 +121,12 @@ class ClinicMemory:
             and page.highest_called != carried_over
         ):
             self._entry["top_called"] = max(page.proven_highest_called, self.top_called)
+        if (
+            self.called
+            and page.check_in_position is not None
+            and page.check_in_position != carried_over_position
+        ):
+            self._entry["check_in_position"] = page.check_in_position
         return Observed(changed=self._note_change(page, at))
 
     def _note_change(self, page: PageFacts, at: datetime) -> bool:
@@ -137,7 +152,13 @@ class ClinicMemory:
 
     def forget_page(self) -> None:
         """What was learnt from one page says nothing about another."""
-        for fact in ("top_called", "facts", "changed_at", "seen_at"):
+        for fact in (
+            "top_called",
+            "check_in_position",
+            "facts",
+            "changed_at",
+            "seen_at",
+        ):
             self._entry.pop(fact, None)
 
 

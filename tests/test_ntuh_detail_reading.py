@@ -589,7 +589,7 @@ async def test_a_later_block_is_recorded_and_sends_nothing():
 
 
 @pytest.mark.asyncio
-async def test_a_check_in_order_clinic_delivers_its_position_and_sends_nothing():
+async def test_a_check_in_order_clinic_delivers_its_position_and_reminds_from_it():
     source = TwoPageSource(BLANK_LIST, progress(check_in_order=True))
     database, gate = await running_visit(source)
     await tick_at(gate, 13, 30)
@@ -602,7 +602,14 @@ async def test_a_check_in_order_clinic_delivers_its_position_and_sends_nothing()
     await tick_at(gate, 13, 32)
     source.detail = replace(source.detail, check_in_position=4)
     await tick_at(gate, 13, 34)
-    assert await kinds(gate) == []
+    # 28 is told once to check in (f), then the people ahead (5 - 3 = 2) owe (e)
+    # with (c) and (d) held as skipped; 報到順序 moving to 4 owes nothing new (#167).
+    assert sorted(await kinds(gate)) == [
+        "almost_turn",
+        "check_in_order",
+        "checked_in",
+        "getting_close",
+    ]
 
     r = gate.hospital_reader()
     result = await r.observe(scope(), taipei(13, 34))

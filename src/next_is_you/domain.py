@@ -142,6 +142,9 @@ class QueueObservation:
     # The clinic calls by check-in order, so it has no highest called.
     check_in_order: bool = False
     check_in_position: int | None = None
+    # The clinic's last known 報到順序, kept in clinic memory: the page shows
+    # 敬老號 in place of it now and then. None until a page shows one this session.
+    last_check_in_position: int | None = None
     expected: tuple[ExpectedCall, ...] = ()
     # None when the source read does not list the numbers (a list card). An empty
     # tuple is a source that lists them and has none left.
@@ -150,6 +153,9 @@ class QueueObservation:
     # frozen from an earlier session, so a number on it alone does not say so.
     # None when the source cannot tell.
     called_in_session: bool | None = None
+    # The page was read before its session's published start. Scheduled reads begin
+    # an hour earlier (#181), and nothing is sent to a family before the start.
+    before_published_start: bool = False
 
 
 @dataclass(frozen=True, slots=True)

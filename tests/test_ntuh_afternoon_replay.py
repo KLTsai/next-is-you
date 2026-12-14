@@ -20,6 +20,13 @@ import pytest
 from next_is_you.domain import ClinicScope, ClinicSession, QueueObservation, ReadSkipped
 from next_is_you.ntuh_detail import ExpectedCall
 from next_is_you.ntuh_reader import ListRow
+from next_is_you.read_verdict import judged_read
+from next_is_you.reminder_decision import (
+    ReminderMemory,
+    ReminderState,
+    StoredReminders,
+    decide_reminders,
+)
 
 from ntuh_captures_support import capture, cards, detail, numbers_as_shown
 from ntuh_reader_support import TwoPageSource, reader
@@ -662,3 +669,76 @@ async def test_reader_follows_an_afternoon_clinic_from_before_opening_to_midway(
         ExpectedCall(17, "sequential"),
     )
     assert read.numbers == numbers_as_shown(OPH07_MIDWAY_NUMBERS)
+
+
+@pytest.mark.asyncio
+async def test_a_visit_for_the_number_being_seen_in_a_check_in_order_clinic_is_told_nothing() -> (
+    None
+):
+    # Replay (ADR 0006, #167): 骨科部 07診 at 13:50 shows light 019 with 報到順序27
+    # and lists 19 as 看診中. The light is the number being seen, not a position
+    # (#249), so a visit for 19 is owed none of (c), (d), (e), and a visit for a
+    # number not checked in is owed (f).
+    taipei = timezone(timedelta(hours=8))
+    clinic = ClinicScope(
+        "ntuh-main",
+        date(2026, 11, 25),
+        "OPH",
+        "07診/王廷明/普通門診",
+        ClinicSession.AFTERNOON,
+    )
+    source = TwoPageSource(
+        capture(list_page("orth", "just_open")),
+        capture("detail_orth07_check_in_order_2026-11-25_1350.html"),
+    )
+    r = reader(source)
+    at = datetime(2026, 11, 25, 13, 50, tzinfo=taipei)
+    read = await r.observe_for_start(clinic, at)
+    assert isinstance(read, ReadSkipped)
+    assert read.progress is not None and read.progress.check_in_order is True
+
+    def decide(patient: int):
+        return decide_reminders(
+            expected_scope=clinic,
+            clinic="骨科部 07診",
+            patient_number=patient,
+            read=judged_read(read, clinic, at),
+            recipients=("family-a",),
+            state=ReminderState(ReminderMemory(), StoredReminders.from_rows(())),
+        )
+
+    seen = decide(19)
+    assert seen is not None and seen.reminders == ()
+    not_yet = decide(21)
+    assert not_yet is not None
+    assert [(item.kind, item.skipped) for item in not_yet.reminders] == [
+        ("check_in_order", False)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_read_an_hour_before_the_published_start_is_marked_early() -> None:
+    # Scheduled reads begin at 12:30 for an afternoon session (#181); a family
+    # hears nothing from a check-in-order clinic before the 13:30 start (#167).
+    taipei = timezone(timedelta(hours=8))
+    clinic = ClinicScope(
+        "ntuh-main",
+        date(2026, 11, 25),
+        "OPH",
+        "07診/王廷明/普通門診",
+        ClinicSession.AFTERNOON,
+    )
+    source = TwoPageSource(
+        capture(list_page("orth", "just_open")),
+        capture("detail_orth07_check_in_order_2026-11-25_1350.html"),
+    )
+    r = reader(source)
+    early = await r.observe(clinic, datetime(2026, 11, 25, 12, 40, tzinfo=taipei))
+    assert isinstance(early, ReadSkipped)
+    assert early.progress is not None
+    assert early.progress.check_in_order is True
+    assert early.progress.before_published_start is True
+    late = await r.observe(clinic, datetime(2026, 11, 25, 13, 50, tzinfo=taipei))
+    assert isinstance(late, ReadSkipped)
+    assert late.progress is not None
+    assert late.progress.before_published_start is False

@@ -1056,8 +1056,8 @@ class SystemSendGate(_DurableObjectBase):
 
         `progress` takes the observation's own progress fields by name:
         highest_called_number, current_flag, check_in_order, check_in_position,
-        called_in_session, expected `[[number, kind, position]]` and numbers
-        `[[number, state, position]]`. `called_in_session` false makes the read a
+        last_check_in_position, called_in_session, expected `[[number, kind, position]]`
+        and numbers `[[number, state, position]]`. `called_in_session` false makes the read a
         clinic that has not started, and `check_in_order` true one with no called
         number, as a hospital's reader reports them.
         """

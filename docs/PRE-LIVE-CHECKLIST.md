@@ -260,9 +260,6 @@ recipient, and #399 closes when they pass (captain, 2026-12-08).
 - [ ] Production configuration: secrets, captain LINE ID, organizer allowlist,
   HTTPS callback, and local test mode off, checked without exposing values in
   logs or repository files ([SECRETS.md](SECRETS.md)).
-- [ ] **Organizer page walkthrough on Production**, evidence label live provider:
-  the Staging walkthrough repeated with the Production setup and a real LINE
-  sign-in. Record the same: browser and version, device and OS version, date.
 - [ ] A one-page guide for the family in Traditional Chinese: add the official
   account as a friend, accept the invitation, and what reminders look like.
 
@@ -275,7 +272,13 @@ recipient, and #399 closes when they pass (captain, 2026-12-08).
    with 恢復發送 LINE 通知, pressed twice.
 4. The captain sets up the first visit with themself as a recipient and
    confirms it reaches the handset.
-5. The captain invites family members as recipients. The captain stays the only
+5. **Organizer page walkthrough on Production** (#129), evidence label live
+   provider: the Staging walkthrough repeated with the Production setup and a
+   real LINE sign-in, while the captain is still the only recipient. It needs a
+   visit `stopping` while a send is in flight, so it runs only once Production
+   is live, as Staging's does. Record the same: browser and version, device and
+   OS version, date.
+6. The captain invites family members as recipients. The captain stays the only
    organizer; family members become organizers only after #140.
 
 ## Known limitations

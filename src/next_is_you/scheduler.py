@@ -17,7 +17,7 @@ from next_is_you.domain import (
     MatchQuery,
     ReadFailed,
 )
-from next_is_you.hospital_registry import clinic_name
+from next_is_you.hospital_registry import clinic_name, is_after_published_start
 from next_is_you.line_messaging import LinePushResult
 from next_is_you.paused_service import PausedService, ReadEntry
 from next_is_you.schedule_check import ScheduleCheck
@@ -173,6 +173,7 @@ class OutboxScheduler:
                 read=judged,
                 recipients=tuple(str(row["recipient_id"]) for row in selected_rows),
                 state=await self._visits.reminder_state(visit_id),
+                after_published_start=is_after_published_start(scope, sample_time),
             )
             if decision is not None:
                 created += await self._visits.commit_reminders(

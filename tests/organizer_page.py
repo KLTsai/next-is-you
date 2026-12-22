@@ -28,6 +28,7 @@ from taipei_time import TAIPEI, taipei_day
 
 RECIPIENT_ID = "synthetic-recipient"
 CLINIC = "SYN-1 診/合成醫師甲/門診約診"
+UNLISTED_DEPARTMENT = "GONE"
 UNREADABLE_SOURCE_TEXT = "目前沒有可用的可信院方觀察，維持草稿。"
 SOURCE_URL = "https://synthetic-hospital.example/progress"
 
@@ -260,6 +261,12 @@ class FakeBackend:
         )
         return visit_id
 
+    def add_unlisted_department_draft(self) -> str:
+        """A draft of a department the hospital list no longer has."""
+        visit_id = self.add_visit("draft")
+        self._find(visit_id)["department_code"] = UNLISTED_DEPARTMENT
+        return visit_id
+
     def add_lapsing_draft(self) -> str:
         visit_id = self.add_visit("draft")
         self._find(visit_id)["date"] = lapsing_day()
@@ -366,7 +373,7 @@ class RehearsalBackend:
     def _stop(self, visit_id: str) -> str:
         return self.control("stop", visit_id=visit_id, now=now())["state"]
 
-    def _add_draft(self, day: str) -> str:
+    def _add_draft(self, day: str, department: str | None = None) -> str:
         hospital = self._call("GET", "/api/organizer/hospitals")["hospitals"][0]
         return self._call(
             "POST",
@@ -374,13 +381,17 @@ class RehearsalBackend:
             {
                 "hospital": hospital["hospital"],
                 "date": day,
-                "department_code": hospital["departments"][0]["code"],
+                "department_code": department or hospital["departments"][0]["code"],
                 "clinic_code": CLINIC,
                 "session": "afternoon",
                 "patient_number": 85,
                 "recipient_ids": [RECIPIENT_ID],
             },
         )["id"]
+
+    def add_unlisted_department_draft(self) -> str:
+        """A draft of a department the hospital list no longer has."""
+        return self._add_draft(visit_day(), UNLISTED_DEPARTMENT)
 
     def add_lapsing_draft(self) -> str:
         return self._add_draft(lapsing_day())
@@ -686,6 +697,10 @@ class OrganizerPage:
 
     def heading(self, name: str):
         return self.page.get_by_role("heading", name=name, exact=True)
+
+    def listed_department(self) -> str:
+        """The first department's name, as the setup form lists it."""
+        return self.field("department_code").locator("option:checked").inner_text()
 
     def state(self, visit_id: str):
         return self.card(visit_id).locator(".state")

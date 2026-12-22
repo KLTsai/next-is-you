@@ -27,6 +27,7 @@ from playwright.sync_api import expect, sync_playwright
 from organizer_page import (
     CLINIC,
     RECIPIENT_ID,
+    UNLISTED_DEPARTMENT,
     UNREADABLE_SOURCE_TEXT,
     FakeBackend,
     OrganizerPage,
@@ -702,8 +703,9 @@ def expect_start_refusal_without_its_card(organizer, day, text):
     """The organizer reads which visit and why, until the next refresh."""
     alert = organizer.page.get_by_role("alert")
     expect(alert).to_contain_text(text)
-    expect(alert).to_contain_text(day)
-    expect(alert).to_contain_text("午診")
+    expect(alert).to_contain_text(
+        f"{day} · {organizer.listed_department()} · {CLINIC} · 午診"
+    )
     expect(alert).to_be_in_viewport()
     organizer.press(organizer.button("重新整理"))
     expect(alert).to_have_count(0)
@@ -871,6 +873,39 @@ def test_an_answer_without_a_catalog_code_is_not_called_unreachable(organizer):
 
 
 # Cancellation and stop
+
+
+def expect_card_names(organizer, visit_id, department: str) -> None:
+    card = organizer.card(visit_id)
+    expect(card.locator("h3")).to_have_text(f"{visit_day()} · {department} · {CLINIC}")
+    expect(card.locator(".visit-session")).to_have_text("午診")
+    row = card.locator("dt", has_text="科別・診間・診次").locator("xpath=..")
+    expect(row.locator("dd")).to_have_text(f"{department}・{CLINIC}・午診")
+
+
+def test_a_card_names_its_department_and_session_in_chinese(organizer):
+    [draft] = organizer.open("draft")
+    organizer.press(organizer.button("展開草稿"))
+    department = organizer.listed_department()
+    expect_card_names(organizer, draft, department)
+
+    organizer.press(organizer.start_button(draft))
+
+    expect(organizer.state(draft)).to_have_text("追蹤中")
+    expect_card_names(organizer, draft, department)
+
+
+def test_a_department_missing_from_the_hospital_list_is_shown_as_stored(organizer):
+    organizer.open("ended")
+    draft = organizer.backend.add_unlisted_department_draft()
+    organizer.press(organizer.button("重新整理"))
+    organizer.press(organizer.button("展開草稿"))
+    try:
+        expect_card_names(organizer, draft, UNLISTED_DEPARTMENT)
+    finally:
+        # The rehearsal Worker is shared: a draft left behind refuses the
+        # same draft of the next screen.
+        organizer.backend.start_elsewhere(draft)
 
 
 def test_an_ended_visit_offers_no_correction(organizer):

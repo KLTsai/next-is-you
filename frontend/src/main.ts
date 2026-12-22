@@ -113,6 +113,12 @@ function hospitalDisplayName(hospital: string): string {
   return hospitalEntry(hospital)?.display_name ?? hospital;
 }
 
+// A department the hospital list no longer has is shown by its stored code.
+function departmentName(item: OrganizerVisit): string {
+  const listed = hospitalEntry(item.hospital)?.departments.find((department) => department.code === item.department_code);
+  return listed?.display_name ?? item.department_code;
+}
+
 function firstHospital(): string {
   return hospitals[0]?.hospital ?? "";
 }
@@ -565,10 +571,10 @@ function visitCard(item: OrganizerVisit): string {
     ? `<div><dt>看診號碼</dt><dd>${escapeHtml(String(item.patient_number))}</dd></div>`
     : "";
   return `<article class="visit-card" aria-labelledby="visit-${escapeHtml(item.id)}">
-    <div class="visit-heading"><div><p class="eyebrow">${escapeHtml(hospitalDisplayName(item.hospital))}</p><h3 id="visit-${escapeHtml(item.id)}">${escapeHtml(item.date)} · ${escapeHtml(item.department_code)} · ${escapeHtml(clinicName(item))}</h3><p class="visit-session">${escapeHtml(sessionNames[item.session])}（${escapeHtml(item.session)}）</p></div><span class="state state-${displayStateKey}">${pendingStop ? "停止中" : stateKey === "source-unavailable" ? "來源暫不可用 · 草稿" : stateKey === "terminal" ? (item.end_reason === "organizer_stopped" ? "已停止" : "已結束") : formatVisitState(item.state)}</span></div>
+    <div class="visit-heading"><div><p class="eyebrow">${escapeHtml(hospitalDisplayName(item.hospital))}</p><h3 id="visit-${escapeHtml(item.id)}">${escapeHtml(item.date)} · ${escapeHtml(departmentName(item))} · ${escapeHtml(clinicName(item))}</h3><p class="visit-session">${escapeHtml(sessionNames[item.session])}</p></div><span class="state state-${displayStateKey}">${pendingStop ? "停止中" : stateKey === "source-unavailable" ? "來源暫不可用 · 草稿" : stateKey === "terminal" ? (item.end_reason === "organizer_stopped" ? "已停止" : "已結束") : formatVisitState(item.state)}</span></div>
     ${attentionNotice(item)}
     <dl class="details">
-      <div><dt>科別・診間・診次</dt><dd>${escapeHtml(item.department_code)}・${escapeHtml(clinicName(item))}・${escapeHtml(item.session)}</dd></div>
+      <div><dt>科別・診間・診次</dt><dd>${escapeHtml(departmentName(item))}・${escapeHtml(clinicName(item))}・${escapeHtml(sessionNames[item.session])}</dd></div>
       ${patientNumberRow}
       <div><dt>院方資料來源</dt><dd>${sourceLinkMarkup(item.source_url)}</dd></div>
       <div><dt>通知對象</dt><dd>${recipientsSummary}</dd></div>
@@ -930,7 +936,7 @@ function showDepartedStartFailure(item: OrganizerVisit): void {
   if (!failure || visits.some((visit) => visit.id === item.id && visit.state === "draft")) return;
   startFailures.delete(item.id);
   departedStartFailure = {
-    visit: `${item.date} · ${item.department_code} · ${clinicName(item)} · ${sessionNames[item.session]}`,
+    visit: `${item.date} · ${departmentName(item)} · ${clinicName(item)} · ${sessionNames[item.session]}`,
     text: failure.text,
   };
   renderDashboard();

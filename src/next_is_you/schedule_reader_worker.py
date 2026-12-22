@@ -21,6 +21,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from next_is_you import schedule_wire as wire
+from next_is_you.domain import SourceRefused
 from next_is_you.hospital_registry import HOSPITAL_REGISTRY, require_registered
 from next_is_you.ntuh_reader import Fetcher, WorkersFetcher
 from next_is_you.ntuh_clinic_schedule import ClinicSchedule
@@ -219,6 +220,9 @@ class ClinicScheduleReader(_DurableObjectBase):
     async def recheck_rpc(self, request_json: str) -> str:
         """The daily recheck's call: answer from today's read, or start one and return.
 
+        A visit-day clinic list is the one call that reads at once
+        (`_visit_day_roster`).
+
         With a complete read of the same Taipei day, answers as `answer_rpc`.
         Without, starts a read job if none is running and the day's retry
         schedule allows one (`schedule_recheck`), and answers `no_read` at once:
@@ -233,6 +237,8 @@ class ClinicScheduleReader(_DurableObjectBase):
             return _dump(wire.UNSUPPORTED)
         at = self.clock()
         today = at.astimezone(TAIPEI).date()
+        if operation == wire.LIST_CLINICS and query.visit_date == today:
+            return await self._visit_day_roster(hospital, query, now, at)
         read = self._complete_read()
         if read is not None and read.fetched_at.astimezone(TAIPEI).date() == today:
             return await self._answer_from(read, hospital, operation, query, now)
@@ -245,6 +251,30 @@ class ClinicScheduleReader(_DurableObjectBase):
             if jobs.start(hospital, query.department_code, today, at):
                 await self._arm()
         return _dump(wire.NO_READ)
+
+    async def _visit_day_roster(
+        self, hospital: str, query: Any, now: datetime, at: datetime
+    ) -> str:
+        """The visit day's live cards, which need no schedule read (#150).
+
+        A try that lists no clinic is retried on the schedule read's times, so a
+        tick every minute never asks the hospital every minute.
+        """
+        today = at.astimezone(TAIPEI).date()
+        jobs = self._job_table()
+        if not jobs.roster_due(today, at):
+            return _dump(wire.NO_READ)
+        answer = await self._answer_from(None, hospital, wire.LIST_CLINICS, query, now)
+        timed = None if wire.is_unsupported(answer) else wire.decode_timed(answer)
+        if timed is not None:
+            roster = wire.decode_roster(timed[1])
+            if (
+                isinstance(roster, SourceRefused)
+                or not roster.available
+                or not roster.clinics
+            ):
+                jobs.roster_failed(today, at)
+        return answer
 
     async def alarm(self, alarm_info: Any = None) -> None:
         """One step of the running read job: the store step, then one scan step."""

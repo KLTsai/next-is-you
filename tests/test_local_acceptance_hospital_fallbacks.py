@@ -14,7 +14,13 @@ import pytest
 from playwright.sync_api import Page, expect
 
 from next_is_you import hospital_registry
-from next_is_you.domain import ClinicRoster
+from next_is_you.domain import (
+    ClinicMatch,
+    ClinicOption,
+    ClinicRoster,
+    ClinicSession,
+    MatchKind,
+)
 from synthetic_hospital import (
     FULL_SCHEDULE_ID,
     FULL_SCHEDULE_NAME,
@@ -62,7 +68,7 @@ def test_unsupported_hospital_cannot_be_selected_or_saved(
     assert journey.outbound_events() == 0
 
 
-def test_failed_clinic_schedule_read_falls_back_to_manual_entry(
+def test_an_unreadable_clinic_list_saves_a_draft_with_its_clinic_to_be_chosen(
     monkeypatch, journey: Journey, screen: dict
 ) -> None:
     failed_day = taipei_day(5).isoformat()
@@ -76,48 +82,67 @@ def test_failed_clinic_schedule_read_falls_back_to_manual_entry(
             schedule_end=taipei_day(14),
         ),
     }
+    listed = ClinicOption(
+        session=ClinicSession.AFTERNOON,
+        room="09",
+        doctor="合成醫師甲",
+        clinic_type="角膜",
+        clinic_code="09/合成醫師甲/角膜",
+        label="合成醫師甲・09 診",
+    )
     reads: list[str] = []
-    entry = full_schedule_entry(rosters, reads)
+    entry = full_schedule_entry(
+        rosters,
+        reads,
+        ClinicMatch(MatchKind.MATCHED, clinic_code=listed.clinic_code),
+    )
     monkeypatch.setitem(hospital_registry.HOSPITAL_REGISTRY, FULL_SCHEDULE_ID, entry)
     journey.bind_scripted_schedule(entry)
 
-    def fill_and_save(page: Page, clinic_code: str) -> None:
-        page.locator("input[name=clinic_code]").fill(clinic_code)
+    def save_without_a_clinic(page: Page, day: str, notice: str) -> None:
+        page.locator("#visit-form").get_by_text(FULL_SCHEDULE_NAME, exact=True).click()
+        page.locator("input[name=date]").fill(day)
+        expect(page.locator(".edit-notice").first).to_contain_text(notice)
+        expect(page.locator(".edit-notice").first).to_contain_text("待選門診")
+        expect(page.locator("[name=clinic_code]")).to_have_count(0)
+        page.locator("select[name=session]").select_option("morning")
         page.locator("input[name=patient_number]").fill("85")
         page.locator('input[name=recipient_ids][value="selected-family"]').check()
         page.get_by_role("button", name="建立草稿").click()
 
     def steps(page: Page) -> None:
-        page.locator("#visit-form").get_by_text(FULL_SCHEDULE_NAME, exact=True).click()
-
-        # A failed read: the reader's notice, then manual entry, never an
-        # empty doctor dropdown.
-        page.locator("input[name=date]").fill(failed_day)
-        expect(page.locator(".edit-notice").first).to_contain_text(
-            "讀取院方名單逾時，已切換為手動輸入。"
-        )
-        page.locator("input[name=clinic_code]").wait_for()
-        assert page.locator("select[name=clinic_code]").count() == 0
-        fill_and_save(page, "A-12")
+        # A failed read, then a day the hospital has not published.
+        save_without_a_clinic(page, failed_day, "讀取院方名單逾時。")
         page.get_by_role("heading", name="已儲存草稿 1").wait_for()
-
-        # A day the hospital has not published: its own notice, same fallback.
-        # Saving resets the form to the default hospital, so choose it again.
-        page.locator("#visit-form").get_by_text(FULL_SCHEDULE_NAME, exact=True).click()
-        page.locator("input[name=date]").fill(unpublished_day)
-        expect(page.locator(".edit-notice").first).to_contain_text("目前只公布到")
-        page.locator("input[name=clinic_code]").wait_for()
-        assert page.locator("select[name=clinic_code]").count() == 0
-        fill_and_save(page, "B-34")
+        save_without_a_clinic(page, unpublished_day, "目前只公布到")
         page.get_by_role("heading", name="已儲存草稿 2").wait_for()
+
+        page.get_by_role("button", name="展開草稿").click()
+        card = page.locator("article", has_text=failed_day)
+        expect(card.get_by_role("heading")).to_contain_text("待選門診")
+        card.get_by_role("button", name="重新檢查並開始").click()
+        expect(card.get_by_role("alert")).to_have_text(
+            "還沒選擇門診，所以沒有開始追蹤。請按「修正草稿」選擇醫師。"
+        )
+
+        # The hospital's list reads again: pick the clinic, save and start.
+        rosters[failed_day] = ClinicRoster(True, (listed,), "ok")
+        page.reload()
+        page.get_by_role("button", name="展開草稿").click()
+        card.get_by_role("button", name="修正草稿").click()
+        page.locator("#visit-form select[name=clinic_code]").select_option(
+            listed.clinic_code
+        )
+        page.get_by_role("button", name="儲存草稿").click()
+        expect(card.get_by_role("heading")).to_contain_text(listed.clinic_code)
+        card.get_by_role("button", name="重新檢查並開始").click()
+        expect(card.locator(".state")).to_contain_text("追蹤中")
 
     run_in_browser(journey, steps, screen)
 
     assert sorted(set(reads)) == sorted([failed_day, unpublished_day])
-    assert sorted(journey.visits()) == sorted(
-        [
-            (FULL_SCHEDULE_ID, failed_day, "A-12", "draft"),
-            (FULL_SCHEDULE_ID, unpublished_day, "B-34", "draft"),
-        ]
-    )
+    assert sorted(journey.visits(), key=lambda row: row[1]) == [
+        (FULL_SCHEDULE_ID, failed_day, listed.clinic_code, "active"),
+        (FULL_SCHEDULE_ID, unpublished_day, None, "draft"),
+    ]
     assert journey.outbound_events() == 0

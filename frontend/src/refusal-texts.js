@@ -147,6 +147,10 @@ export const REFUSAL_TEXTS = Object.freeze({
     action: "pick_again",
   },
   visit_date_past: { text: "看診日期已過，請選擇今天或之後的日期。", action: "pick_date" },
+  clinic_not_chosen: {
+    text: "還沒選擇門診，所以沒有開始追蹤。請按「修正草稿」選擇醫師。",
+    action: "pick_again",
+  },
   doctor_not_scheduled: {
     text: "所選醫師在那天並沒有看診，請重新選擇醫師或日期。",
     action: "pick_again",
@@ -179,6 +183,11 @@ export const REFUSAL_TEXTS = Object.freeze({
     action: "retry_later",
   },
   // Attention reasons: what the daily recheck found about a draft (#394).
+  clinic_to_be_chosen: {
+    text: "門診表已公布，請選擇醫師",
+    action: "pick_again",
+    nextStep: "按「修正草稿」選擇醫師後儲存。",
+  },
   clinic_not_scheduled: {
     text: "院方門診表上，這天沒有這位醫師的此診",
     action: "pick_again",

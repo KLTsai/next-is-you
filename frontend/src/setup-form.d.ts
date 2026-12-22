@@ -1,13 +1,26 @@
 import type { ClinicRoster } from "./organizer-api.js";
 
+export const NO_CLINIC_LISTED: string;
+
+export type ClinicChoice =
+  | "manual" | "past" | "loading" | "pick" | "unreachable" | "keep" | "no_clinic" | "to_be_chosen";
+
+export function clinicChoice(input: {
+  fullSchedule: boolean;
+  hospital: string;
+  department: string;
+  date: string;
+  today: string;
+  roster: ClinicRoster | null;
+  saved: { hospital: string; date: string; department_code: string; clinic_code: string | null } | undefined;
+}): ClinicChoice;
+
 export function setupFormErrors(input: {
   date: string;
   clinic: string;
   today: string;
-  fullSchedule: boolean;
+  choice: ClinicChoice;
   roster: ClinicRoster | null;
-  rosterKey: string;
-  selectionKey: string;
 }): Record<string, string>;
 
 export function clinicCodePreview(

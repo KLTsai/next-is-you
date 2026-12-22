@@ -16,3 +16,5 @@ export function rosterClinicError(
 export function currentNumberOnlyNotice(): string;
 
 export function degradeNotice(reason: string): string;
+
+export const TO_BE_CHOSEN_HINT: string;

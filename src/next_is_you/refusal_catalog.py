@@ -29,6 +29,8 @@ class RefusalCode(StrEnum):
     INELIGIBLE_RECIPIENTS = "ineligible_recipients"
     SCHEDULER_HELD = "scheduler_held"
     VISIT_DATE_PAST = "visit_date_past"
+    # The draft was saved without a clinic (#150).
+    CLINIC_NOT_CHOSEN = "clinic_not_chosen"
     DOCTOR_NOT_SCHEDULED = "doctor_not_scheduled"
     # The doctor is on the clinic schedule that day, in another room or session.
     CLINIC_COMBO_MISMATCH = "clinic_combo_mismatch"
@@ -55,6 +57,7 @@ START_REFUSAL_CODES = MappingProxyType(
         RefusalCode.INELIGIBLE_RECIPIENTS: 409,
         RefusalCode.SCHEDULER_HELD: 503,
         RefusalCode.VISIT_DATE_PAST: 409,
+        RefusalCode.CLINIC_NOT_CHOSEN: 409,
         RefusalCode.DOCTOR_NOT_SCHEDULED: 409,
         RefusalCode.CLINIC_COMBO_MISMATCH: 409,
         RefusalCode.CLINIC_CANCELLED_AT_START: 409,
@@ -136,12 +139,17 @@ class ConfirmedMismatch(StrEnum):
 
 CONFIRMED_MISMATCHES: frozenset[str] = frozenset(m.value for m in ConfirmedMismatch)
 
+# The clinic schedule can now be read for a draft whose clinic is to be chosen
+# (#150). Picking the clinic clears it.
+CLINIC_TO_BE_CHOSEN = "clinic_to_be_chosen"
+
 # The attention reasons a visit can carry, in the order they are shown (#130).
 # The one place that order lives.
 ATTENTION_REASON_PRIORITY: tuple[str, ...] = (
     ConfirmedMismatch.NOT_SCHEDULED,
     ConfirmedMismatch.CANCELLED,
     ConfirmedMismatch.MOVED,
+    CLINIC_TO_BE_CHOSEN,
 )
 
 ATTENTION_REASONS: frozenset[str] = frozenset(ATTENTION_REASON_PRIORITY)

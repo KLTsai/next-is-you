@@ -182,6 +182,8 @@ def open_with_field(organizer, name, published=False):
     """The dashboard repainting every second, with every form field shown."""
     if published:
         organizer.publish_the_day()
+    else:
+        organizer.type_the_clinic()
     # Stopped visits make the page long enough to scroll any field off screen.
     organizer.open("ended", "ended", "ended", "stopping")
     organizer.field("date").fill(visit_day())
@@ -317,6 +319,7 @@ def test_the_note_before_the_day_is_chosen_stands_apart_from_the_next_field(orga
 
 
 def test_the_official_source_link_looks_the_same_on_the_form_as_on_a_card(organizer):
+    organizer.type_the_clinic()
     [visit] = organizer.open("ended")
     organizer.field("date").fill(visit_day())
     expect(organizer.field("clinic_code")).to_be_visible()
@@ -374,6 +377,7 @@ def press_field_name(organizer, name, field):
 
 
 def test_the_typed_clinic_and_number_fields_are_named_by_their_names_alone(organizer):
+    organizer.type_the_clinic()
     organizer.open("ended")
     number = organizer.field("patient_number")
     expect_named(number, "看診號碼", PATIENT_NUMBER_HELP)
@@ -398,7 +402,6 @@ def test_a_submitted_past_date_says_it_is_past_once(organizer):
     # Before submitting, the notice is the only hint that the date is past.
     expect(sentence).to_have_count(1)
     expect(form.locator(".edit-notice")).to_have_text(PAST_DATE_TEXT)
-    organizer.field("clinic_code").fill(CLINIC)
     organizer.field("patient_number").fill("88")
     organizer.press(organizer.button("建立草稿"))
     # Once the field's own error says it, the notice above does not repeat it.
@@ -448,6 +451,7 @@ PAST_DATE_ERROR = "看診日期已過，請選擇今天或之後的日期。"
 def test_the_department_date_and_session_fields_are_named_by_their_names_alone(
     organizer,
 ):
+    organizer.type_the_clinic()
     organizer.open("ended")
     department = organizer.field("department_code")
     date = organizer.field("date")
@@ -456,7 +460,7 @@ def test_the_department_date_and_session_fields_are_named_by_their_names_alone(
     press_field_name(organizer, "科別", department)
     press_field_name(organizer, "看診日期", date)
 
-    # A past day opens manual entry, where the session is chosen by hand.
+    # With a typed clinic the session is chosen by hand.
     date.fill(lapsing_day())
     session = organizer.field("session")
     expect(session).to_be_visible()
@@ -953,8 +957,9 @@ def test_the_recipient_list_adds_no_divider_inside_its_field(organizer):
 
 
 def test_typed_clinic_entry_offers_only_the_sessions_the_hospital_offers(organizer):
-    # No published day: the clinic is typed. The catalog names early and
+    # No clinic schedule: the clinic is typed. The catalog names early and
     # afternoon only; an evening needs the published schedule to list it (#183).
+    organizer.type_the_clinic()
     organizer.open("ended")
     organizer.field("date").fill(visit_day())
     organizer.field("clinic_code").wait_for()

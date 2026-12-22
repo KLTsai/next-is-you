@@ -21,6 +21,8 @@ test("Start can only be requested for a complete draft and a selected recipient"
   assert.equal(canRequestStart({ ...visit, source_read: { status: "unavailable", reason: "no_observation" } }), true);
   assert.equal(canRequestStart({ ...visit, recipients: [] }), false);
   assert.equal(canRequestStart({ ...visit, clinic_code: "" }), false);
+  // A clinic to be chosen: Start is offered and refused with its reason.
+  assert.equal(canRequestStart({ ...visit, clinic_code: null }), true);
   assert.equal(canRequestStart({ ...visit, state: "active" }), false);
 });
 

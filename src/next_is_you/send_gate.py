@@ -50,6 +50,7 @@ from next_is_you.hospital_registry import (
     require_registered,
 )
 from next_is_you.local_test_runtime import (
+    LOCAL_TEST_ROSTER,
     LocalTestHospitalReader,
     LocalTestLineTransport,
     scripted_progress_fields,
@@ -71,7 +72,7 @@ from next_is_you.read_verdict import judge_read, judged_read
 from next_is_you.request_errors import RequestError, catalog_code
 from next_is_you.reminder_decision import after_start_read, decide_reminders
 from next_is_you import schedule_wire as wire
-from next_is_you.schedule_check import ScheduleCheck
+from next_is_you.schedule_check import PickerAnswer, ScheduleCheck
 from next_is_you.schedule_reader_client import (
     BINDING as SCHEDULE_READER_BINDING,
     ReaderWorkerReaders,
@@ -282,7 +283,7 @@ class SystemSendGate(_DurableObjectBase):
         hospital: str,
         visit_day: date,
         department_code: str,
-        clinic_code: str,
+        clinic_code: str | None,
         clinic_session: str,
         patient_number: int,
         recipient_ids: Sequence[str],
@@ -309,7 +310,9 @@ class SystemSendGate(_DurableObjectBase):
             hospital=str(request["hospital"]),
             visit_day=date.fromisoformat(str(request["visit_day"])),
             department_code=str(request["department_code"]),
-            clinic_code=str(request["clinic_code"]),
+            clinic_code=None
+            if request["clinic_code"] is None
+            else str(request["clinic_code"]),
             clinic_session=str(request["clinic_session"]),
             patient_number=int(request["patient_number"]),
             recipient_ids=tuple(str(value) for value in request["recipient_ids"]),
@@ -378,6 +381,8 @@ class SystemSendGate(_DurableObjectBase):
                 return {"error": RefusalCode.VISIT_DATE_PAST}
             if timestamp >= visit_cutoff(visit_date):
                 return {"error": RequestError.VISIT_ACTION_NOT_ALLOWED}
+            if visit["clinic_code"] is None:
+                return {"error": RefusalCode.CLINIC_NOT_CHOSEN}
             if not await self._check_ledger():
                 return {"error": RefusalCode.SCHEDULER_HELD}
             if schedule_read == "unfinished":
@@ -904,12 +909,14 @@ class SystemSendGate(_DurableObjectBase):
         gave up, or a read that left nothing, answers as an unavailable roster.
 
         Held the same way reads are: with no reader (production before the Issue
-        #22 pilot) the roster is simply unavailable, so the picker degrades to
-        manual entry. Arguments and the result stay JSON-friendly for the gate's
+        #22 pilot) the roster is simply unavailable, so a draft is saved with its
+        clinic to be chosen (#150). Arguments and the result stay JSON-friendly for the gate's
         RPC boundary.
         """
-        check = self._schedule_check(await self._reader())
-        if check is None:
+        reader = await self._reader()
+        check = self._schedule_check(reader)
+        listed_locally = isinstance(reader, LocalTestHospitalReader)
+        if check is None and not listed_locally:
             return {"available": False, "reason": "no_observation", "clinics": []}
         try:
             query = RosterQuery(
@@ -920,7 +927,12 @@ class SystemSendGate(_DurableObjectBase):
             when = _datetime(now)
         except (ValueError, TypeError):
             return {"available": False, "reason": "invalid_data", "clinics": []}
-        answer = await check.picker(query, when, after_read=schedule_read == "done")
+        # The local test reader has no schedule to read; it lists synthetic clinics.
+        answer = (
+            PickerAnswer(LOCAL_TEST_ROSTER, None)
+            if check is None
+            else await check.picker(query, when, after_read=schedule_read == "done")
+        )
         if answer is None:
             if schedule_read:
                 return {"available": False, "reason": "no_observation", "clinics": []}
@@ -1040,8 +1052,7 @@ class SystemSendGate(_DurableObjectBase):
         """The one schedule check module, over the reader object's client.
 
         Only the registry's reader has a clinic schedule; a local-test stub or no
-        reader has none, so the picker degrades to manual entry and Start skips
-        its pre-flight. The schedule is read only through the `SCHEDULE_READER`
+        reader has none, so Start skips its pre-flight. The schedule is read only through the `SCHEDULE_READER`
         binding, in steps (ADR 0008, #418): the reader Worker when deployed, an
         in-process `ClinicScheduleReader` in a local run and in a test. Without
         the binding no hospital has a reader, so every answer is "no

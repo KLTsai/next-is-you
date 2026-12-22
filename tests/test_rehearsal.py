@@ -363,12 +363,11 @@ def test_rehearsal_ui_retains_drafts_and_deduplicates_after_process_restart(
                     page.locator('[aria-labelledby="visit-rehearsal-setup"] .state')
                 ).to_have_text("已停止", timeout=15000)
                 page.locator("input[name=date]").fill(day)
-                page.locator("input[name=clinic_code]").wait_for()
+                page.locator("select[name=clinic_code]").wait_for()
                 page.locator("input[name=patient_number]").fill("85")
-                page.locator("input[name=clinic_code]").fill(
-                    "11 診/合成醫師丙/醫師約診"
+                page.locator("select[name=clinic_code]").select_option(
+                    "11 診/合成醫師丙/門診約診"
                 )
-                page.locator("select[name=session]").select_option("afternoon")
                 page.locator(
                     'input[name=recipient_ids][value="rehearsal-recipient"]'
                 ).check()
@@ -538,12 +537,11 @@ def test_rehearsal_promotes_started_drafts_to_running_reminders_and_stops_them(
                     )
                 ).to_have_text("已停止", timeout=15000)
                 page.locator("input[name=date]").fill(day)
-                page.locator("input[name=clinic_code]").wait_for()
+                page.locator("select[name=clinic_code]").wait_for()
                 page.locator("input[name=patient_number]").fill("88")
-                page.locator("input[name=clinic_code]").fill(
+                page.locator("select[name=clinic_code]").select_option(
                     "SYN-DRAFT 診/合成醫師甲/門診約診"
                 )
-                page.locator("select[name=session]").select_option("afternoon")
                 page.locator(
                     'input[name=recipient_ids][value="rehearsal-transition-recipient"]'
                 ).check()
@@ -661,10 +659,10 @@ def test_rehearsal_failed_start_explains_reason_on_the_draft_card_and_aligns_fie
                     assert abs(department_box["y"] - date_box["y"]) < 1
 
                 page.locator("input[name=date]").fill(day)
-                page.locator("input[name=clinic_code]").wait_for()
+                page.locator("select[name=clinic_code]").wait_for()
                 page.locator("input[name=patient_number]").fill("85")
-                page.locator("input[name=clinic_code]").fill(
-                    "11 診/合成醫師丙/醫師約診"
+                page.locator("select[name=clinic_code]").select_option(
+                    "11 診/合成醫師丙/門診約診"
                 )
                 page.locator(
                     'input[name=recipient_ids][value="rehearsal-failure-recipient"]'

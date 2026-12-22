@@ -1043,7 +1043,10 @@ def _visit_input(body: Mapping[str, Any]) -> dict[str, Any] | None:
         clinic_session = ClinicSession(str(body["session"])).value
         visit_day = date.fromisoformat(str(body["date"]))
         department_code = _bounded_code(body["department_code"])
-        clinic_code = _bounded_code(body["clinic_code"])
+        # Null is a clinic to be chosen (#150); the key itself is required.
+        clinic_code = (
+            None if body["clinic_code"] is None else _bounded_code(body["clinic_code"])
+        )
         patient_number = body["patient_number"]
         recipient_ids = body["recipient_ids"]
         if (
@@ -1088,7 +1091,10 @@ def _draft_input(body: Mapping[str, Any] | None) -> dict[str, Any] | Response:
         return api_error(RequestError.INVALID_REQUEST)
     if capability_of(parsed["hospital"]) is SourceCapability.UNSUPPORTED:
         return api_error(RequestError.HOSPITAL_UNSUPPORTED)
-    if not is_readable_clinic_code(parsed["hospital"], parsed["clinic_code"]):
+    if parsed["clinic_code"] is None:
+        if capability_of(parsed["hospital"]) is not SourceCapability.FULL_SCHEDULE:
+            return api_error(RequestError.INVALID_REQUEST)
+    elif not is_readable_clinic_code(parsed["hospital"], parsed["clinic_code"]):
         return api_error(RequestError.CLINIC_CODE_UNREADABLE)
     return parsed
 

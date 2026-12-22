@@ -23,6 +23,8 @@ class AttentionReasonCase:
     answer: ClinicMatch
     text: str
     next_step: str
+    # The draft's stored clinic; `None` is one to be chosen.
+    clinic_code: str | None = "02/合成醫師甲/角膜"
 
 
 ATTENTION_REASON_CASES: tuple[AttentionReasonCase, ...] = (
@@ -45,5 +47,13 @@ ATTENTION_REASON_CASES: tuple[AttentionReasonCase, ...] = (
         ),
         text="這位醫師這天改到午診 09 診",
         next_step="請核對掛號資料，再重新選擇門診。",
+    ),
+    AttentionReasonCase(
+        code="clinic_to_be_chosen",
+        # Nothing to match: a draft that names no clinic is never matched.
+        answer=ClinicMatch(MatchKind.NOT_APPLICABLE),
+        text="門診表已公布，請選擇醫師",
+        next_step="按「修正草稿」選擇醫師後儲存。",
+        clinic_code=None,
     ),
 )

@@ -752,12 +752,11 @@ async def test_list_clinics_future_date_filters_schedule_and_drops_cancelled() -
 
 
 @pytest.mark.asyncio
-async def test_list_clinics_future_date_reports_no_observation_when_cancelled_only() -> (
+async def test_list_clinics_future_date_reports_no_clinic_listed_when_cancelled_only() -> (
     None
 ):
     # A date whose every card is cancelled (停診 or 颱風停診) has no viable
-    # clinic to list; the roster degrades to no_observation so the picker can
-    # fall back to manual entry.
+    # clinic to list; the picker asks the organizer to check the date (#150).
     only_cancelled = schedule(
         slot(
             datetime(2026, 11, 12).date(),
@@ -774,7 +773,7 @@ async def test_list_clinics_future_date_reports_no_observation_when_cancelled_on
         RosterQuery("ntuh-main", "OPH", datetime(2026, 11, 12).date()),
         schedule_sim_now(),
     )
-    assert roster == ClinicRoster(False, (), "no_observation")
+    assert roster == ClinicRoster(False, (), "no_clinic_listed")
 
 
 @pytest.mark.asyncio

@@ -64,6 +64,14 @@ _ATTEMPTS_SCHEMA = (
     " reads INTEGER NOT NULL, retry_at TEXT NOT NULL, asked INTEGER NOT NULL)"
 )
 
+# The visit day's live cards, asked for drafts that name no clinic (#150). Only
+# a try that found no clinic is counted, on the schedule read's retry times.
+_ROSTER_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS roster_failures ("
+    " id INTEGER PRIMARY KEY CHECK (id = 1), today TEXT NOT NULL,"
+    " tries INTEGER NOT NULL, retry_at TEXT NOT NULL)"
+)
+
 
 @dataclass(frozen=True, slots=True)
 class RecheckJob:
@@ -84,6 +92,7 @@ class RecheckJobs:
         self._sql = sql
         sql.execute(_SCHEMA)
         sql.execute(_ATTEMPTS_SCHEMA)
+        sql.execute(_ROSTER_SCHEMA)
 
     def get(self) -> RecheckJob | None:
         rows = self._sql.execute(
@@ -144,6 +153,31 @@ class RecheckJobs:
         """When the reader object next has something to do, for its one alarm."""
         job = self.get()
         return None if job is None or job.phase == REFUSED else job.due_at
+
+    def roster_due(self, today: date, now: datetime) -> bool:
+        """Whether the visit day's cards may be asked for now."""
+        tries, retry_at = self._roster_failures(today)
+        return tries < READS_A_DAY and (retry_at is None or now >= retry_at)
+
+    def roster_failed(self, today: date, now: datetime) -> None:
+        """Record that asking for the visit day's cards gave no clinic."""
+        tries, _ = self._roster_failures(today)
+        wait = FIRST_RETRY_AFTER if tries == 0 else LATER_RETRY_AFTER
+        self._sql.execute(
+            "INSERT OR REPLACE INTO roster_failures (id, today, tries, retry_at)"
+            " VALUES (1, ?, ?, ?)",
+            today.isoformat(),
+            tries + 1,
+            (now + wait).isoformat(),
+        )
+
+    def _roster_failures(self, today: date) -> tuple[int, datetime | None]:
+        rows = self._sql.execute(
+            "SELECT today, tries, retry_at FROM roster_failures WHERE id = 1"
+        )
+        if not rows or rows[0][0] != today.isoformat():
+            return 0, None
+        return int(rows[0][1]), datetime.fromisoformat(rows[0][2])
 
     def _take_read(self, today: date, now: datetime) -> bool:
         rows = self._sql.execute(

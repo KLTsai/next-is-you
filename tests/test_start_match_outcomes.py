@@ -215,3 +215,18 @@ async def test_only_a_matched_start_clears_a_confirmed_mismatch(
 
     assert result == {"error": refusal}
     assert await repository.attention_reasons() == expected
+
+
+@pytest.mark.asyncio
+async def test_start_refuses_a_clinic_to_be_chosen_without_asking_the_hospital() -> (
+    None
+):
+    source = FakeSource(schedule=SCHEDULE_FIXTURE)
+    database, gate = await gate_with_visit(source)
+    await seed_ntuh_at(database, gate, "draft", SCHEDULE_FIRST_VISIT, clinic_code=None)
+
+    result = await gate.start_visit("draft", preflight_now().isoformat())
+
+    assert result == {"error": "clinic_not_chosen"}
+    assert source.requests == []
+    assert counts(database, "draft")[2] == 0

@@ -7,8 +7,9 @@ from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from typing import Any, Awaitable, Callable, Mapping, Protocol
 
-from next_is_you.attention_reasons import confirmed_mismatch
+from next_is_you.attention_reasons import AttentionReason, confirmed_mismatch
 from next_is_you.domain import (
+    ClinicSlot,
     ClinicScope,
     ClinicSession,
     HospitalReader,
@@ -22,6 +23,7 @@ from next_is_you.paused_service import PausedService, ReadEntry
 from next_is_you.schedule_check import ScheduleCheck
 from next_is_you.persistence import VisitRepository
 from next_is_you.read_verdict import judged_read
+from next_is_you.refusal_catalog import CLINIC_TO_BE_CHOSEN
 from next_is_you.reminder_decision import decide_reminders
 from next_is_you.storage import TAIPEI
 from next_is_you.visit_lifecycle import visit_cutoff
@@ -242,6 +244,10 @@ class OutboxScheduler:
         rechecked = 0
         mismatched = 0
         for draft in drafts:
+            if draft["clinic_code"] is None:
+                if await self._recheck_to_be_chosen(draft, now):
+                    rechecked += 1
+                continue
             try:
                 query = MatchQuery(
                     hospital=str(draft["hospital"]),
@@ -282,6 +288,44 @@ class OutboxScheduler:
             await self._visits.mark_preflight_checked(draft_id, today)
             rechecked += 1
         return rechecked, mismatched
+
+    async def _recheck_to_be_chosen(
+        self, draft: Mapping[str, Any], now: datetime
+    ) -> bool:
+        """Mark a draft that names no clinic once its day's clinics can be listed.
+
+        A list that cannot be read, and a visit-day list with no clinic on it
+        yet, leave the draft unchecked for a later tick.
+        """
+        assert self._schedule is not None
+        try:
+            clinic = ClinicSlot(
+                hospital=str(draft["hospital"]),
+                department_code=str(draft["department_code"]),
+                visit_date=datetime.fromisoformat(str(draft["visit_date"])).date(),
+                session=ClinicSession(str(draft["clinic_session"])),
+            )
+        except ValueError:
+            return False
+        try:
+            roster = await self._schedule.recheck_roster(clinic.roster_query, now)
+        except Exception:
+            return False
+        if roster is None or roster.reason in _SWEEP_TRANSIENT_REASONS:
+            return False
+        draft_id = str(draft["id"])
+        today = now.astimezone(TAIPEI).date()
+        if roster.available and roster.clinics:
+            await self._visits.raise_attention_reason(
+                draft_id,
+                AttentionReason(CLINIC_TO_BE_CHOSEN),
+                clinic=clinic,
+                now=now,
+            )
+        elif roster.available and clinic.visit_date == today:
+            return False
+        await self._visits.mark_preflight_checked(draft_id, today)
+        return True
 
     async def send_event(
         self,

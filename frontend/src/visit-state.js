@@ -42,7 +42,9 @@ export function visitStatusKey(visit) {
 export function canRequestStart(visit) {
   if (!visit || visit.state !== "draft") return false;
   if (!Array.isArray(visit.recipients) || visit.recipients.length === 0) return false;
-  if (!visit.hospital || !visit.date || !visit.department_code || !visit.clinic_code || !visit.session) return false;
+  if (!visit.hospital || !visit.date || !visit.department_code || !visit.session) return false;
+  // A null clinic is one to be chosen (#150): Start is offered and answers why not.
+  if (visit.clinic_code !== null && !visit.clinic_code) return false;
   // Start performs a new gate-mediated source read. A cached projection may be
   // unavailable or stale; only the server can authorize the state transition.
   return true;

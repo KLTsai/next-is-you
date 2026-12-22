@@ -19,6 +19,7 @@ from typing import Any
 from next_is_you import schedule_wire as wire
 from next_is_you.domain import (
     ClinicMatch,
+    ClinicRoster,
     HospitalId,
     MatchKind,
     MatchQuery,
@@ -75,6 +76,31 @@ class ReaderWorkerSchedule:
             return no_read if timed is None else wire.decode_match(timed[1])
         except Exception:
             return no_read
+
+    async def recheck_roster(
+        self, query: RosterQuery, now: datetime
+    ) -> ClinicRoster | SourceRefused | None:
+        """The daily recheck's clinic list, asked as `recheck_clinic` is (#150).
+
+        `None` when the reader has nothing to answer from yet, or cannot answer.
+        """
+        try:
+            stub = self._namespace.getByName(
+                reader_name(query.hospital, query.department_code)
+            )
+            text = str(
+                await stub.recheck_rpc(
+                    wire.encode_request(wire.LIST_CLINICS, query, now)
+                )
+            )
+            if wire.is_unsupported(text):
+                return None
+            if json.loads(text).get("refused"):
+                return SourceRefused()
+            timed = wire.decode_timed(text)
+            return None if timed is None else wire.decode_roster(timed[1])
+        except Exception:
+            return None
 
     async def start_clinic(
         self, query: MatchQuery, now: datetime, after_read: bool

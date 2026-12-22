@@ -80,7 +80,10 @@ test("no clinic check applies when the backend returned no clinic schedule", () 
 
 test("degradeNotice names each reason the roster API can return", () => {
   assert.ok(degradeNotice("visit_date_past").includes("看診日期已過"));
-  assert.ok(degradeNotice("no_observation").includes("切換為手動輸入"));
+  assert.ok(degradeNotice("no_observation").includes("無法取得當日門診名單"));
+  for (const reason of ["no_observation", "timeout", "access_denied", "schema_drift", "scope_mismatch", "other"]) {
+    assert.ok(!degradeNotice(reason).includes("手動"), reason);
+  }
   assert.ok(degradeNotice("access_denied").includes("院方暫時拒絕"));
   assert.ok(degradeNotice("timeout").includes("逾時"));
   assert.ok(degradeNotice("schema_drift").includes("格式無法辨識"));

@@ -35,8 +35,9 @@ through one interface and one dispatcher:
   the day's consulting doctors and rooms for the picker, and
   `match_clinic(MatchQuery, now) -> ClinicMatch`, which Start and the daily
   recheck use to decide whether a stored draft is still on the schedule. `RegistryHospitalReader`
-  offers a roster only for `FULL_SCHEDULE` hospitals; everything else degrades to
-  manual entry.
+  offers a roster only for `FULL_SCHEDULE` hospitals. A `CURRENT_NUMBER_ONLY`
+  hospital's clinic is typed by hand; a `FULL_SCHEDULE` one's is only ever picked
+  from the list.
 - **`source_samples.py`** - offline parsers that turn a *captured* response
   sample into a normalized observation, with no transport. Today it holds only
   the Shin Kong parsers; NTUH is read by `ntuh_reader.py`. This is a
@@ -57,7 +58,7 @@ public source exposes:
 
 | Capability | The source exposes | User experience |
 |---|---|---|
-| `FULL_SCHEDULE` | The day's roster for a department and session (which doctors and rooms are consulting) **and** the current called number | Cascading picker: choose department and date, pick a doctor from a live dropdown, type only the appointment number |
+| `FULL_SCHEDULE` | The day's roster for a department and session (which doctors and rooms are consulting) **and** the current called number | Cascading picker: choose department and date, pick a doctor from a live dropdown, type only the appointment number. No manual clinic entry: when the list cannot be read, or the day is past the clinic schedule end date, the draft is saved with its clinic to be chosen; Start refuses it (`clinic_not_chosen`), and the daily recheck marks it `clinic_to_be_chosen` once the day's clinics can be listed (from 00:00 Taipei on the visit day, the day's cards). A day the department holds no clinic is not saved: the form asks to check the date |
 | `CURRENT_NUMBER_ONLY` | Only the current called number for an identified clinic, no roster | Manual entry, labelled with the hospital's clinic-code parts, and no clinic schedule request. A draft can be saved for any future day. Start is allowed on the visit day only (the backend decides), and admits the visit only when the Start read confirms the clinic; the refusals are `start_on_visit_day_only`, `hospital_cannot_find_clinic` and `hospital_page_unreachable`, each leaving the draft unchanged and sending the family nothing. The daily recheck skips these drafts (the reader answers `not_applicable`, so nothing is flagged or read) |
 | `UNSUPPORTED` | Neither, or nothing permitted/public | Not offered for automatic monitoring (manual-reminder path or excluded from the picker). A registered unsupported hospital is refused by the draft create, update and correction APIs with `hospital_unsupported`, so no draft is stored. |
 

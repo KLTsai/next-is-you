@@ -15,6 +15,10 @@ from typing import Any, Mapping, get_args
 from next_is_you.clinic_memory import waiting_reason
 from next_is_you.domain import (
     CallKind,
+    ClinicOption,
+    ClinicRoster,
+    ClinicSession,
+    clinic_label,
     ExpectedCall,
     NumberState,
     NumberStatus,
@@ -74,6 +78,32 @@ def scripted_progress_fields(progress: Mapping[str, Any]) -> dict[str, Any]:
         "expected": expected,
         "numbers": numbers if "numbers" in progress else None,
     }
+
+
+def _synthetic_clinic(session: ClinicSession, room: str, doctor: str) -> ClinicOption:
+    name = {ClinicSession.MORNING: "早診", ClinicSession.AFTERNOON: "午診"}[session]
+    return ClinicOption(
+        session=session,
+        room=room,
+        doctor=doctor,
+        clinic_type="門診約診",
+        clinic_code=f"{room}/{doctor}/門診約診",
+        label=clinic_label(room, doctor, name),
+    )
+
+
+# What the local rehearsal's picker offers for any day: the organizer picks a
+# clinic, as with a hospital that publishes a clinic schedule (#150). Invented.
+LOCAL_TEST_ROSTER = ClinicRoster(
+    True,
+    (
+        _synthetic_clinic(ClinicSession.MORNING, "02 診", "合成醫師乙"),
+        _synthetic_clinic(ClinicSession.AFTERNOON, "11 診", "合成醫師丙"),
+        _synthetic_clinic(ClinicSession.AFTERNOON, "SYN-1 診", "合成醫師甲"),
+        _synthetic_clinic(ClinicSession.AFTERNOON, "SYN-DRAFT 診", "合成醫師甲"),
+    ),
+    "ok",
+)
 
 
 class LocalTestHospitalReader:

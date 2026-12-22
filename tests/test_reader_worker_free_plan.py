@@ -120,8 +120,10 @@ class CountedLine:
 class ReaderBinding:
     """`SCHEDULE_READER`: the main Worker's way into the reader Worker.
 
-    One `read_rpc` is one invocation of the reader Worker. `hospital_requests`
-    holds what each one asked the hospital.
+    One `advance_rpc`, `answer_rpc` or `recheck_rpc` call, or one alarm, is one
+    invocation of the reader Worker. `hospital_requests` holds what each
+    `advance_rpc` or `answer_rpc` call asked the hospital, `alarm_requests` what
+    each alarm asked it.
     """
 
     def __init__(self, source: FakeSource, main: Meter) -> None:

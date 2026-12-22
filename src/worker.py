@@ -388,6 +388,7 @@ def create_app(
         actor, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
         if denied:
             return denied
+        assert actor is not None  # `_authorized` refused nothing
         repository = _identity_repository(request)
         if repository is None:
             return api_error(RequestError.SERVICE_UNAVAILABLE)
@@ -449,6 +450,7 @@ def create_app(
         actor, denied = await _authorized(request, Action.ORGANIZE, csrf=False)
         if denied:
             return denied
+        assert actor is not None  # `_authorized` refused nothing
         repository = _visit_repository(request)
         if repository is None:
             return api_error(RequestError.SERVICE_UNAVAILABLE)
@@ -639,9 +641,13 @@ def create_app(
         since = body.get("since", "")
         # Whose freshness the read follows: Start's, or the picker's (#371).
         purpose = body.get("for", "")
-        if not all(
-            isinstance(value, str) for value in (hospital, department, since, purpose)
-        ) or purpose not in ("", FOR_PICKER):
+        # One check per value: pyright does not narrow through `all()`.
+        if (
+            not isinstance(hospital, str)
+            or not isinstance(department, str)
+            or not isinstance(since, str)
+            or purpose not in ("", FOR_PICKER)
+        ):
             return api_error(RequestError.INVALID_REQUEST)
         try:
             require_registered(hospital)
@@ -680,6 +686,7 @@ def create_app(
         )
         if denied:
             return denied
+        assert actor is not None  # `_authorized` refused nothing
         repository = _identity_repository(request)
         if repository is None:
             return JSONResponse(
@@ -697,6 +704,7 @@ def create_app(
         actor, denied = await _authorized(request, Action.ACT_AS_RECIPIENT, csrf=True)
         if denied:
             return denied
+        assert actor is not None  # `_authorized` refused nothing
         identity = _identity_repository(request)
         visits = _visit_repository(request)
         if identity is None or visits is None:
@@ -754,6 +762,7 @@ def create_app(
         actor, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
         if denied:
             return denied
+        assert actor is not None  # `_authorized` refused nothing
         if (not_captain := _captain_only_denial(request, actor)) is not None:
             return not_captain
         gate = _send_gate(request)
@@ -767,6 +776,7 @@ def create_app(
         actor, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
         if denied:
             return denied
+        assert actor is not None  # `_authorized` refused nothing
         if (not_captain := _captain_only_denial(request, actor)) is not None:
             return not_captain
         try:

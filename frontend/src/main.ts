@@ -302,6 +302,11 @@ function clinicPreviewMarkup(labels: readonly string[], value: string): string {
   return `<div class="parse-preview ${cls}" id="clinic-preview"${html ? "" : " hidden"}>${html}</div>`;
 }
 
+/** The picker's answer, if it is the one for this hospital, department and date. */
+function rosterFor(hospital: string, department: string, date: string) {
+  return rosterKey === selectionKey(hospital, department, date) ? roster : null;
+}
+
 function clinicChoiceFor(
   entry: HospitalCatalogEntry,
   department: string,
@@ -313,7 +318,7 @@ function clinicChoiceFor(
     department,
     date,
     today: todayTaipei(),
-    roster: rosterKey === selectionKey(entry.hospital, department, date) ? roster : null,
+    roster: rosterFor(entry.hospital, department, date),
     saved: editing?.visit,
   });
 }
@@ -352,7 +357,7 @@ function clinicSectionMarkup(
     return `<p class="gate-note">請先選擇科別與看診日期。</p>`;
   }
   const choice = clinicChoiceFor(entry, selectedDept, selectedDate);
-  const answer = rosterKey === selectionKey(entry.hospital, selectedDept, selectedDate) ? roster : null;
+  const answer = rosterFor(entry.hospital, selectedDept, selectedDate);
   if (choice === "loading") {
     const loadingText = selectedDate === todayTaipei()
       ? "正在向院方讀取當天門診名單…"
@@ -1117,6 +1122,11 @@ function bindActions(): void {
       initialPatientNumber = String(correction.patient_number);
       formValues = null;
       editing = { visit: item };
+      // Ask again for a list that did not read: the draft may say it has since.
+      if (roster && !roster.available) {
+        roster = null;
+        rosterKey = "";
+      }
       renderDashboard(false);
       document.querySelector("#setup-heading")?.scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (error) {

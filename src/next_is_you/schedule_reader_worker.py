@@ -266,14 +266,14 @@ class ClinicScheduleReader(_DurableObjectBase):
             return _dump(wire.NO_READ)
         answer = await self._answer_from(None, hospital, wire.LIST_CLINICS, query, now)
         timed = None if wire.is_unsupported(answer) else wire.decode_timed(answer)
-        if timed is not None:
-            roster = wire.decode_roster(timed[1])
-            if (
-                isinstance(roster, SourceRefused)
-                or not roster.available
-                or not roster.clinics
-            ):
-                jobs.roster_failed(today, at)
+        roster = None if timed is None else wire.decode_roster(timed[1])
+        if (
+            roster is None
+            or isinstance(roster, SourceRefused)
+            or not roster.available
+            or not roster.clinics
+        ):
+            jobs.roster_failed(today, at)
         return answer
 
     async def alarm(self, alarm_info: Any = None) -> None:

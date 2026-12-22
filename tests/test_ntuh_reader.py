@@ -712,8 +712,8 @@ async def test_list_clinics_rejects_past_date_without_fetching() -> None:
 
 @pytest.mark.asyncio
 async def test_list_clinics_rejects_date_beyond_schedule_window() -> None:
-    # NTUH publishes the next 14 days; later dates are unreachable, so the
-    # picker degrades to manual entry without a fetch.
+    # NTUH publishes the next 14 days; later dates are answered as not yet
+    # published, without a fetch.
     source = FakeSource(PAGE)
     roster = await reader(source).list_clinics(
         RosterQuery("ntuh-main", "OPH", DAY + timedelta(days=15)),
@@ -1227,6 +1227,8 @@ async def test_gate_lists_clinics_when_the_reader_is_enabled() -> None:
 async def test_gate_roster_is_held_without_the_reader() -> None:
     source = FakeSource(PAGE)
     _, gate = await gate_with_visit(source, enabled=False)
+    # Neither live nor the local test runtime, which lists synthetic clinics.
+    del gate.env["NIY006_LOCAL_TEST_MODE"]
     result = await gate.list_clinics(
         "ntuh-main", "OPH", DAY.isoformat(), taipei(14, 0).isoformat()
     )

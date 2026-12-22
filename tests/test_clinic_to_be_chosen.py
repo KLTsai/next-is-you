@@ -222,3 +222,11 @@ async def test_a_later_days_list_comes_from_the_stepped_read_of_the_day() -> Non
     assert first is None and asked_at_once == 0
     assert second.available
     assert listed.clinic_code in [clinic.clinic_code for clinic in second.clinics]
+
+
+@pytest.mark.parametrize("reason", ["schema", "challenge", "denied"])
+async def test_a_visit_day_list_that_cannot_be_read_is_asked_again(reason) -> None:
+    database, repository = await a_draft(visit_day=NOW.date())
+    await recheck(repository, Listing(ClinicRoster(False, (), reason)))
+
+    assert (await repository.drafts_due_for_preflight_sweep(NOW.date())) != []

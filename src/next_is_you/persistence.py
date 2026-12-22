@@ -911,10 +911,11 @@ class VisitRepository:
     async def drafts_due_for_preflight_sweep(
         self, today: date
     ) -> list[Mapping[str, Any]]:
-        """Drafts dated after today that have not been swept today.
+        """Drafts the daily recheck has not swept today.
 
-        A draft whose clinic is to be chosen is listed on its visit day too
-        (#150): that day's list of cards is what it can be picked from.
+        Those dated after today, and one whose clinic is to be chosen on its
+        visit day too (#150): that day's list of cards is what it can be picked
+        from.
 
         No day count bounds the query: each hospital's reader answers whether
         a day is published yet.

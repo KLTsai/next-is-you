@@ -294,8 +294,9 @@ class OutboxScheduler:
     ) -> bool:
         """Mark a draft that names no clinic once its day's clinics can be listed.
 
-        A list that cannot be read, and a visit-day list with no clinic on it
-        yet, leave the draft unchecked for a later tick.
+        A list that cannot be read leaves the draft unchecked for a later tick.
+        On the visit day so does every answer with no clinic to pick, whatever
+        its reason: the day has no other tick to wait for.
         """
         assert self._schedule is not None
         try:
@@ -315,15 +316,16 @@ class OutboxScheduler:
             return False
         draft_id = str(draft["id"])
         today = now.astimezone(TAIPEI).date()
-        if roster.available and roster.clinics:
+        listed = roster.available and bool(roster.clinics)
+        if clinic.visit_date == today and not listed:
+            return False
+        if listed:
             await self._visits.raise_attention_reason(
                 draft_id,
                 AttentionReason(CLINIC_TO_BE_CHOSEN),
                 clinic=clinic,
                 now=now,
             )
-        elif roster.available and clinic.visit_date == today:
-            return False
         await self._visits.mark_preflight_checked(draft_id, today)
         return True
 

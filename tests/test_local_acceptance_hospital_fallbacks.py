@@ -111,10 +111,10 @@ def test_an_unreadable_clinic_list_saves_a_draft_with_its_clinic_to_be_chosen(
         page.get_by_role("button", name="建立草稿").click()
 
     def steps(page: Page) -> None:
-        # A failed read, then a day the hospital has not published.
-        save_without_a_clinic(page, failed_day, "讀取院方名單逾時。")
-        page.get_by_role("heading", name="已儲存草稿 1").wait_for()
+        # A day the hospital has not published, then a failed read.
         save_without_a_clinic(page, unpublished_day, "目前只公布到")
+        page.get_by_role("heading", name="已儲存草稿 1").wait_for()
+        save_without_a_clinic(page, failed_day, "讀取院方名單逾時。")
         page.get_by_role("heading", name="已儲存草稿 2").wait_for()
 
         page.get_by_role("button", name="展開草稿").click()
@@ -127,8 +127,7 @@ def test_an_unreadable_clinic_list_saves_a_draft_with_its_clinic_to_be_chosen(
 
         # The hospital's list reads again: pick the clinic, save and start.
         rosters[failed_day] = ClinicRoster(True, (listed,), "ok")
-        page.reload()
-        page.get_by_role("button", name="展開草稿").click()
+        # The same page, which already holds the failed answer for this day.
         card.get_by_role("button", name="修正草稿").click()
         page.locator("#visit-form select[name=clinic_code]").select_option(
             listed.clinic_code

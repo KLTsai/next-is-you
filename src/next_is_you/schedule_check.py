@@ -141,11 +141,14 @@ class ScheduleCheck:
         if result is None:
             return None
         roster, sessions = result.roster, result.sessions
-        if isinstance(roster, SourceRefused):
-            # The reading stop is recorded as for any refused read.
+        if isinstance(roster, SourceRefused) or isinstance(sessions, SourceRefused):
+            # The reading stop is recorded as for any refused read. On the visit
+            # day the roster is the live light table, so the schedule page can
+            # refuse the sessions alone.
             await self._paused.stop_reading(
                 source, _day(now), ReadingStopReason.ACCESS_DENIED
             )
+        if isinstance(roster, SourceRefused):
             return PickerAnswer(ClinicRoster(False, (), _REFUSED), None)
         if isinstance(sessions, SourceRefused):
             sessions = None

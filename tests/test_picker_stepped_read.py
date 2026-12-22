@@ -11,9 +11,12 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
+from next_is_you import schedule_wire as wire
+from next_is_you.domain import RosterQuery
 from next_is_you.ntuh_reader import SCHEDULE_PATH, FetchedPage
+from next_is_you.paused_service import PausedService, ReadEntry, ReadSource
 from next_is_you.schedule_reader_client import ReaderWorkerSchedule
-from reader_alarm_support import CAPTURE_DAY, CAPTURE_NOW, TAIPEI
+from reader_alarm_support import CAPTURE_DAY, CAPTURE_NOW, TAIPEI, fire_one_alarm
 from stepped_start_support import LISTED, SteppedStartHarness, schedule_source
 
 pytestmark = pytest.mark.usefixtures("serve_reader_values")
@@ -188,3 +191,73 @@ async def test_a_step_for_the_picker_reads_no_hospital_where_the_environment_may
 
     assert await step(harness) == "done"
     assert schedule_requests(harness) == 0
+
+
+@pytest.mark.asyncio
+async def test_a_refused_sessions_read_on_the_visit_day_records_a_reading_stop():
+    """The visit day's roster is the live light table, so only the sessions are
+    refused by the schedule page: that refusal stops reading too (#435)."""
+    harness = await SteppedStartHarness.with_draft(
+        schedule_source(FetchedPage(403, "")), visit_day=CAPTURE_DAY
+    )
+    assert "schedule_read" in await load(harness, day=CAPTURE_DAY)
+    await read_to_the_end(harness)
+
+    roster = await load(harness, "done", day=CAPTURE_DAY)
+
+    # The picker's answer is as before: the live roster, with no offered sessions.
+    assert roster["reason"] != "access_denied"
+    assert "offered_sessions" not in roster
+    paused = PausedService(
+        harness.gate.ctx.storage,
+        harness.gate.env,
+        held=frozenset((ReadEntry.CLINIC_PICKER,)),
+    )
+    stop = await paused.reading_stop(
+        ReadEntry.CLINIC_PICKER, ReadSource("ntuh-main", "OPH", None), CAPTURE_DAY
+    )
+    assert stop is not None and stop.reason == "access_denied"
+
+
+@pytest.mark.asyncio
+async def test_the_picker_joins_an_alarm_driven_read_older_than_starts_30_seconds():
+    harness = await SteppedStartHarness.with_draft()
+    worker = harness.namespace.worker
+    storage = worker.ctx.storage
+    await worker.recheck_rpc(
+        wire.encode_request(
+            wire.LIST_CLINICS,
+            RosterQuery("ntuh-main", "OPH", DAY),
+            harness.clock.now,
+        )
+    )
+    await fire_one_alarm(worker, storage, harness.clock)  # stores the page
+    fetched_at = harness.clock.now
+    # One scan step 20 s on keeps the read alive; the picker arrives 40 s on.
+    await fire_one_alarm(worker, storage, harness.clock, timedelta(seconds=19))
+    harness.clock.now = fetched_at + timedelta(seconds=40)
+    assert "schedule_read" in await load(harness)
+
+    await read_to_the_end(harness)
+    roster = await load(harness, "done")
+
+    assert schedule_requests(harness) == 1
+    assert roster["available"] and roster["clinics"]
+    assert roster["schedule_read_at"] == fetched_at.isoformat()
+
+
+@pytest.mark.asyncio
+async def test_start_takes_over_a_stored_page_only_within_30_seconds_of_its_fetch():
+    for age, requests in ((timedelta(seconds=30), 1), (timedelta(seconds=31), 2)):
+        harness = await SteppedStartHarness.with_draft()
+        await step(harness)  # the picker's store step
+        worker = harness.namespace.worker
+        harness.clock.now += timedelta(seconds=20)
+        await step(harness)  # one scan step keeps the read alive
+        harness.clock.now += age - timedelta(seconds=20)
+
+        await worker.advance_rpc(
+            '{"hospital":"ntuh-main","department_code":"OPH","may_fetch":true}'
+        )
+
+        assert schedule_requests(harness) == requests, age

@@ -428,12 +428,13 @@ def _check_in_order_reminders(
 
     Before check-in the patient is owed (f) once, from the session's published
     start: the page need not show a call. Once any read of the visit has shown the
-    number checked in or being seen, (f) is never owed (#454). After check-in (c), (d) and (e) follow
-    the people ahead, 報到N minus the clinic's current 報到順序, once the position
-    has moved in this session (`called_in_session`), which is never so when the
-    reader cannot tell. A 敬老號 read shows no 報到順序, so the last known one,
-    which the reader keeps in clinic memory, stands. A number being seen is owed
-    none of them, and nothing is owed to a page read before the published start. The decision keeps the memory `understood` already worked out.
+    number checked in or being seen, (f) is never owed (#454). After check-in (c),
+    (d) and (e) follow the people ahead, 報到N minus the clinic's current 報到順序,
+    once the position has moved in this session (`called_in_session`), which is
+    never so when the reader cannot tell. A 敬老號 read shows no 報到順序, so the
+    last known one, which the reader keeps in clinic memory, stands. A number
+    being seen is owed none of them, and nothing is owed to a page read before the
+    published start. The decision keeps the memory `understood` already worked out.
     """
     if page.before_published_start:
         return understood
@@ -545,6 +546,5 @@ def _people_ahead(observation: QueueObservation, patient_number: int) -> int | N
     return sum(
         1
         for item in observation.numbers
-        if item.number < patient_number
-        and item.state in ("checked_in", "in_consultation")
+        if item.number < patient_number and item.state in CHECKED_IN_STATES
     )

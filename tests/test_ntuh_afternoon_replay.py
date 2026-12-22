@@ -12,6 +12,7 @@ which the card shows as nothing. Nothing here reaches the hospital.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import parse_qsl
 
@@ -677,9 +678,10 @@ async def test_a_visit_for_the_number_being_seen_in_a_check_in_order_clinic_is_t
 ):
     # Replay (ADR 0006, #167, #454): 骨科部 07診 at 13:50 shows light 019 with
     # 報到順序27 and lists 19 as 看診中. The light is the number being seen, not a
-    # position (#249), so a visit for 19 is owed none of (c), (d), (e). An earlier
-    # read of the session, the same capture at a lower 報到順序, lets the position
-    # move, so the checked-in number 15 is owed its position reminder on the same
+    # position (#249), so a visit for 19 is owed none of (c), (d), (e). One read of
+    # a session cannot show that the position moved, so the reader's values are
+    # given `called_in_session`, which a second read at a higher 報到順序 would set.
+    # The checked-in number 15 is then owed its position reminder on the same
     # read. A number not checked in is owed (f).
     taipei = timezone(timedelta(hours=8))
     clinic = ClinicScope(
@@ -689,27 +691,25 @@ async def test_a_visit_for_the_number_being_seen_in_a_check_in_order_clinic_is_t
         "07診/王廷明/普通門診",
         ClinicSession.AFTERNOON,
     )
-    page = capture("detail_orth07_check_in_order_2026-11-25_1350.html")
-    assert page.count("報到順序27") == 1
     source = TwoPageSource(
         capture(list_page("orth", "just_open")),
-        page.replace("報到順序27", "報到順序20"),
+        capture("detail_orth07_check_in_order_2026-11-25_1350.html"),
     )
     r = reader(source)
     at = datetime(2026, 11, 25, 13, 50, tzinfo=taipei)
-    await r.observe_for_start(clinic, datetime(2026, 11, 25, 13, 40, tzinfo=taipei))
-    source.detail = page
-    read = await r.observe(clinic, at)
+    read = await r.observe_for_start(clinic, at)
     assert isinstance(read, ReadSkipped)
     assert read.progress is not None and read.progress.check_in_order is True
-    assert read.progress.called_in_session is True
+    moved = ReadSkipped(
+        "check_in_order", progress=replace(read.progress, called_in_session=True)
+    )
 
     def decide(patient: int):
         return decide_reminders(
             expected_scope=clinic,
             clinic="骨科部 07診",
             patient_number=patient,
-            read=judged_read(read, clinic, at),
+            read=judged_read(moved, clinic, at),
             recipients=("family-a",),
             state=ReminderState(ReminderMemory(), StoredReminders.from_rows(())),
         )

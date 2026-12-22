@@ -1,6 +1,6 @@
 -- Risk: additive
 -- Data at risk: none
--- Compatibility: previous code runs on the new schema (it never reads the column); new code needs it to remember that a number was checked in
+-- Compatibility: previous code runs on the new schema (it never reads the column); new code does not run on the old schema, because it reads the column to remember that a number was checked in
 -- Issue #454: the reminder memory of a running visit gains whether any read has
 -- shown the patient's number checked in (已報到) or being seen (看診中). Once
 -- true, the check-in-order reminder is never sent, however many later reads

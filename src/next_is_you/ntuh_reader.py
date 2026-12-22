@@ -1179,6 +1179,11 @@ class NtuhProgressReader:
         session once the page shows a value the baseline did not. The list card's
         number is not asked (#250). A value that only disappeared is no call. The
         page's light feeds the current-number fields and the unavailable behaviour.
+
+        A highest called or check-in position that has been no other than the
+        baseline's is left from before the session, and a called clinic's
+        observation leaves it out. Once the page shows another, the baseline
+        forgets its own, which this session may reach again.
         """
         page = _progress_from_json(detail)
         facts = _page_facts(page)
@@ -1192,18 +1197,29 @@ class NtuhProgressReader:
                 for value, frozen in zip(signature, baseline)
             ):
                 proves_call = True
+        if fetched and "baseline" in entry:
+            entry["baseline"] = [
+                frozen if value in (None, frozen) else None
+                for value, frozen in zip(signature, entry["baseline"])
+            ]
+        _, left_highest, left_position = entry.get("baseline") or _NO_BASELINE
         if fetched:
-            # A highest called left from before the session is not this session's.
             memory.observe(
-                _page_facts(page),
+                facts,
                 read_at,
                 proves_call=proves_call,
-                carried_over=(entry.get("baseline") or _NO_BASELINE)[1],
-                carried_over_position=(entry.get("baseline") or _NO_BASELINE)[2],
+                carried_over=left_highest,
+                carried_over_position=left_position,
             )
         called = memory.called
         substitute = bool(entry.get("substitute"))
         proven_highest = facts.proven_highest_called
+        position = page.check_in_position
+        if called:
+            if page.highest_called == left_highest:
+                proven_highest = None
+            if position == left_position:
+                position = None
         progress = QueueObservation(
             scope=scope,
             observed_at=read_at.isoformat(),
@@ -1212,7 +1228,7 @@ class NtuhProgressReader:
             substitute_doctor=substitute,
             current_flag=page.current_flag,
             check_in_order=page.check_in_order,
-            check_in_position=page.check_in_position,
+            check_in_position=position,
             last_check_in_position=memory.last_check_in_position,
             expected=page.expected,
             numbers=page.numbers,

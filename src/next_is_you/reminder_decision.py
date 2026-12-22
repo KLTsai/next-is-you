@@ -227,10 +227,12 @@ def next_memory_after(
 
 
 def _names_number(page: QueueObservation | None, patient_number: int) -> bool:
-    """Whether the page shows the number anywhere: listed, expected or being called."""
+    """Whether the page shows the number: listed, expected, being or highest called."""
     if page is None:
         return False
-    return page.current_number == patient_number or any(
+    if patient_number in (page.current_number, session_highest_called(page)):
+        return True
+    return any(
         item.number == patient_number
         for item in (*(page.numbers or ()), *page.expected)
     )
@@ -336,7 +338,7 @@ def decide_reminders(
     when several are due in one read only the most urgent is sent and the others
     are stored as skipped. The current light alone owes nothing, a read that
     lists no numbers owes nothing (it is never 0 ahead), a number the page does
-    not list owes nothing, and neither does a checked-in number being seen.
+    not list owes no reminder, and neither does a checked-in number being seen.
 
     Every read whose page lists numbers, usable or not and skipped ones too, sets
     the patient's own status in the returned memory. A status of checked in or
@@ -347,8 +349,8 @@ def decide_reminders(
     owed on an unusable read that is at least the third in a row, or that found
     no card or several; and when the highest called has passed a number that no
     read of the visit ever named. A later usable read sends nothing about it.
-    Reminders for the same recipient, this one among them, stop at
-    ``REMINDER_CAP``.
+    Reminders and the unavailable message together stop at ``REMINDER_CAP``
+    per recipient.
     """
     # A page of another clinic says nothing of this patient's status.
     own_page = (
@@ -367,15 +369,13 @@ def decide_reminders(
             and read.skip_reason == "blank_after_call"
             and _never_seen(own_page, patient_number, next_memory)
         ):
-            return _send_most_urgent(
-                (UNAVAILABLE,),
+            return _send_unavailable(
+                patient_number=patient_number,
+                clinic=clinic,
                 recipients=recipients,
                 stored=state.stored,
                 next_memory=understood.memory,
                 highest_shown=understood.highest_called,
-                text=lambda kind: reminder_text(
-                    kind, clinic=clinic, patient_number=patient_number
-                ),
             )
         if own_page is None or not own_page.check_in_order:
             return understood
@@ -404,15 +404,15 @@ def decide_reminders(
             failures >= UNAVAILABLE_FAILURE_THRESHOLD
             or read.verdict.reason in _WARN_AT_ONCE
         )
-        return _send_most_urgent(
-            (UNAVAILABLE,) if gate_open and warn else (),
+        if not (gate_open and warn):
+            return ReminderDecision((), next_memory)
+        return _send_unavailable(
+            patient_number=patient_number,
+            clinic=clinic,
             recipients=recipients,
             stored=stored,
             next_memory=next_memory,
             highest_shown=None,
-            text=lambda kind: reminder_text(
-                kind, clinic=clinic, patient_number=patient_number
-            ),
         )
 
     assert observation is not None
@@ -440,6 +440,28 @@ def decide_reminders(
                 if message == CHECK_IN_SOON
                 else observation.highest_called_number
             ),
+        ),
+    )
+
+
+def _send_unavailable(
+    *,
+    patient_number: int,
+    clinic: str,
+    recipients: Sequence[str],
+    stored: StoredReminders,
+    next_memory: ReminderMemory,
+    highest_shown: int | None,
+) -> ReminderDecision:
+    """The unavailable message, to each recipient not yet told, within the cap."""
+    return _send_most_urgent(
+        (UNAVAILABLE,),
+        recipients=recipients,
+        stored=stored,
+        next_memory=next_memory,
+        highest_shown=highest_shown,
+        text=lambda kind: reminder_text(
+            kind, clinic=clinic, patient_number=patient_number
         ),
     )
 

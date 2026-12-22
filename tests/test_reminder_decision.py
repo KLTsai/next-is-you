@@ -1100,3 +1100,10 @@ def test_the_warning_takes_one_of_the_8_messages(scope):
 
     assert owed(next_read) == ()
     assert next_read.cap_blocked == ("family-a",)
+
+
+def test_a_number_read_as_the_highest_called_has_appeared(scope):
+    labelled = decide35(scope, absent(scope, 35))
+    remembered_visit = ReminderState(labelled.memory, StoredReminders.from_rows(()))
+
+    assert decide35(scope, absent(scope, 36), current=remembered_visit).reminders == ()

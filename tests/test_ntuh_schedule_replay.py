@@ -45,11 +45,11 @@ from next_is_you.ntuh_clinic_schedule import (
     SCHEDULE_SESSION_TEXT,
     ClinicSchedule,
     ScheduleRow,
-    parse_schedule,
 )
 from reader_alarm_support import streamed
 from ntuh_reader_support import gate_with_visit, seed_ntuh_at
 from reader_object_support import ScheduleView
+from schedule_parse_support import parse_schedule
 
 CAPTURES = Path(__file__).parent / "fixtures" / "hospitals" / "ntuh_captures"
 TAIPEI = timezone(timedelta(hours=8))

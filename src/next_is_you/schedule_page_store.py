@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, NamedTuple, Protocol
 
+from next_is_you.ntuh_clinic_schedule import MAX_CLINIC_SCHEDULE_BYTES
 from next_is_you.ntuh_reader import Fetcher, schedule_page_request
 
 # A row stays well under the SQLite row limit (8 MB).
@@ -34,6 +35,8 @@ STORED = "stored"
 FETCHING = "fetching"
 REFUSED = "refused"
 FAILED = "failed"
+# The page ran past `MAX_CLINIC_SCHEDULE_BYTES`: no longer the page this reads.
+TOO_LARGE = "too_large"
 
 
 # Starts a timer that calls `on_expire` after `seconds`, and returns a function
@@ -313,6 +316,16 @@ class PageReader:
             async for chunk in chunks:
                 sizes.append(len(chunk))
                 total += len(chunk)
+                if total > MAX_CLINIC_SCHEDULE_BYTES:
+                    self.store.abandon(read_id)
+                    return PageRead(
+                        read_id,
+                        TOO_LARGE,
+                        byte_count=total,
+                        chunk_sizes=tuple(sizes),
+                        encoding=page.encoding,
+                        http_status=200,
+                    )
                 buffer += chunk
                 while len(buffer) >= ROW_BYTES:
                     self.store.add_row(read_id, rows, bytes(buffer[:ROW_BYTES]))

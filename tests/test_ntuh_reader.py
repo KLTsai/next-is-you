@@ -591,7 +591,7 @@ async def test_the_first_number_switches_the_watch_to_the_dense_cadence() -> Non
 @pytest.mark.asyncio
 async def test_list_clinics_merges_the_three_sessions() -> None:
     source = FakeSource(PAGE)
-    roster = await reader(source).list_clinics(
+    roster = await schedule_view(source).list_clinics(
         RosterQuery("ntuh-main", "OPH", DAY), taipei(14, 0)
     )
     assert roster.available and roster.reason == "ok"
@@ -629,7 +629,7 @@ async def test_today_roster_labels_and_details_match_the_light_table_card() -> N
     # Fixture/mock: field by field against the card for 合成醫師丙 on the
     # captured light-table page (room 11 診, clinic type 醫師約診).
     source = FakeSource(PAGE)
-    roster = await reader(source).list_clinics(
+    roster = await schedule_view(source).list_clinics(
         RosterQuery("ntuh-main", "OPH", DAY), taipei(14, 0)
     )
     option = next(
@@ -703,7 +703,7 @@ async def test_list_clinics_rejects_past_date_without_fetching() -> None:
     # A past visit date can only produce `visit_date_past`; no source read is
     # worthwhile.
     source = FakeSource(PAGE)
-    roster = await reader(source).list_clinics(
+    roster = await schedule_view(source).list_clinics(
         RosterQuery("ntuh-main", "OPH", DAY - timedelta(days=1)), taipei(14, 0)
     )
     assert roster == ClinicRoster(False, (), "visit_date_past")
@@ -715,7 +715,7 @@ async def test_list_clinics_rejects_date_beyond_schedule_window() -> None:
     # NTUH publishes the next 14 days; later dates are answered as not yet
     # published, without a fetch.
     source = FakeSource(PAGE)
-    roster = await reader(source).list_clinics(
+    roster = await schedule_view(source).list_clinics(
         RosterQuery("ntuh-main", "OPH", DAY + timedelta(days=15)),
         taipei(14, 0),
     )
@@ -803,7 +803,7 @@ def test_schedule_url_carries_showall_in_14_day_window() -> None:
 @pytest.mark.asyncio
 async def test_list_clinics_is_unavailable_when_a_session_is_denied() -> None:
     source = FakeSource(FetchedPage(403, ""))
-    roster = await reader(source).list_clinics(
+    roster = await schedule_view(source).list_clinics(
         RosterQuery("ntuh-main", "OPH", DAY), taipei(14, 0)
     )
     # A refusal is an outcome of its own, so the schedule check records the stop.

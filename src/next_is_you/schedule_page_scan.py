@@ -62,6 +62,9 @@ class StepResult:
     status: str | None = None
     next_step: int | None = None
     scanned: int = 0
+    # Set by the last step of a page that read whole yet not as expected: the
+    # days and sessions with an unreadable card, and any refusal wording (#341).
+    doubt: dict[str, Any] | None = None
 
     def figures(self) -> dict[str, Any]:
         return {
@@ -83,6 +86,17 @@ class CompleteRead:
 def step_count(byte_count: int, step_bytes: int = STEP_BYTES) -> int:
     """How many steps scan a page of `byte_count` bytes (an empty page takes one)."""
     return max(1, -(-byte_count // step_bytes))
+
+
+def _doubt(state: ClinicScheduleScan) -> dict[str, Any] | None:
+    if not (state.unreadable or state.marker):
+        return None
+    return {
+        "unreadable": sorted(
+            f"{day.isoformat()} {session.value}" for day, session in state.unreadable
+        ),
+        "refusal_wording": state.marker,
+    }
 
 
 class PageScanner:
@@ -139,7 +153,7 @@ class PageScanner:
             self._discard_unfinished(read_id)
             return StepResult(UNREADABLE, status=status, scanned=len(data))
         self._finish(read_id, step_no, state, cards)
-        return StepResult(DONE, status="ok", scanned=len(data))
+        return StepResult(DONE, status="ok", scanned=len(data), doubt=_doubt(state))
 
     def next_step(self, read_id: str) -> int:
         """The step the stored page of this read is waiting for."""

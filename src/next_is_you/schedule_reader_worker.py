@@ -38,6 +38,7 @@ from next_is_you.schedule_page_store import (
     FETCHING,
     REFUSED as PAGE_REFUSED,
     STORED,
+    TOO_LARGE,
     Deadline,
     PageReader,
     PageStore,
@@ -153,7 +154,7 @@ class ClinicScheduleReader(_DurableObjectBase):
                 page.fetched_at.astimezone(TAIPEI).date(),
                 at,
             )
-            print(json.dumps({"event": "schedule_page_scan_step"} | step.figures()))
+            _log_step(department_code, step)
             self._note_scan_failure(step, at)
             return wire.DONE if step.outcome in (DONE, UNREADABLE) else wire.READING
         failure = self._page_store().failure()
@@ -179,9 +180,8 @@ class ClinicScheduleReader(_DurableObjectBase):
         return wire.DONE
 
     def _note_store_failure(self, status: str) -> None:
-        self._note_failure(
-            "access_denied" if status == PAGE_REFUSED else "no_observation"
-        )
+        reasons = {PAGE_REFUSED: "access_denied", TOO_LARGE: "schema_drift"}
+        self._note_failure(reasons.get(status, "no_observation"))
 
     def _note_scan_failure(self, step: StepResult, at: datetime) -> None:
         if step.outcome == UNREADABLE:
@@ -309,7 +309,7 @@ class ClinicScheduleReader(_DurableObjectBase):
                     jobs.clear()
             elif job.phase == SCAN:
                 step = self._scanner().step(job.read_id, job.step, job.today, at)
-                print(json.dumps({"event": "schedule_page_scan_step"} | step.figures()))
+                _log_step(job.department_code, step)
                 self._note_scan_failure(step, at)
                 # `STALE` with a next step: a page-driven Start took this one.
                 if step.outcome in (ADVANCED, STALE) and step.next_step is not None:
@@ -395,6 +395,21 @@ class ClinicScheduleReader(_DurableObjectBase):
         if self._store is None:
             self._store = PageStore(self.open_sql(self.ctx.storage.sql))
         return self._store
+
+
+def _log_step(department_code: str, step: StepResult) -> None:
+    print(json.dumps({"event": "schedule_page_scan_step"} | step.figures()))
+    if step.doubt is not None:
+        # Evidence of a page that read whole yet not as expected.
+        print(
+            json.dumps(
+                {
+                    "event": "ntuh_schedule_read_with_doubt",
+                    "department": department_code,
+                }
+                | step.doubt
+            )
+        )
 
 
 class _NoStoredRead(Exception):

@@ -11,6 +11,7 @@ the LINE account are synthetic.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterator
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -135,6 +136,17 @@ async def test_start_on_an_unreadable_page_reports_it_and_keeps_the_draft(
 
 
 @pytest.mark.asyncio
+async def test_a_too_large_page_stops_the_read_at_the_size_bound() -> None:
+    page = too_large(_page())
+    source = FakeSource(schedule=page)
+    _, gate, _ = await _draft(source)
+    await gate.start_visit("d1", NOW.isoformat())
+    # The real page's 35 chunks end in a part chunk (46,199 bytes), so 245 chunks
+    # hold 16,036,983 bytes: the first total past 16,000,000.
+    assert page.chunks_sent == 245
+
+
+@pytest.mark.asyncio
 async def test_the_daily_recheck_of_a_readable_page_marks_the_draft_checked() -> None:
     database, gate, repository = await _draft(FakeSource(schedule=readable(_page())))
     # The tick starts the reader object's read and goes on; its alarm steps it.
@@ -203,6 +215,39 @@ async def test_start_with_the_draft_s_card_unreadable_keeps_the_draft() -> None:
     visit = await repository.get_visit("d1")
     assert (visit["state"], visit["clinic_code"]) == ("draft", CLINIC)
     assert counts(database, "d1")[:2] == ("unavailable", "schema_drift")
+
+
+def _doubt_lines(output: str) -> list[dict]:
+    return [
+        json.loads(line)
+        for line in output.splitlines()
+        if "ntuh_schedule_read_with_doubt" in line
+    ]
+
+
+DOUBT = {
+    "event": "ntuh_schedule_read_with_doubt",
+    "department": "OPH",
+    "unreadable": ["2026-11-26 morning"],
+    "refusal_wording": None,
+}
+
+
+@pytest.mark.asyncio
+async def test_a_page_driven_read_with_an_unreadable_card_is_logged(capsys) -> None:
+    source = FakeSource(schedule=readable(_card_unreadable(_page())))
+    _, gate, _ = await _draft(source)
+    await gate.start_visit("d1", NOW.isoformat())
+    assert _doubt_lines(capsys.readouterr().out) == [DOUBT]
+
+
+@pytest.mark.asyncio
+async def test_a_background_read_with_an_unreadable_card_is_logged(capsys) -> None:
+    source = FakeSource(schedule=readable(_card_unreadable(_page())))
+    _, gate, _ = await _draft(source)
+    await gate.scheduled_tick(NOW.isoformat())
+    await gate.read_in_the_background()
+    assert _doubt_lines(capsys.readouterr().out) == [DOUBT]
 
 
 @pytest.mark.asyncio

@@ -8,7 +8,6 @@ over the whole page finds. Nothing here reaches the hospital.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import tracemalloc
 from datetime import date
@@ -20,13 +19,11 @@ import pytest
 from next_is_you.domain import ClinicSession
 from next_is_you.ntuh_clinic_schedule import (
     MAX_CARRY_BYTES,
-    SLICE_BYTES,
     ClinicSchedule,
     ClinicScheduleScan,
     ScheduleRow,
-    parse_schedule,
-    read_clinic_schedule,
 )
+from schedule_parse_support import parse_schedule
 
 CAPTURES = Path(__file__).parent / "fixtures" / "hospitals" / "ntuh_captures"
 TODAY = date(2026, 11, 25)
@@ -315,28 +312,3 @@ def test_a_refusal_cut_by_a_slice_boundary_is_still_found(
     encoded = page.encode()
     cut = encoded.index(marker.encode()) + 3
     assert read_in_slices(encoded, [cut]) == (reason, ClinicSchedule())
-
-
-def test_a_stream_of_large_chunks_is_still_read_in_bounded_slices() -> None:
-    # The runtime chooses the chunk size. Here it hands over the 7.9 MB 內科 page
-    # in four chunks of about 2 MB; the scan still holds only bounded slices,
-    # where scanning each chunk whole would hold several copies of it (8 MB).
-    page = page_bytes("med")
-    quarter = len(page) // 4 + 1
-
-    async def chunks():
-        for start in range(0, len(page), quarter):
-            yield page[start : start + quarter]
-
-    async def read():
-        tracemalloc.start()
-        status, schedule = await read_clinic_schedule(chunks(), TODAY)
-        peak = tracemalloc.get_traced_memory()[1]
-        tracemalloc.stop()
-        return status, schedule, peak
-
-    status, schedule, peak = asyncio.run(read())
-    assert (status, len(schedule.rows)) == ("ok", 485)
-    # The stream's own chunks (the one read and the next being made), the rows
-    # found (under 512 KiB), and the scan's own bound.
-    assert peak <= 2 * quarter + 512 * 1024 + 4 * SLICE_BYTES + MAX_CARRY_BYTES

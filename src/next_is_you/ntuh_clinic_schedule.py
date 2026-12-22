@@ -36,8 +36,6 @@ for the log.
 from __future__ import annotations
 
 import base64
-from collections.abc import AsyncGenerator
-from contextlib import aclosing
 import html
 import json
 import re
@@ -346,38 +344,6 @@ class ClinicScheduleScan:
 
     def _failure(self) -> ClinicScheduleScan:
         return replace(self, carry=b"", failed=True)
-
-
-def parse_schedule(page: str, today: date) -> tuple[str, ClinicSchedule]:
-    """Return `("ok", schedule)` or why the whole page cannot be read.
-
-    `today` resolves the day-column `MM/DD` to a full date; use the Taipei date
-    the page was fetched on, even when the scan runs after midnight.
-    """
-    state, rows = ClinicScheduleScan(today).feed(page.encode("utf-8"))
-    return state.finish(rows)
-
-
-async def read_clinic_schedule(
-    chunks: AsyncGenerator[bytes, None], today: date
-) -> tuple[str, ClinicSchedule]:
-    """Scan a schedule page as it streams in: `("ok", schedule)` or why not.
-
-    However large the chunks arrive, each is scanned in slices of at most
-    `SLICE_BYTES`, so a step's memory stays within its bound. Only the scan's
-    small state and the rows found are kept between slices. A page past
-    `MAX_CLINIC_SCHEDULE_BYTES` stops the read there.
-    """
-    state = ClinicScheduleScan(today)
-    rows: list[ScheduleRow] = []
-    async with aclosing(chunks):
-        async for chunk in chunks:
-            for start in range(0, len(chunk), SLICE_BYTES):
-                state, found = state.feed(chunk[start : start + SLICE_BYTES])
-                rows.extend(found)
-            if state.size > MAX_CLINIC_SCHEDULE_BYTES:
-                break
-    return state.finish(rows)
 
 
 def _marker(lowered: bytes, tail: int) -> str | None:

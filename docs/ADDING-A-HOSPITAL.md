@@ -92,7 +92,10 @@ still being evidenced; reads for it fail closed and it is offered to no one.
 3. **Register it** in `HOSPITAL_REGISTRY` with its `display_name`,
    `reader_type` (for example `ShinKongReader`, built as
    `reader_type(deps.storage, deps.fetch)` unless you pass `build_reader`),
-   `official_link`, departments and clinic-code labels. A reader that stores
+   `official_link`, departments and clinic-code labels. A reader whose clinic
+   codes have a fixed form also registers `clinic_doctor`, its parse of a code
+   with no request: saving a draft refuses a code it cannot read, and without it
+   every code is accepted. A reader that stores
    transient state also registers `forget_other_days`, a function of the storage
    and the Taipei day that drops the state of every other day. The send gate calls
    it at the start of every tick, before any hold, and it stays registered when
@@ -111,7 +114,8 @@ A new hospital touches these places:
 
 1. The reader module (`src/next_is_you/<hospital>_reader.py`).
 2. `HOSPITAL_REGISTRY` in `hospital_registry.py` (reader type, display name,
-   official link, departments, clinic-code labels, `forget_other_days`).
+   official link, departments, clinic-code labels, `clinic_doctor`,
+   `forget_other_days`).
 
 There is no database step and no enum step. The database does not enumerate
 hospitals and a hospital id is a plain string the registry owns (ADR 0002,

@@ -35,6 +35,7 @@ from next_is_you.domain import (
     RosterQuery,
 )
 from next_is_you.ntuh_reader import (
+    parse_clinic_key,
     SCHEDULE_PATH,
     FetchedPage,
     PageRequest,
@@ -599,7 +600,7 @@ async def test_start_on_a_captured_cancelled_card_says_cancelled() -> None:
     """The captured 眼科 page marks 劉耀臨's 12/4 afternoon clinic 停診 (#149).
     Fixture/mock evidence over a real capture."""
     database, gate = await gate_with_visit(CaptureSource(schedule_page("oph")))
-    await seed_ntuh_at(
+    repository = await seed_ntuh_at(
         database,
         gate,
         "v",
@@ -611,5 +612,21 @@ async def test_start_on_a_captured_cancelled_card_says_cancelled() -> None:
     result = await gate.start_visit("v", NOW.isoformat())
 
     assert result == {"error": "clinic_cancelled_at_start"}
-    stored = database.connection.execute("SELECT state FROM visits WHERE id = 'v'")
-    assert stored.fetchone()[0] == "draft"
+    visit = await repository.get_visit("v")
+    assert visit["state"] == "draft"
+
+
+@pytest.mark.parametrize("dept", sorted(CLINICS_ON_PAGE))
+def test_every_clinic_code_the_picker_builds_from_a_capture_reads_back(
+    dept: str,
+) -> None:
+    """A code offered on the list must be one a draft can be saved with (#149).
+    內科 has the 診別 `風濕病/關節炎`, so a 診別 may hold a slash."""
+    for row in read(dept)[1]:
+        key = parse_clinic_key(f"{row.room}/{row.doctor}/{row.clinic_type}")
+        assert key is not None, row
+        assert (key.room, key.doctor, key.clinic_type) == (
+            row.room,
+            row.doctor,
+            row.clinic_type,
+        )

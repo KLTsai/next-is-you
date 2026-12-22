@@ -183,9 +183,8 @@ def clinic_name(scope: ClinicScope) -> str:
 def is_readable_clinic_code(hospital: HospitalId, clinic_code: str) -> bool:
     """Whether the hospital's reader can parse `clinic_code` (#149)."""
     entry = HOSPITAL_REGISTRY.get(hospital)
-    if entry is None or entry.clinic_doctor is None:
-        return True
-    return entry.clinic_doctor(clinic_code) is not None
+    freeform = entry is None or entry.clinic_doctor is None
+    return freeform or doctor_of(hospital, clinic_code) is not None
 
 
 def doctor_of(hospital: HospitalId, clinic_code: str) -> str | None:

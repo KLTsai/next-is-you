@@ -230,8 +230,12 @@ def _details(*pairs: tuple[str, str]) -> tuple[tuple[str, str], ...]:
 
 
 def parse_clinic_key(clinic_code: str) -> ClinicKey | None:
-    """Read `room/doctor/clinic type`, for example `11/Hsiao-Sang Chu/Dr. Appt.`."""
-    parts = [part.strip() for part in clinic_code.split("/")]
+    """Read `room/doctor/clinic type`, for example `11/Hsiao-Sang Chu/Dr. Appt.`.
+
+    The clinic type is everything after the second slash: 內科 publishes
+    `風濕病/關節炎`.
+    """
+    parts = [part.strip() for part in clinic_code.split("/", 2)]
     if len(parts) != 3 or not all(parts):
         return None
     return ClinicKey(*parts)

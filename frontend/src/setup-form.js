@@ -42,7 +42,12 @@ export function setupFormErrors({
 // preview's extra class and `html` its escaped content; empty html means hidden.
 export function clinicCodePreview(labels, value) {
   if (!labels.length || !value) return { cls: "", html: "" };
-  const parts = value.split("/").map((part) => part.trim());
+  // The last part keeps any further slashes: a 門診別 such as 風濕病/關節炎 has one.
+  const split = value.split("/");
+  const parts = split.length > labels.length
+    ? [...split.slice(0, labels.length - 1), split.slice(labels.length - 1).join("/")]
+    : split;
+  parts.forEach((part, index) => { parts[index] = part.trim(); });
   if (parts.length === labels.length && parts.every(Boolean)) {
     const read = labels.map((label, index) => `${escapeHtml(label)} <b>${escapeHtml(parts[index])}</b>`).join("｜");
     return { cls: "", html: `系統讀到：${read} <span class="ok">✓</span>` };

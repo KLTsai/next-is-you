@@ -357,7 +357,7 @@ def test_a_domain_refusal_answers_its_catalog_code(
 # A clinic code the hospital reader cannot parse is refused when saved (#149).
 # 2099 is far past any clinic schedule's end date, so no schedule could refuse
 # the code for the save.
-UNREADABLE = {**DRAFT, "date": "2099-01-05", "clinic_code": "03/合成醫師甲"}
+UNREADABLE = {**DRAFT, "clinic_code": "03/合成醫師甲"}
 
 
 @pytest.mark.parametrize(
@@ -365,9 +365,7 @@ UNREADABLE = {**DRAFT, "date": "2099-01-05", "clinic_code": "03/合成醫師甲"
     [("POST", "/api/organizer/visits"), ("PATCH", UNKNOWN_VISIT)],
     ids=["save", "update"],
 )
-@pytest.mark.parametrize(
-    "clinic_code", ["MED-A", "03/合成醫師甲", "03//角膜", "a/b/c/d"]
-)
+@pytest.mark.parametrize("clinic_code", ["MED-A", "03/合成醫師甲", "03//角膜"])
 def test_an_unreadable_clinic_code_is_refused_and_nothing_is_stored(
     method: str, path: str, clinic_code: str
 ) -> None:

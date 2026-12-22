@@ -1243,8 +1243,8 @@ class NtuhProgressReader:
             )
         if page.current_light is None:
             # Pages go blank for good when a clinic ends; the blank is not a
-            # failed read and sends nothing (#138 owns the end of a visit). A clinic
-            # that calls again after it is read as any other.
+            # failed read (#138 owns the end of a visit). A clinic that calls again
+            # after it is read as any other.
             return ReadSkipped(
                 "blank_after_call", substitute_doctor=substitute, progress=progress
             )

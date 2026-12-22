@@ -320,9 +320,11 @@ def decide_reminders(
     """Decide the reminders one scheduled read owes each of `recipients`.
 
     `read` is the judged read. A skipped read describes where the clinic is in its
-    own day and never a failed read: it owes nothing, ends a run of unusable reads
-    when it carried a page, and decides nothing (None) when it carried none. Any
-    other read is judged by whether its page names a number to compare.
+    own day and never a failed read: it ends a run of unusable reads when it
+    carried a page, and decides nothing (None) when it carried none. It owes only a
+    check-in-order clinic's reminders and, on a page blank after its calls, the
+    unavailable message for a number never seen. Any other read is judged by
+    whether its page names a number to compare.
 
     `recipients` must already exclude recipients removed or withdrawn. `clinic`
     is how the messages name the clinic.

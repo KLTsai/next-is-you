@@ -61,8 +61,9 @@ START_FRESHNESS = timedelta(seconds=60)
 PICKER_FRESHNESS = timedelta(hours=4)
 # `for` in a read target and in a step request: whose freshness the read follows.
 FOR_PICKER = "picker"
-# A waiting page takes over a stored page only this soon after its fetch, so the
-# page's own 30 s can finish it inside Start's 60 s.
+# Start's waiting page takes over a stored page only this soon after its fetch,
+# so the page's own 30 s can finish it inside Start's 60 s. The picker takes one
+# over within its own window (`picker_oldest`).
 START_TAKES_OVER_WITHIN = timedelta(seconds=30)
 
 

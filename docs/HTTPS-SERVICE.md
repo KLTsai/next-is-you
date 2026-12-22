@@ -692,8 +692,14 @@ console.log(hold.status); // 204; otherwise stop and investigate
 console.log(await (await fetch('/api/organizer/scheduler/status')).json());
 // held: true, live: false, recovery_hold: true,
 // hospital_reader_available: false, line_unavailable_reason: "not_live",
-// captain_unavailable_reason: null
+// captain_unavailable_reason: null,
+// last_tick_at: "2026-10-27T03:05:00+00:00" (the last tick that ran to its end)
 ```
+
+`last_tick_at` in the same answer is the tick time of the last scheduler tick
+that ran to its end, or `null` before the first one. A tick that returns early
+while sending is interrupted or the environment is not live has run to its end;
+a tick that raises has not, so the time stops moving while every tick fails.
 
 Whether the environment is live comes from its committed config (`NIY_LIVE`,
 [pre-live checklist](PRE-LIVE-CHECKLIST.md#how-an-environment-is-made-live)), and a send interruption is

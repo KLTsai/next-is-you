@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime, timezone
 from typing import Any
 
@@ -60,6 +61,22 @@ class LocalDurableStorage:
     alarm: int | None = None
     # The Durable Object's SQL; a reader test replaces the adapter that opens it.
     sql: Any = None
+
+
+class CountingStorage(LocalDurableStorage):
+    """Counts the calls that write a Durable Object row, by key."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.written: Counter[str] = Counter()
+
+    async def put(self, key: str, value: Any) -> None:
+        self.written[key] += 1
+        await super().put(key, value)
+
+    async def setAlarm(self, scheduled_time: int) -> None:
+        self.written["alarm"] += 1
+        await super().setAlarm(scheduled_time)
 
 
 class LocalContext:

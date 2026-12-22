@@ -100,7 +100,7 @@ except ModuleNotFoundError as error:
 ACTIVE_ALARM_DELAY = timedelta(minutes=1)
 IDLE_ALARM_DELAY = timedelta(minutes=5)
 
-# The scheduler's last run (#422), for the status endpoint.
+# The last tick that ran to its end (#422, #455), for the status endpoint.
 _LAST_TICK_KEY = "last_tick_at"
 # ADR 0007, #272: reads of the digest after a gate write, the first one included.
 _OWN_WRITE_DIGEST_READS = 3
@@ -148,14 +148,16 @@ class SystemSendGate(_DurableObjectBase):
             await self.ctx.storage.setAlarm(due)
 
     async def scheduled_tick(self, now: str | None = None) -> dict[str, Any]:
-        result = await self._scheduled_tick(_datetime(now), now is not None)
+        tick_time = _datetime(now)
+        result = await self._scheduled_tick(tick_time, now is not None)
+        # Written only here: a tick that raises has not run to its end.
+        await self.ctx.storage.put(_LAST_TICK_KEY, tick_time.isoformat())
         print(json.dumps({"event": "scheduled_tick", **result}))
         return result
 
     async def _scheduled_tick(
         self, tick_time: datetime, fixed_clock: bool
     ) -> dict[str, Any]:
-        await self.ctx.storage.put(_LAST_TICK_KEY, tick_time.isoformat())
         async with self._lock:
             await self._forget_other_days(tick_time)
             # A recovery hold freezes everything the ledger covers until the

@@ -52,7 +52,7 @@ from ntuh_reader_support import (
     seed_ntuh_at,
     taipei,
 )
-from send_gate_support import LocalDurableStorage
+from send_gate_support import CountingStorage, LocalDurableStorage
 from ntuh_reader_support import SCHEDULE_FIXTURE
 from visit_day_support import (
     SwitchableSource,
@@ -200,22 +200,15 @@ async def test_each_page_has_its_own_request_budget(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_one_read_is_saved_once():
-    class CountingStorage(LocalDurableStorage):
-        puts = 0
-
-        async def put(self, key, value):
-            self.puts += 1
-            await super().put(key, value)
-
     state = CountingStorage()
     source = TwoPageSource(PAGE, progress(current=25, highest=30))
     r = reader(source, state)
     for minute in (0, 2, 4):
         await r.observe(scope(), taipei(15, minute))
-    assert state.puts == 3
+    assert state.written.total() == 3
     # A repeated read in the same tick changes nothing, so it saves nothing.
     await r.observe(scope(), taipei(15, 4, 10))
-    assert state.puts == 3
+    assert state.written.total() == 3
 
 
 # What the page says

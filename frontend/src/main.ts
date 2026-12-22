@@ -24,7 +24,7 @@ import type {
   Recipient,
   VisitInput,
 } from "./organizer-api.js";
-import { canRequestStart, endReasonSentence, endReasonText, formatSourceStatus, formatVisitState, sendInterruptionNotice, visitStatusKey } from "./visit-state.js";
+import { canRequestStart, endReasonSentence, endReasonText, formatSourceRead, formatVisitState, sendInterruptionNotice, visitStatusKey } from "./visit-state.js";
 import { sourceLinkMarkup } from "./source-link.js";
 import { taipeiDay } from "./taipei-day.js";
 import { clinicChoice, clinicCodePreview, hasUnsavedChanges, NO_CLINIC_LISTED, SETUP_FIELDS, setupFormErrors, type ClinicChoice } from "./setup-form.js";
@@ -36,7 +36,7 @@ import {
   TO_BE_CHOSEN_HINT,
   unpublishedDayNotice,
 } from "./schedule-window.js";
-import { REFUSAL_TEXTS, SESSION_NAMES as sessionNames, SOURCE_READ_TEXTS, startRefusalMessage as scheduleStartRefusalMessage, visitErrorMessage } from "./refusal-texts.js";
+import { REFUSAL_TEXTS, SESSION_NAMES as sessionNames, startRefusalMessage as scheduleStartRefusalMessage, visitErrorMessage } from "./refusal-texts.js";
 import { endsSession, errorText, pickerFailure } from "./organizer-errors.js";
 import { withScheduleRead } from "./schedule-read.js";
 
@@ -401,7 +401,7 @@ function clinicSectionMarkup(
   if (choice === "no_clinic") return clinicNoticeMarkup(NO_CLINIC_LISTED);
   if (choice === "keep") {
     const saved = editing?.visit;
-    return `<p class="edit-notice">${escapeHtml(degradeNotice(answer?.reason ?? ""))}已選的門診「${escapeHtml(saved?.clinic_code ?? "")}」保留不變。</p>
+    return `<p class="edit-notice">${escapeHtml(degradeNotice(answer?.reason ?? ""))}已選的門診「${escapeHtml(saved ? clinicName(saved) : "")}」保留不變。</p>
     <input type="hidden" name="clinic_code" value="${escapeHtml(saved?.clinic_code ?? "")}"><input type="hidden" name="session" value="${escapeHtml(saved?.session ?? "")}">`;
   }
   if (choice === "to_be_chosen") {
@@ -508,7 +508,7 @@ function formMarkup(): string {
       <div class="action-row"><button class="primary-button" type="submit" ${submitDisabled ? "disabled" : ""}>${submitLabel}</button>${showCancel ? `<button class="secondary-button" id="cancel-edit" type="button" ${formSaving ? "disabled" : ""}>${cancelLabel}</button>` : ""}</div>
       ${formSaving ? `<p class="inline-state" role="status">正在儲存草稿…</p>` : ""}
     </form>
-    <p class="gate-note">儲存只會建立或更新草稿。進行中的叫號追蹤會顯示院方官方來源連結；連結不代表已查詢院方資料。</p>
+    <p class="gate-note">儲存只會建立或更新草稿。連結不代表已查詢院方資料。</p>
   </section>`;
 }
 
@@ -526,7 +526,7 @@ function runningVisitLink(item: OrganizerVisit): string {
 
 // The glossary's words for a draft whose clinic has not been picked yet.
 function clinicName(item: OrganizerVisit): string {
-  return item.clinic_code ?? "待選門診";
+  return item.clinic_picker_name ?? item.clinic_code ?? "待選門診";
 }
 
 // What was found wrong with a draft, each reason with its next step.
@@ -566,12 +566,11 @@ function visitCard(item: OrganizerVisit): string {
     : "沒有選取通知對象";
   const notification = item.notification;
   const sourceStatus = item.source_read?.status ?? "unavailable";
-  const sourceReason = SOURCE_READ_TEXTS[item.source_read?.reason] ?? "來源狀態尚未提供";
   const patientNumberRow = typeof item.patient_number === "number"
     ? `<div><dt>看診號碼</dt><dd>${escapeHtml(String(item.patient_number))}</dd></div>`
     : "";
   return `<article class="visit-card" aria-labelledby="visit-${escapeHtml(item.id)}">
-    <div class="visit-heading"><div><p class="eyebrow">${escapeHtml(hospitalDisplayName(item.hospital))}</p><h3 id="visit-${escapeHtml(item.id)}">${escapeHtml(item.date)} · ${escapeHtml(departmentName(item))} · ${escapeHtml(clinicName(item))}</h3><p class="visit-session">${escapeHtml(sessionNames[item.session])}</p></div><span class="state state-${displayStateKey}">${pendingStop ? "停止中" : stateKey === "source-unavailable" ? "來源暫不可用 · 草稿" : stateKey === "terminal" ? (item.end_reason === "organizer_stopped" ? "已停止" : "已結束") : formatVisitState(item.state)}</span></div>
+    <div class="visit-heading"><div><p class="eyebrow">${escapeHtml(hospitalDisplayName(item.hospital))}</p><h3 id="visit-${escapeHtml(item.id)}">${escapeHtml(item.date)} · ${escapeHtml(departmentName(item))} · <span class="heading-clinic">${escapeHtml(clinicName(item))}</span></h3><p class="visit-session">${escapeHtml(sessionNames[item.session])}</p></div><span class="state state-${displayStateKey}">${pendingStop ? "停止中" : stateKey === "source-unavailable" ? "來源暫不可用 · 草稿" : stateKey === "terminal" ? (item.end_reason === "organizer_stopped" ? "已停止" : "已結束") : formatVisitState(item.state)}</span></div>
     ${attentionNotice(item)}
     <dl class="details">
       <div><dt>科別・診間・診次</dt><dd>${escapeHtml(departmentName(item))}・${escapeHtml(clinicName(item))}・${escapeHtml(sessionNames[item.session])}</dd></div>
@@ -580,7 +579,7 @@ function visitCard(item: OrganizerVisit): string {
       <div><dt>通知對象</dt><dd>${recipientsSummary}</dd></div>
       <div><dt>最近檢查</dt><dd>${escapeHtml(formatCheckedAt(item.observation?.checked_at))}</dd></div>
       <div><dt>院方觀察</dt><dd>${item.observation?.highest_called ? `已叫最大號 ${escapeHtml(String(item.observation.highest_called))}` : "尚無可用的號碼觀察"}</dd></div>
-      <div><dt>來源狀態</dt><dd>${escapeHtml(formatSourceStatus(sourceStatus))} · ${escapeHtml(sourceReason)}</dd></div>
+      <div><dt>來源狀態</dt><dd>${escapeHtml(formatSourceRead(sourceStatus, item.source_read?.reason))}</dd></div>
       <div><dt>訊息傳送結果</dt><dd>共 ${notification.count} 則；已接受 ${notification.accepted} 則；需留意 ${notification.issues} 則</dd></div>
     </dl>
     ${active ? `<div class="stop-row"><div><p>${pendingStop ? "停止請求處理中…" : "追蹤中。停止確認後，系統會停止後續檢查與通知。"}</p><small>停止完成前，狀態仍以服務回覆為準。</small></div><div class="stop-action"><button class="stop-button" type="button" data-stop="${escapeHtml(item.id)}" aria-describedby="stop-hint-${escapeHtml(item.id)}" ${pendingStop ? "disabled" : ""}>${pendingStop ? "停止中" : "停止追蹤"}</button><small id="stop-hint-${escapeHtml(item.id)}">看完診或不需要時按，停止後無法恢復。</small></div></div>` : ""}

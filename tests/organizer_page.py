@@ -28,6 +28,8 @@ from taipei_time import TAIPEI, taipei_day
 
 RECIPIENT_ID = "synthetic-recipient"
 CLINIC = "SYN-1 診/合成醫師甲/門診約診"
+# CLINIC as the picker names it, the session aside.
+CLINIC_NAME = "SYN-1 診 · 合成醫師甲"
 UNLISTED_DEPARTMENT = "GONE"
 UNREADABLE_SOURCE_TEXT = "目前沒有可用的可信院方觀察，維持草稿。"
 SOURCE_URL = "https://synthetic-hospital.example/progress"
@@ -242,6 +244,9 @@ class FakeBackend:
                     for item in recipient_ids
                 ],
                 **body,
+                "clinic_picker_name": CLINIC_NAME
+                if body["clinic_code"] == CLINIC
+                else body["clinic_code"],
             }
         )
 

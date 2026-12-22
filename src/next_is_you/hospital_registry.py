@@ -30,6 +30,7 @@ from next_is_you.ntuh_reader import (
     Fetcher,
     NtuhProgressReader,
     clinic_doctor,
+    clinic_picker_name,
     clinic_room_label,
     forget_other_days as ntuh_forget_other_days,
     published_start as ntuh_published_start,
@@ -86,6 +87,9 @@ class HospitalEntry:
     # reads as a room (`07診`). Both fall back to the full name and the raw code.
     short_name: str = ""
     room_label: Callable[[str], str | None] | None = None
+    # How the organizer's page names a clinic code, as the clinic picker did; a
+    # code it cannot split is shown as stored.
+    picker_name: Callable[[str], str | None] | None = None
     # The reader's parse of a clinic code, without any request: the doctor the
     # code names, or `None` when it cannot be read. `None` here means freeform
     # codes, which are never refused.
@@ -125,6 +129,7 @@ HOSPITAL_REGISTRY: Mapping[HospitalId, HospitalEntry] = {
         forget_other_days=ntuh_forget_other_days,
         short_name="台大",
         room_label=clinic_room_label,
+        picker_name=clinic_picker_name,
         clinic_doctor=clinic_doctor,
         published_start=ntuh_published_start,
     ),
@@ -183,6 +188,13 @@ def clinic_name(scope: ClinicScope) -> str:
     )
     room = entry.room_label(scope.clinic_code) if entry.room_label else None
     return f"{entry.short_name or entry.display_name}{department} {room or scope.clinic_code}"
+
+
+def picker_clinic_name(hospital: HospitalId, clinic_code: str) -> str:
+    """The clinic as the organizer's page names it, the session aside."""
+    entry = HOSPITAL_REGISTRY.get(hospital)
+    name = entry.picker_name(clinic_code) if entry and entry.picker_name else None
+    return name or clinic_code
 
 
 def is_after_published_start(scope: ClinicScope, now: datetime) -> bool:

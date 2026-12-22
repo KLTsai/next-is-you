@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from next_is_you.attention_reasons import AttentionReason
 from next_is_you.visit_view import organizer_visit_view
 
@@ -75,6 +77,7 @@ def test_a_row_becomes_the_item_the_organizer_page_reads() -> None:
         "date": "2026-11-27",
         "department_code": "OPH",
         "clinic_code": "11/總醫師/普通門診",
+        "clinic_picker_name": "11 · 總醫師",
         "session": "morning",
         "state": "active",
         "end_reason": None,
@@ -118,3 +121,23 @@ def test_each_visit_carries_its_own_reasons_in_the_order_given() -> None:
         {"code": "line_monthly_limit", "detail": None},
     ]
     assert second["attention_reasons"] == []
+
+
+@pytest.mark.parametrize(
+    ("changes", "name"),
+    [
+        # Room and doctor as the picker joins them; the session is named apart.
+        ({}, "11 · 總醫師"),
+        ({"clinic_code": "05/合成醫師甲/風濕病/關節炎"}, "05 · 合成醫師甲"),
+        # Typed by hand in no shape the reader splits: shown as typed.
+        ({"clinic_code": "11診 總醫師"}, "11診 總醫師"),
+        ({"hospital": "nowhere"}, "11/總醫師/普通門診"),
+        ({"clinic_code": None}, None),
+    ],
+)
+def test_a_clinic_is_named_the_way_the_picker_names_it(
+    changes: dict[str, Any], name: str | None
+) -> None:
+    (visit,) = organizer_visit_view([a_row(**changes)], {})
+
+    assert visit["clinic_picker_name"] == name

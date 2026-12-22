@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { canRequestStart, endReasonText, formatSourceStatus, formatVisitState, sendInterruptionNotice, visitStatusKey } from "../src/visit-state.js";
+import { canRequestStart, endReasonText, formatSourceRead, formatSourceStatus, formatVisitState, sendInterruptionNotice, visitStatusKey } from "../src/visit-state.js";
 
 const visit = {
   id: "synthetic-visit",
@@ -48,4 +48,16 @@ test("an ended visit says why it ended, in the organizer's words", () => {
   assert.equal(endReasonText({ ...ended, end_reason: "organizer_stopped" }), "已停止追蹤，不會再發新的 LINE 通知。");
   assert.equal(endReasonText({ ...ended, end_reason: "day_over" }), "看診日期已過");
   assert.equal(endReasonText({ ...visit, state: "active", end_reason: null }), null);
+});
+
+test("a usable read with no reason says it is checked once", () => {
+  assert.equal(formatSourceRead("usable", "none"), "資料已核對");
+});
+
+test("every other source status and reason pair keeps both parts", () => {
+  assert.equal(formatSourceRead("usable", "substitute_doctor"), "資料已核對 · 今天由其他醫師代診，追蹤照常。請確認是否仍要前往");
+  assert.equal(formatSourceRead("stale", "none"), "資料已過期 · 來源資料已核對");
+  assert.equal(formatSourceRead("unavailable", "no_observation"), "來源暫不可用 · 尚無院方觀察");
+  assert.equal(formatSourceRead("usable", "a_newer_reason"), "資料已核對 · 來源狀態尚未提供");
+  assert.equal(formatSourceRead("unavailable", undefined), "來源暫不可用 · 來源狀態尚未提供");
 });

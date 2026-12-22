@@ -11,6 +11,7 @@ visits they added and never count all of them.
 
 from __future__ import annotations
 
+import base64
 import json
 import itertools
 import re
@@ -26,6 +27,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from organizer_page import (
     CLINIC,
+    CLINIC_NAME,
     RECIPIENT_ID,
     UNLISTED_DEPARTMENT,
     UNREADABLE_SOURCE_TEXT,
@@ -704,7 +706,7 @@ def expect_start_refusal_without_its_card(organizer, day, text):
     alert = organizer.page.get_by_role("alert")
     expect(alert).to_contain_text(text)
     expect(alert).to_contain_text(
-        f"{day} · {organizer.listed_department()} · {CLINIC} · 午診"
+        f"{day} · {organizer.listed_department()} · {CLINIC_NAME} · 午診"
     )
     expect(alert).to_be_in_viewport()
     organizer.press(organizer.button("重新整理"))
@@ -877,10 +879,16 @@ def test_an_answer_without_a_catalog_code_is_not_called_unreachable(organizer):
 
 def expect_card_names(organizer, visit_id, department: str) -> None:
     card = organizer.card(visit_id)
-    expect(card.locator("h3")).to_have_text(f"{visit_day()} · {department} · {CLINIC}")
+    expect(card.locator("h3")).to_have_text(
+        f"{visit_day()} · {department} · {CLINIC_NAME}"
+    )
     expect(card.locator(".visit-session")).to_have_text("午診")
     row = card.locator("dt", has_text="科別・診間・診次").locator("xpath=..")
-    expect(row.locator("dd")).to_have_text(f"{department}・{CLINIC}・午診")
+    expect(row.locator("dd")).to_have_text(f"{department}・{CLINIC_NAME}・午診")
+    # No internal code on any card: department, session or composite clinic.
+    for text in organizer.page.locator(".visit-card").all_inner_texts():
+        # A slash before anything but a digit: the dates of 最近檢查 have some.
+        assert not re.search(r"OPH|morning|afternoon|evening|/(?!\d)", text), text
 
 
 def test_a_card_names_its_department_and_session_in_chinese(organizer):
@@ -1000,3 +1008,127 @@ def test_typed_clinic_entry_offers_only_the_sessions_the_hospital_offers(organiz
     organizer.field("clinic_code").wait_for()
     choices = organizer.field("session").locator("option")
     expect(choices).to_have_text(["早診", "午診"])
+
+
+def test_the_note_under_the_form_makes_no_claim_about_running_visits(organizer):
+    organizer.open("ended")
+
+    expect(organizer.page.locator("#visit-form + .gate-note")).to_have_text(
+        "儲存只會建立或更新草稿。連結不代表已查詢院方資料。"
+    )
+
+
+FOCUS_RING = "rgb(135, 185, 162) solid 3px"
+
+
+def test_the_date_field_keeps_one_focus_ring_on_each_of_its_keyboard_stops(organizer):
+    organizer.open("ended")
+    date = organizer.field("date")
+    # The refresh that open() pressed may still repaint, and a repaint sends the
+    # focus back to the field's year: tab only once the page is still.
+    organizer.page.evaluate(
+        """() => new Promise((still) => {
+            let timer = setTimeout(still, 500);
+            new MutationObserver(() => {
+                clearTimeout(timer);
+                timer = setTimeout(still, 500);
+            }).observe(document.querySelector("#app"), { childList: true });
+        })"""
+    )
+    organizer.field("department_code").focus()
+
+    # Year, month, day, then the calendar button inside the field.
+    for _ in range(4):
+        organizer.page.keyboard.press("Tab")
+        expect(date).to_be_focused()
+        expect(date).to_have_css("outline", FOCUS_RING)
+
+    # The button's own mark is drawn inside the browser's shadow tree, out of
+    # reach of computed styles, so it is read from the pixels.
+    # A clipped page shot: the page repaints itself, which would detach an
+    # element shot's target.
+    # Only the field's right end, where the button is: a focused year, month or
+    # day has the same highlight further left.
+    box = date.bounding_box()
+    box = {**box, "x": box["x"] + box["width"] - 48, "width": 48}
+    ring, highlight = count_blues(organizer.page, organizer.page.screenshot(clip=box))
+    assert ring == 0, "the calendar button draws a second focus ring"
+    assert highlight > 50, "nothing shows that the calendar button has focus"
+
+
+def count_blues(page, png: bytes) -> list[int]:
+    """Pixels of a solid focus-ring blue, and of the pale blue of a highlight."""
+    return page.evaluate(
+        """async (url) => {
+            const image = new Image();
+            image.src = url;
+            await image.decode();
+            const canvas = new OffscreenCanvas(image.width, image.height);
+            const context = canvas.getContext("2d");
+            context.drawImage(image, 0, 0);
+            const { data } = context.getImageData(0, 0, image.width, image.height);
+            let ring = 0;
+            let highlight = 0;
+            for (let at = 0; at < data.length; at += 4) {
+                const [red, green, blue] = data.slice(at, at + 3);
+                if (red < 80 && green < 150 && blue > 170) ring++;
+                if (red > 140 && red < 210 && green > 190 && blue > 235) highlight++;
+            }
+            return [ring, highlight];
+        }""",
+        "data:image/png;base64," + base64.b64encode(png).decode(),
+    )
+
+
+def test_the_forms_selects_look_like_its_inputs_on_keyboard_focus(organizer):
+    organizer.open("ended")
+    organizer.field("date").fill(visit_day())
+    organizer.field("clinic_code").wait_for()
+    selects = organizer.page.locator("#visit-form select")
+
+    assert selects.count() == 2
+    for select in selects.all():
+        expect(select).to_have_css("font-size", "16px")
+        select.focus()
+        organizer.page.keyboard.press("Shift+Tab")
+        organizer.page.keyboard.press("Tab")
+        expect(select).to_be_focused()
+        expect(select).to_have_css("outline", FOCUS_RING)
+
+
+def test_a_card_heading_never_breaks_inside_the_doctors_name(organizer):
+    [draft] = organizer.open("draft")
+    try:
+        organizer.press(organizer.button("展開草稿"))
+        heading = organizer.card(draft).locator("h3")
+        expect(heading).to_contain_text("合成醫師甲")
+        lines = heading.evaluate(
+            """(heading, name) => {
+                const walker = document.createTreeWalker(heading, 4);
+                for (let node; (node = walker.nextNode()); ) {
+                    const at = node.data.indexOf(name);
+                    if (at < 0) continue;
+                    const range = document.createRange();
+                    range.setStart(node, at);
+                    range.setEnd(node, at + name.length);
+                    return range.getClientRects().length;
+                }
+            }""",
+            "合成醫師甲",
+        )
+        assert lines == 1
+    finally:
+        # The rehearsal Worker is shared: a draft left behind refuses the
+        # same draft of the next screen.
+        organizer.backend.start_elsewhere(draft)
+
+
+@pytest.mark.parametrize("path", ["/", "/recipient-consent.html"])
+def test_each_page_declares_an_icon_that_loads(organizer, path):
+    organizer.open("ended")
+    organizer.page.goto(organizer.backend.origin + path)
+    icon = organizer.page.locator('link[rel="icon"]')
+
+    expect(icon).to_have_attribute("href", "/favicon.svg")
+    status = organizer.page.evaluate("async () => (await fetch('/favicon.svg')).status")
+    assert status == 200

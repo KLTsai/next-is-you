@@ -1,4 +1,4 @@
-import { END_REASON_TEXTS } from "./refusal-texts.js";
+import { END_REASON_TEXTS, SOURCE_READ_TEXTS } from "./refusal-texts.js";
 
 export const VISIT_STATES = Object.freeze(["draft", "active", "stopping", "ended"]);
 export const SOURCE_STATUSES = Object.freeze(["usable", "unavailable", "stale", "untrusted", "scope_mismatch", "invalid"]);
@@ -31,6 +31,13 @@ export function formatVisitState(state) {
 
 export function formatSourceStatus(status) {
   return SOURCE_LABELS[status] ?? "來源狀態未知";
+}
+
+// A usable read with no reason would say the same thing twice, so it is said once.
+export function formatSourceRead(status, reason) {
+  const label = formatSourceStatus(status);
+  if (status === "usable" && reason === "none") return label;
+  return `${label} · ${SOURCE_READ_TEXTS[reason] ?? "來源狀態尚未提供"}`;
 }
 
 export function visitStatusKey(visit) {

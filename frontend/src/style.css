@@ -15,9 +15,15 @@
 
 * { box-sizing: border-box; }
 body { min-width: 320px; min-height: 100vh; margin: 0; }
-button, input { font: inherit; }
+button, input, select { font: inherit; }
 button, a, input { accent-color: var(--green); }
-button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid #87b9a2; outline-offset: 3px; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, input[type="date"]:focus-within { outline: 3px solid #87b9a2; outline-offset: 3px; }
+/* A date field keeps its own ring on its calendar button, which is marked like
+   a focused year, month or day instead of with a second ring. Chrome matches no
+   focus pseudo-class after this pseudo-element, so this recolors the browser's
+   own focus outline, which is only drawn while the button has focus, and pulls
+   it inward until it fills the button. */
+input[type="date"]::-webkit-calendar-picker-indicator { outline-color: rgb(0 112 252 / 30%); outline-width: 10px; outline-offset: -10px; }
 .shell { width: min(100% - 36px, 900px); margin: 0 auto; padding: 27px 0 30px; }
 .masthead, .brand, .panel-heading, .section-heading, .visit-heading, .source-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .masthead { margin-bottom: 27px; }
@@ -73,6 +79,11 @@ h3 { margin-bottom: 0; font-size: 1.05rem; }
 .invite-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 10px; min-width: 0; }
 .invite-label { grid-column: 1 / -1; color: #42544a; font-size: .82rem; font-weight: 750; }
 .invite-controls input { min-width: 0; height: 48px; border: 1px solid #cbd8cf; border-radius: 10px; padding: 0 12px; color: inherit; background: white; }
+/* The clinic moves to the next line whole, and a name never breaks between two
+   of its characters. */
+.visit-heading > div { min-width: 0; }
+.visit-heading h3 { word-break: keep-all; overflow-wrap: anywhere; }
+.heading-clinic { display: inline-block; }
 .visit-session { margin: 5px 0 0; color: var(--muted); font-size: .85rem; }
 .visit-actions { display: flex; gap: 10px; margin-top: 15px; }
 .visit-actions button { flex: 1; }

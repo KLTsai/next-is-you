@@ -242,7 +242,7 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
     # clearly-future appointment day and one of the local test roster's clinics.
     visit_day = taipei_day(2).isoformat()
     clinic_code = "11 診/合成醫師丙/門診約診"
-    heading_text = f"{visit_day} · 眼科 · {clinic_code}"
+    heading_text = f"{visit_day} · 眼科 · 11 診 · 合成醫師丙"
     database = LocalD1()
     database.connection.execute(
         """INSERT INTO recipients (
@@ -358,7 +358,7 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
                 drafts = page.locator("#saved-drafts-list article.visit-card")
                 assert drafts.count() == 2
                 assert sorted(drafts.locator("h3").all_text_contents()) == sorted(
-                    [heading_text, "2026-09-30 · SYN2 · 01/SYN-2/OPD"]
+                    [heading_text, "2026-09-30 · SYN2 · 01 · SYN-2"]
                 )
                 toggle.focus()
                 page.keyboard.press("Enter")
@@ -452,7 +452,7 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
                 expect(
                     page.locator(".visit-session").get_by_text("早診", exact=True).first
                 ).to_be_visible()
-                heading_text = f"{visit_day} · 眼科 · 02 診/合成醫師乙/門診約診"
+                heading_text = f"{visit_day} · 眼科 · 02 診 · 合成醫師乙"
                 first_draft = page.locator(
                     "#saved-drafts-list article.visit-card"
                 ).filter(has_text=heading_text)

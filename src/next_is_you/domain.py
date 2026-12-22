@@ -286,8 +286,7 @@ class MatchKind(StrEnum):
     # draft's session (#183).
     SESSION_NOT_OFFERED = "session_not_offered"
     # The draft's clinic is not on the clinic schedule, and its doctor is on it
-    # once that day, in another room or session (#392). Start refuses it as not
-    # scheduled until #149.
+    # once that day, in another room or session (#392).
     MOVED = "moved"
     CANCELLED = "cancelled"
     NOT_YET_PUBLISHED = "not_yet_published"

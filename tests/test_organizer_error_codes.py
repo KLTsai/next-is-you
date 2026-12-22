@@ -308,7 +308,7 @@ DRAFT = {
     "hospital": "ntuh-main",
     "date": "2099-01-05",
     "department_code": "MED",
-    "clinic_code": "MED-A",
+    "clinic_code": "01/MED-A/OPD",
     "session": "morning",
     "patient_number": 45,
     "recipient_ids": ["nobody"],
@@ -352,3 +352,41 @@ def test_a_domain_refusal_answers_its_catalog_code(
         {"error": {"code": code}},
     )
     assert_catalog_answer(response, f"{method} {path}")
+
+
+# A clinic code the hospital reader cannot parse is refused when saved (#149).
+# 2099 is far past any clinic schedule's end date, so no schedule could refuse
+# the code for the save.
+UNREADABLE = {**DRAFT, "date": "2099-01-05", "clinic_code": "03/合成醫師甲"}
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [("POST", "/api/organizer/visits"), ("PATCH", UNKNOWN_VISIT)],
+    ids=["save", "update"],
+)
+@pytest.mark.parametrize(
+    "clinic_code", ["MED-A", "03/合成醫師甲", "03//角膜", "a/b/c/d"]
+)
+def test_an_unreadable_clinic_code_is_refused_and_nothing_is_stored(
+    method: str, path: str, clinic_code: str
+) -> None:
+    app = build(bound=True)
+
+    async def call():
+        async with client(app) as browser:
+            set_session(browser, ORGANIZER, "organizer")
+            answer = await browser.request(
+                method,
+                path,
+                json={**UNREADABLE, "clinic_code": clinic_code},
+                headers=csrf(browser),
+            )
+            listed = await browser.get("/api/organizer/visits")
+            return answer, listed
+
+    answer, listed = asyncio.run(call())
+
+    assert answer.status_code == 400
+    assert answer.json() == {"error": {"code": "clinic_code_unreadable"}}
+    assert listed.json()["visits"] == []

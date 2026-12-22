@@ -272,7 +272,7 @@ async def test_an_ended_visit_is_never_reopened_for_correction(end_reason: str) 
         "hospital": "ntuh-main",
         "date": "2026-09-27",
         "department_code": "OPH",
-        "clinic_code": "SYN-2",
+        "clinic_code": "01/SYN-2/OPD",
         "session": "afternoon",
         "patient_number": 86,
         "recipient_ids": ["r1"],

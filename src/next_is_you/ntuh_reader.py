@@ -237,6 +237,12 @@ def parse_clinic_key(clinic_code: str) -> ClinicKey | None:
     return ClinicKey(*parts)
 
 
+def clinic_doctor(clinic_code: str) -> str | None:
+    """The doctor a clinic code names, or `None` when this reader cannot parse it."""
+    key = parse_clinic_key(clinic_code)
+    return key.doctor if key else None
+
+
 def clinic_room_label(clinic_code: str) -> str | None:
     """The room as a family reads it on the slip, `07診`, from `room/doctor/type`."""
     key = parse_clinic_key(clinic_code)

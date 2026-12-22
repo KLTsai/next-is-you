@@ -159,7 +159,7 @@ def test_local_http_acceptance_journey() -> None:
                     "hospital": "ntuh-main",
                     "date": "2026-09-28",
                     "department_code": "MED",
-                    "clinic_code": "MED-101",
+                    "clinic_code": "01/MED-101/OPD",
                     "session": "afternoon",
                     "patient_number": 85,
                     "recipient_ids": ["selected-family"],
@@ -346,7 +346,7 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
                         headers: {'content-type': 'application/json', 'x-csrf-token': csrf},
                         body: JSON.stringify({
                             hospital: 'ntuh-main', date: '2026-09-30',
-                            department_code: 'SYN2', clinic_code: 'SYN-2',
+                            department_code: 'SYN2', clinic_code: '01/SYN-2/OPD',
                             session: 'morning', patient_number: 91,
                             recipient_ids: ['unselected-family'],
                         }),
@@ -366,7 +366,7 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
                 drafts = page.locator("#saved-drafts-list article.visit-card")
                 assert drafts.count() == 2
                 assert sorted(drafts.locator("h3").all_text_contents()) == sorted(
-                    [heading_text, "2026-09-30 · SYN2 · SYN-2"]
+                    [heading_text, "2026-09-30 · SYN2 · 01/SYN-2/OPD"]
                 )
                 toggle.focus()
                 page.keyboard.press("Enter")

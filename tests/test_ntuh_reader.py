@@ -998,7 +998,7 @@ async def test_start_of_an_evening_draft_is_refused_when_the_schedule_lists_no_e
 
 
 @pytest.mark.asyncio
-async def test_a_missing_afternoon_keeps_the_doctor_not_scheduled_answer() -> None:
+async def test_a_missing_afternoon_is_not_session_not_offered() -> None:
     # 11/10 of the synthetic schedule lists a morning clinic only here.
     only_morning = schedule(
         slot(SCHEDULE_FIRST_VISIT, ClinicSession.MORNING, "03", "合成醫師甲", "角膜")
@@ -1013,7 +1013,8 @@ async def test_a_missing_afternoon_keeps_the_doctor_not_scheduled_answer() -> No
         session="afternoon",
     )
     result = await gate.start_visit("pm", preflight_now().isoformat())
-    assert result == {"error": "doctor_not_scheduled"}
+    # The schedule lists the doctor that morning, so the answer says they moved.
+    assert result["error"] == "clinic_combo_mismatch"
 
 
 @pytest.mark.asyncio

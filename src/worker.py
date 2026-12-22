@@ -47,6 +47,7 @@ from next_is_you.domain import (
 from next_is_you.hospital_registry import (
     HOSPITAL_REGISTRY,
     capability_of,
+    is_readable_clinic_code,
     offers_department,
     require_registered,
 )
@@ -617,6 +618,10 @@ def create_app(
                     if result.get(key)
                 }
                 return api_error(code, **detail)
+            if code == "clinic_combo_mismatch":
+                return api_error(
+                    code, **{key: result[key] for key in ("doctor", "room", "session")}
+                )
             if code == "start_on_visit_day_only" and "visit_date" in result:
                 # Only the visit date rides along: it is what the organizer needs
                 # to know when the refusal says "start on the visit day".
@@ -1083,6 +1088,8 @@ def _draft_input(body: Mapping[str, Any] | None) -> dict[str, Any] | Response:
         return api_error(RequestError.INVALID_REQUEST)
     if capability_of(parsed["hospital"]) is SourceCapability.UNSUPPORTED:
         return api_error(RequestError.HOSPITAL_UNSUPPORTED)
+    if not is_readable_clinic_code(parsed["hospital"], parsed["clinic_code"]):
+        return api_error(RequestError.CLINIC_CODE_UNREADABLE)
     return parsed
 
 

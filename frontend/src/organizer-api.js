@@ -8,6 +8,10 @@ export class OrganizerApiError extends Error {
     this.code = code;
     // Set only for the refusal that tells the organizer which day Start opens.
     this.visitDate = details.visitDate ?? null;
+    // Set only for a Start refused because the doctor moved.
+    this.doctor = details.doctor ?? null;
+    this.room = details.room ?? null;
+    this.session = details.session ?? null;
   }
 }
 
@@ -37,6 +41,9 @@ async function request(path, { method = "GET", body, fetcher = fetch, csrfToken 
       scheduleEnd: payload?.error?.schedule_end ?? null,
       releaseTime: payload?.error?.release_time ?? null,
       visitDate: payload?.error?.visit_date ?? null,
+      doctor: payload?.error?.doctor ?? null,
+      room: payload?.error?.room ?? null,
+      session: payload?.error?.session ?? null,
     });
   }
   return payload;

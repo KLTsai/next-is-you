@@ -32,6 +32,8 @@ class RequestError(StrEnum):
     NOT_AN_ACTIVE_RECIPIENT = "not_an_active_recipient"
     INVALID_REQUEST = "invalid_request"
     HOSPITAL_UNSUPPORTED = "hospital_unsupported"
+    # A draft's clinic code the hospital reader cannot parse (#149).
+    CLINIC_CODE_UNREADABLE = "clinic_code_unreadable"
     # Captain-only refusals (#238).
     NOT_CAPTAIN = "not_captain"
     CAPTAIN_NOT_CONFIGURED = "captain_not_configured"
@@ -54,6 +56,7 @@ REQUEST_ERROR_STATUSES = MappingProxyType(
         RequestError.NOT_AN_ACTIVE_RECIPIENT: 403,
         RequestError.INVALID_REQUEST: 400,
         RequestError.HOSPITAL_UNSUPPORTED: 400,
+        RequestError.CLINIC_CODE_UNREADABLE: 400,
         RequestError.NOT_CAPTAIN: 403,
         RequestError.CAPTAIN_NOT_CONFIGURED: 403,
         RequestError.SERVICE_UNAVAILABLE: 503,

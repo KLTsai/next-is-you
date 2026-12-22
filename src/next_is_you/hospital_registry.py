@@ -29,6 +29,7 @@ from next_is_you.ntuh_reader import (
     HOSPITAL_ID as NTUH_MAIN_ID,
     Fetcher,
     NtuhProgressReader,
+    clinic_doctor,
     clinic_room_label,
     forget_other_days as ntuh_forget_other_days,
 )
@@ -83,6 +84,10 @@ class HospitalEntry:
     # reads as a room (`07診`). Both fall back to the full name and the raw code.
     short_name: str = ""
     room_label: Callable[[str], str | None] | None = None
+    # The reader's parse of a clinic code, without any request: the doctor the
+    # code names, or `None` when it cannot be read. `None` here means freeform
+    # codes, which are never refused.
+    clinic_doctor: Callable[[str], str | None] | None = None
 
     @property
     def capability(self) -> SourceCapability:
@@ -116,6 +121,7 @@ HOSPITAL_REGISTRY: Mapping[HospitalId, HospitalEntry] = {
         forget_other_days=ntuh_forget_other_days,
         short_name="台大",
         room_label=clinic_room_label,
+        clinic_doctor=clinic_doctor,
     ),
     # No reader until Issue #44 evidences a usable Shin Kong source; until then
     # it is offered to no one and reads fail closed.
@@ -172,6 +178,22 @@ def clinic_name(scope: ClinicScope) -> str:
     )
     room = entry.room_label(scope.clinic_code) if entry.room_label else None
     return f"{entry.short_name or entry.display_name}{department} {room or scope.clinic_code}"
+
+
+def is_readable_clinic_code(hospital: HospitalId, clinic_code: str) -> bool:
+    """Whether the hospital's reader can parse `clinic_code` (#149)."""
+    entry = HOSPITAL_REGISTRY.get(hospital)
+    if entry is None or entry.clinic_doctor is None:
+        return True
+    return entry.clinic_doctor(clinic_code) is not None
+
+
+def doctor_of(hospital: HospitalId, clinic_code: str) -> str | None:
+    """The doctor the clinic code names, when the hospital's reader can tell."""
+    entry = HOSPITAL_REGISTRY.get(hospital)
+    if entry is None or entry.clinic_doctor is None:
+        return None
+    return entry.clinic_doctor(clinic_code)
 
 
 def offers_department(hospital: HospitalId, department_code: str) -> bool:

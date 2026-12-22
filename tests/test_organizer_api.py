@@ -148,7 +148,7 @@ def test_organizer_reads_eligible_roster_and_creates_draft_with_auth_and_csrf(
                 "hospital": "ntuh-main",
                 "date": "2026-09-29",
                 "department_code": "MED",
-                "clinic_code": "MED-A",
+                "clinic_code": "01/MED-A/OPD",
                 "session": "morning",
                 "patient_number": 85,
                 "recipient_ids": ["eligible"],
@@ -172,7 +172,7 @@ def test_organizer_reads_eligible_roster_and_creates_draft_with_auth_and_csrf(
             )
             assert updated.status_code == 200
             assert updated.json() == {"id": created.json()["id"], "state": "draft"}
-            second = {**body, "hospital": SYNTHETIC_ID, "clinic_code": "MED-B"}
+            second = {**body, "hospital": SYNTHETIC_ID, "clinic_code": "01/MED-B/OPD"}
             assert (
                 await http.post("/api/organizer/visits", json=second, headers=headers)
             ).status_code == 201
@@ -234,7 +234,7 @@ def test_a_saved_draft_edit_keeps_exactly_the_selected_recipients(before, after)
                 "hospital": "ntuh-main",
                 "date": "2026-09-29",
                 "department_code": "MED",
-                "clinic_code": "MED-A",
+                "clinic_code": "01/MED-A/OPD",
                 "session": "morning",
                 "patient_number": 85,
                 "recipient_ids": before,
@@ -288,7 +288,7 @@ def test_correction_patient_number_is_single_visit_authorized_csrf_protected_dat
                 "hospital": "ntuh-main",
                 "date": "2026-09-29",
                 "department_code": "MED",
-                "clinic_code": "MED-A",
+                "clinic_code": "01/MED-A/OPD",
                 "session": "morning",
                 "patient_number": 85,
                 "recipient_ids": ["eligible"],
@@ -510,7 +510,7 @@ def _visit_body(hospital: str) -> dict[str, Any]:
         "hospital": hospital,
         "date": "2026-09-29",
         "department_code": "MED",
-        "clinic_code": "MED-A",
+        "clinic_code": "01/MED-A/OPD",
         "session": "morning",
         "patient_number": 85,
         "recipient_ids": ["eligible"],

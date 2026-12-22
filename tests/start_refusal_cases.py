@@ -22,7 +22,9 @@ from typing import Any, Callable
 from next_is_you.domain import (
     ClinicMatch,
     ClinicScope,
+    ClinicSession,
     MatchKind,
+    MovedTo,
     QueueObservation,
     ReadFailed,
 )
@@ -107,6 +109,12 @@ def reader_whose_reads_are_too_old(journey: Any, case: StartRefusalCase) -> None
     journey.bind_schedule_reader(ReaderNamespace(schedule_source(), clock))
 
 
+def reader_that_answers_moved(journey: Any, case: StartRefusalCase) -> None:
+    """The reader object says the drafted clinic's doctor is now in room 09, in the morning."""
+    moved = ClinicMatch(MatchKind.MOVED, moved_to=MovedTo("09", ClinicSession.MORNING))
+    journey.bind_scripted_schedule(scripted_schedule_entry(moved, usable_read))
+
+
 @dataclass(frozen=True, kw_only=True)
 class StartRefusalCase:
     code: str
@@ -181,6 +189,19 @@ START_REFUSAL_CASES: tuple[StartRefusalCase, ...] = (
         code="doctor_not_scheduled",
         text="所選醫師在那天並沒有看診，請重新選擇醫師或日期。",
         hospital=full_schedule_registration(ClinicMatch(MatchKind.NOT_SCHEDULED)),
+    ),
+    StartRefusalCase(
+        code="clinic_combo_mismatch",
+        text="合成醫師甲醫師那天改到早診 09 診，所以沒有開始追蹤。請重新選擇門診。",
+        # NTUH's own schedule reading names the doctor from the clinic code.
+        hospital=("ntuh-main", HOSPITAL_REGISTRY["ntuh-main"]),
+        clinic_code="03/合成醫師甲/角膜",
+        arrange=reader_that_answers_moved,
+    ),
+    StartRefusalCase(
+        code="clinic_cancelled_at_start",
+        text="此診那天停診，所以沒有開始追蹤。",
+        hospital=full_schedule_registration(ClinicMatch(MatchKind.CANCELLED)),
     ),
     StartRefusalCase(
         code="session_not_offered",

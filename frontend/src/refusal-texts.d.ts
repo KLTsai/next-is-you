@@ -3,9 +3,11 @@ export interface RefusalFacts {
   scheduleEnd?: string | null;
   releaseTime?: string | null;
   visitDate?: string | null;
-  // The detail of a `doctor_moved` attention reason.
-  room?: string;
-  session?: string;
+  // The detail of a `doctor_moved` attention reason and of the Start refusal
+  // `clinic_combo_mismatch`, which also names the doctor.
+  doctor?: string | null;
+  room?: string | null;
+  session?: string | null;
 }
 
 export interface RefusalText {

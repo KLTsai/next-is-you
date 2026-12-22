@@ -194,6 +194,9 @@ function startFailureText(error: unknown, item: OrganizerVisit): string {
       // The backend names the day Start opens when it refuses a start-day-only
       // hospital; otherwise the draft's own visit date is the day in question.
       visitDate: error.visitDate ?? item.date,
+      doctor: error.doctor,
+      room: error.room,
+      session: error.session,
     });
     if (refusal) return refusal;
   }

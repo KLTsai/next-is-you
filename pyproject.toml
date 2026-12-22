@@ -41,7 +41,7 @@ select = ["E4", "E7", "E9", "F"]
 line-ending = "lf"
 
 [tool.pyright]
-include = ["src/next_is_you"]
+include = ["src/next_is_you", "src/worker.py"]
 pythonVersion = "3.13"
 # `js` exists only inside Pyodide; `typings/js.pyi` stands in for it.
 stubPath = "typings"

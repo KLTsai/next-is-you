@@ -9,11 +9,13 @@ that merely failed.
 
 The two Workers deploy apart and can run different versions for a while, so
 this format only grows: a field is added with a default and never renamed,
-retyped or dropped. A reader that gets an operation or a field it does not know
-answers `{"unsupported": true}` and the client reads that as no observation. A
-client cannot decode a match kind it does not know, so a kind that narrows an
-older one crosses as the older `kind` plus new fields: `moved` is
-`not_scheduled` with `moved_room` and `moved_session` (#392).
+retyped or dropped. The one deliberate break is the removal of `read_rpc`, the
+call that read a whole schedule page in one invocation (#371, ADR 0008). A
+reader that gets an operation or a field it does not know answers
+`{"unsupported": true}` and the client reads that as no observation. A client
+cannot decode a match kind it does not know, so a kind that narrows an older one
+crosses as the older `kind` plus new fields: `moved` is `not_scheduled` with
+`moved_room` and `moved_session` (#392).
 """
 
 from __future__ import annotations

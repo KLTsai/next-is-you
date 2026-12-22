@@ -695,6 +695,11 @@ console.log(await (await fetch('/api/organizer/scheduler/status')).json());
 // captain_unavailable_reason: null
 ```
 
+`last_tick_at` in the same answer is the tick time of the last scheduler tick
+that ran to its end, or `null` before the first one. A tick that returns early
+while sending is interrupted or the environment is not live has run to its end;
+a tick that raises has not, so the time stops moving while every tick fails.
+
 Whether the environment is live comes from its committed config (`NIY_LIVE`,
 [pre-live checklist](PRE-LIVE-CHECKLIST.md#how-an-environment-is-made-live)), and a send interruption is
 stored separately in the named DO, so it survives Worker restarts. Set one

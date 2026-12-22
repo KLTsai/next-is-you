@@ -9,7 +9,8 @@ test("visitErrorMessage maps the backend's Start-time error codes to user-facing
   assert.ok(visitErrorMessage("schedule_unavailable").includes("請稍後再試"));
   assert.equal(visitErrorMessage("visit_date_out_of_schedule_window"), "");
   assert.ok(visitErrorMessage("visit_date_past").includes("看診日期已過"));
-  assert.ok(visitErrorMessage("clinic_combo_mismatch").includes("組合"));
+  assert.ok(visitErrorMessage("clinic_combo_mismatch").includes("改到其他診間或診次"));
+  assert.ok(visitErrorMessage("clinic_combo_mismatch", { doctor: "合成醫師甲", room: "09診", session: "afternoon" }).includes("合成醫師甲醫師那天改到午診 09 診"));
   assert.equal(visitErrorMessage("observation_unavailable"), "目前沒有可用的可信院方觀察，維持草稿。");
   assert.equal(visitErrorMessage("not_a_refusal_code"), "");
   assert.equal(visitErrorMessage("toString"), "");

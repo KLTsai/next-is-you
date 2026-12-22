@@ -31,12 +31,24 @@ function unpublishedDayText({ hospitalName, scheduleEnd, releaseTime, visitDate 
 
 export const SESSION_NAMES = Object.freeze({ morning: "早診", afternoon: "午診", evening: "晚診" });
 
-// The session and room the clinic schedule now lists the doctor in. It writes a
-// room as `09`; a trailing 診 is not doubled.
-function movedText({ room, session } = {}) {
+// The session and room the clinic schedule now lists the doctor in, as `午診 09 診`.
+// It writes a room as `09`; a trailing 診 is not doubled. "" while a fact is missing.
+function movedPlace({ room, session }) {
   const sessionName = SESSION_NAMES[session];
   if (!room || !sessionName) return "";
-  return `這位醫師這天改到${sessionName} ${room.replace(/\s*診$/, "")} 診`;
+  return `${sessionName} ${room.replace(/\s*診$/, "")} 診`;
+}
+
+function movedText(facts = {}) {
+  const place = movedPlace(facts);
+  return place && `這位醫師這天改到${place}`;
+}
+
+// The Start refusal for a moved doctor. Without the facts it still says what happened.
+function movedStartText(facts = {}) {
+  const place = movedPlace(facts);
+  if (!place || !facts.doctor) return "這位醫師那天改到其他診間或診次，所以沒有開始追蹤。請重新選擇門診。";
+  return `${facts.doctor}醫師那天改到${place}，所以沒有開始追蹤。請重新選擇門診。`;
 }
 
 // The text for each source-read reason, keyed by the backend's one reason list
@@ -78,6 +90,10 @@ export const REFUSAL_TEXTS = Object.freeze({
     action: "contact_captain",
   },
   invalid_request: { text: "資料不完整或格式不正確，請檢查後再試。", action: "check_input" },
+  clinic_code_unreadable: {
+    text: "讀不懂填寫的診間代碼，所以沒有儲存。請照院方進度頁的格式重新填寫。",
+    action: "check_clinic_code",
+  },
   hospital_unsupported: {
     text: "這家醫院目前無法設定叫號追蹤，請改選其他醫院。",
     action: "pick_again",
@@ -139,10 +155,10 @@ export const REFUSAL_TEXTS = Object.freeze({
     text: "臺大公布的門診表上，這個科別這天沒有夜間門診。",
     action: "pick_again",
   },
-  // No backend code reaches this text yet; #149 makes it real or removes it.
-  clinic_combo_mismatch: {
-    text: "科別、醫師與診間的組合與院方資料不符，請重新選擇。",
-    action: "pick_again",
+  clinic_combo_mismatch: { text: movedStartText, action: "pick_again" },
+  clinic_cancelled_at_start: {
+    text: "此診那天停診，所以沒有開始追蹤。",
+    action: "book_another_day",
   },
   schedule_unavailable: {
     text: "暫時無法驗證醫師排班（院方頁回應異常），請稍後再試。",

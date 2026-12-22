@@ -597,7 +597,7 @@ DRAFT_BODY = {
     "hospital": "ntuh-main",
     "date": "2026-09-27",
     "department_code": "SYN",
-    "clinic_code": "SYN-1",
+    "clinic_code": "01/SYN-1/OPD",
     "session": "afternoon",
     "patient_number": 85,
     "recipient_ids": ["r1"],

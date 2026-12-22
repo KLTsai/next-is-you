@@ -30,6 +30,10 @@ class RefusalCode(StrEnum):
     SCHEDULER_HELD = "scheduler_held"
     VISIT_DATE_PAST = "visit_date_past"
     DOCTOR_NOT_SCHEDULED = "doctor_not_scheduled"
+    # The doctor is on the clinic schedule that day, in another room or session.
+    CLINIC_COMBO_MISMATCH = "clinic_combo_mismatch"
+    # The clinic schedule marks the clinic cancelled (停診, 颱風停診).
+    CLINIC_CANCELLED_AT_START = "clinic_cancelled_at_start"
     SESSION_NOT_OFFERED = "session_not_offered"
     SCHEDULE_UNAVAILABLE = "schedule_unavailable"
     SCHEDULE_READ_UNFINISHED = "schedule_read_unfinished"
@@ -52,6 +56,8 @@ START_REFUSAL_CODES = MappingProxyType(
         RefusalCode.SCHEDULER_HELD: 503,
         RefusalCode.VISIT_DATE_PAST: 409,
         RefusalCode.DOCTOR_NOT_SCHEDULED: 409,
+        RefusalCode.CLINIC_COMBO_MISMATCH: 409,
+        RefusalCode.CLINIC_CANCELLED_AT_START: 409,
         RefusalCode.SESSION_NOT_OFFERED: 409,
         RefusalCode.SCHEDULE_UNAVAILABLE: 503,
         RefusalCode.SCHEDULE_READ_UNFINISHED: 503,

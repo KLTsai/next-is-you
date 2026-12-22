@@ -109,6 +109,9 @@ export class OrganizerApiError extends Error {
   status: number;
   code: string;
   visitDate: string | null;
+  doctor: string | null;
+  room: string | null;
+  session: string | null;
   // Set when Start refuses a day the hospital has not published yet.
   scheduleEnd: string | null;
   releaseTime: string | null;

@@ -51,14 +51,19 @@ OUTCOMES = {
         "99/合成醫師甲/角膜",
         None,
         True,
-        {"error": "doctor_not_scheduled"},
+        {
+            "error": "clinic_combo_mismatch",
+            "doctor": "合成醫師甲",
+            "room": "03",
+            "session": "morning",
+        },
         ("unavailable", "no_observation"),
     ),
     "cancelled": (
         "07/合成醫師丙/教學門診",
         None,
         True,
-        {"error": "doctor_not_scheduled"},
+        {"error": "clinic_cancelled_at_start"},
         ("unavailable", "no_observation"),
     ),
     "not_yet_published": (
@@ -118,11 +123,9 @@ def _every_clinic_cancelled(read: ScheduleRead) -> ScheduleRead:
 
 
 @pytest.mark.asyncio
-async def test_start_says_not_scheduled_when_the_hospital_cancelled_every_clinic() -> (
-    None
-):
-    """#98 behavior change: a fully cancelled day is "not scheduled", not
-    "schedule unavailable", so the organizer is not told to retry (fixture/mock)."""
+async def test_start_says_cancelled_when_the_hospital_cancelled_every_clinic() -> None:
+    """A fully cancelled day is "cancelled" (#149), not "schedule unavailable",
+    so the organizer is not told to retry (fixture/mock)."""
     source = FakeSource(schedule=_every_clinic_cancelled(SCHEDULE_FIXTURE))
     database, gate = await gate_with_visit(source)
     await seed_ntuh_at(
@@ -136,7 +139,7 @@ async def test_start_says_not_scheduled_when_the_hospital_cancelled_every_clinic
 
     result = await gate.start_visit("v", preflight_now().isoformat())
 
-    assert result == {"error": "doctor_not_scheduled"}
+    assert result == {"error": "clinic_cancelled_at_start"}
     # Start leaves the stored source-read status as it was (#394).
     assert counts(database, "v")[:2] == ("unavailable", "no_observation")
     events = database.connection.execute("SELECT COUNT(*) FROM outbound_events")

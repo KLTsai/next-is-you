@@ -99,10 +99,15 @@ test("a code with as many non-empty parts as labels shows the labelled read", ()
   assert.equal(html, '系統讀到：診間 <b>12</b>｜診別 <b>34</b> <span class="ok">✓</span>');
 });
 
-test("too few or too many parts show the format hint built from the labels", () => {
+test("too few parts show the format hint built from the labels", () => {
   const hint = { cls: "warn", html: "格式通常為「診間/診別」，請對照院方進度頁。" };
   assert.deepEqual(clinicCodePreview(LABELS, "12"), hint);
-  assert.deepEqual(clinicCodePreview(LABELS, "12/34/56"), hint);
+});
+
+test("the last part keeps any further slashes", () => {
+  const { cls, html } = clinicCodePreview(LABELS, "12/風濕病 / 關節炎");
+  assert.equal(cls, "");
+  assert.equal(html, '系統讀到：診間 <b>12</b>｜診別 <b>風濕病 / 關節炎</b> <span class="ok">✓</span>');
 });
 
 test("an empty part shows the format hint", () => {

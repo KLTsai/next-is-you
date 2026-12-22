@@ -39,7 +39,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # Texts kept while no backend code reaches them. Each entry names the issue
 # that removes it: either the code becomes real or the text goes.
-KNOWN_UNREACHED_TEXTS = {"clinic_combo_mismatch"}  # #149 makes it real.
+KNOWN_UNREACHED_TEXTS: set[str] = set()
 
 
 def frontend_text_codes() -> set[str]:

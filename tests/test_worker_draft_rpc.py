@@ -129,7 +129,7 @@ def test_wrangler_draft_save_crosses_real_worker_durable_object_binding(tmp_path
             "hospital": "ntuh-main",
             "date": "2099-09-29",
             "department_code": "SYN",
-            "clinic_code": "SYN-1",
+            "clinic_code": "01/SYN-1/OPD",
             "session": "morning",
             "patient_number": 85,
             "recipient_ids": ["niy024-local-recipient"],
@@ -145,7 +145,7 @@ def test_wrangler_draft_save_crosses_real_worker_durable_object_binding(tmp_path
         edited = {
             **draft,
             "date": "2099-09-30",
-            "clinic_code": "SYN-2",
+            "clinic_code": "01/SYN-2/OPD",
             "session": "evening",
             "patient_number": 86,
         }
@@ -167,7 +167,7 @@ def test_wrangler_draft_save_crosses_real_worker_durable_object_binding(tmp_path
         )
         assert (saved["date"], saved["clinic_code"], saved["session"]) == (
             "2099-09-30",
-            "SYN-2",
+            "01/SYN-2/OPD",
             "evening",
         )
 
@@ -267,7 +267,7 @@ def test_wrangler_recipient_removal_crosses_real_worker_durable_object_binding(
                 "hospital": "ntuh-main",
                 "date": "2099-09-29",
                 "department_code": "SYN",
-                "clinic_code": "SYN-1",
+                "clinic_code": "01/SYN-1/OPD",
                 "session": "morning",
                 "patient_number": 85,
                 "recipient_ids": ["r1", "r2"],

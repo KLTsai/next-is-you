@@ -45,6 +45,7 @@ from next_is_you.hospital_registry import (
     RegistryHospitalReader,
     capability_of,
     clinic_name,
+    doctor_of,
     forget_other_days,
     require_registered,
 )
@@ -608,11 +609,17 @@ class SystemSendGate(_DurableObjectBase):
         if match.kind is MatchKind.SESSION_NOT_OFFERED:
             # The stored draft stays exactly as it is.
             return {"error": RefusalCode.SESSION_NOT_OFFERED}
-        if match.kind in (
-            MatchKind.NOT_SCHEDULED,
-            MatchKind.MOVED,
-            MatchKind.CANCELLED,
-        ):
+        if match.kind is MatchKind.CANCELLED:
+            return {"error": RefusalCode.CLINIC_CANCELLED_AT_START}
+        if match.kind is MatchKind.MOVED and match.moved_to is not None:
+            # A moved answer comes only from a clinic code the reader parsed.
+            return {
+                "error": RefusalCode.CLINIC_COMBO_MISMATCH,
+                "doctor": doctor_of(hospital_enum, clinic_code) or "",
+                "room": match.moved_to.room,
+                "session": str(match.moved_to.session),
+            }
+        if match.kind in (MatchKind.NOT_SCHEDULED, MatchKind.MOVED):
             return {"error": RefusalCode.DOCTOR_NOT_SCHEDULED}
         if match.kind is MatchKind.NOT_APPLICABLE:
             # Start has no schedule to consult for this hospital, so it cannot

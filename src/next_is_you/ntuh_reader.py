@@ -255,6 +255,15 @@ def clinic_room_label(clinic_code: str) -> str | None:
     return f"{room}診" if room else None
 
 
+def clinic_picker_name(clinic_code: str) -> str | None:
+    """The room and doctor as the clinic picker joins them, from `room/doctor/type`.
+
+    The session is left out: the organizer's page names it separately.
+    """
+    key = parse_clinic_key(clinic_code)
+    return clinic_label(key.room, key.doctor, "") if key else None
+
+
 def selector_page_url() -> str:
     """The page whose GET carries the anti-forgery token and the session cookies."""
     return f"{SELECTOR_PATH}?{urlencode({'vHospCode': BRANCH_CODE})}"

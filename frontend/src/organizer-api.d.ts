@@ -82,6 +82,9 @@ export interface OrganizerVisit {
   department_code: string;
   // Null while the clinic is still to be chosen.
   clinic_code: string | null;
+  // The clinic as the picker named it, the session aside; the code as stored
+  // when it cannot be split that way.
+  clinic_name?: string | null;
   session: "morning" | "afternoon" | "evening";
   state: VisitState;
   end_reason?: EndReason | null;

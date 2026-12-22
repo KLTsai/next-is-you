@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from next_is_you.attention_reasons import AttentionReason
+from next_is_you.hospital_registry import picker_clinic_name
 from next_is_you.progress_links import progress_link
 
 
@@ -33,6 +34,9 @@ def organizer_visit_view(
                 "clinic_code": None
                 if row["clinic_code"] is None
                 else str(row["clinic_code"]),
+                "clinic_name": None
+                if row["clinic_code"] is None
+                else picker_clinic_name(str(row["hospital"]), str(row["clinic_code"])),
                 "session": str(row["clinic_session"]),
                 "state": state,
                 "end_reason": row["end_reason"],

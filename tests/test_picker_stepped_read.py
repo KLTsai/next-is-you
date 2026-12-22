@@ -247,17 +247,18 @@ async def test_the_picker_joins_an_alarm_driven_read_older_than_starts_30_second
 
 
 @pytest.mark.asyncio
-async def test_start_takes_over_a_stored_page_only_within_30_seconds_of_its_fetch():
-    for age, requests in ((timedelta(seconds=30), 1), (timedelta(seconds=31), 2)):
-        harness = await SteppedStartHarness.with_draft()
-        await step(harness)  # the picker's store step
-        worker = harness.namespace.worker
-        harness.clock.now += timedelta(seconds=20)
-        await step(harness)  # one scan step keeps the read alive
-        harness.clock.now += age - timedelta(seconds=20)
+@pytest.mark.parametrize(
+    "age, requests", [(timedelta(seconds=30), 1), (timedelta(seconds=31), 2)]
+)
+async def test_start_takes_over_a_stored_page_only_within_30_seconds_of_its_fetch(
+    age, requests
+):
+    harness = await SteppedStartHarness.with_draft()
+    await step(harness)  # the picker's store step
+    harness.clock.now += timedelta(seconds=20)
+    await step(harness)  # one scan step keeps the read alive
+    harness.clock.now += age - timedelta(seconds=20)
 
-        await worker.advance_rpc(
-            '{"hospital":"ntuh-main","department_code":"OPH","may_fetch":true}'
-        )
+    await harness.step()  # Start's step
 
-        assert schedule_requests(harness) == requests, age
+    assert schedule_requests(harness) == requests

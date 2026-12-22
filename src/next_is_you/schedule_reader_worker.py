@@ -135,12 +135,13 @@ class ClinicScheduleReader(_DurableObjectBase):
         scanner = self._scanner()
         scanner.expire(at)
         fetched_at = scanner.complete_fetched_at()
-        # The picker's window holds for a finished read and for one still being
-        # scanned; Start's bounds are its own.
-        oldest_done = wire.picker_oldest(at) if picker else at - wire.START_FRESHNESS
-        oldest_joined = (
-            wire.picker_oldest(at) if picker else at - wire.START_TAKES_OVER_WITHIN
-        )
+        # The picker has one window, for a finished read and for one still being
+        # scanned. Start has two bounds of its own.
+        if picker:
+            oldest_done = oldest_joined = wire.picker_oldest(at)
+        else:
+            oldest_done = at - wire.START_FRESHNESS
+            oldest_joined = at - wire.START_TAKES_OVER_WITHIN
         if fetched_at is not None and fetched_at >= oldest_done:
             return wire.DONE
         page = self._page_store().stored()

@@ -70,9 +70,7 @@ def state(
     stored: tuple[tuple[str, str, str], ...] = (),
     own: NumberState | None = None,
 ) -> ReminderState:
-    return ReminderState(
-        remembered(unusable, own), StoredReminders.from_rows(stored)
-    )
+    return ReminderState(remembered(unusable, own), StoredReminders.from_rows(stored))
 
 
 def remembered(unusable: int, own: NumberState | None) -> ReminderMemory:

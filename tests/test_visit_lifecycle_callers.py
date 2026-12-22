@@ -204,6 +204,33 @@ async def test_removing_from_an_unknown_visit_answers_visit_not_found() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    ("from_rpc", "status", "body"),
+    [
+        ("done", 204, b""),
+        ("not_allowed", 409, b'{"error":{"code":"visit_action_not_allowed"}}'),
+        ("visit_not_found", 404, b'{"error":{"code":"visit_not_found"}}'),
+    ],
+)
+async def test_the_removal_route_answers_an_outcome_delivered_as_a_plain_string(
+    from_rpc: str, status: int, body: bytes
+) -> None:
+    """The Durable Object RPC hands the Worker a `str`, not the gate's enum (#453)."""
+
+    class GateAcrossRpc:
+        async def remove_visit_recipient(
+            self, visit_id: str, recipient_id: str, now: str
+        ) -> str:
+            return from_rpc
+
+    http, headers = await organizer(LocalD1(), GateAcrossRpc())
+
+    answer = await http.delete(REMOVAL, headers=headers)
+
+    assert (answer.status_code, answer.content) == (status, body)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     ("method", "path"),
     [
         ("POST", "/api/visits/v1/stop"),

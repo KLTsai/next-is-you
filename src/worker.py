@@ -1101,11 +1101,15 @@ _REMOVAL_REFUSALS = MappingProxyType(
 )
 
 
-def _removal_answer(outcome: RecipientRemoval) -> Response:
-    """What the removal route answers for the send gate's outcome."""
-    if outcome is RecipientRemoval.DONE:
+def _removal_answer(outcome: str) -> Response:
+    """What the removal route answers for the send gate's outcome.
+
+    The Durable Object RPC delivers the gate's `RecipientRemoval` as a plain `str`.
+    """
+    removal = RecipientRemoval(outcome)
+    if removal is RecipientRemoval.DONE:
         return Response(status_code=204)
-    return api_error(_REMOVAL_REFUSALS[outcome])
+    return api_error(_REMOVAL_REFUSALS[removal])
 
 
 def _binding(env: Any, name: str) -> str:

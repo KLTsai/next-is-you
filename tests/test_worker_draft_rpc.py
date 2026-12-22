@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+from contextlib import contextmanager
 from http.cookies import SimpleCookie
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -30,7 +31,9 @@ def _request(url: str, *, method: str = "GET", body=None, headers=None):
         return error.code, error.read(), error.headers
 
 
-def test_wrangler_draft_save_crosses_real_worker_durable_object_binding(tmp_path):
+@contextmanager
+def _local_test_worker(tmp_path, *recipient_ids):
+    """A real Worker over an empty local D1 holding these consented recipients."""
     assets = tmp_path / "assets"
     assets.mkdir()
     (assets / "index.html").write_text("<!doctype html>", encoding="utf-8")
@@ -61,55 +64,67 @@ def test_wrangler_draft_save_crosses_real_worker_durable_object_binding(tmp_path
     )
     assert migrations.returncode == 0, migrations.stdout + migrations.stderr
 
-    seed_recipient = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pywrangler",
-            "d1",
-            "execute",
-            "next-is-you-niy006-local-test",
-            "--local",
-            "--config",
-            str(WRANGLER_CONFIG),
-            "--persist-to",
-            str(persist),
-            "--command",
-            "INSERT INTO recipients (id, line_subject, display_name, consented_at, friendship_checked_at, created_at) VALUES ('niy024-local-recipient', 'niy024-local-subject', 'Synthetic recipient', '2026-09-29T00:00:00Z', '2026-09-29T00:00:00Z', '2026-09-29T00:00:00Z')",
-        ],
-        cwd=ROOT,
-        env=environment,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert seed_recipient.returncode == 0, seed_recipient.stdout + seed_recipient.stderr
+    for recipient_id in recipient_ids:
+        seed_recipient = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pywrangler",
+                "d1",
+                "execute",
+                "next-is-you-niy006-local-test",
+                "--local",
+                "--config",
+                str(WRANGLER_CONFIG),
+                "--persist-to",
+                str(persist),
+                "--command",
+                f"INSERT INTO recipients (id, line_subject, display_name, consented_at, friendship_checked_at, created_at) VALUES ('{recipient_id}', '{recipient_id}-subject', 'Synthetic recipient', '2026-09-29T00:00:00Z', '2026-09-29T00:00:00Z', '2026-09-29T00:00:00Z')",
+            ],
+            cwd=ROOT,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert seed_recipient.returncode == 0, (
+            seed_recipient.stdout + seed_recipient.stderr
+        )
 
     with local_worker(
         wrangler_dev(WRANGLER_CONFIG, persist, "--assets", str(assets)),
         env=environment,
     ) as base_url:
+        yield base_url
+
+
+def _organizer_headers(base_url):
+    status, _, login_headers = _request(
+        base_url + "/__niy006_test/organizer-session",
+        method="POST",
+        body={},
+        headers={"content-type": "application/json"},
+    )
+    assert status == 200
+    cookies = SimpleCookie()
+    for set_cookie in login_headers.get_all("Set-Cookie", []):
+        cookies.load(set_cookie)
+    session = cookies["__Host-ny_session"].value
+    csrf = cookies["__Host-ny_csrf"].value
+    return {
+        "cookie": f"__Host-ny_session={session}; __Host-ny_csrf={csrf}",
+        "x-csrf-token": csrf,
+        "content-type": "application/json",
+    }
+
+
+def test_wrangler_draft_save_crosses_real_worker_durable_object_binding(tmp_path):
+    with _local_test_worker(tmp_path, "niy024-local-recipient") as base_url:
         status, body, _ = _request(base_url + "/api/healthz")
         assert status == 200
         assert json.loads(body) == {"status": "ok", "mode": "local-test"}
 
-        status, _, login_headers = _request(
-            base_url + "/__niy006_test/organizer-session",
-            method="POST",
-            body={},
-            headers={"content-type": "application/json"},
-        )
-        assert status == 200
-        cookies = SimpleCookie()
-        for set_cookie in login_headers.get_all("Set-Cookie", []):
-            cookies.load(set_cookie)
-        session = cookies["__Host-ny_session"].value
-        csrf = cookies["__Host-ny_csrf"].value
-        authorized = {
-            "cookie": f"__Host-ny_session={session}; __Host-ny_csrf={csrf}",
-            "x-csrf-token": csrf,
-            "content-type": "application/json",
-        }
+        authorized = _organizer_headers(base_url)
         draft = {
             "hospital": "ntuh-main",
             "date": "2099-09-29",
@@ -174,7 +189,7 @@ def test_wrangler_draft_save_crosses_real_worker_durable_object_binding(tmp_path
             ("unauthorized", {}, draft, 401, None),
             (
                 "invalid-csrf",
-                {"cookie": f"__Host-ny_session={session}; __Host-ny_csrf={csrf}"},
+                {"cookie": authorized["cookie"]},
                 draft,
                 403,
                 None,
@@ -238,3 +253,54 @@ def test_wrangler_draft_save_crosses_real_worker_durable_object_binding(tmp_path
         assert test_control(
             "observation", {**observation, "progress": {"numbers": [[85, "gone"]]}}
         ) == (400, {"configured": False})
+
+
+def test_wrangler_recipient_removal_crosses_real_worker_durable_object_binding(
+    tmp_path,
+):
+    with _local_test_worker(tmp_path, "r1", "r2") as base_url:
+        authorized = _organizer_headers(base_url)
+        status, body, _ = _request(
+            base_url + "/api/organizer/visits",
+            method="POST",
+            body={
+                "hospital": "ntuh-main",
+                "date": "2099-09-29",
+                "department_code": "SYN",
+                "clinic_code": "SYN-1",
+                "session": "morning",
+                "patient_number": 85,
+                "recipient_ids": ["r1", "r2"],
+            },
+            headers=authorized,
+        )
+        assert status == 201, body.decode()
+        visit_url = base_url + f"/api/organizer/visits/{json.loads(body)['id']}"
+        status, body, _ = _request(
+            base_url + "/__niy006_test/observation",
+            method="POST",
+            body={"current_number": 82, "trustworthy": True},
+            headers={"content-type": "application/json"},
+        )
+        assert status == 200, body.decode()
+        status, body, _ = _request(
+            visit_url + "/start", method="POST", headers=authorized
+        )
+        assert status == 200, body.decode()
+        assert json.loads(body)["state"] == "active"
+
+        def remove(recipient_id):
+            status, body, _ = _request(
+                visit_url + f"/recipients/{recipient_id}",
+                method="DELETE",
+                headers=authorized,
+            )
+            return status, body
+
+        assert remove("r2") == (204, b"")
+        assert remove("r2") == (204, b"")
+        status, body = remove("r1")
+        assert (status, json.loads(body)) == (
+            409,
+            {"error": {"code": "visit_action_not_allowed"}},
+        )

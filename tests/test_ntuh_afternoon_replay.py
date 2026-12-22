@@ -12,6 +12,7 @@ which the card shows as nothing. Nothing here reaches the hospital.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import parse_qsl
 
@@ -675,10 +676,13 @@ async def test_reader_follows_an_afternoon_clinic_from_before_opening_to_midway(
 async def test_a_visit_for_the_number_being_seen_in_a_check_in_order_clinic_is_told_nothing() -> (
     None
 ):
-    # Replay (ADR 0006, #167): 骨科部 07診 at 13:50 shows light 019 with 報到順序27
-    # and lists 19 as 看診中. The light is the number being seen, not a position
-    # (#249), so a visit for 19 is owed none of (c), (d), (e), and a visit for a
-    # number not checked in is owed (f).
+    # Replay (ADR 0006, #167, #454): 骨科部 07診 at 13:50 shows light 019 with
+    # 報到順序27 and lists 19 as 看診中. The light is the number being seen, not a
+    # position (#249), so a visit for 19 is owed none of (c), (d), (e). One read of
+    # a session cannot show that the position moved, so the reader's values are
+    # given `called_in_session`, which a second read at a higher 報到順序 would set.
+    # The checked-in number 15 is then owed its position reminder on the same
+    # read. A number not checked in is owed (f).
     taipei = timezone(timedelta(hours=8))
     clinic = ClinicScope(
         "ntuh-main",
@@ -696,19 +700,27 @@ async def test_a_visit_for_the_number_being_seen_in_a_check_in_order_clinic_is_t
     read = await r.observe_for_start(clinic, at)
     assert isinstance(read, ReadSkipped)
     assert read.progress is not None and read.progress.check_in_order is True
+    moved = ReadSkipped(
+        "check_in_order", progress=replace(read.progress, called_in_session=True)
+    )
 
     def decide(patient: int):
         return decide_reminders(
             expected_scope=clinic,
             clinic="骨科部 07診",
             patient_number=patient,
-            read=judged_read(read, clinic, at),
+            read=judged_read(moved, clinic, at),
             recipients=("family-a",),
             state=ReminderState(ReminderMemory(), StoredReminders.from_rows(())),
         )
 
     seen = decide(19)
     assert seen is not None and seen.reminders == ()
+    waiting = decide(15)
+    assert waiting is not None
+    assert [item.kind for item in waiting.reminders if not item.skipped] == [
+        "almost_turn"
+    ]
     not_yet = decide(21)
     assert not_yet is not None
     assert [(item.kind, item.skipped) for item in not_yet.reminders] == [

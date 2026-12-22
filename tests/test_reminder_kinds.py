@@ -371,3 +371,39 @@ def test_migration_0010_keeps_every_seeded_row_and_visit_reason():
     )
     assert rows() == before
     assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shown", ["checked_in", "in_consultation"])
+async def test_a_number_once_shown_checked_in_is_never_told_to_check_in(shown):
+    """#454: check-in order, the number seen and then gone from the list."""
+    database = LocalD1()
+    gate = make_gate(database)
+    await seed(gate)
+    repository = VisitRepository(CloudflareD1Store(database))
+
+    async def read(minute: int, numbers: list) -> dict:
+        assert await gate.set_test_observation(
+            19,
+            progress={
+                "check_in_order": True,
+                "check_in_position": 20,
+                "called_in_session": True,
+                "numbers": numbers,
+            },
+        )
+        return await tick(gate, f"2026-09-27T13:{minute:02d}:00Z")
+
+    await read(0, [[85, shown, 20]])
+    if shown == "checked_in":
+        await read(2, [[85, "in_consultation", 20]])
+    told = await outcomes(repository)
+    # The page leaves the number out, shows it not checked in again, and leaves
+    # it out once more.
+    absent = [[7, "checked_in", 30]]
+    later = [absent, absent, [[85, "not_checked_in", None]], absent]
+    results = [await read(4 + 2 * index, page) for index, page in enumerate(later)]
+
+    assert [result["requests_started"] for result in results] == [0, 0, 0, 0]
+    assert await outcomes(repository) == told
+    assert "check_in_order" not in told

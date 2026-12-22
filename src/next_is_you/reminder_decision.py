@@ -13,7 +13,7 @@ Notices to an organizer are not reminders: they do not count toward the cap.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable, Iterable, Mapping, Sequence
 
 from next_is_you.domain import ClinicScope, NumberState, QueueObservation
@@ -123,6 +123,9 @@ class ReminderMemory:
     # The patient's own status on the latest read whose page listed numbers: None
     # before any, and when that read did not list the patient's number.
     own_status: NumberState | None = None
+    # A read of this visit has shown the number checked in or being seen. Once
+    # true it stays true, and (f) is never owed again (#454).
+    checked_in_shown: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,6 +193,24 @@ class ReminderDecision:
     cap_blocked: tuple[str, ...] = ()
 
 
+CHECKED_IN_STATES = ("checked_in", BEING_SEEN_STATE)
+
+
+def next_memory_after(
+    previous: ReminderMemory,
+    page: QueueObservation | None,
+    patient_number: int,
+    unusable_reads: int = 0,
+) -> ReminderMemory:
+    """What the visit remembers after a read that carried `page`, or none."""
+    own = own_status_after(page, patient_number, previous.own_status)
+    return ReminderMemory(
+        unusable_reads,
+        own,
+        previous.checked_in_shown or own in CHECKED_IN_STATES,
+    )
+
+
 def session_highest_called(observation: QueueObservation | None) -> int | None:
     """The highest called to show the organizer, or None when this read has none.
 
@@ -202,17 +223,14 @@ def session_highest_called(observation: QueueObservation | None) -> int | None:
 
 
 def after_page_understood(
-    progress: QueueObservation | None, own_status: NumberState | None
+    progress: QueueObservation | None, memory: ReminderMemory
 ) -> ReminderDecision:
     """A page was read and understood but names no number: nothing is owed.
 
     It ends a run of unusable reads. `progress` is the page's facts, whose highest
-    called is kept for the organizer. `own_status` is what the reminder memory
-    then holds of the patient's own status.
+    called is kept for the organizer. `memory` is what the visit then remembers.
     """
-    return ReminderDecision(
-        (), ReminderMemory(0, own_status), session_highest_called(progress)
-    )
+    return ReminderDecision((), memory, session_highest_called(progress))
 
 
 def after_start_read(
@@ -221,7 +239,7 @@ def after_start_read(
     """A visit starts on a usable read: nothing is owed and the unusable run ends."""
     return ReminderDecision(
         (),
-        ReminderMemory(0, own_status_after(observation, patient_number, None)),
+        next_memory_after(ReminderMemory(), observation, patient_number),
         session_highest_called(observation),
     )
 
@@ -277,7 +295,8 @@ def decide_reminders(
     not list owes nothing, and neither does a checked-in number being seen.
 
     Every read whose page lists numbers, usable or not and skipped ones too, sets
-    the patient's own status in the returned memory.
+    the patient's own status in the returned memory. A status of checked in or
+    being seen is also remembered for the rest of the visit.
 
     The unavailable message is owed once, to each recipient, on the third unusable
     read in a row. Reminders for the same recipient stop at ``REMINDER_CAP``.
@@ -288,11 +307,11 @@ def decide_reminders(
         if read.page is not None and read.page.scope == expected_scope
         else None
     )
-    own_status = own_status_after(own_page, patient_number, state.memory.own_status)
+    next_memory = next_memory_after(state.memory, own_page, patient_number)
     if read.skip_reason is not None:
         if read.page is None:
             return None
-        understood = after_page_understood(read.page, own_status)
+        understood = after_page_understood(read.page, next_memory)
         if own_page is None or not own_page.check_in_order:
             return understood
         return _check_in_order_reminders(
@@ -314,7 +333,7 @@ def decide_reminders(
     usable = reads_current_number(observation, expected_scope)
     if not usable:
         failures = memory.unusable_reads + 1
-        next_memory = ReminderMemory(failures, own_status)
+        next_memory = replace(next_memory, unusable_reads=failures)
         if failures != UNAVAILABLE_FAILURE_THRESHOLD:
             return ReminderDecision((), next_memory)
         owed: list[Reminder] = []
@@ -329,7 +348,6 @@ def decide_reminders(
         return ReminderDecision(tuple(owed), next_memory, None, tuple(blocked))
 
     assert observation is not None
-    next_memory = ReminderMemory(0, own_status)
     highest_shown = session_highest_called(observation)
     ahead = _people_ahead(observation, patient_number)
     due = _due(
@@ -409,22 +427,21 @@ def _check_in_order_reminders(
     """What a check-in-order clinic's skipped read owes (#167).
 
     Before check-in the patient is owed (f) once, from the session's published
-    start: the page need not show a call. After check-in (c), (d) and (e) follow
-    the people ahead, 報到N minus the clinic's current 報到順序, once the position
-    has moved in this session (`called_in_session`), which is never so when the
-    reader cannot tell. A 敬老號 read shows no 報到順序, so the last known one,
-    which the reader keeps in clinic memory, stands. A number being seen is owed
-    none of them, and nothing is owed to a page read before the published start. The decision keeps the memory `understood` already worked out.
+    start: the page need not show a call. Once any read of the visit has shown the
+    number checked in or being seen, (f) is never owed (#454). After check-in (c),
+    (d) and (e) follow the people ahead, 報到N minus the clinic's current 報到順序,
+    once the position has moved in this session (`called_in_session`), which is
+    never so when the reader cannot tell. A 敬老號 read shows no 報到順序, so the
+    last known one, which the reader keeps in clinic memory, stands. A number
+    being seen is owed none of them, and nothing is owed to a page read before the
+    published start. The decision keeps the memory `understood` already worked out.
     """
     if page.before_published_start:
         return understood
     own = own_status_after(page, patient_number, None)
-    previous = state.memory.own_status
-    if own is None and previous in ("checked_in", "in_consultation"):
-        # A card or a page that does not list the number says nothing against a
-        # check-in an earlier read showed.
-        return understood
-    if own not in ("checked_in", "in_consultation"):
+    if own not in CHECKED_IN_STATES:
+        if understood.memory.checked_in_shown:
+            return understood
         due, ahead, position = [CHECK_IN_ORDER], None, None
     elif page.called_in_session is True:
         position = (
@@ -529,6 +546,5 @@ def _people_ahead(observation: QueueObservation, patient_number: int) -> int | N
     return sum(
         1
         for item in observation.numbers
-        if item.number < patient_number
-        and item.state in ("checked_in", "in_consultation")
+        if item.number < patient_number and item.state in CHECKED_IN_STATES
     )

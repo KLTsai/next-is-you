@@ -453,6 +453,89 @@ async def test_a_number_called_past_warns_only_when_it_never_appeared(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("frozen_highest", "numbers"),
+    [
+        pytest.param(80, ((28, "not_checked_in"),), id="passed"),
+        pytest.param(22, ((28, "not_checked_in"),), id="check-in-soon"),
+        pytest.param(80, ((29, "checked_in"),), id="never-seen"),
+    ],
+)
+async def test_a_frozen_highest_called_still_shown_after_a_call_is_not_used(
+    frozen_highest, numbers
+):
+    frozen = progress(current=22, highest=frozen_highest, numbers=numbers)
+    source = TwoPageSource(BLANK_LIST, frozen)
+    database, gate = await running_visit(source)
+    await tick_at(gate, 13, 30)
+    # The light starts over, which is a call, before 已叫最大號 does.
+    source.detail = progress(current=1, highest=frozen_highest, numbers=numbers)
+    await tick_at(gate, 13, 32)
+    # A value that disappears and comes back is still the frozen one.
+    source.detail = progress(current=1, numbers=numbers)
+    await tick_at(gate, 13, 34)
+    source.detail = progress(current=2, highest=frozen_highest, numbers=numbers)
+    await tick_at(gate, 13, 36)
+    assert await kinds(gate) == []
+    assert stored_number(database) is None
+
+
+@pytest.mark.asyncio
+async def test_a_highest_called_that_changed_may_reach_the_frozen_number_again():
+    numbers = ((28, "not_checked_in"),)
+    source = TwoPageSource(BLANK_LIST, progress(current=22, highest=22))
+    database, gate = await running_visit(source)
+    await tick_at(gate, 13, 30)
+    source.detail = progress(current=1, highest=1, numbers=numbers)
+    await tick_at(gate, 13, 32)
+    assert await kinds(gate) == []
+    source.detail = progress(current=22, highest=22, numbers=numbers)
+    await tick_at(gate, 13, 34)
+    assert await kinds(gate) == ["check_in_soon"]
+    assert stored_number(database) == 22
+
+
+@pytest.mark.asyncio
+async def test_a_frozen_check_in_position_owes_nothing_until_it_has_changed():
+    numbers = ((28, "checked_in", 5),)
+
+    def page(current, position):
+        return progress(
+            current=current,
+            check_in_order=True,
+            check_in_position=position,
+            numbers=numbers,
+        )
+
+    source = TwoPageSource(BLANK_LIST, page(22, 3))
+    database, gate = await running_visit(source)
+    await tick_at(gate, 13, 30)
+    # The light moves, which is a call, while the page still shows 報到順序3.
+    source.detail = page(26, 3)
+    await tick_at(gate, 13, 32)
+    assert await kinds(gate) == []
+    source.detail = page(27, 1)
+    await tick_at(gate, 13, 34)
+    assert sorted(await kinds(gate)) == ["almost_turn", "checked_in", "getting_close"]
+
+
+@pytest.mark.asyncio
+async def test_a_check_in_position_that_changed_may_reach_the_frozen_one_again():
+    source = TwoPageSource(
+        BLANK_LIST, progress(current=22, check_in_order=True, check_in_position=3)
+    )
+    r = reader(source)
+    await r.observe(scope(), taipei(13, 0))
+    for minute, position in ((2, 1), (4, 3)):
+        source.detail = progress(
+            current=26, check_in_order=True, check_in_position=position
+        )
+        result = await r.observe(scope(), taipei(13, minute))
+        assert result.progress.check_in_position == position
+        assert result.progress.last_check_in_position == position
+
+
+@pytest.mark.asyncio
 async def test_a_number_on_the_list_card_says_the_clinic_has_called_only_without_a_page():
     # A read that starts mid-session has no frozen baseline to compare with, and
     # while the card's page can be read, only a change on that page is a call.

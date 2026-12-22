@@ -134,8 +134,10 @@ class QueueObservation:
     # booked one. The visit keeps running and the organizer decides.
     substitute_doctor: bool = False
     # Progress fields (ADR 0003): each is present only when the source states it
-    # outright, and a hospital that does not show one leaves it empty. Only
-    # `called_in_session` compares what the source showed at different times.
+    # outright, and a hospital that does not show one leaves it empty.
+    # `called_in_session` compares what the source showed at different times. Once
+    # it is True, `highest_called_number` and `check_in_position` leave out a value
+    # the reader knows was left from an earlier session.
     # A reader fills `highest_called_number` through `proven_highest_called`,
     # never straight from a source's label.
     current_flag: CallKind | None = None

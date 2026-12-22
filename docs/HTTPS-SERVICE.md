@@ -692,7 +692,8 @@ console.log(hold.status); // 204; otherwise stop and investigate
 console.log(await (await fetch('/api/organizer/scheduler/status')).json());
 // held: true, live: false, recovery_hold: true,
 // hospital_reader_available: false, line_unavailable_reason: "not_live",
-// captain_unavailable_reason: null
+// captain_unavailable_reason: null,
+// last_tick_at: "2026-10-27T03:05:00+00:00" (the last tick that ran to its end)
 ```
 
 `last_tick_at` in the same answer is the tick time of the last scheduler tick

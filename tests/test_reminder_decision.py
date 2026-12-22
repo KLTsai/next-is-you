@@ -71,8 +71,13 @@ def state(
     own: NumberState | None = None,
 ) -> ReminderState:
     return ReminderState(
-        ReminderMemory(unusable, own), StoredReminders.from_rows(stored)
+        remembered(unusable, own), StoredReminders.from_rows(stored)
     )
+
+
+def remembered(unusable: int, own: NumberState | None) -> ReminderMemory:
+    """The memory of a visit whose only listing read showed `own`."""
+    return ReminderMemory(unusable, own, own in ("checked_in", "in_consultation"))
 
 
 CLINIC = "台大內科 07診"
@@ -403,11 +408,11 @@ def test_a_highest_called_from_the_frozen_state_is_not_shown(scope):
     stale = replace(observation(scope, 85, highest=27), called_in_session=False)
 
     assert decide(scope, stale, current=state()).highest_called is None
-    assert after_page_understood(stale, None).highest_called is None
+    assert after_page_understood(stale, ReminderMemory()).highest_called is None
 
 
 def test_an_understood_page_without_a_number_ends_the_unusable_run():
-    decision = after_page_understood(None, None)
+    decision = after_page_understood(None, ReminderMemory())
 
     assert decision.reminders == ()
     assert decision.memory == ReminderMemory(0)
@@ -417,7 +422,7 @@ def test_an_understood_page_without_a_number_ends_the_unusable_run():
 def test_an_understood_page_keeps_its_highest_called_for_the_organizer(scope):
     page = observation(scope, 85, highest=27)
 
-    assert after_page_understood(page, None).highest_called == 27
+    assert after_page_understood(page, ReminderMemory()).highest_called == 27
 
 
 def test_a_start_read_ends_the_unusable_run(scope):
@@ -435,7 +440,7 @@ def test_a_skipped_read_with_a_page_ends_a_run_of_unusable_reads(scope):
         ReadSkipped("blank_after_call", progress=page),
         current=state(unusable=2),
     )
-    assert decision == after_page_understood(page, None)
+    assert decision == after_page_understood(page, ReminderMemory())
     assert decision.memory == ReminderMemory(0)
     assert decision.highest_called == 27
 
@@ -652,7 +657,7 @@ def test_the_cap_of_8_stops_the_not_checked_in_messages_too(scope):
 def test_a_read_that_lists_the_number_remembers_its_status(scope, own):
     decision = decide35(scope, not_checked_in(scope, None, own=own))
 
-    assert decision.memory == ReminderMemory(0, own)
+    assert decision.memory == remembered(0, own)
 
 
 def test_a_read_that_lists_numbers_without_the_patients_forgets_the_status(scope):
@@ -678,7 +683,7 @@ def test_an_unusable_read_that_lists_numbers_still_records_the_status(scope):
 
     decision = decide35(scope, read, current=state(unusable=1, own="not_checked_in"))
 
-    assert decision.memory == ReminderMemory(2, "in_consultation")
+    assert decision.memory == remembered(2, "in_consultation")
 
 
 def test_an_unusable_read_of_another_clinic_keeps_the_status(scope):
@@ -855,7 +860,7 @@ def test_a_check_in_order_clinic_whose_position_never_moved_sends_nothing(scope)
     page = check_in_order_page(scope, 22, called=None)
     decision = decide(scope, waiting(scope, page, "clinic_not_started"))
     assert decision.reminders == ()
-    assert decision.memory == ReminderMemory(0, "checked_in")
+    assert decision.memory == remembered(0, "checked_in")
 
 
 def test_a_number_being_seen_in_a_check_in_order_clinic_sends_none(scope):
@@ -899,6 +904,18 @@ def test_a_number_remembered_as_checked_in_is_not_told_to_check_in_by_a_list_car
         current=state(own="checked_in"),
     )
     assert decision.reminders == ()
+
+
+def test_a_check_in_is_remembered_after_reads_that_leave_the_number_out(scope):
+    seen = check_in_order_page(scope, 27, own="in_consultation", position=27)
+    absent = check_in_order_page(scope, numbers=(NumberStatus(7, "checked_in", 3),))
+    memory = state()
+    for page in (seen, absent, absent, absent):
+        decision = decide(scope, waiting(scope, page), current=memory)
+        assert decision.reminders == ()
+        memory = ReminderState(decision.memory, memory.stored)
+
+    assert memory.memory == ReminderMemory(0, None, checked_in_shown=True)
 
 
 def test_nothing_is_sent_before_the_sessions_published_start(scope):

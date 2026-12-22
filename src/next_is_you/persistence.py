@@ -403,7 +403,7 @@ class VisitRepository:
             f"""SELECT id, hospital, visit_date, department_code, clinic_code,
                 clinic_session, doctor_code, room_code, patient_number, state,
                 roster_frozen, consecutive_unusable_reads, previous_own_status,
-                near_last_current_number, latest_observed_at, started_at,
+                checked_in_shown, near_last_current_number, latest_observed_at, started_at,
                 end_reason, ended_at, delete_after
             FROM visits WHERE state != '{visit_lifecycle.DRAFT}' ORDER BY id"""
         )
@@ -485,7 +485,8 @@ class VisitRepository:
         memory_rows, reminder_rows = await self._store.fetch_batch(
             (
                 Statement(
-                    """SELECT consecutive_unusable_reads, previous_own_status
+                    """SELECT consecutive_unusable_reads, previous_own_status,
+                        checked_in_shown
                     FROM visits WHERE id = ?""",
                     (visit_id,),
                 ),
@@ -503,6 +504,7 @@ class VisitRepository:
             ReminderMemory(
                 int(memory_rows[0]["consecutive_unusable_reads"]),
                 memory_rows[0]["previous_own_status"],
+                bool(memory_rows[0]["checked_in_shown"]),
             ),
             StoredReminders.from_rows(
                 (str(row["recipient_id"]), str(row["event_kind"]), str(row["outcome"]))
@@ -610,12 +612,14 @@ class VisitRepository:
             Statement(
                 """UPDATE visits SET consecutive_unusable_reads = ?,
                     previous_own_status = ?,
+                    checked_in_shown = ?,
                     near_last_current_number = COALESCE(?, near_last_current_number),
                     latest_observed_at = ?
                 WHERE id = ? AND state = 'active'""",
                 (
                     decision.memory.unusable_reads,
                     decision.memory.own_status,
+                    int(decision.memory.checked_in_shown),
                     decision.highest_called,
                     iso_utc(observed_at),
                     visit_id,

@@ -675,10 +675,12 @@ async def test_reader_follows_an_afternoon_clinic_from_before_opening_to_midway(
 async def test_a_visit_for_the_number_being_seen_in_a_check_in_order_clinic_is_told_nothing() -> (
     None
 ):
-    # Replay (ADR 0006, #167): 骨科部 07診 at 13:50 shows light 019 with 報到順序27
-    # and lists 19 as 看診中. The light is the number being seen, not a position
-    # (#249), so a visit for 19 is owed none of (c), (d), (e), and a visit for a
-    # number not checked in is owed (f).
+    # Replay (ADR 0006, #167, #454): 骨科部 07診 at 13:50 shows light 019 with
+    # 報到順序27 and lists 19 as 看診中. The light is the number being seen, not a
+    # position (#249), so a visit for 19 is owed none of (c), (d), (e). An earlier
+    # read of the session, the same capture at a lower 報到順序, lets the position
+    # move, so the checked-in number 15 is owed its position reminder on the same
+    # read. A number not checked in is owed (f).
     taipei = timezone(timedelta(hours=8))
     clinic = ClinicScope(
         "ntuh-main",
@@ -687,15 +689,20 @@ async def test_a_visit_for_the_number_being_seen_in_a_check_in_order_clinic_is_t
         "07診/王廷明/普通門診",
         ClinicSession.AFTERNOON,
     )
+    page = capture("detail_orth07_check_in_order_2026-11-25_1350.html")
+    assert page.count("報到順序27") == 1
     source = TwoPageSource(
         capture(list_page("orth", "just_open")),
-        capture("detail_orth07_check_in_order_2026-11-25_1350.html"),
+        page.replace("報到順序27", "報到順序20"),
     )
     r = reader(source)
     at = datetime(2026, 11, 25, 13, 50, tzinfo=taipei)
-    read = await r.observe_for_start(clinic, at)
+    await r.observe_for_start(clinic, datetime(2026, 11, 25, 13, 40, tzinfo=taipei))
+    source.detail = page
+    read = await r.observe(clinic, at)
     assert isinstance(read, ReadSkipped)
     assert read.progress is not None and read.progress.check_in_order is True
+    assert read.progress.called_in_session is True
 
     def decide(patient: int):
         return decide_reminders(
@@ -709,6 +716,11 @@ async def test_a_visit_for_the_number_being_seen_in_a_check_in_order_clinic_is_t
 
     seen = decide(19)
     assert seen is not None and seen.reminders == ()
+    waiting = decide(15)
+    assert waiting is not None
+    assert [item.kind for item in waiting.reminders if not item.skipped] == [
+        "almost_turn"
+    ]
     not_yet = decide(21)
     assert not_yet is not None
     assert [(item.kind, item.skipped) for item in not_yet.reminders] == [

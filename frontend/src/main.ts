@@ -526,7 +526,7 @@ function runningVisitLink(item: OrganizerVisit): string {
 
 // The glossary's words for a draft whose clinic has not been picked yet.
 function clinicName(item: OrganizerVisit): string {
-  return item.clinic_name ?? item.clinic_code ?? "待選門診";
+  return item.clinic_picker_name ?? item.clinic_code ?? "待選門診";
 }
 
 // What was found wrong with a draft, each reason with its next step.

@@ -244,7 +244,7 @@ class FakeBackend:
                     for item in recipient_ids
                 ],
                 **body,
-                "clinic_name": CLINIC_NAME
+                "clinic_picker_name": CLINIC_NAME
                 if body["clinic_code"] == CLINIC
                 else body["clinic_code"],
             }

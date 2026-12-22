@@ -77,7 +77,7 @@ def test_a_row_becomes_the_item_the_organizer_page_reads() -> None:
         "date": "2026-11-27",
         "department_code": "OPH",
         "clinic_code": "11/總醫師/普通門診",
-        "clinic_name": "11 · 總醫師",
+        "clinic_picker_name": "11 · 總醫師",
         "session": "morning",
         "state": "active",
         "end_reason": None,
@@ -140,4 +140,4 @@ def test_a_clinic_is_named_the_way_the_picker_names_it(
 ) -> None:
     (visit,) = organizer_visit_view([a_row(**changes)], {})
 
-    assert visit["clinic_name"] == name
+    assert visit["clinic_picker_name"] == name

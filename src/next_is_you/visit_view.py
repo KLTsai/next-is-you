@@ -23,6 +23,8 @@ def organizer_visit_view(
     for row in rows:
         visit_id = str(row["id"])
         state = str(row["state"])
+        # Null while the clinic is still to be chosen (#150).
+        code = None if row["clinic_code"] is None else str(row["clinic_code"])
         item = grouped.setdefault(
             visit_id,
             {
@@ -30,13 +32,10 @@ def organizer_visit_view(
                 "hospital": str(row["hospital"]),
                 "date": str(row["visit_date"]),
                 "department_code": str(row["department_code"]),
-                # Null while the clinic is still to be chosen (#150).
-                "clinic_code": None
-                if row["clinic_code"] is None
-                else str(row["clinic_code"]),
-                "clinic_name": None
-                if row["clinic_code"] is None
-                else picker_clinic_name(str(row["hospital"]), str(row["clinic_code"])),
+                "clinic_code": code,
+                "clinic_picker_name": None
+                if code is None
+                else picker_clinic_name(str(row["hospital"]), code),
                 "session": str(row["clinic_session"]),
                 "state": state,
                 "end_reason": row["end_reason"],

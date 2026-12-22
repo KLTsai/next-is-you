@@ -141,7 +141,8 @@ async def test_a_too_large_page_stops_the_read_at_the_size_bound() -> None:
     source = FakeSource(schedule=page)
     _, gate, _ = await _draft(source)
     await gate.start_visit("d1", NOW.isoformat())
-    # 16,000,000 bytes in 64 KiB chunks: the read stops at the 245th chunk.
+    # The real page's 35 chunks end in a part chunk (46,199 bytes), so 245 chunks
+    # hold 16,036,983 bytes: the first total past 16,000,000.
     assert page.chunks_sent == 245
 
 

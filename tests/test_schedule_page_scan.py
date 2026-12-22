@@ -15,9 +15,7 @@ import pytest
 
 from next_is_you import schedule_wire as wire
 from next_is_you.domain import MatchQuery, RosterQuery
-from next_is_you.ntuh_clinic_schedule import (
-    SLICE_BYTES,
-)
+from next_is_you.ntuh_clinic_schedule import SLICE_BYTES
 from next_is_you.ntuh_reader import NtuhProgressReader
 from next_is_you.schedule_page_scan import (
     ADVANCED,

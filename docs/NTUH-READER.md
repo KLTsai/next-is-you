@@ -10,7 +10,7 @@ The reader is off by default. `NTUH_READER_ENABLED=1` enables it only in local-t
 
 ## Entering the clinic
 
-The reminder form has no doctor or room fields, so the NTUH clinic code carries them as `room/doctor/clinic type`, for example `11診/王小明/醫師約診`, with department code `OPH`. On the visit day the reader identifies the clinic's card by room and doctor (compared ignoring case, spaces and punctuation, and with the room's 診 suffix optional, so `03` and `03 診` are the same room); see Reading rules for the clinic type and substitute doctors. The reader pins the source's Traditional Chinese rendering, because that is what the owner's registration slip says; the same page in English renders the same clinic as `Room 11 / Hsiao-Ming Wang / Dr. Appt.`, which would not match. Any other shape is rejected as a scope mismatch without a request.
+The reminder form has no doctor or room fields, so the NTUH clinic code carries them as `room/doctor/clinic type`, for example `11診/王小明/醫師約診`, with department code `OPH`. The clinic type is everything after the second slash, because the clinic schedule publishes types that hold one (`風濕病/關節炎`). On the visit day the reader identifies the clinic's card by room and doctor (compared ignoring case, spaces and punctuation, and with the room's 診 suffix optional, so `03` and `03 診` are the same room); see Reading rules for the clinic type and substitute doctors. The reader pins the source's Traditional Chinese rendering, because that is what the owner's registration slip says; the same page in English renders the same clinic as `Room 11 / Hsiao-Ming Wang / Dr. Appt.`, which would not match. A code without all three parts is refused when the draft is saved or edited (`clinic_code_unreadable`, #149), with no request and nothing stored; the reader also makes no request for one already stored.
 
 ## How a read is made
 
@@ -158,3 +158,4 @@ Once per Taipei day, the daily recheck runs over every draft whose `visit_date` 
 - `visit_date_out_of_schedule_window` on a draft: the chosen date is after the clinic schedule end date, so the hospital has not published that day yet. The draft is held; the daily recheck will validate it the first time it runs after the hospital publishes that day.
 - `schedule_read_unfinished` at Start: press 重新檢查並開始 again, which carries on with a read still in progress or starts a new one.
 - `doctor_not_scheduled`, `clinic_combo_mismatch` or `schedule_unavailable` at Start: open the setup form, re-pick the doctor from the dropdown (now constrained to the schedule), or wait a few minutes and retry if the source was briefly down.
+- `clinic_cancelled_at_start` at Start: the clinic does not run that day; choose another day or clinic.

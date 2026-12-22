@@ -91,8 +91,8 @@ reseed or clear the outbox to repeat the journey.
 
 ## Save, edit and restart
 
-1. In the UI, create a draft for tomorrow with **臺大醫院總院**, department `SYN`,
-   clinic `SYN-1`, session `afternoon`, patient number `85` and **Synthetic recipient**.
+1. In the UI, create a draft for tomorrow with **臺大醫院總院**, department `眼科`,
+   clinic `01/SYN-1/OPD`, session `afternoon`, patient number `85` and **Synthetic recipient**.
    Expected: **已儲存草稿 1**, initially collapsed; saving does not start reminders.
    When expanded, the saved draft shows `看診號碼 85` with the hospital, department,
    clinic and session so the organizer can identify the draft. These are synthetic

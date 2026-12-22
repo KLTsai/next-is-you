@@ -15,7 +15,9 @@ import pytest
 
 from next_is_you import schedule_wire as wire
 from next_is_you.domain import MatchQuery, RosterQuery
-from next_is_you.ntuh_clinic_schedule import SLICE_BYTES, parse_schedule
+from next_is_you.ntuh_clinic_schedule import (
+    SLICE_BYTES,
+)
 from next_is_you.ntuh_reader import NtuhProgressReader
 from next_is_you.schedule_page_scan import (
     ADVANCED,
@@ -33,6 +35,7 @@ from local_do_sql import LocalSql
 from ntuh_captures_support import CAPTURES
 from ntuh_reader_support import FakeSource, StreamedPage
 from send_gate_support import LocalContext, LocalDurableStorage
+from schedule_parse_support import parse_schedule
 
 TODAY = date(2026, 11, 25)
 NOW = datetime(2026, 12, 7, 3, 0, tzinfo=timezone.utc)

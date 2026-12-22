@@ -6,13 +6,13 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta, timezone
 
 from next_is_you.domain import MatchQuery
-from next_is_you.ntuh_clinic_schedule import parse_schedule
 from next_is_you.schedule_page_store import loop_deadline
 from next_is_you.schedule_reader_worker import ClinicScheduleReader
 from local_do_sql import LocalSql
 from ntuh_captures_support import CAPTURES
 from ntuh_reader_support import StreamedPage
 from send_gate_support import LocalDurableStorage
+from schedule_parse_support import parse_schedule
 
 TAIPEI = timezone(timedelta(hours=8))
 # The moment the committed #205 captures were taken (ADR 0006).

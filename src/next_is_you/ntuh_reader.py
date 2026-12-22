@@ -40,7 +40,6 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
-from contextlib import aclosing
 from typing import Any, AsyncGenerator, Awaitable, Callable, Mapping, Protocol
 from urllib.parse import parse_qs, urlencode, urlparse
 
@@ -398,17 +397,6 @@ def parse_request_token(html: str) -> str | None:
     except (ValueError, AssertionError):
         return None
     return collector.token
-
-
-async def _body_bytes(page: FetchedPage) -> AsyncGenerator[bytes, None]:
-    """The page's body as bytes: its stream, or a body a source gave whole."""
-    if page.stream is not None:
-        async with aclosing(page.stream):
-            async for chunk in page.stream:
-                yield chunk
-        return
-    body = page.body.encode("utf-8")
-    yield body
 
 
 def _norm(text: str) -> str:

@@ -37,7 +37,6 @@ from ntuh_reader_support import (
     FakeSource,
     taipei,
 )
-from next_is_you.ntuh_clinic_schedule import parse_schedule
 from reader_alarm_support import (
     CAPTURE_DAY,
     CAPTURE_NOW,
@@ -49,6 +48,7 @@ from reader_alarm_support import (
     streamed,
 )
 from send_gate_support import LocalContext, LocalDurableStorage, a_paused_service
+from schedule_parse_support import parse_schedule
 
 pytestmark = pytest.mark.usefixtures("serve_reader_values")
 

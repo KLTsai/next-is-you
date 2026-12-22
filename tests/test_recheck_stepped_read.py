@@ -26,7 +26,6 @@ from next_is_you.ntuh_reader import FetchedPage, NtuhProgressReader
 from next_is_you.schedule_page_store import LEASE
 from next_is_you.schedule_reader_client import ReaderWorkerSchedule
 from next_is_you.schedule_recheck import ALARM_GAP
-from next_is_you.ntuh_clinic_schedule import parse_schedule
 from ntuh_reader_support import FakeSource
 from reader_alarm_support import (
     CAPTURE_DAY,
@@ -37,6 +36,7 @@ from reader_alarm_support import (
 )
 from reader_recheck_support import RecheckHarness
 from send_gate_support import LocalDurableStorage
+from schedule_parse_support import parse_schedule
 
 
 def _harness(department: str = "oph") -> tuple[RecheckHarness, MatchQuery]:

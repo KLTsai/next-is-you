@@ -242,7 +242,7 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
     # clearly-future appointment day and one of the local test roster's clinics.
     visit_day = taipei_day(2).isoformat()
     clinic_code = "11 診/合成醫師丙/門診約診"
-    heading_text = f"{visit_day} · OPH · {clinic_code}"
+    heading_text = f"{visit_day} · 眼科 · {clinic_code}"
     database = LocalD1()
     database.connection.execute(
         """INSERT INTO recipients (
@@ -450,9 +450,9 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
                 # wait for the card to reflect the new session rather than asserting
                 # immediately.
                 expect(
-                    page.get_by_text("早診（morning）", exact=True).first
+                    page.locator(".visit-session").get_by_text("早診", exact=True).first
                 ).to_be_visible()
-                heading_text = f"{visit_day} · OPH · 02 診/合成醫師乙/門診約診"
+                heading_text = f"{visit_day} · 眼科 · 02 診/合成醫師乙/門診約診"
                 first_draft = page.locator(
                     "#saved-drafts-list article.visit-card"
                 ).filter(has_text=heading_text)

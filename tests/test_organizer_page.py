@@ -11,6 +11,7 @@ visits they added and never count all of them.
 
 from __future__ import annotations
 
+import base64
 import json
 import itertools
 import re
@@ -1023,6 +1024,17 @@ FOCUS_RING = "rgb(135, 185, 162) solid 3px"
 def test_the_date_field_keeps_one_focus_ring_on_each_of_its_keyboard_stops(organizer):
     organizer.open("ended")
     date = organizer.field("date")
+    # The refresh that open() pressed may still repaint, and a repaint sends the
+    # focus back to the field's year: tab only once the page is still.
+    organizer.page.evaluate(
+        """() => new Promise((still) => {
+            let timer = setTimeout(still, 500);
+            new MutationObserver(() => {
+                clearTimeout(timer);
+                timer = setTimeout(still, 500);
+            }).observe(document.querySelector("#app"), { childList: true });
+        })"""
+    )
     organizer.field("department_code").focus()
 
     # Year, month, day, then the calendar button inside the field.
@@ -1030,6 +1042,42 @@ def test_the_date_field_keeps_one_focus_ring_on_each_of_its_keyboard_stops(organ
         organizer.page.keyboard.press("Tab")
         expect(date).to_be_focused()
         expect(date).to_have_css("outline", FOCUS_RING)
+
+    # The button's own mark is drawn inside the browser's shadow tree, out of
+    # reach of computed styles, so it is read from the pixels.
+    # A clipped page shot: the page repaints itself, which would detach an
+    # element shot's target.
+    # Only the field's right end, where the button is: a focused year, month or
+    # day has the same highlight further left.
+    box = date.bounding_box()
+    box = {**box, "x": box["x"] + box["width"] - 48, "width": 48}
+    ring, highlight = count_blues(organizer.page, organizer.page.screenshot(clip=box))
+    assert ring == 0, "the calendar button draws a second focus ring"
+    assert highlight > 50, "nothing shows that the calendar button has focus"
+
+
+def count_blues(page, png: bytes) -> list[int]:
+    """Pixels of a solid focus-ring blue, and of the pale blue of a highlight."""
+    return page.evaluate(
+        """async (url) => {
+            const image = new Image();
+            image.src = url;
+            await image.decode();
+            const canvas = new OffscreenCanvas(image.width, image.height);
+            const context = canvas.getContext("2d");
+            context.drawImage(image, 0, 0);
+            const { data } = context.getImageData(0, 0, image.width, image.height);
+            let ring = 0;
+            let highlight = 0;
+            for (let at = 0; at < data.length; at += 4) {
+                const [red, green, blue] = data.slice(at, at + 3);
+                if (red < 80 && green < 150 && blue > 170) ring++;
+                if (red > 140 && red < 210 && green > 190 && blue > 235) highlight++;
+            }
+            return [ring, highlight];
+        }""",
+        "data:image/png;base64," + base64.b64encode(png).decode(),
+    )
 
 
 def test_the_forms_selects_look_like_its_inputs_on_keyboard_focus(organizer):

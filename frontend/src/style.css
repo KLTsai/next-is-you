@@ -19,8 +19,11 @@ button, input, select { font: inherit; }
 button, a, input { accent-color: var(--green); }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, input[type="date"]:focus-within { outline: 3px solid #87b9a2; outline-offset: 3px; }
 /* A date field keeps its own ring on its calendar button, which is marked like
-   a focused year, month or day instead of with a second ring. */
-input[type="date"]::-webkit-calendar-picker-indicator:focus-visible { outline: none; background-color: #b4d5fe; }
+   a focused year, month or day instead of with a second ring. Chrome matches no
+   focus pseudo-class after this pseudo-element, so this recolors the browser's
+   own focus outline, which is only drawn while the button has focus, and pulls
+   it inward until it fills the button. */
+input[type="date"]::-webkit-calendar-picker-indicator { outline-color: rgb(0 112 252 / 30%); outline-width: 10px; outline-offset: -10px; }
 .shell { width: min(100% - 36px, 900px); margin: 0 auto; padding: 27px 0 30px; }
 .masthead, .brand, .panel-heading, .section-heading, .visit-heading, .source-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .masthead { margin-bottom: 27px; }

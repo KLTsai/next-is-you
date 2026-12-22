@@ -96,7 +96,9 @@ still being evidenced; reads for it fail closed and it is offered to no one.
    `official_link`, departments and clinic-code labels. A reader whose clinic
    codes have a fixed form also registers `clinic_doctor`, its parse of a code
    with no request: saving a draft refuses a code it cannot read, and without it
-   every code is accepted. A hospital whose sessions have a published start also
+   every code is accepted. Such a reader also registers `picker_name`, the clinic
+   as the picker named it, session aside: the organizer's page shows it, and
+   without it the stored code is shown. A hospital whose sessions have a published start also
    registers `published_start`: the unavailable message waits for it, and without
    it the message may be sent from the start of the visit day. A reader that stores
    transient state also registers `forget_other_days`, a function of the storage
@@ -117,7 +119,7 @@ A new hospital touches these places:
 
 1. The reader module (`src/next_is_you/<hospital>_reader.py`).
 2. `HOSPITAL_REGISTRY` in `hospital_registry.py` (reader type, display name,
-   official link, departments, clinic-code labels, `clinic_doctor`,
+   official link, departments, clinic-code labels, `clinic_doctor`, `picker_name`,
    `published_start`, `forget_other_days`).
 
 There is no database step and no enum step. The database does not enumerate

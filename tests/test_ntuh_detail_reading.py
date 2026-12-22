@@ -424,6 +424,35 @@ async def test_the_frozen_highest_called_never_looks_like_a_later_block(resets):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("first_listed", "expected"),
+    [
+        pytest.param((28, 30), [], id="listed-once"),
+        pytest.param((30,), ["unavailable"], id="never-listed"),
+    ],
+)
+async def test_a_number_called_past_warns_only_when_it_never_appeared(
+    first_listed, expected
+):
+    # What an earlier tick saw is stored: the later page no longer lists 28.
+    def listing_of(*numbers: int):
+        return tuple((number, "not_checked_in") for number in numbers)
+
+    source = TwoPageSource(BLANK_LIST, progress(numbers=listing_of(*first_listed)))
+    database, gate = await running_visit(source)
+    await tick_at(gate, 13, 30)
+    source.detail = progress(current=40, highest=40, numbers=listing_of(41))
+    await tick_at(gate, 13, 32)
+    await tick_at(gate, 13, 34)
+
+    assert await kinds(gate) == expected
+    repository = VisitRepository(CloudflareD1Store(database))
+    memory = (await repository.reminder_state("v")).memory
+    assert memory.clinic_called is True
+    assert memory.number_seen is (not expected)
+
+
+@pytest.mark.asyncio
 async def test_a_number_on_the_list_card_says_the_clinic_has_called_only_without_a_page():
     # A read that starts mid-session has no frozen baseline to compare with, and
     # while the card's page can be read, only a change on that page is a call.

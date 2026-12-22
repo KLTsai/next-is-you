@@ -45,6 +45,7 @@ from next_is_you.hospital_registry import (
     RegistryHospitalReader,
     capability_of,
     clinic_name,
+    is_after_published_start,
     doctor_of,
     forget_other_days,
     require_registered,
@@ -490,6 +491,7 @@ class SystemSendGate(_DurableObjectBase):
                     read=judged_read(observation, scope, timestamp),
                     recipients=(),
                     state=await repository.reminder_state(visit_id),
+                    after_published_start=is_after_published_start(scope, timestamp),
                 )
                 if decision is not None:
                     assert observation.progress is not None

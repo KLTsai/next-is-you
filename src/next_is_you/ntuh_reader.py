@@ -855,7 +855,7 @@ class NtuhProgressReader:
         # Taipei cutoff closes the visit from above.
         if now.astimezone(TAIPEI).date() != scope.visit_date:
             return ReadSkipped("clinic_not_started")
-        if not for_start and now < _published_start(scope) - SCHEDULED_READ_LEAD:
+        if not for_start and now < published_start(scope) - SCHEDULED_READ_LEAD:
             return ReadSkipped("not_due")
 
         source = f"{BRANCH_CODE}|{scope.department_code}|{scope.session}"
@@ -944,7 +944,7 @@ class NtuhProgressReader:
                 return self._blank_list_read(entry, fetched=fetched)
             # Before the session's published start the finding is recorded but
             # is not an unusable read, so nobody is messaged for it.
-            if not for_start and now < _published_start(scope):
+            if not for_start and now < published_start(scope):
                 return ReadSkipped("card_not_listed")
             return ReadFailed("unavailable", "card_not_found")
         if len(rows) > 1:
@@ -984,7 +984,7 @@ class NtuhProgressReader:
             substitute_doctor=substitute,
             check_in_order=bool(card.check_in_order),
             called_in_session=memory.called,
-            before_published_start=read_at < _published_start(scope),
+            before_published_start=read_at < published_start(scope),
         )
         if card.check_in_order:
             return ReadSkipped(
@@ -1217,7 +1217,7 @@ class NtuhProgressReader:
             expected=page.expected,
             numbers=page.numbers,
             called_in_session=called,
-            before_published_start=read_at < _published_start(scope),
+            before_published_start=read_at < published_start(scope),
         )
         if not called:
             if page.check_in_order and any(value is not None for value in signature):
@@ -1243,8 +1243,8 @@ class NtuhProgressReader:
             )
         if page.current_light is None:
             # Pages go blank for good when a clinic ends; the blank is not a
-            # failed read and sends nothing (#138 owns the end of a visit). A clinic
-            # that calls again after it is read as any other.
+            # failed read (#138 owns the end of a visit). A clinic that calls again
+            # after it is read as any other.
             return ReadSkipped(
                 "blank_after_call", substitute_doctor=substitute, progress=progress
             )
@@ -1574,7 +1574,7 @@ def _retry_after(result: dict[str, Any]) -> timedelta:
     return min(timedelta(seconds=seconds), RETRY_AFTER_CAP)
 
 
-def _published_start(scope: ClinicScope) -> datetime:
+def published_start(scope: ClinicScope) -> datetime:
     return datetime.combine(
         scope.visit_date, PUBLISHED_SESSION_START[scope.session], tzinfo=TAIPEI
     )

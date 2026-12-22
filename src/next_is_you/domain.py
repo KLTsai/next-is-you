@@ -154,7 +154,7 @@ class QueueObservation:
     # None when the source cannot tell.
     called_in_session: bool | None = None
     # The page was read before its session's published start. Scheduled reads begin
-    # an hour earlier (#181), and nothing is sent to a family before the start.
+    # an hour earlier (#181); a check-in-order clinic's reminders wait for the start.
     before_published_start: bool = False
 
 
@@ -164,8 +164,8 @@ class ReadSkipped:
 
     `not_due` leaves the stored source status untouched. `clinic_not_started`,
     `blank_after_call`, `clinic_ended` and `check_in_order` describe where the
-    clinic is in its own day, never a failed read, so they must not feed the
-    unavailable alert. `card_not_listed` is a card the hospital has not listed
+    clinic is in its own day, never a failed read, so they never count toward the
+    run of unusable reads. `card_not_listed` is a card the hospital has not listed
     before the session's published start: the organizer sees it, but it is not
     yet an unusable read. `unobserved_situation` is one no one has observed on
     the hospital's pages; `unobserved` names it.

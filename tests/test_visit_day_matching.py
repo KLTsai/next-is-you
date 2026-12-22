@@ -173,7 +173,7 @@ async def test_a_substitute_card_before_the_first_number_is_marked_not_silent() 
 
 
 @pytest.mark.asyncio
-async def test_two_cards_that_could_match_send_nothing_from_a_guess() -> None:
+async def test_two_cards_that_could_match_warn_from_the_published_start() -> None:
     source = SwitchableSource(
         listing(
             card("03 診", "合成醫師甲", "普通門診", "012"),
@@ -183,10 +183,17 @@ async def test_two_cards_that_could_match_send_nothing_from_a_guess() -> None:
     )
     database, gate = await started_three_days_ahead(source)
 
-    tick = await gate.scheduled_tick(at(VISIT_DAY, 9, 0).isoformat())
-
-    assert tick["events_created"] == 0
+    early = await gate.scheduled_tick(at(VISIT_DAY, 8, 0).isoformat())
+    assert early["events_created"] == 0
     assert counts(database, "v")[:2] == ("invalid", "ambiguous_match")
+
+    started = await gate.scheduled_tick(at(VISIT_DAY, 9, 0).isoformat())
+    later = await gate.scheduled_tick(at(VISIT_DAY, 9, 10).isoformat())
+
+    assert (started["events_created"], later["events_created"]) == (1, 0)
+    assert [
+        event["event_kind"] for event in (await gate.test_snapshot())["events"]
+    ] == ["unavailable"]
 
 
 @pytest.mark.asyncio

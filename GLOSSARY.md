@@ -87,7 +87,7 @@ What the reader has learnt from today's pages about one clinic, the same for eve
 _Avoid_: Reader state, clinic timeline, entry
 
 **Reminder memory**:
-What the reminder rules remember about one visit's patient between reads, such as the patient's previous own status or whether the patient number was ever seen. It reads clinic memory's answers and never works them out again. Not shown to users.
+What the reminder rules remember about one visit's patient between reads, such as the patient's previous own status, whether the patient number was ever seen, or that the clinic was seen calling. It reads clinic memory's answers and never works them out again. Not shown to users.
 _Avoid_: Visit state, alert state
 
 **Check in**:

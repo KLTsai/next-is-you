@@ -32,7 +32,9 @@ from next_is_you.ntuh_reader import (
     clinic_doctor,
     clinic_room_label,
     forget_other_days as ntuh_forget_other_days,
+    published_start as ntuh_published_start,
 )
+from next_is_you.storage import TAIPEI
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +90,8 @@ class HospitalEntry:
     # code names, or `None` when it cannot be read. `None` here means freeform
     # codes, which are never refused.
     clinic_doctor: Callable[[str], str | None] | None = None
+    # When a session is published to start, which gates the unavailable message.
+    published_start: Callable[[ClinicScope], datetime] | None = None
 
     @property
     def capability(self) -> SourceCapability:
@@ -122,6 +126,7 @@ HOSPITAL_REGISTRY: Mapping[HospitalId, HospitalEntry] = {
         short_name="台大",
         room_label=clinic_room_label,
         clinic_doctor=clinic_doctor,
+        published_start=ntuh_published_start,
     ),
     # No reader until Issue #44 evidences a usable Shin Kong source; until then
     # it is offered to no one and reads fail closed.
@@ -178,6 +183,17 @@ def clinic_name(scope: ClinicScope) -> str:
     )
     room = entry.room_label(scope.clinic_code) if entry.room_label else None
     return f"{entry.short_name or entry.display_name}{department} {room or scope.clinic_code}"
+
+
+def is_after_published_start(scope: ClinicScope, now: datetime) -> bool:
+    """Whether the session's published start has passed at `now`.
+
+    A hospital that names no start is past it from the visit day on.
+    """
+    entry = HOSPITAL_REGISTRY.get(scope.hospital)
+    if entry is None or entry.published_start is None:
+        return now.astimezone(TAIPEI).date() >= scope.visit_date
+    return now >= entry.published_start(scope)
 
 
 def is_readable_clinic_code(hospital: HospitalId, clinic_code: str) -> bool:

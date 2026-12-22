@@ -10,6 +10,7 @@ from next_is_you.domain import (
     NumberState,
     NumberStatus,
     QueueObservation,
+    ReadFailed,
     ReadSkipped,
 )
 from next_is_you.read_verdict import judged_read
@@ -70,12 +71,22 @@ def state(
     stored: tuple[tuple[str, str, str], ...] = (),
     own: NumberState | None = None,
 ) -> ReminderState:
-    return ReminderState(remembered(unusable, own), StoredReminders.from_rows(stored))
+    return ReminderState(
+        remembered(unusable, own, called=False), StoredReminders.from_rows(stored)
+    )
 
 
-def remembered(unusable: int, own: NumberState | None) -> ReminderMemory:
+def remembered(
+    unusable: int, own: NumberState | None, *, called: bool = True
+) -> ReminderMemory:
     """The memory of a visit whose only listing read showed `own`."""
-    return ReminderMemory(unusable, own, own in ("checked_in", "in_consultation"))
+    return ReminderMemory(
+        unusable,
+        own,
+        own in ("checked_in", "in_consultation"),
+        number_seen=own is not None,
+        clinic_called=called,
+    )
 
 
 CLINIC = "台大內科 07診"
@@ -83,7 +94,15 @@ CLINIC = "台大內科 07診"
 READ_AT = datetime(2026, 9, 27, 13, 0, tzinfo=timezone(timedelta(hours=8)))
 
 
-def decide(scope, read, recipients=("family-a",), *, patient=85, current=None):
+def decide(
+    scope,
+    read,
+    recipients=("family-a",),
+    *,
+    patient=85,
+    current=None,
+    started=True,
+):
     return decide_reminders(
         expected_scope=scope,
         clinic=CLINIC,
@@ -91,6 +110,7 @@ def decide(scope, read, recipients=("family-a",), *, patient=85, current=None):
         read=judged_read(read, scope, READ_AT),
         recipients=recipients,
         state=current or state(),
+        after_published_start=started,
     )
 
 
@@ -246,7 +266,7 @@ def test_a_read_that_lists_no_numbers_is_never_counted_as_nobody_ahead(scope):
     decision = decide(scope, observation(scope, 84, numbers=None))
 
     assert decision.reminders == ()
-    assert decision.memory == ReminderMemory(0)
+    assert decision.memory == ReminderMemory(0, clinic_called=True)
 
 
 @pytest.mark.parametrize("own", ["not_checked_in", "first_visit", "in_consultation"])
@@ -331,12 +351,16 @@ def test_third_unusable_read_owes_one_warning_to_those_not_yet_warned(scope):
     )
 
     assert owed(decision) == (("family-b", "unavailable"),)
-    assert decision.reminders[0].text == "目前無法取得診間候診進度，請留意現場叫號。"
+    assert (
+        decision.reminders[0].text
+        == "台大內科 07診：85 號，目前無法取得診間候診進度，請留意現場叫號。"
+    )
     assert decision.memory == ReminderMemory(3)
 
 
 def test_fourth_unusable_read_does_not_repeat_the_warning(scope):
-    decision = decide(scope, None, current=state(unusable=3))
+    warned = state(unusable=3, stored=(sent("unavailable"),))
+    decision = decide(scope, None, current=warned)
 
     assert owed(decision) == ()
     assert decision.memory == ReminderMemory(4)
@@ -392,7 +416,7 @@ def test_valid_read_resets_the_unusable_run_and_equality_is_display_only(scope):
     decision = decide(scope, observation(scope, 85), current=state(unusable=2))
 
     assert owed(decision) == ()
-    assert decision.memory == ReminderMemory(0)
+    assert decision.memory == ReminderMemory(0, number_seen=True, clinic_called=True)
     assert decision.highest_called is None
 
 
@@ -427,7 +451,7 @@ def test_a_start_read_ends_the_unusable_run(scope):
     decision = after_start_read(observation(scope, 84, highest=27), 85)
 
     assert decision.reminders == ()
-    assert decision.memory == ReminderMemory(0)
+    assert decision.memory == ReminderMemory(0, clinic_called=True)
     assert decision.highest_called == 27
 
 
@@ -438,8 +462,9 @@ def test_a_skipped_read_with_a_page_ends_a_run_of_unusable_reads(scope):
         ReadSkipped("blank_after_call", progress=page),
         current=state(unusable=2),
     )
-    assert decision == after_page_understood(page, ReminderMemory())
-    assert decision.memory == ReminderMemory(0)
+    understood = ReminderMemory(clinic_called=True)
+    assert decision == after_page_understood(page, understood)
+    assert decision.memory == understood
     assert decision.highest_called == 27
 
 
@@ -555,8 +580,11 @@ def test_a_check_in_order_clinic_gets_neither(scope):
 
 def test_a_number_the_page_does_not_list_gets_neither(scope):
     read = replace(not_checked_in(scope, 40), numbers=queue(2, patient=20))
+    seen = ReminderState(
+        ReminderMemory(number_seen=True), StoredReminders.from_rows(())
+    )
 
-    assert decide35(scope, read).reminders == ()
+    assert decide35(scope, read, current=seen).reminders == ()
 
 
 def test_a_read_that_lists_no_numbers_gets_neither(scope):
@@ -663,7 +691,9 @@ def test_a_read_that_lists_numbers_without_the_patients_forgets_the_status(scope
 
     decision = decide35(scope, read, current=state(own="not_checked_in"))
 
-    assert decision.memory == ReminderMemory(0, None)
+    assert decision.memory == ReminderMemory(
+        0, None, number_seen=True, clinic_called=True
+    )
 
 
 def test_a_read_that_lists_no_numbers_keeps_the_status(scope):
@@ -671,7 +701,7 @@ def test_a_read_that_lists_no_numbers_keeps_the_status(scope):
 
     decision = decide35(scope, read, current=state(own="not_checked_in"))
 
-    assert decision.memory == ReminderMemory(0, "not_checked_in")
+    assert decision.memory == remembered(0, "not_checked_in")
 
 
 def test_an_unusable_read_that_lists_numbers_still_records_the_status(scope):
@@ -690,13 +720,13 @@ def test_an_unusable_read_of_another_clinic_keeps_the_status(scope):
 
     decision = decide35(scope, read, current=state(own="not_checked_in"))
 
-    assert decision.memory == ReminderMemory(1, "not_checked_in")
+    assert decision.memory == remembered(1, "not_checked_in", called=False)
 
 
 def test_a_failed_read_keeps_the_status(scope):
     decision = decide35(scope, None, current=state(own="not_checked_in"))
 
-    assert decision.memory == ReminderMemory(1, "not_checked_in")
+    assert decision.memory == remembered(1, "not_checked_in", called=False)
 
 
 def test_a_skipped_read_that_lists_numbers_records_the_status(scope):
@@ -707,14 +737,16 @@ def test_a_skipped_read_that_lists_numbers_records_the_status(scope):
         current=state(unusable=2, own="not_checked_in"),
     )
 
-    assert decision.memory == ReminderMemory(0, "first_visit")
+    assert decision.memory == ReminderMemory(
+        0, "first_visit", number_seen=True, clinic_called=True
+    )
     assert decision.reminders == ()
 
 
 def test_a_start_read_records_the_status(scope):
     decision = after_start_read(not_checked_in(scope, None, own="first_visit"), 35)
 
-    assert decision.memory == ReminderMemory(0, "first_visit")
+    assert decision.memory == remembered(0, "first_visit")
 
 
 # Check-in-order clinics (#167): (f), and (c), (d), (e) from 報到N minus 報到順序.
@@ -858,7 +890,7 @@ def test_a_check_in_order_clinic_whose_position_never_moved_sends_nothing(scope)
     page = check_in_order_page(scope, 22, called=None)
     decision = decide(scope, waiting(scope, page, "clinic_not_started"))
     assert decision.reminders == ()
-    assert decision.memory == remembered(0, "checked_in")
+    assert decision.memory == remembered(0, "checked_in", called=False)
 
 
 def test_a_number_being_seen_in_a_check_in_order_clinic_sends_none(scope):
@@ -913,7 +945,9 @@ def test_a_check_in_is_remembered_after_reads_that_leave_the_number_out(scope):
         assert decision.reminders == ()
         memory = ReminderState(decision.memory, memory.stored)
 
-    assert memory.memory == ReminderMemory(0, None, checked_in_shown=True)
+    assert memory.memory == ReminderMemory(
+        0, None, checked_in_shown=True, number_seen=True, clinic_called=True
+    )
 
 
 def test_nothing_is_sent_before_the_sessions_published_start(scope):
@@ -922,3 +956,154 @@ def test_nothing_is_sent_before_the_sessions_published_start(scope):
     decision = decide(scope, waiting(scope, early, "clinic_not_started"))
     assert decision.reminders == ()
     assert decision.memory == ReminderMemory(0, None)
+
+
+def unusable_for(reason: str) -> ReadFailed:
+    status = "invalid" if reason == "ambiguous_match" else "unavailable"
+    return ReadFailed(status, reason)
+
+
+@pytest.mark.parametrize("reason", ["card_not_found", "ambiguous_match"])
+def test_a_card_not_found_or_matched_twice_warns_on_the_first_read(scope, reason):
+    first = decide(scope, unusable_for(reason))
+
+    assert owed(first) == (("family-a", "unavailable"),)
+
+    warned = state(unusable=1, stored=(sent("unavailable"),))
+    assert owed(decide(scope, unusable_for(reason), current=warned)) == ()
+
+
+@pytest.mark.parametrize(
+    "read", [ReadFailed("unavailable", "timeout"), unusable_for("ambiguous_match")]
+)
+def test_an_unreadable_source_sends_nothing_before_the_published_start(scope, read):
+    decision = decide(scope, read, current=state(unusable=2), started=False)
+
+    assert decision.reminders == ()
+    assert decision.memory.unusable_reads == 3
+
+
+def test_a_source_still_unreadable_at_the_published_start_warns_once_then(scope):
+    decision = decide(scope, None, current=state(unusable=7))
+
+    assert owed(decision) == (("family-a", "unavailable"),)
+
+
+def test_a_clinic_already_calling_opens_the_gate_before_the_published_start(scope):
+    called = decide(scope, observation(scope, numbers=queue(12)), started=False)
+    assert called.memory.clinic_called is True
+
+    later = decide(
+        scope,
+        None,
+        current=ReminderState(
+            replace(called.memory, unusable_reads=2), StoredReminders.from_rows(())
+        ),
+        started=False,
+    )
+
+    assert owed(later) == (("family-a", "unavailable"),)
+
+
+def test_a_usable_read_after_the_warning_resumes_reminders_without_a_recovery(scope):
+    warned = state(unusable=3, stored=(sent("unavailable"),))
+
+    decision = decide(scope, observation(scope, numbers=queue(12)), current=warned)
+
+    assert owed(decision) == (("family-a", "checked_in"),)
+    assert decision.memory.unusable_reads == 0
+
+
+def absent(scope, highest: int | None, **changes):
+    """A page that lists other numbers and not the patient's 35."""
+    page = observation(
+        scope, highest=highest, numbers=(NumberStatus(60, "not_checked_in"),)
+    )
+    return replace(page, **changes)
+
+
+@pytest.mark.parametrize("highest", [None, 34, 35])
+def test_a_number_not_yet_called_past_is_not_reported_as_never_seen(scope, highest):
+    assert decide35(scope, absent(scope, highest)).reminders == ()
+
+
+def test_a_number_called_past_that_never_appeared_warns_once(scope):
+    decision = decide35(scope, absent(scope, 36))
+
+    assert owed(decision) == (("family-a", "unavailable"),)
+    assert decision.reminders[0].text == (
+        "台大內科 07診：35 號，目前無法取得診間候診進度，請留意現場叫號。"
+    )
+    warned = state(stored=(sent("unavailable"),))
+    assert decide35(scope, absent(scope, 37), current=warned).reminders == ()
+
+
+def test_a_number_listed_once_is_never_reported_as_never_seen(scope):
+    listed = decide35(scope, not_checked_in(scope, 20, own="checked_in"))
+    remembered_visit = ReminderState(listed.memory, StoredReminders.from_rows(()))
+
+    decision = decide35(scope, absent(scope, 36), current=remembered_visit)
+
+    assert decision.reminders == ()
+    assert decision.memory.number_seen is True
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"expected": (ExpectedCall(35, "sequential"),)},
+        {"current_number": 35},
+    ],
+)
+def test_a_number_the_page_names_outside_its_list_has_appeared(scope, changes):
+    assert decide35(scope, absent(scope, 36, **changes)).reminders == ()
+
+
+@pytest.mark.parametrize("numbers", [None, ()])
+def test_a_read_that_lists_no_numbers_is_no_evidence_of_never_seen(scope, numbers):
+    assert decide35(scope, absent(scope, 36, numbers=numbers)).reminders == ()
+
+
+def test_a_highest_called_left_from_an_earlier_session_proves_nothing(scope):
+    frozen = absent(scope, 36, called_in_session=False)
+
+    assert decide35(scope, frozen).reminders == ()
+
+
+def test_a_blank_page_after_the_calls_still_shows_a_number_never_seen(scope):
+    page = absent(scope, 36, current_number=None, trustworthy_current=False)
+    blank = ReadSkipped("blank_after_call", progress=page)
+
+    decision = decide35(scope, blank)
+
+    assert owed(decision) == (("family-a", "unavailable"),)
+
+
+def test_the_warning_takes_one_of_the_8_messages(scope):
+    seven = tuple(
+        sent(kind)
+        for kind in (
+            "check_in_soon",
+            "passed",
+            "checked_in",
+            "check_in_order",
+            "left_list",
+            "left_list_not_checked_in",
+            "getting_close",
+        )
+    )
+    warning = decide(scope, None, current=state(unusable=2, stored=seven))
+    assert owed(warning) == (("family-a", "unavailable"),)
+
+    after = state(stored=(*seven, sent("unavailable")))
+    next_read = decide(scope, observation(scope, numbers=queue(3)), current=after)
+
+    assert owed(next_read) == ()
+    assert next_read.cap_blocked == ("family-a",)
+
+
+def test_a_number_read_as_the_highest_called_has_appeared(scope):
+    labelled = decide35(scope, absent(scope, 35))
+    remembered_visit = ReminderState(labelled.memory, StoredReminders.from_rows(()))
+
+    assert decide35(scope, absent(scope, 36), current=remembered_visit).reminders == ()

@@ -61,7 +61,7 @@ def a_rechecked_draft(
         code=case.code,
         text=case.text,
         hospital=hospital,
-        clinic_code="02/合成醫師甲/角膜",
+        clinic_code=case.clinic_code,
         visit_day=taipei_day(3),
         now=journey.now,
     )

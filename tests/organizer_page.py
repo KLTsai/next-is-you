@@ -56,6 +56,24 @@ PUBLISHED_DAY = {
     ],
 }
 
+# What the fake lists when a test publishes nothing else: the one clinic the
+# tests save, as the rehearsal's own list also offers it.
+LISTED_DAY = {
+    "available": True,
+    "reason": "ok",
+    "clinics": [
+        {
+            "session": "afternoon",
+            "room": "SYN-1 診",
+            "doctor": "合成醫師甲",
+            "clinic_type": "門診約診",
+            "clinic_code": CLINIC,
+            "label": "SYN-1 診 · 合成醫師甲（午診）",
+            "details": [],
+        }
+    ],
+}
+
 _numbers = itertools.count(1)
 
 
@@ -163,7 +181,7 @@ class FakeBackend:
                 ]
             }
         if path.endswith("/clinics"):
-            return 200, {"available": False, "reason": "no_observation", "clinics": []}
+            return 200, LISTED_DAY
         if path == "/api/organizer/invitations":
             return 201, {
                 "invitation_url": f"{self.origin}/auth/line?invite=synthetic",
@@ -468,6 +486,7 @@ class OrganizerPage:
         self._failing_codes: dict[tuple[str, str], str] = {}
         self._held: dict[tuple[str, str], list] = {}
         self._published_day: dict | None = None
+        self._typed_entry = False
         # Each repaint jumps this clock a minute (POLL_JUMP_MS). From the real
         # time, a run just before Taipei midnight would turn the day a test
         # chose as tomorrow into today, and the form's text would change length.
@@ -526,10 +545,23 @@ class OrganizerPage:
                 body=json.dumps(self._published_day),
             )
             return
-        if (method, path) == ("GET", "/api/organizer/visits"):
+        if (method, path) == ("GET", "/api/organizer/hospitals") and self._typed_entry:
+            self.backend.answer(route, self._without_clinic_schedules)
+        elif (method, path) == ("GET", "/api/organizer/visits"):
             self.backend.answer(route, self._stamp_poll)
         else:
             self.backend.answer(route)
+
+    @staticmethod
+    def _without_clinic_schedules(payload: dict) -> None:
+        for hospital in payload["hospitals"]:
+            if hospital["capability"] == "full_schedule":
+                hospital["capability"] = "current_number_only"
+
+    def type_the_clinic(self) -> None:
+        """Show the hospitals as publishing no clinic schedule, so the form asks
+        for the clinic code by hand. Before `open`, with either backend."""
+        self._typed_entry = True
 
     def _stamp_poll(self, payload: dict) -> None:
         """The page skips a repaint when a poll shows nothing new (#190), and
@@ -716,9 +748,7 @@ class OrganizerPage:
             department.locator("option").last.get_attribute("value")
         )
         self.field("date").fill(visit_day())
-        expect(self.field("clinic_code")).to_be_visible()
-        self.field("clinic_code").fill(CLINIC)
-        self.field("session").select_option("afternoon")
+        self.field("clinic_code").select_option(CLINIC)
         self.field("patient_number").fill(patient_number)
         self.field("recipient_ids").check()
 

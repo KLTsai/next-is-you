@@ -18,10 +18,12 @@ from httpx import ASGITransport, AsyncClient
 
 from line_identity_support import SECRET, csrf, set_session
 from local_d1 import LocalD1, LocalStore
+from next_is_you import hospital_registry
 from next_is_you.identity import IdentityRepository
 from next_is_you.persistence import VisitRepository
 from next_is_you.request_errors import status_of
 from send_gate_support import make_gate
+from synthetic_hospital import SYNTHETIC_ID, synthetic_entry
 from worker import create_app
 
 ORGANIZER = "line-organizer"
@@ -388,3 +390,75 @@ def test_an_unreadable_clinic_code_is_refused_and_nothing_is_stored(
     assert answer.status_code == 400
     assert answer.json() == {"error": {"code": "clinic_code_unreadable"}}
     assert listed.json()["visits"] == []
+
+
+# A null clinic code is a clinic to be chosen (#150): only a hospital with a
+# clinic schedule saves one, through both save paths, and it stays null.
+TO_BE_CHOSEN = {**DRAFT, "clinic_code": None, "recipient_ids": ["family"]}
+
+
+def one_database():
+    """The app and its send gate over one database holding one recipient."""
+    database = LocalD1()
+    store = LocalStore(database)
+    store.connection.execute(
+        """INSERT INTO recipients (id, line_subject, display_name, consented_at,
+        friendship_checked_at, active, created_at)
+        VALUES ('family', 'U00000000000000000000000000000001', 'Family',
+        '2026-09-27T00:00:00Z', '2026-09-27T00:00:00Z', 1, '2026-09-27T00:00:00Z')"""
+    )
+    return create_app(
+        settings=SETTINGS,
+        clock=lambda: 1_000,
+        identity_repository=IdentityRepository(store),
+        visit_repository=VisitRepository(store),
+        send_gate=make_gate(database),
+    )
+
+
+def test_a_clinic_to_be_chosen_is_saved_updated_and_listed_as_null() -> None:
+    app = one_database()
+
+    async def call():
+        async with client(app) as browser:
+            set_session(browser, ORGANIZER, "organizer")
+            saved = await browser.post(
+                "/api/organizer/visits", json=TO_BE_CHOSEN, headers=csrf(browser)
+            )
+            updated = await browser.patch(
+                f"/api/organizer/visits/{saved.json()['id']}",
+                json={**TO_BE_CHOSEN, "patient_number": 86},
+                headers=csrf(browser),
+            )
+            listed = await browser.get("/api/organizer/visits")
+            return saved, updated, listed
+
+    saved, updated, listed = asyncio.run(call())
+
+    assert (saved.status_code, updated.status_code) == (201, 200)
+    assert [
+        (visit["clinic_code"], visit["patient_number"])
+        for visit in listed.json()["visits"]
+    ] == [(None, 86)]
+
+
+def test_a_hospital_without_a_clinic_schedule_needs_a_clinic_code(
+    monkeypatch,
+) -> None:
+    monkeypatch.setitem(
+        hospital_registry.HOSPITAL_REGISTRY, SYNTHETIC_ID, synthetic_entry(None)
+    )
+
+    async def call():
+        async with client(one_database()) as browser:
+            set_session(browser, ORGANIZER, "organizer")
+            return await browser.post(
+                "/api/organizer/visits",
+                json={**TO_BE_CHOSEN, "hospital": SYNTHETIC_ID},
+                headers=csrf(browser),
+            )
+
+    answer = asyncio.run(call())
+
+    assert answer.status_code == 400
+    assert answer.json() == {"error": {"code": "invalid_request"}}

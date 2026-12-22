@@ -27,12 +27,13 @@ import type {
 import { canRequestStart, endReasonSentence, endReasonText, formatSourceStatus, formatVisitState, sendInterruptionNotice, visitStatusKey } from "./visit-state.js";
 import { sourceLinkMarkup } from "./source-link.js";
 import { taipeiDay } from "./taipei-day.js";
-import { clinicCodePreview, hasUnsavedChanges, SETUP_FIELDS, setupFormErrors } from "./setup-form.js";
+import { clinicChoice, clinicCodePreview, hasUnsavedChanges, NO_CLINIC_LISTED, SETUP_FIELDS, setupFormErrors, type ClinicChoice } from "./setup-form.js";
 import { projectDashboardVisits } from "./dashboard-projection.js";
 import { createVisitsPoller } from "./visits-poller.js";
 import {
   currentNumberOnlyNotice,
-  degradeNotice as scheduleDegradeNotice,
+  degradeNotice,
+  TO_BE_CHOSEN_HINT,
   unpublishedDayNotice,
 } from "./schedule-window.js";
 import { REFUSAL_TEXTS, SESSION_NAMES as sessionNames, SOURCE_READ_TEXTS, startRefusalMessage as scheduleStartRefusalMessage, visitErrorMessage } from "./refusal-texts.js";
@@ -122,10 +123,6 @@ function todayTaipei(): string {
 
 function selectionKey(hospital: string, department: string, date: string): string {
   return `${hospital}\u0000${department}\u0000${date}`;
-}
-
-function degradeNotice(reason: string): string {
-  return scheduleDegradeNotice(reason);
 }
 
 function formatCheckedAt(value: string | null | undefined): string {
@@ -305,6 +302,49 @@ function clinicPreviewMarkup(labels: readonly string[], value: string): string {
   return `<div class="parse-preview ${cls}" id="clinic-preview"${html ? "" : " hidden"}>${html}</div>`;
 }
 
+/** The picker's answer, if it is the one for this hospital, department and date. */
+function rosterFor(hospital: string, department: string, date: string) {
+  return rosterKey === selectionKey(hospital, department, date) ? roster : null;
+}
+
+function clinicChoiceFor(
+  entry: HospitalCatalogEntry,
+  department: string,
+  date: string,
+): ClinicChoice {
+  return clinicChoice({
+    fullSchedule: entry.capability === "full_schedule",
+    hospital: entry.hospital,
+    department,
+    date,
+    today: todayTaipei(),
+    roster: rosterFor(entry.hospital, department, date),
+    saved: editing?.visit,
+  });
+}
+
+// Only sessions the hospital offers: the catalog's, plus any the published
+// schedule lists for this day. A saved draft keeps its own session in the list
+// so editing never swaps it silently; saving it is refused with the reason.
+function sessionFieldMarkup(
+  entry: HospitalCatalogEntry,
+  listed: readonly string[],
+  selectedSession: string,
+): string {
+  const savedSession = editing?.visit?.session;
+  const options = (Object.keys(sessionNames) as OrganizerVisit["session"][])
+    .filter((value) => entry.sessions.includes(value) || listed.includes(value) || value === savedSession)
+    .map((value) => `<option value="${value}" ${selectedSession === value ? "selected" : ""}>${sessionNames[value]}</option>`)
+    .join("");
+  return fieldMarkup("session", "診次", (attributes) => `<select ${attributes} required>${options}</select>`);
+}
+
+// A submitted date gets its error under the date field; the notice would only
+// repeat the same sentence, so it gives way.
+function clinicNoticeMarkup(notice: string): string {
+  return formErrors.date === notice ? "" : `<p class="edit-notice">${escapeHtml(notice)}</p>`;
+}
+
 function clinicSectionMarkup(
   entry: HospitalCatalogEntry,
   selectedDept: string,
@@ -316,30 +356,24 @@ function clinicSectionMarkup(
   if (!selectionReady) {
     return `<p class="gate-note">請先選擇科別與看診日期。</p>`;
   }
-  const key = selectionKey(entry.hospital, selectedDept, selectedDate);
-  const rosterReady = roster !== null && rosterKey === key;
-  const today = todayTaipei();
-  // A full-schedule hospital is asked for the day's clinics whenever
-  // department and date are set and the date is not past; the answer decides
-  // between the picker and the not-yet-published notice.
-  const useRoster = entry.capability === "full_schedule" && selectedDate >= today;
-
-  if (useRoster && !rosterReady) {
-    const loadingText = selectedDate === today
+  const choice = clinicChoiceFor(entry, selectedDept, selectedDate);
+  const answer = rosterFor(entry.hospital, selectedDept, selectedDate);
+  if (choice === "loading") {
+    const loadingText = selectedDate === todayTaipei()
       ? "正在向院方讀取當天門診名單…"
       : "正在向院方讀取該日門診排班…";
     return `<div class="loading-row"><span class="spinner" aria-hidden="true"></span><span role="status">${loadingText}</span></div>`;
   }
-  if (useRoster && rosterReady && roster?.available) {
-    const options = roster.clinics
+  if (choice === "pick" && answer) {
+    const options = answer.clinics
       .map((clinic) => `<option value="${escapeHtml(clinic.clinic_code)}" ${selectedClinic === clinic.clinic_code ? "selected" : ""}>${escapeHtml(clinic.label)}</option>`)
       .join("");
-    const chosen = roster.clinics.find((clinic) => clinic.clinic_code === selectedClinic);
-    const rosterHelp = selectedDate === today
+    const chosen = answer.clinics.find((clinic) => clinic.clinic_code === selectedClinic);
+    const rosterHelp = selectedDate === todayTaipei()
       ? "只列出當天該科實際看診的醫師；診間與診次自動帶入。來源吻合不代表號碼已與現場燈號核實。"
       : "只列出該日該科排班的醫師；診間與診次自動帶入。院方可能調整排班，系統每天會重新核對，按開始時也會再核對一次。";
     // A clinic of the day did not read, so the list may lack its doctor.
-    const helper = roster.incomplete
+    const helper = answer.incomplete
       ? `${rosterHelp}院方這天的門診表有門診讀不出來，名單可能少了醫師；找不到時請稍後再試。`
       : rosterHelp;
     const detailRows = (chosen?.details ?? [])
@@ -354,60 +388,47 @@ function clinicSectionMarkup(
     );
   }
 
-  if (useRoster && rosterReady && roster?.failure_text) {
-    return `<div class="inline-state inline-error picker-unreachable" role="alert"><p>${escapeHtml(roster.failure_text)}</p><button class="secondary-button" id="retry-clinics" type="button">再試一次</button></div>`;
+  if (choice === "unreachable") {
+    return `<div class="inline-state inline-error picker-unreachable" role="alert"><p>${escapeHtml(answer?.failure_text ?? "")}</p><button class="secondary-button" id="retry-clinics" type="button">再試一次</button></div>`;
   }
-
-  // Manual entry: a day the hospital has not published, past date (defensive),
-  // a held or unavailable roster, or a current-number-only source. Reuse the
-  // per-hospital source link and show a live parse preview so the user can
-  // confirm the three parts.
-  const reason = rosterReady && roster
-    ? roster.reason
-    : selectedDate < today
-      ? "visit_date_past"
-      : "no_observation";
-  const notice = rosterReady && roster?.reason === "visit_date_out_of_schedule_window" && roster.schedule_end
-    ? unpublishedDayNotice({
-      hospitalName: entry.display_name,
-      scheduleEnd: roster.schedule_end,
-      releaseTime: roster.release_time,
-      visitDate: selectedDate,
-    })
-    : entry.capability === "current_number_only"
-      ? currentNumberOnlyNotice()
-      : degradeNotice(reason);
-  // The part labels come from the catalog, so the preview carries no hard-coded
-  // hospital format. A mismatch is only a hint, never a submit gate.
+  if (choice === "past") return clinicNoticeMarkup(degradeNotice("visit_date_past"));
+  if (choice === "no_clinic") return clinicNoticeMarkup(NO_CLINIC_LISTED);
+  if (choice === "keep") {
+    const saved = editing?.visit;
+    return `<p class="edit-notice">${escapeHtml(degradeNotice(answer?.reason ?? ""))}已選的門診「${escapeHtml(saved?.clinic_code ?? "")}」保留不變。</p>
+    <input type="hidden" name="clinic_code" value="${escapeHtml(saved?.clinic_code ?? "")}"><input type="hidden" name="session" value="${escapeHtml(saved?.session ?? "")}">`;
+  }
+  if (choice === "to_be_chosen") {
+    const reason = answer?.reason === "visit_date_out_of_schedule_window" && answer.schedule_end
+      ? unpublishedDayNotice({
+        hospitalName: entry.display_name,
+        scheduleEnd: answer.schedule_end,
+        releaseTime: answer.release_time,
+        visitDate: selectedDate,
+      })
+      : degradeNotice(answer?.reason ?? "");
+    return `<p class="edit-notice">${escapeHtml(reason)}${TO_BE_CHOSEN_HINT}</p>
+    <input type="hidden" name="clinic_to_be_chosen" value="1">
+    ${sessionFieldMarkup(entry, answer?.offered_sessions ?? [], selectedSession)}`;
+  }
+  // Manual entry: a hospital that publishes no clinic schedule. The part labels
+  // come from the catalog, so the preview carries no hard-coded hospital
+  // format. A mismatch is only a hint, never a submit gate.
   const labels = entry.clinic_code_labels;
   const preview = clinicPreviewMarkup(labels, selectedClinic);
   const formatHint = labels.length
     ? `照院方進度頁上顯示的「${escapeHtml(labels.join(" / "))}」文字填寫。`
     : "照院方進度頁上顯示的資訊填寫。";
-  // Only sessions the hospital offers: the catalog's, plus any the published
-  // schedule lists for this day. A saved draft keeps its own session in the list
-  // so editing never swaps it silently; saving it is refused with the reason.
-  const listed = rosterReady && roster?.offered_sessions ? roster.offered_sessions : [];
-  const savedSession = editing?.visit?.session;
-  const sessionChoices = (Object.keys(sessionNames) as OrganizerVisit["session"][])
-    .filter((value) => entry.sessions.includes(value) || listed.includes(value) || value === savedSession);
-  const sessionOptions = sessionChoices
-    .map((value) => `<option value="${value}" ${selectedSession === value ? "selected" : ""}>${sessionNames[value]}</option>`)
-    .join("");
   const codeField = fieldMarkup(
     "clinic_code",
     "診間代碼",
     (attributes) => `<input ${attributes} maxlength="64" value="${escapeHtml(selectedClinic)}" autocomplete="off" required>`,
     { help: "比對忽略大小寫、空白、標點；上面的即時預覽顯示系統讀到的內容供你核對。", afterControl: preview },
   );
-  const sessionField = fieldMarkup("session", "診次", (attributes) => `<select ${attributes} required>${sessionOptions}</select>`);
-  // A submitted past date gets its error under the date field; the notice
-  // would only repeat the same sentence, so it gives way.
-  const noticeMarkup = formErrors.date === notice ? "" : `<p class="edit-notice">${escapeHtml(notice)}</p>`;
-  return `${noticeMarkup}
+  return `${clinicNoticeMarkup(currentNumberOnlyNotice())}
     <p class="source-ref">${sourceLinkMarkup(entry.source_url)}<small>${formatHint}</small></p>
     ${codeField}
-    ${sessionField}`;
+    ${sessionFieldMarkup(entry, [], selectedSession)}`;
 }
 
 function formMarkup(): string {
@@ -870,12 +891,15 @@ function readForm(form: HTMLFormElement): VisitInput | null {
   const session = data.get("session");
   const patientNumber = Number(data.get("patient_number"));
   const selectedRecipients = data.getAll("recipient_ids").filter((item): item is string => typeof item === "string");
+  const toBeChosen = data.has("clinic_to_be_chosen");
   if (typeof hospital !== "string" || !hospital || typeof date !== "string" || !date
-    || typeof department !== "string" || !department.trim() || typeof clinic !== "string" || !clinic.trim()
+    || typeof department !== "string" || !department.trim()
+    || (!toBeChosen && (typeof clinic !== "string" || !clinic.trim()))
     || (session !== "morning" && session !== "afternoon" && session !== "evening")
     || !Number.isSafeInteger(patientNumber) || patientNumber < 1 || selectedRecipients.length === 0) return null;
   return {
-    hospital: hospital as Hospital, date, department_code: department.trim(), clinic_code: clinic.trim(),
+    hospital: hospital as Hospital, date, department_code: department.trim(),
+    clinic_code: toBeChosen ? null : String(clinic).trim(),
     session, patient_number: patientNumber, recipient_ids: selectedRecipients,
   };
 }
@@ -888,14 +912,13 @@ function validateForm(form: HTMLFormElement): boolean {
   const hospital = String(data.get("hospital") ?? "");
   const department = String(data.get("department_code") ?? "");
   const date = String(data.get("date") ?? "");
+  const entry = hospitalEntry(hospital);
   formErrors = setupFormErrors({
     date,
     clinic: String(data.get("clinic_code") ?? "").trim(),
     today: todayTaipei(),
-    fullSchedule: hospitalEntry(hospital)?.capability === "full_schedule",
+    choice: entry ? clinicChoiceFor(entry, department, date) : "manual",
     roster,
-    rosterKey,
-    selectionKey: selectionKey(hospital, department, date),
   });
   return Object.keys(formErrors).length === 0;
 }
@@ -1099,6 +1122,11 @@ function bindActions(): void {
       initialPatientNumber = String(correction.patient_number);
       formValues = null;
       editing = { visit: item };
+      // Ask again for a list that did not read: the draft may say it has since.
+      if (roster && !roster.available) {
+        roster = null;
+        rosterKey = "";
+      }
       renderDashboard(false);
       document.querySelector("#setup-heading")?.scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (error) {

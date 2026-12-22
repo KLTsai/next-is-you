@@ -14,10 +14,12 @@ import pytest
 
 from next_is_you.domain import (
     ClinicMatch,
+    ClinicRoster,
     ClinicSession,
     MatchKind,
     MatchQuery,
     MovedTo,
+    RosterQuery,
 )
 from ntuh_captures_support import capture
 from ntuh_reads import schedule, slot
@@ -241,3 +243,13 @@ async def test_a_captured_cancelled_chief_resident_clinic_is_cancelled() -> None
         CAPTURE_NOW,
     )
     assert match == ClinicMatch(MatchKind.CANCELLED)
+
+
+@pytest.mark.asyncio
+async def test_a_captured_day_with_no_clinic_asks_to_check_the_date() -> None:
+    """Replay: 眼科 lists no clinic on Sunday 11/29."""
+    source = FakeSource(schedule=capture("schedule_oph_2026-11-25_1015.html"))
+    roster = await schedule_view(source).list_clinics(
+        RosterQuery("ntuh-main", "OPH", date(2026, 11, 29)), CAPTURE_NOW
+    )
+    assert roster == ClinicRoster(False, (), "no_clinic_listed")

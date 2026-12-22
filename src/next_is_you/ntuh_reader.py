@@ -534,7 +534,7 @@ class NtuhProgressReader:
         the requested date), a date past `today+14` returns
         `visit_date_out_of_schedule_window`, and a date before today returns
         `visit_date_past`. A read that is not complete makes the whole roster
-        unavailable, so the picker falls back to manual entry. When a schedule
+        unavailable, so the draft is saved with its clinic to be chosen (#150). When a schedule
         card of that day does not read, the picker offers the readable clinics
         with `incomplete=True`, since a doctor may be missing from the list.
         """
@@ -755,8 +755,10 @@ class NtuhProgressReader:
         ]
         incomplete = any(day == query.visit_date for day, _ in schedule.unreadable)
         if not matching:
+            # A complete day with no running clinic is not a failed read: the
+            # setup form asks to check the date instead (#150).
             return ClinicRoster(
-                False, (), "schema_drift" if incomplete else "no_observation"
+                False, (), "schema_drift" if incomplete else "no_clinic_listed"
             )
         options = tuple(
             ClinicOption(

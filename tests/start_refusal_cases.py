@@ -121,7 +121,7 @@ class StartRefusalCase:
     text: str
     # The hospital's registry id and entry, registered for this case only.
     hospital: tuple[str, HospitalEntry] = full_schedule_registration()
-    clinic_code: str = CLINIC_CODE
+    clinic_code: str | None = CLINIC_CODE
     visit_day: date = TOMORROW
     now: datetime = NOW
     # What else is true before the page is opened.
@@ -176,6 +176,11 @@ START_REFUSAL_CASES: tuple[StartRefusalCase, ...] = (
         code="visit_date_past",
         text="看診日期已過，請選擇今天或之後的日期。",
         visit_day=YESTERDAY,
+    ),
+    StartRefusalCase(
+        code="clinic_not_chosen",
+        text="還沒選擇門診，所以沒有開始追蹤。請按「修正草稿」選擇醫師。",
+        clinic_code=None,
     ),
     # The clinic schedule's answers.
     StartRefusalCase(

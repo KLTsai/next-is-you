@@ -133,18 +133,13 @@ def test_local_http_acceptance_journey() -> None:
                     },
                 ],
             }
-            # With reads held (no reader configured here) the roster is simply
-            # unavailable, so the picker degrades to manual entry.
+            # The local test reader reads no schedule: it lists synthetic clinics.
             held_roster = await http.get(
                 "/api/organizer/hospitals/ntuh-main/clinics"
                 "?department=OPH&date=2026-09-28"
             )
             assert held_roster.status_code == 200
-            assert held_roster.json() == {
-                "available": False,
-                "reason": "no_observation",
-                "clinics": [],
-            }
+            assert held_roster.json()["available"] is True
             # A malformed hospital is rejected before reaching the gate.
             bad_roster = await http.get(
                 "/api/organizer/hospitals/not-a-hospital/clinics"
@@ -244,10 +239,9 @@ def test_local_http_acceptance_journey() -> None:
 
 def test_local_browser_acceptance_journey(screen: dict) -> None:
     # The cascading form validates against the browser's real date, so use a
-    # clearly-future appointment day (manual-entry mode, since the day is not
-    # today) and a synthetic clinic in the required 診間/醫師/門診別 format.
+    # clearly-future appointment day and one of the local test roster's clinics.
     visit_day = taipei_day(2).isoformat()
-    clinic_code = "11 診/合成醫師丙/醫師約診"
+    clinic_code = "11 診/合成醫師丙/門診約診"
     heading_text = f"{visit_day} · OPH · {clinic_code}"
     database = LocalD1()
     database.connection.execute(
@@ -319,12 +313,10 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
                 page.locator("#visit-form").wait_for()
 
                 # 眼科 (OPH) is the only supported department, pre-selected in the
-                # catalog-driven dropdown; the clinic is entered manually.
+                # catalog-driven dropdown; the clinic is picked from the listed ones.
                 page.locator("input[name=date]").fill(visit_day)
-                page.locator("input[name=clinic_code]").wait_for()
+                page.locator("select[name=clinic_code]").select_option(clinic_code)
                 page.locator("input[name=patient_number]").fill("85")
-                page.locator("input[name=clinic_code]").fill(clinic_code)
-                page.locator('select[name="session"]').select_option("afternoon")
                 page.locator(
                     'input[name=recipient_ids][value="selected-family"]'
                 ).check()
@@ -415,12 +407,10 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
                     page.locator('select[name="department_code"]').input_value()
                     == "OPH"
                 )
+                picked = page.locator('select[name="clinic_code"]')
+                expect(picked).to_have_value(clinic_code)
                 assert (
-                    page.locator('input[name="clinic_code"]').input_value()
-                    == clinic_code
-                )
-                assert (
-                    page.locator('select[name="session"]').input_value() == "afternoon"
+                    page.locator('input[name="session"]').input_value() == "afternoon"
                 )
                 assert (
                     page.locator('input[name="patient_number"]').input_value() == "85"
@@ -431,16 +421,11 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
                 assert (
                     page.locator('input[name="patient_number"]').input_value() == "85"
                 )
-                assert (
-                    page.locator('input[name="clinic_code"]').input_value()
-                    == clinic_code
-                )
-                page.locator('input[name="clinic_code"]').fill("臨時變更/未存/門診")
+                expect(picked).to_have_value(clinic_code)
+                unsaved = picked.locator("option").last.get_attribute("value")
+                picked.select_option(unsaved)
                 page.get_by_role("button", name="重新整理").click()
-                assert (
-                    page.locator('input[name="clinic_code"]').input_value()
-                    == "臨時變更/未存/門診"
-                )
+                expect(picked).to_have_value(unsaved)
                 page.get_by_role("button", name="取消修正").click()
                 page.locator('select[name="department_code"]').wait_for()
                 assert (
@@ -454,7 +439,9 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
                     "document.querySelector('input[name=patient_number]')?.value === '85'"
                 )
                 page.locator('input[name="patient_number"]').fill("85")
-                page.locator('select[name="session"]').select_option("morning")
+                page.locator('select[name="clinic_code"]').select_option(
+                    "02 診/合成醫師乙/門診約診"
+                )
                 page.get_by_role("button", name="儲存草稿").click()
                 page.get_by_text(
                     "草稿修改已儲存。請在已儲存草稿按「重新檢查並開始」。", exact=True
@@ -465,6 +452,13 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
                 expect(
                     page.get_by_text("早診（morning）", exact=True).first
                 ).to_be_visible()
+                heading_text = f"{visit_day} · OPH · 02 診/合成醫師乙/門診約診"
+                first_draft = page.locator(
+                    "#saved-drafts-list article.visit-card"
+                ).filter(has_text=heading_text)
+                first_visit = page.locator("article.visit-card").filter(
+                    has_text=heading_text
+                )
 
                 configured = page.request.post(
                     f"{origin}/__niy006_test/observation",

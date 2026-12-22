@@ -10,7 +10,7 @@ from typing import Any, Mapping, Sequence
 
 from next_is_you import visit_lifecycle
 from next_is_you.attention_reasons import AttentionReason
-from next_is_you.domain import MatchQuery
+from next_is_you.domain import ClinicSlot, MatchQuery
 from next_is_you.recipient_lifecycle import RecipientLifecycle, may_receive
 from next_is_you.refusal_catalog import (
     ATTENTION_REASON_PRIORITY,
@@ -120,13 +120,15 @@ _STILL_THE_DRAFT_OF = """EXISTS (
 )"""
 
 
-def _still_the_draft_of(visit_id: str, clinic: MatchQuery) -> tuple[str, ...]:
+def _still_the_draft_of(
+    visit_id: str, clinic: MatchQuery | ClinicSlot
+) -> tuple[str | None, ...]:
     return (
         visit_id,
         clinic.hospital,
         clinic.visit_date.isoformat(),
         clinic.department_code,
-        clinic.clinic_code,
+        clinic.clinic_code if isinstance(clinic, MatchQuery) else None,
         clinic.session.value,
     )
 
@@ -213,7 +215,7 @@ class VisitRepository:
         visit_id: str,
         reason: AttentionReason,
         *,
-        clinic: MatchQuery,
+        clinic: MatchQuery | ClinicSlot,
         now: datetime,
     ) -> None:
         """Mark the visit with one reason found about `clinic`.
@@ -295,7 +297,7 @@ class VisitRepository:
         hospital: str,
         visit_day: date,
         department_code: str,
-        clinic_code: str,
+        clinic_code: str | None,
         clinic_session: str,
         patient_number: int,
         recipient_ids: Sequence[str],
@@ -327,7 +329,7 @@ class VisitRepository:
         hospital: str,
         visit_day: date,
         department_code: str,
-        clinic_code: str,
+        clinic_code: str | None,
         clinic_session: str,
         patient_number: int,
         recipient_ids: Sequence[str],
@@ -766,7 +768,7 @@ class VisitRepository:
         hospital: str,
         visit_day: date,
         department_code: str,
-        clinic_code: str,
+        clinic_code: str | None,
         clinic_session: str,
         patient_number: int,
         now: datetime,
@@ -856,7 +858,7 @@ class VisitRepository:
         hospital: str,
         visit_day: date,
         department_code: str,
-        clinic_code: str,
+        clinic_code: str | None,
         clinic_session: str,
         patient_number: int,
         doctor_code: str | None,
@@ -909,7 +911,11 @@ class VisitRepository:
     async def drafts_due_for_preflight_sweep(
         self, today: date
     ) -> list[Mapping[str, Any]]:
-        """Drafts dated after today that have not been swept today.
+        """Drafts the daily recheck has not swept today.
+
+        Those dated after today, and one whose clinic is to be chosen on its
+        visit day too (#150): that day's list of cards is what it can be picked
+        from.
 
         No day count bounds the query: each hospital's reader answers whether
         a day is published yet.
@@ -922,11 +928,11 @@ class VisitRepository:
                     clinic_session, doctor_code, room_code
                 FROM visits
                 WHERE state = 'draft'
-                    AND visit_date > ?
+                    AND (visit_date > ? OR (visit_date = ? AND clinic_code IS NULL))
                     AND (preflight_last_checked_date IS NULL
                          OR preflight_last_checked_date != ?)
                 ORDER BY hospital, department_code, visit_date, id""",
-                (after, today_iso),
+                (after, today_iso, today_iso),
             )
         )
 

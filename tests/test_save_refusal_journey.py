@@ -1,16 +1,27 @@
 """The organizer saves and updates a draft with a clinic code NTUH cannot read (#149).
 
 Local integration (browser) evidence: the built page and the real Worker app
-over SQLite, with NTUH's registry entry and no schedule reader bound, so the
-form asks for the clinic code by hand. No request leaves the local test server.
+over SQLite, with a synthetic hospital labelled "僅供測試" that publishes no
+clinic schedule, so the form asks for the clinic code by hand, and that reads
+codes as NTUH's reader does. No request leaves the local test server.
 """
 
 from __future__ import annotations
+
+from dataclasses import replace
 
 import pytest
 from playwright.sync_api import Page, expect
 
 from browser_journey_support import Journey, run_in_browser
+from next_is_you import hospital_registry
+from next_is_you.ntuh_reader import clinic_doctor
+from synthetic_hospital import (
+    SYNTHETIC_ID,
+    SYNTHETIC_NAME,
+    SyntheticSource,
+    synthetic_entry,
+)
 from taipei_time import taipei_day
 
 # These journeys serve the built UI from dist/ through create_app.
@@ -20,11 +31,16 @@ REFUSAL = "讀不懂填寫的診間代碼，所以沒有儲存。請照院方進
 READABLE = "03/合成醫師甲/角膜"
 
 
-def test_an_unreadable_clinic_code_shows_why_it_was_not_saved(screen: dict) -> None:
+def test_an_unreadable_clinic_code_shows_why_it_was_not_saved(
+    monkeypatch, screen: dict
+) -> None:
+    entry = replace(synthetic_entry(SyntheticSource(None)), clinic_doctor=clinic_doctor)
+    monkeypatch.setitem(hospital_registry.HOSPITAL_REGISTRY, SYNTHETIC_ID, entry)
     journey = Journey()
     day = taipei_day(40).isoformat()
 
     def steps(page: Page) -> None:
+        page.locator("#visit-form").get_by_text(SYNTHETIC_NAME, exact=True).click()
         code = page.locator("input[name=clinic_code]")
         page.locator("input[name=date]").fill(day)
         code.fill("03/合成醫師甲")

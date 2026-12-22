@@ -254,7 +254,8 @@ class ClinicRoster:
     `available` is false and `clinics` empty when the roster cannot be offered -
     the hospital exposes no schedule, reads are held, the day is not today for a
     source that only shows today, or a read failed. `reason` names which, so the
-    UI can fall back to manual entry instead of showing a broken picker.
+    UI can save the draft with its clinic to be chosen instead of showing a broken
+    picker.
     """
 
     available: bool
@@ -305,6 +306,20 @@ class MatchQuery:
     visit_date: date
     session: ClinicSession
     clinic_code: str
+
+
+@dataclass(frozen=True, slots=True)
+class ClinicSlot:
+    """A stored visit that names no clinic yet (#150): everything but the clinic."""
+
+    hospital: HospitalId
+    department_code: str
+    visit_date: date
+    session: ClinicSession
+
+    @property
+    def roster_query(self) -> RosterQuery:
+        return RosterQuery(self.hospital, self.department_code, self.visit_date)
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,10 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { clinicCodePreview, hasUnsavedChanges, setupFormErrors } from "../src/setup-form.js";
+import { clinicChoice, clinicCodePreview, hasUnsavedChanges, NO_CLINIC_LISTED, setupFormErrors } from "../src/setup-form.js";
 
 const PAST = "看診日期已過，請選擇今天或之後的日期。";
 const TODAY = "2026-11-18";
-const KEY = "h\u0000d1\u00002026-11-18";
 
 const roster = (codes, available = true) => ({
   available,
@@ -16,10 +15,8 @@ function errors(overrides = {}) {
     date: TODAY,
     clinic: "",
     today: TODAY,
-    fullSchedule: false,
+    choice: "manual",
     roster: null,
-    rosterKey: "",
-    selectionKey: KEY,
     ...overrides,
   });
 }
@@ -34,53 +31,62 @@ test("an empty date adds no date error", () => {
   assert.deepEqual(errors({ date: "" }), {});
 });
 
-test("a clinic outside the returned clinic schedule is an error for the same selection", () => {
-  const result = errors({
-    fullSchedule: true,
-    roster: roster(["A1"]),
-    rosterKey: KEY,
-    clinic: "ZZ",
-    date: TODAY,
-  });
+test("a picked clinic outside the listed ones is an error", () => {
+  const result = errors({ choice: "pick", roster: roster(["A1"]), clinic: "ZZ" });
   assert.equal(result.clinic_code, "所選醫師當天該科沒有看診，請重新選擇。");
+  const later = errors({ choice: "pick", roster: roster(["A1"]), clinic: "ZZ", date: "2026-11-19" });
+  assert.equal(later.clinic_code, "所選醫師該日該科沒有排班，請重新選擇。");
 });
 
-test("a clinic inside the returned clinic schedule is accepted", () => {
-  const result = errors({ fullSchedule: true, roster: roster(["A1"]), rosterKey: KEY, clinic: "A1" });
-  assert.deepEqual(result, {});
+test("a picked clinic that is listed is accepted", () => {
+  assert.deepEqual(errors({ choice: "pick", roster: roster(["A1"]), clinic: "A1" }), {});
 });
 
-test("a clinic schedule for another hospital, department or date is not used", () => {
-  const result = errors({
-    fullSchedule: true,
-    roster: roster(["A1"]),
-    rosterKey: "h\u0000d2\u00002026-11-18",
-    clinic: "ZZ",
-  });
-  assert.deepEqual(result, {});
+test("only a picked clinic is checked against the list", () => {
+  for (const choice of ["manual", "keep", "to_be_chosen"]) {
+    assert.deepEqual(errors({ choice, roster: roster([]), clinic: "ZZ" }), {}, choice);
+  }
 });
 
-test("an unavailable clinic schedule adds no clinic check", () => {
-  const result = errors({ fullSchedule: true, roster: roster([], false), rosterKey: KEY, clinic: "ZZ" });
-  assert.deepEqual(result, {});
+test("a day with no clinic of the department is a date error", () => {
+  assert.deepEqual(errors({ choice: "no_clinic" }), { date: NO_CLINIC_LISTED });
 });
 
-test("a hospital without a full schedule never gets a clinic check (manual entry)", () => {
-  const result = errors({ fullSchedule: false, roster: roster(["A1"]), rosterKey: KEY, clinic: "ZZ" });
-  assert.deepEqual(result, {});
+const choice = (overrides = {}) => clinicChoice({
+  fullSchedule: true,
+  hospital: "h",
+  department: "d1",
+  date: TODAY,
+  today: TODAY,
+  roster: roster(["A1"]),
+  saved: undefined,
+  ...overrides,
+});
+const unread = (reason) => ({ available: false, reason, clinics: [] });
+
+test("a full-schedule hospital never asks for a typed clinic code", () => {
+  assert.equal(choice(), "pick");
+  assert.equal(choice({ roster: null }), "loading");
+  assert.equal(choice({ date: "2026-11-17" }), "past");
+  for (const reason of ["timeout", "no_observation", "access_denied", "schema_drift", "visit_date_out_of_schedule_window"]) {
+    assert.equal(choice({ roster: unread(reason) }), "to_be_chosen", reason);
+  }
+  assert.equal(choice({ roster: roster([]) }), "to_be_chosen");
+  assert.equal(choice({ roster: unread("no_clinic_listed") }), "no_clinic");
+  assert.equal(choice({ roster: { ...unread("x"), failure_text: "連不到" } }), "unreachable");
 });
 
-test("a past date and a wrong clinic are both reported", () => {
-  const result = errors({
-    date: "2026-11-17",
-    fullSchedule: true,
-    roster: roster(["A1"]),
-    rosterKey: "h\u0000d1\u00002026-11-17",
-    selectionKey: "h\u0000d1\u00002026-11-17",
-    clinic: "ZZ",
-  });
-  assert.equal(result.date, PAST);
-  assert.equal(result.clinic_code, "所選醫師該日該科沒有排班，請重新選擇。");
+test("a hospital without a clinic schedule keeps manual entry", () => {
+  assert.equal(choice({ fullSchedule: false, roster: null }), "manual");
+});
+
+test("a saved clinic stays while its own day cannot be listed", () => {
+  const saved = { hospital: "h", department_code: "d1", date: TODAY, clinic_code: "A1" };
+  assert.equal(choice({ saved, roster: unread("timeout") }), "keep");
+  assert.equal(choice({ saved, roster: unread("no_clinic_listed") }), "keep");
+  assert.equal(choice({ saved }), "pick");
+  assert.equal(choice({ saved, date: "2026-11-19", roster: unread("timeout") }), "to_be_chosen");
+  assert.equal(choice({ saved: { ...saved, clinic_code: null }, roster: unread("timeout") }), "to_be_chosen");
 });
 
 const LABELS = ["診間", "診別"];

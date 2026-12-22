@@ -134,12 +134,19 @@ class SyntheticNoClinicsReader:
     """A full-schedule reader whose clinic schedule never yields a clinic.
 
     `list_clinics` answers with the roster scripted for the visit date and
-    records the date in `requests`. `match_clinic` is unavailable.
+    records the date in `requests`. `match_clinic` answers `match`, unavailable
+    unless the test scripts another answer.
     """
 
-    def __init__(self, rosters: dict[str, ClinicRoster], requests: list[str]) -> None:
+    def __init__(
+        self,
+        rosters: dict[str, ClinicRoster],
+        requests: list[str],
+        match: ClinicMatch = ClinicMatch(MatchKind.UNAVAILABLE, reason="timeout"),
+    ) -> None:
         self._rosters = rosters
         self._requests = requests
+        self._match = match
 
     async def observe(self, scope: ClinicScope, now: datetime) -> Result:
         return ReadFailed("unavailable", "no_observation")
@@ -153,19 +160,21 @@ class SyntheticNoClinicsReader:
         return self._rosters.get(day, UNSCRIPTED_ROSTER)
 
     async def match_clinic(self, query: MatchQuery, now: datetime) -> ClinicMatch:
-        return ClinicMatch(MatchKind.UNAVAILABLE, reason="timeout")
+        return self._match
 
     async def offered_sessions(self, query: RosterQuery, now: datetime) -> None:
         return None
 
 
 def full_schedule_entry(
-    rosters: dict[str, ClinicRoster], requests: list[str]
+    rosters: dict[str, ClinicRoster],
+    requests: list[str],
+    match: ClinicMatch = ClinicMatch(MatchKind.UNAVAILABLE, reason="timeout"),
 ) -> HospitalEntry:
     return _full_schedule_hospital(
         FULL_SCHEDULE_NAME,
         SyntheticNoClinicsReader,
-        lambda deps: SyntheticNoClinicsReader(rosters, requests),
+        lambda deps: SyntheticNoClinicsReader(rosters, requests, match),
     )
 
 

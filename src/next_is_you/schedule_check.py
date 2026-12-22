@@ -65,6 +65,12 @@ class SteppedRecheck(Protocol):
         self, query: MatchQuery, now: datetime
     ) -> ClinicMatch | SourceRefused: ...
 
+    async def recheck_roster(
+        self, query: RosterQuery, now: datetime
+    ) -> ClinicRoster | SourceRefused | None:
+        """The day's clinics for a draft that names none (#150), or `None` for later."""
+        ...
+
 
 @runtime_checkable
 class SteppedStart(Protocol):
@@ -159,6 +165,27 @@ class ScheduleCheck:
 
         result = await self._match(query, now, entry, read)
         assert result is not None  # only a Start can be told to wait for a read
+        return result
+
+    async def recheck_roster(
+        self, query: RosterQuery, now: datetime
+    ) -> ClinicRoster | None:
+        """The clinics the daily recheck can offer a draft that names none (#150).
+
+        `None` when there is nothing to answer from yet.
+        """
+        reader = self._reader(query)
+        if reader is None:
+            return self._no_reader_roster(query)
+        source = ReadSource(query.hospital, query.department_code, None)
+        result = await self._paused.read_schedule(
+            ReadEntry.DAILY_RECHECK,
+            source,
+            _day(now),
+            lambda: reader.recheck_roster(query, now),
+        )
+        if isinstance(result, SourceRefused):
+            return ClinicRoster(False, (), _REFUSED)
         return result
 
     async def start_clinic(

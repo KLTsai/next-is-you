@@ -99,7 +99,8 @@ export interface VisitInput {
   hospital: Hospital;
   date: string;
   department_code: string;
-  clinic_code: string;
+  // Null saves the draft with its clinic to be chosen.
+  clinic_code: string | null;
   session: OrganizerVisit["session"];
   patient_number: number;
   recipient_ids: string[];

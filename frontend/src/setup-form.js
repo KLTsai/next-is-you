@@ -10,28 +10,43 @@ function escapeHtml(value) {
   return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] || char);
 }
 
+export const NO_CLINIC_LISTED = "院方門診表上這一天這個科沒有門診，請確認日期。";
+
+// How the form asks for the clinic once hospital, department and date are set.
+// `roster` is the answer for that same selection, or null while it is awaited.
+// `saved` is the stored draft being corrected.
+//   manual       the hospital publishes no clinic schedule: type the code
+//   past         nothing to ask for a date that has passed
+//   loading      the day's clinics are being read
+//   pick         choose from the listed clinics
+//   unreachable  our own service did not answer, so saving would fail too
+//   keep         the list cannot be read; the stored clinic stays as it is
+//   no_clinic    the department has no clinic that day, so the date is wrong
+//   to_be_chosen save without a clinic and pick it once it can be listed (#150)
+export function clinicChoice({ fullSchedule, hospital, department, date, today, roster, saved }) {
+  if (!fullSchedule) return "manual";
+  if (date < today) return "past";
+  if (!roster) return "loading";
+  if (roster.available && roster.clinics.length > 0) return "pick";
+  if (roster.failure_text) return "unreachable";
+  const unchanged = saved?.hospital === hospital
+    && saved.department_code === department
+    && saved.date === date;
+  if (unchanged && saved.clinic_code) return "keep";
+  return roster.reason === "no_clinic_listed" ? "no_clinic" : "to_be_chosen";
+}
+
 // Field errors for a setup form about to be saved. A visit date before today in
-// Taipei is an error; today is allowed. A chosen clinic is checked against the
-// clinic schedule only when one was returned for this same hospital, department
-// and date; with none (manual entry) no clinic check applies and the backend
-// Start stays the authoritative check.
-export function setupFormErrors({
-  date,
-  clinic,
-  today,
-  fullSchedule,
-  roster,
-  rosterKey,
-  selectionKey,
-}) {
+// Taipei is an error; today is allowed. A clinic is checked only when it is
+// picked from a list; the backend Start stays the authoritative check.
+export function setupFormErrors({ date, clinic, today, choice, roster }) {
   const errors = {};
   if (date && date < today) {
     errors.date = "看診日期已過，請選擇今天或之後的日期。";
+  } else if (choice === "no_clinic") {
+    errors.date = NO_CLINIC_LISTED;
   }
-  const rosterReady = roster !== null && roster !== undefined
-    && rosterKey === selectionKey
-    && roster.available;
-  if (fullSchedule && rosterReady) {
+  if (choice === "pick") {
     const clinicError = rosterClinicError(roster, clinic, date === today);
     if (clinicError) errors.clinic_code = clinicError;
   }

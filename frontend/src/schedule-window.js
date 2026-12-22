@@ -48,18 +48,24 @@ export function rosterClinicError(roster, clinic, isToday) {
     : "所選醫師該日該科沒有排班，請重新選擇。";
 }
 
+// Why the day's clinics cannot be listed, for a hospital that publishes them.
 const DEGRADE_MESSAGES = Object.freeze({
-  no_observation: "目前無法取得當日門診名單（服務尚未開放即時讀取），已切換為手動輸入。",
-  access_denied: "院方暫時拒絕讀取當日名單，已切換為手動輸入。",
-  timeout: "讀取院方名單逾時，已切換為手動輸入。",
-  schema_drift: "院方頁面格式無法辨識，已切換為手動輸入。",
-  scope_mismatch: "此科別不在支援範圍，已切換為手動輸入。",
+  no_observation: "目前無法取得當日門診名單。",
+  access_denied: "院方暫時拒絕讀取當日名單。",
+  timeout: "讀取院方名單逾時。",
+  schema_drift: "院方頁面格式無法辨識。",
+  scope_mismatch: "此科別不在支援範圍。",
   visit_date_past: "看診日期已過，請選擇今天或之後的日期。",
+  // A list that was read and has no clinic on it yet, as on a visit day.
+  ok: "院方的名單上還沒有這個科的門診。",
 });
 
 export function degradeNotice(reason) {
-  return DEGRADE_MESSAGES[reason] ?? "目前無法取得門診名單，已切換為手動輸入。";
+  return DEGRADE_MESSAGES[reason] ?? "目前無法取得門診名單。";
 }
+
+// Follows the reason when a draft can still be saved without its clinic (#150).
+export const TO_BE_CHOSEN_HINT = "可以先儲存草稿，門診會標示「待選門診」，院方名單讀得到時再選醫師。";
 
 // Shown above manual entry for a hospital that publishes no clinic schedule:
 // nothing failed, there is simply no clinic schedule to pick from.

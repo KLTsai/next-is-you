@@ -317,7 +317,7 @@ async def test_the_three_operations_match_the_whole_page_parse(department) -> No
         f"{row.room}/{row.doctor}/{row.clinic_type}",
     )
 
-    picked = await client.picker_read(roster, now, False)
+    picked = await client.picker_read(roster, now, None)
     assert picked is not None
     assert picked.roster == await direct.list_clinics(roster, now)
     assert picked.sessions == await direct.offered_sessions(roster, now)
@@ -333,7 +333,7 @@ async def test_no_complete_read_is_no_answer() -> None:
     # A day after `NOW`, so the answer needs the schedule.
     query = RosterQuery("ntuh-main", "OPH", NOW.date() + timedelta(days=1))
 
-    assert await client.picker_read(query, NOW, False) is None
+    assert await client.picker_read(query, NOW, None) is None
 
 
 # --- a read that is fetched on one Taipei day and scanned on the next --------

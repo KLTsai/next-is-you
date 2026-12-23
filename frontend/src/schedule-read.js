@@ -1,7 +1,7 @@
 // A request that needs a fresh clinic schedule waits here: Start (#368) and the
 // clinic picker (#371). The page asks for the read one step at a time, then asks
-// again. Leaving the page ends the steps, so nothing starts and the draft stays
-// a draft.
+// again, with how the steps ended and the read it stepped. Leaving the page ends
+// the steps, so nothing starts and the draft stays a draft.
 
 import { OrganizerApiError } from "./organizer-api.js";
 
@@ -29,12 +29,12 @@ export async function withScheduleRead({
       if (error instanceof OrganizerApiError && (error.status === 401 || error.status === 403)) throw error;
     }
     if (now() >= deadline) break;
-    if (read === "done") return ask("done");
+    if (read === "done") return ask("done", first.schedule_read);
     if (read !== "reading") await wait(Math.min(RETRY_MS, deadline - now()));
   }
   // The service records on the draft that the read did not finish.
   try {
-    return await ask("unfinished");
+    return await ask("unfinished", first.schedule_read);
   } catch (error) {
     if (error instanceof OrganizerApiError) throw error;
     throw new OrganizerApiError(503, "schedule_read_unfinished");

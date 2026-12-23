@@ -529,7 +529,7 @@ class OrganizerPage:
         # The catalog code a failing route answers with; none means a bare `{}`.
         self._failing_codes: dict[tuple[str, str], str] = {}
         self._held: dict[tuple[str, str], list] = {}
-        self._published_day: dict | None = None
+        self._picker_answers: list[dict] = []
         self._typed_entry = False
         # Each repaint jumps this clock a minute (POLL_JUMP_MS). From the real
         # time, a run just before Taipei midnight would turn the day a test
@@ -539,16 +539,24 @@ class OrganizerPage:
             """window.scrollTrail = [];
             document.addEventListener("scroll", () => window.scrollTrail.push(window.scrollY));"""
         )
+        self._closing = False
+        self._routing = 0
         page.context.route("**/*", self._route)
 
     def close(self) -> None:
         """Close the page once no request is still inside the route handler.
 
-        The handler fetches a real answer, then reads its body. A close between
-        the two disposes that answer, and Playwright raises the handler's
-        "Response has been disposed" at whatever call comes next, often in
-        another test's fixture. Waiting lets the handler finish first.
+        The handler fetches a real answer, then reads its body and fulfills the
+        request. `unroute_all` lets an unanswered request go before it waits for
+        its handler, which then fails with "Route is already handled", and a
+        close between the fetch and the read disposes the answer. Playwright
+        raises either at whatever call comes next, often in another test's
+        fixture. So new requests are refused and the handlers already running
+        finish before anything is taken down.
         """
+        self._closing = True
+        while self._routing:
+            self.page.wait_for_timeout(10)
         self.page.context.unroute_all(behavior="wait")
         self.page.context.close()
 
@@ -559,6 +567,16 @@ class OrganizerPage:
         return key[0] == method and path.endswith(key[1])
 
     def _route(self, route) -> None:
+        if self._closing:
+            route.abort()
+            return
+        self._routing += 1
+        try:
+            self._answer_route(route)
+        finally:
+            self._routing -= 1
+
+    def _answer_route(self, route) -> None:
         method, path = route.request.method, urlsplit(route.request.url).path
         if "x-test-setup" in route.request.headers:
             self.backend.answer(route)
@@ -582,11 +600,16 @@ class OrganizerPage:
                         else json.dumps({"error": {"code": code}}),
                     )
                 return
-        if self._published_day and path.endswith("/clinics"):
+        answers = self._picker_answers
+        if answers and path.endswith("/clinics"):
+            answer = answers.pop(0) if len(answers) > 1 else answers[0]
             route.fulfill(
-                status=200,
-                content_type="application/json",
-                body=json.dumps(self._published_day),
+                status=200, content_type="application/json", body=json.dumps(answer)
+            )
+            return
+        if answers and path.endswith("/schedule-read"):
+            route.fulfill(
+                status=200, content_type="application/json", body='{"read": "done"}'
             )
             return
         if (method, path) == ("GET", "/api/organizer/hospitals") and self._typed_entry:
@@ -654,9 +677,14 @@ class OrganizerPage:
     def publish_the_day(self, *, incomplete: bool = False) -> None:
         """Answer the clinic picker with `PUBLISHED_DAY`; `incomplete` says a
         clinic of the day did not read."""
-        self._published_day = (
+        self.answer_the_picker(
             {**PUBLISHED_DAY, "incomplete": True} if incomplete else PUBLISHED_DAY
         )
+
+    def answer_the_picker(self, *answers: dict) -> None:
+        """Answer the clinic picker with each of `answers` in turn, then the
+        last one, with either backend. A step of a read it asks for is done."""
+        self._picker_answers = list(answers)
 
     # Pages and repaints
 

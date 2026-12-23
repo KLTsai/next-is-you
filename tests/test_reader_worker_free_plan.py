@@ -250,9 +250,9 @@ async def test_one_picker_load_stays_within_the_free_plan() -> None:
     deployment.binding.clock.now = CAPTURE_NOW
     day = capture_match("oph").visit_date.isoformat()
 
-    def load(schedule_read: str = ""):
+    def load(schedule_read: str = "", since: str = ""):
         return deployment.gate.list_clinics(
-            "ntuh-main", "OPH", day, CAPTURE_NOW.isoformat(), schedule_read
+            "ntuh-main", "OPH", day, CAPTURE_NOW.isoformat(), schedule_read, since
         )
 
     waiting, subrequests, queries = await deployment.invoke(load())
@@ -274,7 +274,9 @@ async def test_one_picker_load_stays_within_the_free_plan() -> None:
         if step == "done":
             break
 
-    roster, subrequests, queries = await deployment.invoke(load("done"))
+    roster, subrequests, queries = await deployment.invoke(
+        load("done", waiting["schedule_read"]["since"])
+    )
 
     assert roster["available"] and roster["clinics"]
     assert _schedule_requests(source) == 1

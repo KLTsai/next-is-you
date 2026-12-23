@@ -50,6 +50,19 @@ test("the page steps the read until it is done, then sends Start", async () => {
   assert.deepEqual(calls, ["start", "reading", "step", "step", "step", "start:done"]);
 });
 
+test("the last ask names the read the page stepped, however the steps ended", async () => {
+  for (const [ending, stepTakes] of [["done", 100], ["unfinished", 31_000]]) {
+    const { options } = scripted({ starts: [], steps: ["done"], stepTakes });
+    const asks = [];
+    options.ask = async (...ask) => {
+      asks.push(ask);
+      return asks.length === 1 ? READ_NEEDED : { state: "active" };
+    };
+    await withScheduleRead(options);
+    assert.deepEqual(asks, [[], [ending, TARGET]]);
+  }
+});
+
 test("a read not complete in 30 s stops the steps and reports it unfinished", async () => {
   const refusal = new OrganizerApiError(503, "schedule_read_unfinished");
   const { calls, options } = scripted({

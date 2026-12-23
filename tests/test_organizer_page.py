@@ -18,7 +18,7 @@ import re
 import subprocess
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -26,6 +26,7 @@ import pytest
 from playwright.sync_api import expect, sync_playwright
 
 from organizer_page import (
+    PUBLISHED_DAY,
     CLINIC,
     CLINIC_NAME,
     RECIPIENT_ID,
@@ -1019,6 +1020,84 @@ def test_an_answer_without_a_catalog_code_is_not_called_unreachable(organizer):
             0
         )
         expect(organizer.button("再試一次")).to_be_visible()
+
+
+LOADING_TEXT = "正在讀取臺大門診表…"
+
+
+def _choose_a_department_and_day(organizer) -> None:
+    department = organizer.field("department_code")
+    department.select_option(department.locator("option").last.get_attribute("value"))
+    organizer.field("date").fill(visit_day())
+
+
+def test_the_picker_shows_the_stored_read_with_its_time(organizer):
+    organizer.open("ended")
+    midnight = datetime.combine(taipei_day(), datetime.min.time(), TAIPEI)
+    organizer.answer_the_picker(
+        {**PUBLISHED_DAY, "schedule_read_at": midnight.isoformat()}
+    )
+    _choose_a_department_and_day(organizer)
+
+    expect(organizer.field("clinic_code").locator("option")).to_have_count(3)
+    label = organizer.page.get_by_text("門診表更新於 00:00", exact=True)
+    expect(label).to_be_visible()
+    doctor_label = organizer.page.get_by_text("醫師 / 診間", exact=True)
+    assert organizer.box(label)["bottom"] <= organizer.box(doctor_label)["top"]
+
+
+def test_a_stored_read_and_its_time_stay_shown_after_a_new_read_fails(organizer):
+    organizer.open("ended")
+    midnight = datetime.combine(taipei_day(), datetime.min.time(), TAIPEI)
+    earlier = midnight - timedelta(hours=8)
+    target = {
+        "hospital": "synthetic",
+        "department_code": "SYN",
+        "since": midnight.isoformat(),
+        "for": "picker",
+    }
+    # The first ask needs a read; after its step the service has only the
+    # stored one.
+    organizer.answer_the_picker(
+        {"schedule_read": target},
+        {**PUBLISHED_DAY, "schedule_read_at": earlier.isoformat()},
+    )
+    _choose_a_department_and_day(organizer)
+
+    expect(organizer.field("clinic_code").locator("option")).to_have_count(3)
+    label = f"門診表更新於 {earlier.month}/{earlier.day} 16:00"
+    expect(organizer.page.get_by_text(label, exact=True)).to_be_visible()
+    assert organizer.count_sent("POST", "/schedule-read") == 1
+
+
+def test_the_picker_says_it_is_reading_while_it_waits(organizer):
+    organizer.open("ended")
+    organizer.publish_the_day()
+    with organizer.holding("GET", "/clinics"):
+        _choose_a_department_and_day(organizer)
+        form = organizer.page.locator("#visit-form")
+        expect(form.get_by_text(LOADING_TEXT, exact=True)).to_be_visible()
+        expect(form.locator(".spinner")).to_be_visible()
+
+
+def test_a_picker_with_no_read_shows_why_and_saves_the_clinic_to_be_chosen(organizer):
+    organizer.open("ended")
+    organizer.answer_the_picker(
+        {"available": False, "reason": "timeout", "clinics": []}
+    )
+    organizer.field("member_label").fill("媽媽")
+    organizer.field("patient_number").fill("88")
+    organizer.field("recipient_ids").check()
+    _choose_a_department_and_day(organizer)
+
+    notice = organizer.page.locator("#visit-form .edit-notice")
+    expect(notice).to_contain_text("讀取院方名單逾時。可以先儲存草稿")
+    expect(organizer.page.locator(".schedule-read-at")).to_have_count(0)
+    organizer.press(organizer.button("建立草稿"))
+    # The saved draft, in the list of drafts, names no clinic.
+    expect(
+        organizer.page.locator("#app article h3").filter(has_text="待選門診")
+    ).to_have_count(1)
 
 
 # Cancellation and stop

@@ -67,9 +67,10 @@ export function listHospitals(options) {
   return request("/api/organizer/hospitals", options);
 }
 
-// `scheduleRead` is sent by a page that drove the read: "done" or "unfinished".
-export function listClinics(hospital, department, date, { scheduleRead, ...options } = {}) {
-  const query = new URLSearchParams({ department, date, ...(scheduleRead ? { schedule_read: scheduleRead } : {}) }).toString();
+// `scheduleRead` is sent by a page that drove the read: "done" or "unfinished",
+// with `since`, the read target's own.
+export function listClinics(hospital, department, date, { scheduleRead, since, ...options } = {}) {
+  const query = new URLSearchParams({ department, date, ...(scheduleRead ? { schedule_read: scheduleRead, since } : {}) }).toString();
   return request(`/api/organizer/hospitals/${encodeURIComponent(hospital)}/clinics?${query}`, options);
 }
 

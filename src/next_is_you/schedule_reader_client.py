@@ -28,6 +28,7 @@ from next_is_you.domain import (
 )
 from next_is_you.hospital_registry import has_schedule_reader
 from next_is_you.schedule_check import SteppedReader
+from next_is_you.storage import TAIPEI
 
 BINDING = "SCHEDULE_READER"
 _NO_OBSERVATION = "no_observation"
@@ -180,49 +181,104 @@ class ReaderWorkerSchedule:
             return wire.WAITING
 
     async def picker_read(
-        self, query: RosterQuery, now: datetime, after_read: bool
+        self, query: RosterQuery, now: datetime, since: datetime | None
     ) -> wire.PickerRead | None:
         """The picker's roster and offered sessions from a stored read, or `None` (#371).
 
         The read is a complete one of the same Taipei day at most 4 hours old,
         whatever made it. The schedule page is never fetched in this call;
         `None` means the page has to drive a read first, or the reader cannot
-        answer. `after_read` is the page asking again after its steps, so a read
-        that failed answers as that failure does. The sessions are asked first:
-        they need the schedule, so a day without a read costs the hospital
-        nothing here.
+        answer. `since` is when the page asking again after its steps began
+        them: a failure counts only from then on, as in `advance`. When the new
+        read did not come, the stored read answers however old it is, if it
+        lists the day's clinics (#344), and otherwise the failure does.
         """
+        visit_day = query.visit_date == now.astimezone(TAIPEI).date()
+        answer = None
         try:
-            stub = self._namespace.getByName(
-                reader_name(query.hospital, query.department_code)
-            )
-            oldest = wire.picker_oldest(now)
-
-            async def answer(operation: str) -> tuple[datetime, str] | None:
-                text = str(
-                    await stub.answer_rpc(
-                        wire.encode_request(
-                            operation,
-                            query,
-                            now,
-                            after_read=after_read,
-                            fetched_since=oldest,
-                        )
+            if since is not None:
+                answer = await self._picker_answer(query, now, True, since)
+            if answer is None:
+                # Also a read the page joined, whose page was fetched before `since`.
+                answer = await self._picker_answer(
+                    query, now, False, wire.picker_oldest(now)
+                )
+            # The visit day's list is the live light table, which no stored read
+            # stands in for, and asking again would ask the hospital again. A
+            # refusal is not replaced: the source said no, and reading stops.
+            if (
+                since is None
+                or visit_day
+                or (
+                    answer is not None
+                    and (
+                        isinstance(answer.sessions, SourceRefused)
+                        or isinstance(answer.roster, SourceRefused)
+                        or answer.roster.available
                     )
                 )
-                return None if wire.is_unsupported(text) else wire.decode_timed(text)
+            ):
+                return answer
+            stored = await self._picker_answer(query, now, False, None)
+        except Exception:
+            return answer
+        if stored is None or isinstance(stored.roster, SourceRefused):
+            return answer
+        return stored if stored.roster.available else answer
 
-            sessions = await answer(wire.OFFERED_SESSIONS)
-            roster = await answer(wire.LIST_CLINICS) if sessions else None
-            if sessions is None or roster is None:
+    async def _picker_answer(
+        self,
+        query: RosterQuery,
+        now: datetime,
+        after_read: bool,
+        oldest: datetime | None,
+    ) -> wire.PickerRead | None:
+        """One ask of the reader object, from a complete read no older than `oldest`.
+
+        `None` when the reader holds no such read. The sessions are asked first:
+        they need the schedule, so a day without a read costs the hospital
+        nothing here, and a sessions call that fails raises. A list call that
+        fails after them is an unavailable roster beside the sessions on the
+        visit day and after a drive, and `None` otherwise, so the page asks again.
+        """
+        stub = self._namespace.getByName(
+            reader_name(query.hospital, query.department_code)
+        )
+
+        async def ask(operation: str) -> str:
+            return str(
+                await stub.answer_rpc(
+                    wire.encode_request(
+                        operation,
+                        query,
+                        now,
+                        after_read=after_read,
+                        fetched_since=oldest,
+                    )
+                )
+            )
+
+        timed_sessions = wire.decode_timed(await ask(wire.OFFERED_SESSIONS))
+        if timed_sessions is None:
+            return None
+        sessions = wire.decode_sessions(timed_sessions[1])
+        try:
+            text = await ask(wire.LIST_CLINICS)
+            timed_roster = wire.decode_timed(text)
+            if timed_roster is None:
                 return None
+            # The list's own read: the visit day's list is the live light
+            # table, which no stored read is behind.
             return wire.PickerRead(
-                wire.decode_roster(roster[1]),
-                wire.decode_sessions(sessions[1]),
-                min(sessions[0], roster[0]),
+                wire.decode_roster(timed_roster[1]), sessions, wire.stored_read_at(text)
             )
         except Exception:
-            return None
+            visit_day = query.visit_date == now.astimezone(TAIPEI).date()
+            if not after_read and not visit_day:
+                return None
+            return wire.PickerRead(
+                ClinicRoster(False, (), _NO_OBSERVATION), sessions, None
+            )
 
 
 class ReaderWorkerReaders:

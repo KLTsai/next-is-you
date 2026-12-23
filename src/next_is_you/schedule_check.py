@@ -18,7 +18,9 @@ local run and a test bind an in-process `ClinicScheduleReader`. No caller
 reads a whole schedule page in one call (#418), so a green test never rests on
 a path that production does not run. The reader keeps its complete read, which
 Start reuses for 60 s, the picker for 4 hours of the same Taipei day (#371) and
-the daily recheck for the day.
+the daily recheck for the day. When the read the picker drove fails or does not
+finish, the picker answers from the stored read however old it is (#344), except
+after a refusal and on the visit day.
 """
 
 from __future__ import annotations
@@ -89,11 +91,14 @@ class SteppedPicker(Protocol):
     """A reader whose clinic picker reads no schedule page: the organizer's page drives it (#371).
 
     It answers from a complete read of the same Taipei day at most 4 hours
-    old, or `None` when it has none.
+    old, or `None` when it has none. With `since`, when the read the page drove
+    from then on did not come, a complete read of any age that lists the day's
+    clinics answers (#344). A refusal is never replaced, and the visit day never
+    falls back.
     """
 
     async def picker_read(
-        self, query: RosterQuery, now: datetime, after_read: bool
+        self, query: RosterQuery, now: datetime, since: datetime | None
     ) -> PickerRead | None: ...
 
 
@@ -122,9 +127,12 @@ class ScheduleCheck:
         self._paused = paused
 
     async def picker(
-        self, query: RosterQuery, now: datetime, after_read: bool = False
+        self, query: RosterQuery, now: datetime, since: datetime | None = None
     ) -> PickerAnswer | None:
-        """The picker's roster and sessions, or `None` when a page has to read first (#371)."""
+        """The picker's roster and sessions, or `None` when a page has to read first (#371).
+
+        `since` is when a page that asks again began the read it drove.
+        """
         reader = self._reader(query)
         if reader is None:
             return PickerAnswer(self._no_reader_roster(query), None)
@@ -134,7 +142,7 @@ class ScheduleCheck:
             ReadEntry.CLINIC_PICKER,
             source,
             _day(now),
-            lambda: reader.picker_read(query, now, after_read),
+            lambda: reader.picker_read(query, now, since),
         )
         if isinstance(result, SourceRefused):
             return PickerAnswer(ClinicRoster(False, (), _REFUSED), None)

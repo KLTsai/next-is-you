@@ -1000,14 +1000,19 @@ class SystemSendGate(_DurableObjectBase):
         visit_date: str,
         now: str,
         schedule_read: str = "",
+        since: str = "",
     ) -> dict[str, Any]:
         """Serve the setup picker a department's clinics for a day, or why not.
 
         The schedule page is never read in this call (#371). Without a complete
         read of the same Taipei day at most 4 hours old the answer is
         `schedule_read`, the page to step, and the page asks again with
-        `schedule_read` "done", or "unfinished" when it gave up. A page that
-        gave up, or a read that left nothing, answers as an unavailable roster.
+        `schedule_read` "done", or "unfinished" when it gave up, and the `since`
+        it was given, so only a failure of its own read counts. When that read
+        failed or the page gave up, the stored complete read answers however old
+        it is, if it lists the day's clinics (#344); otherwise the roster is
+        unavailable. A refusal is never replaced by a stored read, and the visit
+        day, whose list is the live light table, never falls back.
 
         Held the same way reads are: with no reader (production before the Issue
         #22 pilot) the roster is simply unavailable, so a draft is saved with its
@@ -1026,13 +1031,21 @@ class SystemSendGate(_DurableObjectBase):
                 visit_date=date.fromisoformat(visit_date),
             )
             when = _datetime(now)
+            drive = _datetime(since) if since else None
         except (ValueError, TypeError):
             return {"available": False, "reason": "invalid_data", "clinics": []}
+        # A visit day the page gave up on hears no failure: that answer would
+        # request the live light table.
+        if (
+            schedule_read == "unfinished"
+            and query.visit_date == when.astimezone(TAIPEI).date()
+        ):
+            drive = None
         # The local test reader has no schedule to read; it lists synthetic clinics.
         answer = (
             PickerAnswer(LOCAL_TEST_ROSTER, None)
             if check is None
-            else await check.picker(query, when, after_read=schedule_read == "done")
+            else await check.picker(query, when, drive)
         )
         if answer is None:
             if schedule_read:

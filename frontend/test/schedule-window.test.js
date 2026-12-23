@@ -107,3 +107,21 @@ test("no frontend text names NTUH or a two-week window", async () => {
     assert.doesNotMatch(text, /NTUH|兩週|兩周|[Tt]wo[- ]week/, name);
   }
 });
+
+test("the read time label gives the Taipei time of the read", () => {
+  assert.equal(
+    setupNotices.scheduleReadLabel("2026-11-25T02:15:00+00:00", "2026-11-25"),
+    "門診表更新於 10:15",
+  );
+});
+
+test("the read time label of an earlier day names the day", () => {
+  assert.equal(
+    setupNotices.scheduleReadLabel("2026-11-24T16:00:00+08:00", "2026-11-25"),
+    "門診表更新於 11/24 16:00",
+  );
+});
+
+test("an answer from no stored read has no read time label", () => {
+  assert.equal(setupNotices.scheduleReadLabel(undefined, "2026-11-25"), "");
+});

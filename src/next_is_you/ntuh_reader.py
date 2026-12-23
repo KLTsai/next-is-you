@@ -1242,9 +1242,13 @@ class NtuhProgressReader:
         proven_highest = facts.proven_highest_called
         position = page.check_in_position
         labelled_highest = page.highest_called
+        # Unlike a proven one, a label has nothing but the frozen values to show
+        # it is this session's, so without them it is left out (#487).
+        if "baseline" not in entry or labelled_highest == left_highest:
+            labelled_highest = None
         if called:
             if page.highest_called == left_highest:
-                proven_highest = labelled_highest = None
+                proven_highest = None
             if position == left_position:
                 position = None
         progress = QueueObservation(

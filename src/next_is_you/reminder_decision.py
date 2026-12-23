@@ -90,11 +90,12 @@ def reminder_text(
     """The message of a reminder of a visit that has a number; the one place that words them.
 
     `kind` is a checked-in reminder, (a), (b), (f), (g), (h), `BEING_SEEN`,
-    `MAY_HAVE_BEEN_CALLED` or `UNAVAILABLE`, which says nothing of why (#400 words the reasons). Every other message
-    starts with the clinic and the patient number. 已叫最大號 is named only when the
-    read reports one; (a) always names it, so it needs one. The checked-in kinds name
-    `ahead`, so they need it. In a check-in-order clinic `check_in_position` (報到順序)
-    is named where 已叫最大號 would be.
+    `MAY_HAVE_BEEN_CALLED` or `UNAVAILABLE`, which says nothing of why (#400 words
+    the reasons). Every other message starts with the clinic and the patient number.
+    已叫最大號 is named only when the read reports one; (a) always names it, so it
+    needs one. The checked-in kinds name `ahead`, so they need it. In a
+    check-in-order clinic `check_in_position` (報到順序) is named where 已叫最大號
+    would be.
     """
     if kind == CHECK_IN_ORDER:
         return f"{clinic}：此診依報到順序看診，請盡早到診間報到。"

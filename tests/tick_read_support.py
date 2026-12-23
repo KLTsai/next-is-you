@@ -44,6 +44,27 @@ class ScriptedReader:
         return await self.observe(scope, now)
 
 
+async def add_second_recipient(database, visit_id: str, at: datetime) -> None:
+    """Add `r2`, a second synthetic recipient, to the visit."""
+    store = CloudflareD1Store(database)
+    timestamp = at.isoformat()
+    await store.execute(
+        Statement(
+            """INSERT INTO recipients (id, line_subject, display_name,
+            consented_at, friendship_checked_at, active, created_at) VALUES
+            ('r2', 'U' || lower(hex(randomblob(16))), 'Synthetic two', ?, ?, 1, ?)""",
+            (timestamp, timestamp, timestamp),
+        )
+    )
+    await store.execute(
+        Statement(
+            "INSERT INTO visit_recipients (visit_id, recipient_id, selected_at)"
+            " VALUES (?, 'r2', ?)",
+            (visit_id, timestamp),
+        )
+    )
+
+
 async def running_visit(
     reader: ScriptedReader,
     *,
@@ -55,22 +76,7 @@ async def running_visit(
     await seed(gate, now=minute(0), patient_number=patient_number)
     repository = VisitRepository(CloudflareD1Store(database))
     if second_recipient:
-        timestamp = START.isoformat()
-        await CloudflareD1Store(database).execute(
-            Statement(
-                """INSERT INTO recipients (id, line_subject, display_name,
-                consented_at, friendship_checked_at, active, created_at) VALUES
-                ('r2', 'synthetic-r2', 'Synthetic two', ?, ?, 1, ?)""",
-                (timestamp, timestamp, timestamp),
-            )
-        )
-        await CloudflareD1Store(database).execute(
-            Statement(
-                "INSERT INTO visit_recipients (visit_id, recipient_id, selected_at)"
-                " VALUES ('v1', 'r2', ?)",
-                (timestamp,),
-            )
-        )
+        await add_second_recipient(database, "v1", START)
         await accept_database_edits(gate)
     gate.hospital_reader_override = reader
     return gate, repository

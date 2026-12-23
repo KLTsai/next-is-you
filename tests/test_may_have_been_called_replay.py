@@ -14,12 +14,10 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from next_is_you.persistence import CloudflareD1Store
-from next_is_you.storage import Statement
 from ntuh_captures_support import before_the_call, capture
 from ntuh_reader_support import TwoPageSource, gate_with_visit, seed_ntuh_at
 from ntuh_reads import card, listing, served
-from tick_read_support import queued
+from tick_read_support import add_second_recipient, queued
 
 BEFORE = "detail_oph09_not_checked_in_2026-11-20_1425.html"
 AFTER = "detail_oph09_not_checked_in_2026-11-20_1445.html"
@@ -38,18 +36,10 @@ async def test_a_call_between_two_reads_is_told_to_each_recipient_once():
         before_the_call(BEFORE),
     )
     database, gate = await gate_with_visit(source)
-    repository = await seed_ntuh_at(
+    await seed_ntuh_at(
         database, gate, "v", date(2026, 11, 20), "09診/楊書瑄/普通門診", patient=28
     )
-    await CloudflareD1Store(database).execute(
-        Statement(
-            """INSERT INTO recipients (id, line_subject, display_name, consented_at,
-            friendship_checked_at, active, created_at) VALUES
-            ('r2', 'U' || lower(hex(randomblob(16))), 'Synthetic two', ?, ?, 1, ?)""",
-            (at(14, 0),) * 3,
-        )
-    )
-    assert await repository.add_recipient("v", "r2", datetime.fromisoformat(at(14, 0)))
+    await add_second_recipient(database, "v", datetime.fromisoformat(at(14, 0)))
     assert await gate.start_visit("v", at(14, 20)) == {"state": "active"}
 
     source.detail = capture(BEFORE)

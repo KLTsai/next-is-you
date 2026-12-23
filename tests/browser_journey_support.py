@@ -154,6 +154,18 @@ class Journey:
         ).fetchone()[0]
 
 
+def set_cookie(page: Any, name: str, value: str) -> str:
+    """Set a cookie as the app's own script would; returns the value it had."""
+    return page.evaluate(
+        """([name, value]) => {
+            const before = document.cookie.split("; ").find((c) => c.startsWith(name + "="));
+            document.cookie = `${name}=${value}; Path=/; Secure; SameSite=Lax`;
+            return before ? before.slice(name.length + 1) : "";
+        }""",
+        [name, value],
+    )
+
+
 def run_in_browser(
     journey: Journey, steps: Any, screen: dict, *, sign_in: bool = True
 ) -> None:

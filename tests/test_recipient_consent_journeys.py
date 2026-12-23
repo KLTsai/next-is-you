@@ -1,4 +1,4 @@
-"""What a family member reads when 確認加入 is refused on the consent page (#459).
+"""What a recipient reads when 確認加入 is refused on the consent page (#459).
 
 Local integration (browser) evidence: the built consent page on a phone screen and
 the real Worker app over SQLite, with synthetic data. The refusals the Worker can
@@ -12,7 +12,7 @@ from collections.abc import Callable
 import pytest
 from playwright.sync_api import Page, expect
 
-from browser_journey_support import Journey, run_in_browser
+from browser_journey_support import Journey, run_in_browser, set_cookie
 from local_acceptance_support import NOW, NOW_TEXT, SECRET
 from next_is_you.access import ActorKind, session_role
 from next_is_you.auth import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME, issue_session
@@ -26,36 +26,27 @@ SESSION_EXPIRED = "登入已過期，請重新登入。"
 INVITATION_EXPIRED = "這個邀請連結已經失效，請聯絡設定者重新發送邀請連結。"
 ALREADY_JOINED = "這個帳號已經加入過，或目前無法完成確認。可以關閉這個頁面了。"
 TRY_AGAIN = "目前無法完成加入，請稍後再試一次。"
-ACCOUNT = "line-synthetic-family-member"
+ACCOUNT = "line-synthetic-recipient"
 
 
-def sign_in_as_family_member(page: Page) -> None:
-    """Give the browser the session LINE Login would give an invited account."""
+def sign_in_as_pending_invitee(page: Page) -> None:
+    """Give the browser the recipient session an invitation's LINE Login gives."""
     session = issue_session(
         ACCOUNT,
         session_role(ActorKind.RECIPIENT),
         SECRET,
         now=int(NOW.timestamp()),
     )
-    page.evaluate(
-        """cookies => {
-            for (const [name, value] of cookies) {
-                document.cookie = `${name}=${value}; Path=/; Secure; SameSite=Lax`;
-            }
-        }""",
-        [
-            [SESSION_COOKIE_NAME, session.value],
-            [CSRF_COOKIE_NAME, session.csrf_token],
-        ],
-    )
+    set_cookie(page, SESSION_COOKIE_NAME, session.value)
+    set_cookie(page, CSRF_COOKIE_NAME, session.csrf_token)
 
 
 def refused_opt_in(arrange: Callable[[Journey, Page], None], text: str) -> None:
-    """Open the consent page as a family member, press 確認加入 and read `text`."""
+    """Open the consent page with a recipient session, press 確認加入 and read `text`."""
     journey = Journey()
 
     def steps(page: Page) -> None:
-        sign_in_as_family_member(page)
+        sign_in_as_pending_invitee(page)
         page.goto(f"{page.url.rstrip('/')}/recipient-consent.html")
         arrange(journey, page)
         page.get_by_role("button", name="確認加入").click()
@@ -69,14 +60,11 @@ def refused_opt_in(arrange: Callable[[Journey, Page], None], text: str) -> None:
 
 
 def not_on_the_recipient_list(_journey: Journey, _page: Page) -> None:
-    """The signed-in account was never invited."""
+    """Nothing to set up: the signed-in account is not on the recipient list."""
 
 
 def failed_csrf_check(_journey: Journey, page: Page) -> None:
-    page.evaluate(
-        "name => { document.cookie = `${name}=older; Path=/; Secure; SameSite=Lax`; }",
-        CSRF_COOKIE_NAME,
-    )
+    set_cookie(page, CSRF_COOKIE_NAME, "older")
 
 
 def lapsed_session(_journey: Journey, page: Page) -> None:

@@ -72,6 +72,8 @@ const pendingStarts = new Set<string>();
 // Pending Starts that are waiting for the clinic schedule read (#368).
 const readingClinicSchedules = new Set<string>();
 const REMOVING_RECIPIENT = "正在移除通知對象…";
+const WAITING_FOR_STOP = "停止請求已送出，正在等候關閉確認。";
+let awaitedStopId = "";
 const STARTED_MESSAGE = "服務已回覆啟動成功。";
 const startFailures = new Map<string, { text: string; code: string }>();
 // A refused Start whose draft card left the list with the reload (the visit was
@@ -766,6 +768,15 @@ function pollAnswer(): { stopping: boolean; interrupted: boolean } {
 
 const OUT_OF_DATE_NOTICE = "畫面可能不是最新狀態，將自動重試。";
 
+function takeVisits(projection: Awaited<ReturnType<typeof listVisits>>): void {
+  visits = projection.visits;
+  sendingInterrupted = projection.sending_interrupted === true;
+  pausedServices = projection.paused_services ?? [];
+  if (message !== WAITING_FOR_STOP) return;
+  const awaited = visits.find((visit) => visit.id === awaitedStopId);
+  message = awaited ? endReasonText(awaited) ?? message : "";
+}
+
 // One poll is one request: the visits list. The recipient list, the hospital
 // list and the health check are read when the page opens and after the
 // organizer's own actions (loadDashboard).
@@ -773,9 +784,7 @@ async function pollVisits(): Promise<{ stopping: boolean; interrupted: boolean }
   if (!authorized) return null;
   try {
     const projection = await listVisits();
-    visits = projection.visits;
-    sendingInterrupted = projection.sending_interrupted === true;
-    pausedServices = projection.paused_services ?? [];
+    takeVisits(projection);
     refreshWarning = "";
   } catch (error) {
     if (endSessionOnAccessError(error)) {
@@ -849,9 +858,7 @@ async function loadDashboard(preserveSaveConfirmation = false): Promise<void> {
       listHospitals(),
     ]);
     recipients = recipientRoster.recipients;
-    visits = projection.visits;
-    sendingInterrupted = projection.sending_interrupted === true;
-    pausedServices = projection.paused_services ?? [];
+    takeVisits(projection);
     hospitals = catalog.hospitals;
     authorized = true;
     refreshWarning = "";
@@ -1198,7 +1205,10 @@ function bindActions(): void {
         ? { ...visit, state: result.state }
         : visit);
       ended = result.state === "ended";
-      if (!ended) message = "停止請求已送出，正在等候關閉確認。";
+      if (!ended) {
+        awaitedStopId = id;
+        message = WAITING_FOR_STOP;
+      }
     } catch (error) {
       reportFailure(error);
     } finally {

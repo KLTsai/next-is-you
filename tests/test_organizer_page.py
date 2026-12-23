@@ -1091,9 +1091,30 @@ def test_stopping_a_running_visit_follows_it_until_it_has_stopped(organizer):
     organizer.wait_for_polls(1)
     organizer.expect_status_gone(OUT_OF_DATE_TEXT)
     expect(organizer.state(visit)).to_have_text("已停止")
+    # The wait is over, so the outcome names the end instead of the wait.
+    outcome = organizer.page.locator("#app > .outcomes > .message")
+    expect(outcome).to_have_text(STOPPED_TEXT)
+    expect(outcome).to_be_in_viewport(ratio=1)
     expect(organizer.stop_button(visit)).to_have_count(0)
     assert organizer.entered() == entered
     organizer.expect_never_reloaded()
+
+
+def test_a_stop_that_finishes_leaves_the_outcome_of_a_later_action(organizer):
+    [visit] = organizer.open("active")
+    organizer.enter_everything()
+    organizer.backend.hold_stop()
+    organizer.press(organizer.stop_button(visit))
+    organizer.expect_status("停止請求已送出，正在等候關閉確認。")
+    expect(organizer.state(visit)).to_have_text("停止中")
+    fail_a_save(organizer)
+
+    organizer.backend.settle_stop()
+    organizer.wait_for_polls(1)
+    expect(organizer.state(visit)).to_have_text("已停止")
+    expect(organizer.page.locator("#app > .outcomes > .message")).to_have_text(
+        REQUEST_FAILED_TEXT
+    )
 
 
 # Layout

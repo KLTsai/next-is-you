@@ -14,6 +14,7 @@ from typing import Any, Awaitable, Callable
 
 from next_is_you.access import AccessConfig, organizer_subjects
 from next_is_you.line_messaging import LINE_USER_ID_PATTERN, LinePushClient
+from next_is_you.organizer_link import paused_service_link
 from next_is_you.paused_service import SendInterruptionReason, env_field
 
 # Answers the LINE client the alert may go out with, or why there is none.
@@ -30,9 +31,14 @@ class AlertFailure(StrEnum):
     UNCONFIRMED = "line_unconfirmed"
 
 
-def alert_text(reason: SendInterruptionReason) -> str:
-    """The alert's whole wording: fixed text only, so it can hold no patient data."""
-    return f"LINE 通知已暫停發送。\n原因：{reason.text}"
+def alert_text(reason: SendInterruptionReason, link: str | None) -> str:
+    """The alert's whole wording.
+
+    Fixed text and the environment's own organizer page link only, so it can
+    hold no patient data.
+    """
+    text = f"LINE 通知已暫停發送。\n原因：{reason.text}"
+    return text if link is None else f"{text}\n{link}"
 
 
 async def send_captain_alert(
@@ -52,8 +58,10 @@ async def send_captain_alert(
     line, unavailable = await sender()
     if line is None:
         return unavailable
+    # No valid callback means no link; the alert still goes out.
+    link = paused_service_link(str(env_field(env, "LINE_LOGIN_REDIRECT_URI", "") or ""))
     result = await line.push_text(
-        captain, alert_text(reason), retry_key=str(uuid.uuid4())
+        captain, alert_text(reason, link), retry_key=str(uuid.uuid4())
     )
     if result.accepted:
         return None

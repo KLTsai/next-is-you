@@ -88,6 +88,12 @@ from next_is_you.line_messaging import (
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.storage import iso_utc
 
+from next_is_you.organizer_link import (
+    PANEL_PARAMETER,
+    PAUSED_SERVICE_PAGE,
+    PAUSED_SERVICE_PANEL,
+    callback_origin,
+)
 from next_is_you.paused_service import local_test_mode, may_change_send_interruption
 
 # Wrangler discovers the Durable Object class from this imported module export.
@@ -145,24 +151,10 @@ class LineLoginSettings:
 
     @property
     def ready(self) -> bool:
-        try:
-            callback = urlsplit(self.redirect_uri)
-            callback_is_secure = (
-                callback.scheme == "https"
-                and callback.hostname is not None
-                and callback.username is None
-                and callback.password is None
-                and callback.path == "/auth/line/callback"
-                and not callback.query
-                and not callback.fragment
-                and (callback.port is None or callback.port > 0)
-            )
-        except ValueError:
-            callback_is_secure = False
         return bool(
             self.channel_id
             and self.channel_secret
-            and callback_is_secure
+            and callback_origin(self.redirect_uri) is not None
             and len(self.session_secret.encode("utf-8")) >= 32
         )
 
@@ -226,7 +218,15 @@ def create_app(
         else:
             if not config.organizer_login_ready:
                 return login_error_page(UNAVAILABLE)
-            transaction = issue_login_transaction(config.session_secret, now=now)
+            # Only the known panel is kept; anything else asked for is dropped.
+            panel = (
+                PAUSED_SERVICE_PANEL
+                if request.query_params.get(PANEL_PARAMETER) == PAUSED_SERVICE_PANEL
+                else None
+            )
+            transaction = issue_login_transaction(
+                config.session_secret, now=now, panel=panel
+            )
         # Both flows ask for the friendship status, which needs the profile scope.
         parameters = {
             "response_type": "code",
@@ -337,7 +337,7 @@ def create_app(
             )
             subject = identity.subject
             role = session_role(ActorKind.ORGANIZER)
-            destination = "/"
+            destination = PAUSED_SERVICE_PAGE if transaction.panel else "/"
 
         try:
             session = issue_session(subject, role, config.session_secret, now=now)

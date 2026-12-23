@@ -706,6 +706,12 @@ reason as in the other two fields, `captain_id_invalid`,
 `monthly_limit_reached`, `line_refused`, or `line_unconfirmed` (LINE did not
 answer clearly, so it may or may not arrive).
 
+The alert ends with a link to this environment's organizer page,
+`https://<origin of LINE_LOGIN_REDIRECT_URI>/?panel=paused-service`, and is sent
+without a link when that callback is not valid. Signing in from that page
+(`/auth/line?panel=paused-service`) returns to it. The sign-in takes no other
+return target: anything else lands on `/`.
+
 `last_tick_at` in the same answer is the tick time of the last scheduler tick
 that ran to its end, or `null` before the first one. A tick that returns early
 while sending is interrupted or the environment is not live has run to its end;

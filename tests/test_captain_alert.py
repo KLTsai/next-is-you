@@ -282,3 +282,46 @@ async def test_an_unknown_or_empty_reason_reads_as_none_recorded(stored):
 
     assert status["interruption_reason_text"] == "沒有記錄到原因。"
     assert status["captain_alert_failure"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("callback", "link"),
+    [
+        (
+            "https://staging.family.example/auth/line/callback",
+            "https://staging.family.example/?panel=paused-service",
+        ),
+        (
+            "https://family.example:8443/auth/line/callback",
+            "https://family.example:8443/?panel=paused-service",
+        ),
+    ],
+)
+async def test_the_alert_links_the_environments_own_organizer_page(callback, link):
+    gate, _, line = await live_gate(LINE_LOGIN_REDIRECT_URI=callback)
+
+    await gate.hold_for_reconciliation()
+
+    assert line.texts() == [f"LINE 通知已暫停發送。\n原因：手動暫停了發送。\n{link}"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "callback",
+    [
+        "",
+        "http://family.example/auth/line/callback",
+        "https://user@family.example/auth/line/callback",
+        "https://family.example/elsewhere",
+        "https://family.example/auth/line/callback?next=//other.example",
+        "https://family.example:bad/auth/line/callback",
+    ],
+)
+async def test_an_alert_without_a_valid_callback_goes_out_without_a_link(callback):
+    gate, _, line = await live_gate(LINE_LOGIN_REDIRECT_URI=callback)
+
+    await gate.hold_for_reconciliation()
+
+    assert line.texts() == ["LINE 通知已暫停發送。\n原因：手動暫停了發送。"]
+    assert (await gate.scheduler_status())["captain_alert_failure"] is None

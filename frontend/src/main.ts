@@ -71,6 +71,9 @@ const pendingStops = new Set<string>();
 const pendingStarts = new Set<string>();
 // Pending Starts that are waiting for the clinic schedule read (#368).
 const readingClinicSchedules = new Set<string>();
+const REMOVING_RECIPIENT = "正在移除通知對象…";
+const WAITING_FOR_STOP = "停止請求已送出，正在等候關閉確認。";
+let awaitedStopId = "";
 const STARTED_MESSAGE = "服務已回覆啟動成功。";
 const startFailures = new Map<string, { text: string; code: string }>();
 // A refused Start whose draft card left the list with the reload (the visit was
@@ -274,6 +277,7 @@ function hasUnsavedFormChanges(): boolean {
 
 function blockNavigationWithUnsavedChanges(): boolean {
   if (!hasUnsavedFormChanges()) return false;
+  clearActionOutcome();
   message = "目前設定尚未儲存。請先儲存或取消修正，再開啟其他追蹤。";
   renderDashboard();
   return true;
@@ -738,9 +742,13 @@ function renderDashboard(preserveCurrentForm = true): void {
   }
   const { drafts, reminders, reminderCount } = projectDashboardVisits(visits);
   const fieldFocus = captureFieldFocus();
+  // One box for both, so that neither covers the other where they stick.
+  const outcomes = [
+    actionError ? `<p class="message message-warning" role="alert">${escapeHtml(actionError)}</p>` : "",
+    message ? `<p class="message" role="status">${escapeHtml(message)}</p>` : "",
+  ].join("");
   app.innerHTML = `<div class="dashboard-top"><h1>叫號追蹤</h1><div class="dashboard-actions"><button class="secondary-button refresh-button" id="refresh" type="button" ${loading ? "disabled" : ""}>重新整理</button><button class="secondary-button sign-out-button" id="sign-out" type="button" ${signingOut ? "disabled" : ""}>${signingOut ? "登出中…" : "登出"}</button></div></div>
-    ${actionError ? `<p class="message message-warning" role="alert">${escapeHtml(actionError)}</p>` : ""}
-    ${message ? `<p class="message" role="status">${escapeHtml(message)}</p>` : ""}
+    ${outcomes ? `<div class="outcomes">${outcomes}</div>` : ""}
     ${refreshWarning ? `<p class="message message-warning" role="status">${escapeHtml(refreshWarning)}</p>` : ""}
     ${membersPanel()}
     ${formMarkup()}
@@ -760,6 +768,15 @@ function pollAnswer(): { stopping: boolean; interrupted: boolean } {
 
 const OUT_OF_DATE_NOTICE = "畫面可能不是最新狀態，將自動重試。";
 
+function takeVisits(projection: Awaited<ReturnType<typeof listVisits>>): void {
+  visits = projection.visits;
+  sendingInterrupted = projection.sending_interrupted === true;
+  pausedServices = projection.paused_services ?? [];
+  if (message !== WAITING_FOR_STOP) return;
+  const awaited = visits.find((visit) => visit.id === awaitedStopId);
+  message = awaited ? endReasonText(awaited) ?? message : "";
+}
+
 // One poll is one request: the visits list. The recipient list, the hospital
 // list and the health check are read when the page opens and after the
 // organizer's own actions (loadDashboard).
@@ -767,9 +784,7 @@ async function pollVisits(): Promise<{ stopping: boolean; interrupted: boolean }
   if (!authorized) return null;
   try {
     const projection = await listVisits();
-    visits = projection.visits;
-    sendingInterrupted = projection.sending_interrupted === true;
-    pausedServices = projection.paused_services ?? [];
+    takeVisits(projection);
     refreshWarning = "";
   } catch (error) {
     if (endSessionOnAccessError(error)) {
@@ -843,9 +858,7 @@ async function loadDashboard(preserveSaveConfirmation = false): Promise<void> {
       listHospitals(),
     ]);
     recipients = recipientRoster.recipients;
-    visits = projection.visits;
-    sendingInterrupted = projection.sending_interrupted === true;
-    pausedServices = projection.paused_services ?? [];
+    takeVisits(projection);
     hospitals = catalog.hospitals;
     authorized = true;
     refreshWarning = "";
@@ -950,6 +963,7 @@ function bindActions(): void {
     if (invitationCreating) return;
     const memberLabel = memberLabelDraft.trim();
     invitationCreating = true;
+    clearActionOutcome();
     invitationError = "";
     renderDashboard();
     try {
@@ -965,6 +979,7 @@ function bindActions(): void {
   });
   document.querySelector<HTMLButtonElement>("#copy-invitation")?.addEventListener("click", async () => {
     if (!invitationUrl) return;
+    clearActionOutcome();
     try {
       await navigator.clipboard.writeText(invitationUrl);
       copyFeedback = "已複製";
@@ -1025,6 +1040,7 @@ function bindActions(): void {
     rememberFormValues();
     roster = null;
     rosterKey = "";
+    clearActionOutcome();
     renderDashboard(false);
   });
   document.querySelector<HTMLButtonElement>("#cancel-edit")?.addEventListener("click", () => {
@@ -1075,10 +1091,11 @@ function bindActions(): void {
   document.querySelector<HTMLFormElement>("#visit-form")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
-    if (!(form instanceof HTMLFormElement)) return;
+    if (!(form instanceof HTMLFormElement) || formSaving) return;
+    clearActionOutcome();
+    document.querySelector(".outcomes")?.remove();
     if (!form.reportValidity()) return;
     if (!validateForm(form)) {
-      message = "";
       renderDashboard();
       return;
     }
@@ -1089,9 +1106,7 @@ function bindActions(): void {
       return;
     }
     formErrors = {};
-    if (formSaving) return;
     formSaving = true;
-    clearActionOutcome();
     refreshWarning = "";
     renderDashboard();
     try {
@@ -1190,7 +1205,10 @@ function bindActions(): void {
         ? { ...visit, state: result.state }
         : visit);
       ended = result.state === "ended";
-      if (!ended) message = "停止請求已送出，正在等候關閉確認。";
+      if (!ended) {
+        awaitedStopId = id;
+        message = WAITING_FOR_STOP;
+      }
     } catch (error) {
       reportFailure(error);
     } finally {
@@ -1215,12 +1233,14 @@ function bindActions(): void {
     if (pendingRecipientRemovals.has(removalKey)) return;
     pendingRecipientRemovals.add(removalKey);
     clearActionOutcome();
-    message = "正在移除通知對象…";
+    message = REMOVING_RECIPIENT;
     renderDashboard();
     try {
       await removeVisitRecipient(visitId, recipientId);
       message = "已移除通知對象。";
     } catch (error) {
+      // The pending text ends with the action; another action's outcome stays.
+      if (message === REMOVING_RECIPIENT) message = "";
       reportFailure(error);
     } finally {
       pendingRecipientRemovals.delete(removalKey);

@@ -806,7 +806,10 @@ class SystemSendGate(_DurableObjectBase):
         refuse_on_mismatch: bool = False,
         then_interrupt: SendInterruptionReason | None = None,
     ) -> AsyncIterator[VisitRepository]:
-        """The one guard around an organizer's or captain's send-record write (ADR 0007).
+        """The one guard around a send-record write a person asks for (ADR 0007).
+
+        An organizer, a recipient withdrawing or the captain asks for it; the
+        tick and Start keep their own steps.
 
         Under the gate lock it checks the send record, which starts an
         interruption on a mismatch, recovers in-flight sends, yields the

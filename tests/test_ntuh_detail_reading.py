@@ -452,6 +452,7 @@ async def test_a_number_called_past_warns_only_when_it_never_appeared(
         pytest.param(80, ((28, "not_checked_in"),), id="passed"),
         pytest.param(22, ((28, "not_checked_in"),), id="check-in-soon"),
         pytest.param(80, ((29, "checked_in"),), id="never-seen"),
+        pytest.param(28, ((28, "not_checked_in"),), id="may-have-been-called"),
     ],
 )
 async def test_a_frozen_highest_called_still_shown_after_a_call_is_not_used(
@@ -1374,3 +1375,18 @@ async def test_a_start_read_of_a_clinic_no_read_saw_change_keeps_the_stored_valu
     database.connection.execute("UPDATE visits SET near_last_current_number = 12")
     assert await gate.start_visit("v", taipei(15, 3).isoformat()) == {"state": "active"}
     assert stored_number(database) == 12
+
+
+@pytest.mark.asyncio
+async def test_a_label_with_no_frozen_values_to_compare_is_not_trusted():
+    # The page fails twice, so the card says the clinic is calling before any
+    # page was read: the first page may still label an earlier session (#487).
+    source = TwoPageSource(page_with("005"), FetchedPage(503, ""))
+    database, gate = await running_visit(source)
+    await tick_at(gate, 13, 30)
+    await tick_at(gate, 13, 32)
+    source.detail = progress(current=5, highest=28, numbers=((28, "not_checked_in"),))
+    await tick_at(gate, 14, 40)
+    await tick_at(gate, 14, 42)
+    assert len(source.detail_urls) >= 3
+    assert await kinds(gate) == []

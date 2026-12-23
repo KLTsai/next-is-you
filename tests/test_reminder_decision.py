@@ -674,6 +674,71 @@ def test_the_cap_of_8_stops_the_not_checked_in_messages_too(scope):
     assert decision.cap_blocked == ("family-a",)
 
 
+def labelled(scope, *, light=14, own: NumberState = "not_checked_in", **changes):
+    """A page labelling 35 已叫最大號 that proves no call of it."""
+    read = observation(scope, light, numbers=queue(0, patient=35, own=own))
+    return replace(read, **{"labelled_highest_called": 35, **changes})
+
+
+MAY_HAVE_BEEN_CALLED_TEXT = (
+    "台大內科 07診：35 號可能已經叫過，或正要叫到，但還沒報到。請盡快到診間插卡報到。"
+)
+
+
+@pytest.mark.parametrize("own", ["not_checked_in", "first_visit"])
+def test_a_number_labelled_highest_called_may_have_been_called(scope, own):
+    decision = decide35(scope, labelled(scope, own=own))
+
+    assert owed(decision) == (("family-a", "passed"),)
+    assert decision.reminders[0].text == MAY_HAVE_BEEN_CALLED_TEXT
+    # The label is not proof, so nothing is kept as the highest called.
+    assert decision.highest_called is None
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"expected": (ExpectedCall(35, "sequential"),)},
+        {"check_in_order": True},
+        # A label left from an earlier session is left out by the reader.
+        {"labelled_highest_called": None},
+        {"labelled_highest_called": 34},
+        {"called_in_session": False},
+        {"current_number": 35},
+        {"numbers": queue(0, patient=35, own="checked_in")},
+    ],
+)
+def test_the_may_have_been_called_message_needs_every_condition(scope, changes):
+    decision = decide35(scope, labelled(scope, **changes))
+
+    assert "passed" not in [kind for _, kind in owed(decision)]
+
+
+def test_a_blank_light_after_the_last_call_still_may_have_been_called(scope):
+    blank = ReadSkipped("blank_after_call", progress=labelled(scope, light=None))
+
+    first = decide35(scope, blank)
+    again = decide35(scope, blank, current=state(stored=(sent("passed"),)))
+
+    assert owed(first) == (("family-a", "passed"),)
+    assert first.reminders[0].text == MAY_HAVE_BEEN_CALLED_TEXT
+    assert again.reminders == ()
+
+
+def test_may_have_been_called_is_more_urgent_than_check_in_soon(scope):
+    decision = decide35(scope, labelled(scope, highest_called_number=30))
+
+    assert owed(decision) == (("family-a", "passed"),)
+    assert skipped(decision) == ("check_in_soon",)
+
+
+def test_after_the_passed_kind_the_label_and_a_later_call_send_nothing(scope):
+    told = state(own="not_checked_in", stored=(sent("passed"),))
+
+    assert decide35(scope, labelled(scope), current=told).reminders == ()
+    assert decide35(scope, not_checked_in(scope, 40), current=told).reminders == ()
+
+
 # The patient's own status on the latest read that listed numbers is the memory the
 # being-seen message reads.
 

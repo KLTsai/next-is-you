@@ -53,6 +53,19 @@ class CaptainUnavailableReason(StrEnum):
     NOT_ORGANIZER = "captain_not_organizer"
 
 
+def organizer_subjects(raw: object) -> frozenset[str]:
+    """The organizer list as configured: comma-separated text or a collection."""
+    if isinstance(raw, str):
+        return frozenset(part.strip() for part in raw.split(",") if part.strip())
+    if isinstance(raw, (list, tuple, set, frozenset)):
+        return frozenset(
+            subject.strip()
+            for subject in raw
+            if isinstance(subject, str) and subject.strip()
+        )
+    return frozenset()
+
+
 @dataclass(frozen=True, slots=True)
 class AccessConfig:
     session_secret: str

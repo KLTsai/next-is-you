@@ -10,6 +10,7 @@ from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 
+from next_is_you.captain_alert import send_captain_alert
 from next_is_you.line_messaging import (
     LineBotInfoClient,
     LinePushClient,
@@ -777,8 +778,12 @@ class SystemSendGate(_DurableObjectBase):
             "live": paused.live,
             "recovery_hold": recovery_hold,
             "interruption_reason": reason or None,
-            "interruption_reason_text": reason_text(reason),
+            "interruption_reason_text": reason_text(reason) if interruption else None,
             "interruption_started_at": interruption.started_at
+            if interruption
+            else None,
+            # Why the captain's alert for this interruption did not go out.
+            "captain_alert_failure": interruption.alert_failure
             if interruption
             else None,
             "last_tick_at": await self.ctx.storage.get(_LAST_TICK_KEY) or None,
@@ -795,7 +800,10 @@ class SystemSendGate(_DurableObjectBase):
         )
 
     def _paused(self) -> PausedService:
-        return PausedService(self.ctx.storage, self.env)
+        return PausedService(self.ctx.storage, self.env, alert=self._alert_captain)
+
+    async def _alert_captain(self, reason: SendInterruptionReason) -> str | None:
+        return await send_captain_alert(self.env, self._line_sender, reason)
 
     @asynccontextmanager
     async def _send_record_write(

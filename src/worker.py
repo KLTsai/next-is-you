@@ -24,6 +24,7 @@ from next_is_you.access import (
     authenticate_session,
     authorize,
     may_sign_in_as_organizer,
+    organizer_subjects,
     session_role,
 )
 from next_is_you.auth import (
@@ -126,21 +127,9 @@ class LineLoginSettings:
             value = values.get(local_name, values.get(runtime_name, ""))
             return value if isinstance(value, str) and value.strip() else ""
 
-        raw_subjects = values.get(
-            "organizer_subjects", values.get("ORGANIZER_LINE_SUBJECTS", "")
+        subjects = organizer_subjects(
+            values.get("organizer_subjects", values.get("ORGANIZER_LINE_SUBJECTS", ""))
         )
-        if isinstance(raw_subjects, str):
-            subjects = frozenset(
-                part.strip() for part in raw_subjects.split(",") if part.strip()
-            )
-        elif isinstance(raw_subjects, (list, tuple, set, frozenset)):
-            subjects = frozenset(
-                subject.strip()
-                for subject in raw_subjects
-                if isinstance(subject, str) and subject.strip()
-            )
-        else:
-            subjects = frozenset()
         return cls(
             channel_id=text_setting("line_login_channel_id", "LINE_LOGIN_CHANNEL_ID"),
             channel_secret=text_setting(

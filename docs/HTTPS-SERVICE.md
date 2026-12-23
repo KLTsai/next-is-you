@@ -693,8 +693,18 @@ console.log(await (await fetch('/api/organizer/scheduler/status')).json());
 // held: true, live: false, recovery_hold: true,
 // hospital_reader_available: false, line_unavailable_reason: "not_live",
 // captain_unavailable_reason: null,
+// captain_alert_failure: "not_live",
 // last_tick_at: "2026-10-27T03:05:00+00:00" (the last tick that ran to its end)
 ```
+
+A new send interruption, whatever its cause, sends the captain one LINE alert
+with no patient data; a later cause while it is in force sends nothing. The
+alert is attempted once and only a live environment sends it.
+`captain_alert_failure` is `null` when there is no interruption or LINE accepted
+the alert, and otherwise says why it did not go out: a captain or LINE token
+reason as in the other two fields, `captain_id_invalid`,
+`monthly_limit_reached`, `line_refused`, or `line_unconfirmed` (LINE did not
+answer clearly, so it may or may not arrive).
 
 `last_tick_at` in the same answer is the tick time of the last scheduler tick
 that ran to its end, or `null` before the first one. A tick that returns early

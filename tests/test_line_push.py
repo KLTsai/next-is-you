@@ -92,6 +92,34 @@ def test_push_maps_line_status_without_claiming_handset_delivery(
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize(
+    ("status_code", "body", "monthly_limit"),
+    [
+        (429, '{"message":"You have reached your monthly limit."}', True),
+        (429, '{"message":"The API rate limit has been exceeded."}', False),
+        (429, "", False),
+        (400, '{"message":"You have reached your monthly limit."}', False),
+    ],
+)
+def test_push_names_the_monthly_limit_only_for_its_429_body(
+    status_code, body, monthly_limit
+):
+    async def scenario():
+        response = LinePushHttpResponse(status_code=status_code, body=body)
+        client = LinePushClient("server-only-token", FakeTransport(response))
+
+        result = await client.push_text(
+            RECIPIENT_USER_ID,
+            "看診提醒",
+            retry_key="550e8400-e29b-41d4-a716-446655440000",
+        )
+
+        assert result.outcome == "failed"
+        assert result.monthly_limit is monthly_limit
+
+    asyncio.run(scenario())
+
+
 def test_push_transport_exception_is_unknown_and_is_not_retried():
     async def scenario():
         transport = FakeTransport(error=TimeoutError("connection timed out"))

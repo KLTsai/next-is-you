@@ -139,6 +139,7 @@ def test_held_native_configuration_and_recovery_hold_persist_across_restart(
             "interruption_reason": None,
             "interruption_reason_text": None,
             "interruption_started_at": None,
+            "captain_alert_failure": None,
             "hospital_reader_available": False,
             "line_unavailable_reason": "not_live",
             "captain_unavailable_reason": None,

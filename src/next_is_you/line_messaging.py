@@ -12,6 +12,9 @@ from typing import Protocol
 LINE_PUSH_URL = "https://api.line.me/v2/bot/message/push"
 LINE_BOT_INFO_URL = "https://api.line.me/v2/bot/info"
 LINE_USER_ID_PATTERN = re.compile(r"^U[0-9a-f]{32}$")
+# LINE's `message` in the 429 it answers once the month's messages are used up.
+# A 429 without it is an ordinary rate limit.
+_MONTHLY_LIMIT_MESSAGE = "You have reached your monthly limit"
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,6 +22,8 @@ class LinePushHttpResponse:
     status_code: int
     request_id: str | None = None
     accepted_request_id: str | None = None
+    # Read for a 429 only, the one status whose body says anything we act on.
+    body: str = ""
 
 
 class LinePushTransport(Protocol):
@@ -37,6 +42,7 @@ class LinePushResult:
     status_code: int | None
     request_id: str | None = None
     accepted_request_id: str | None = None
+    monthly_limit: bool = False
 
     @property
     def accepted(self) -> bool:
@@ -136,7 +142,15 @@ class WorkersLinePushTransport:
                 dict_converter=Object.fromEntries,
             ),
         )
+        body_text = ""
+        if int(response.status) == 429:
+            try:
+                body_text = str(await response.text())
+            except Exception:
+                # The status still says LINE refused it.
+                body_text = ""
         return LinePushHttpResponse(
+            body=body_text,
             status_code=int(response.status),
             request_id=_read_header(response, "x-line-request-id"),
             accepted_request_id=_read_header(response, "x-line-accepted-request-id"),
@@ -207,6 +221,8 @@ class LinePushClient:
             status_code=response.status_code,
             request_id=response.request_id,
             accepted_request_id=response.accepted_request_id,
+            monthly_limit=response.status_code == 429
+            and _MONTHLY_LIMIT_MESSAGE in response.body,
         )
 
 

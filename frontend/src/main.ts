@@ -218,12 +218,20 @@ function startFailureText(error: unknown, item: OrganizerVisit): string {
   return errorText(error);
 }
 
+// Signing in keeps the panel an alert link asked for (#425). Both addresses are
+// fixed text: nothing from the page's address is copied into the link.
+function loginPath(): string {
+  return new URLSearchParams(window.location.search).get("panel") === "paused-service"
+    ? "/auth/line?panel=paused-service"
+    : "/auth/line";
+}
+
 function renderLogin(): string {
   return `<section class="panel login-panel" aria-labelledby="login-heading">
     <p class="eyebrow">設定者登入</p><h1 id="login-heading">登入以管理家人提醒</h1>
     <p class="intro">只有已授權的設定者能查看或修改叫號追蹤。請使用已設定的 LINE Login。</p>
     ${message ? `<p class="message message-warning" role="status">${escapeHtml(message)}</p>` : ""}
-    <div class="login-actions"><a class="primary-button link-button" href="/auth/line">使用 LINE Login</a>${localTestMode ? '<button class="secondary-button" id="synthetic-login" type="button">本機合成測試登入</button>' : ""}</div>
+    <div class="login-actions"><a class="primary-button link-button" href="${loginPath()}">使用 LINE Login</a>${localTestMode ? '<button class="secondary-button" id="synthetic-login" type="button">本機合成測試登入</button>' : ""}</div>
     ${localTestMode ? '<p class="gate-note">本機合成測試登入不會呼叫 LINE。</p>' : ""}
   </section>`;
 }

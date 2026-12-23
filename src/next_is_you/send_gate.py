@@ -10,6 +10,7 @@ from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 
+from next_is_you.captain_alert import send_captain_alert
 from next_is_you.line_messaging import (
     LineBotInfoClient,
     LinePushClient,
@@ -59,6 +60,7 @@ from next_is_you.local_test_runtime import (
 )
 from next_is_you.ntuh_reader import WorkersFetcher
 from next_is_you.paused_service import (
+    ALERT_TIMEOUT_SECONDS,
     PausedService,
     reason_text,
     ReadEntry,
@@ -123,6 +125,8 @@ class SystemSendGate(_DurableObjectBase):
         super().__init__(ctx, env)
         self._lock = asyncio.Lock()
         self._stop_transition_lock = asyncio.Lock()
+        # A stop during a send and the tick can both enter an interruption.
+        self._interruption_claim = asyncio.Lock()
         self._pre_live_read = PreLiveRead(ctx.storage, env)
         self._test_request_started = asyncio.Event()
         self._test_request_release = asyncio.Event()
@@ -777,8 +781,12 @@ class SystemSendGate(_DurableObjectBase):
             "live": paused.live,
             "recovery_hold": recovery_hold,
             "interruption_reason": reason or None,
-            "interruption_reason_text": reason_text(reason),
+            "interruption_reason_text": reason_text(reason) if interruption else None,
             "interruption_started_at": interruption.started_at
+            if interruption
+            else None,
+            # Why the captain's alert for this interruption did not go out.
+            "captain_alert_failure": interruption.alert_failure
             if interruption
             else None,
             "last_tick_at": await self.ctx.storage.get(_LAST_TICK_KEY) or None,
@@ -795,7 +803,16 @@ class SystemSendGate(_DurableObjectBase):
         )
 
     def _paused(self) -> PausedService:
-        return PausedService(self.ctx.storage, self.env)
+        return PausedService(
+            self.ctx.storage,
+            self.env,
+            alert=self._alert_captain,
+            claim=self._interruption_claim,
+            alert_seconds=self.alert_seconds,
+        )
+
+    async def _alert_captain(self, reason: SendInterruptionReason) -> str | None:
+        return await send_captain_alert(self.env, self._alert_sender, reason)
 
     @asynccontextmanager
     async def _send_record_write(
@@ -1035,6 +1052,8 @@ class SystemSendGate(_DurableObjectBase):
     ntuh_fetcher = WorkersFetcher()
     # The time box of a pre-live read (#426); a fixture shortens it.
     pre_live_read_seconds: float = 60
+    # The bound on one captain alert attempt; a fixture shortens it.
+    alert_seconds: float = ALERT_TIMEOUT_SECONDS
     line_transport: LinePushTransport | None = None
     line_bot_info: LineBotInfoClient = WorkersLineBotInfoClient()
     # A fixture that reads through its own reader sets this; None builds the
@@ -1047,12 +1066,8 @@ class SystemSendGate(_DurableObjectBase):
     async def _line_sender(self) -> tuple[LinePushClient | None, str | None]:
         """The LINE client this environment may send with, or why there is none.
 
-        A live environment sends only with a token of its own Official Account:
-        the basic ID LINE reports for the token must equal the one committed in
-        `LINE_BOT_BASIC_ID`. LINE's answer is kept per token, so LINE is asked
-        again only when the token changes; the kept basic ID is compared with
-        the committed one on every call. An unreadable answer is not kept and
-        is asked again on the next tick.
+        Only a live environment (or the synthetic local rehearsal) has one.
+        Every send but the captain alert asks here.
         """
         if self._paused().local_test:
             transport = LocalTestLineTransport(
@@ -1064,6 +1079,28 @@ class SystemSendGate(_DurableObjectBase):
             return LinePushClient("local-test-only-token", transport), None
         if not self._paused().live:
             return None, "not_live"
+        return await self._own_account_sender()
+
+    async def _alert_sender(self) -> tuple[LinePushClient | None, str | None]:
+        """The captain alert's LINE client, live or not (#240).
+
+        The alert is the one message an environment that is not live sends, so
+        this client goes to `send_captain_alert` and nowhere else.
+        """
+        if self._paused().local_test:
+            return await self._line_sender()
+        return await self._own_account_sender()
+
+    async def _own_account_sender(self) -> tuple[LinePushClient | None, str | None]:
+        """A client for this environment's own Official Account, or why not.
+
+        It does not ask whether the environment is live: only `_line_sender` and
+        `_alert_sender` call it. The basic ID LINE reports for the token must
+        equal the one committed in `LINE_BOT_BASIC_ID`. LINE's answer is kept
+        per token, so LINE is asked again only when the token changes; the kept
+        basic ID is compared with the committed one on every call. An unreadable
+        answer is not kept and is asked again the next time.
+        """
         token = str(env_field(self.env, "LINE_CHANNEL_ACCESS_TOKEN", "") or "").strip()
         if not token:
             return None, "line_token_missing"

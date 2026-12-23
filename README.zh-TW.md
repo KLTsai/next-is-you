@@ -52,11 +52,11 @@ flowchart TD
     G -->|when authorized| H[LINE message<br/>when called number<br/>is close]
 ```
 
-Reader 只會保留它實際比對到的欄位（診間、醫師、clinic type、目前叫號）給擁有者草稿指定的那一間門診，不會留存原始 response body。Send-gate 是依環境獨立的保留開關：在 Issue #22 實測明確翻轉它之前，任何環境都不會真的發出 LINE 訊息，這是刻意的設計。
+Reader 只會保留它實際比對到的欄位（診間、醫師、clinic type、目前叫號）給擁有者草稿指定的那一間門診，不會留存原始 response body。Send-gate 是依環境獨立的保留開關：在 Issue #22 實測明確翻轉它之前，除了發送中斷時給 captain 的那一則警示之外，任何環境都不會真的發出 LINE 訊息，這是刻意的設計。
 
 ### 通知規則
 
-以下是在 [Issue #22 實測](https://github.com/KLTsai/next-is-you/issues/22)授權真實啟用後，設計上採行的規則。今日服務不會真的讀取醫院叫號頁，也不會真的發送 LINE 訊息；以下規則描述的是啟用後的預期行為。權威細節請見 [docs/NTUH-READER.md](docs/NTUH-READER.md) 與 [docs/HTTPS-SERVICE.md](docs/HTTPS-SERVICE.md)。
+以下是在 [Issue #22 實測](https://github.com/KLTsai/next-is-you/issues/22)授權真實啟用後，設計上採行的規則。今日服務不會真的讀取醫院叫號頁，也不會真的發送 LINE 提醒；以下規則描述的是啟用後的預期行為。權威細節請見 [docs/NTUH-READER.md](docs/NTUH-READER.md) 與 [docs/HTTPS-SERVICE.md](docs/HTTPS-SERVICE.md)。
 
 - **抓取節奏。** 每分鐘的 cron 只是給 reader 一次嘗試讀取的機會；每一間門診最多每 2 分鐘讀取官方進度列表一次（NTUH reader 指南中擁有者同意的節奏為 2 到 3 分鐘）。觀測在 2 分鐘內視為「夠新」。暫時性失敗以 1、2、4 分鐘的 backoff 重試，伺服器回傳的 `Retry-After` 會被遵守，上限為 10 分鐘。
 - **僅在看診當天讀取。** 看診當天只會在 [docs/NTUH-READER.md](docs/NTUH-READER.md) 所述的硬編碼支援時段視窗內讀取。該視窗內若找不到符合條件的門診列，會視為無資料，不會因此發送提醒。看診日當天台北時間 23:59 之後，這筆叫號追蹤即結束，不再發送通知。

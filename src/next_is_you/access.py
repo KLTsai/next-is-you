@@ -53,6 +53,34 @@ class CaptainUnavailableReason(StrEnum):
     NOT_ORGANIZER = "captain_not_organizer"
 
 
+def organizer_subjects(raw: object) -> frozenset[str]:
+    """The organizer list as configured: comma-separated text or a collection."""
+    if isinstance(raw, str):
+        return frozenset(part.strip() for part in raw.split(",") if part.strip())
+    if isinstance(raw, (list, tuple, set, frozenset)):
+        return frozenset(
+            subject.strip()
+            for subject in raw
+            if isinstance(subject, str) and subject.strip()
+        )
+    return frozenset()
+
+
+def captain_unavailable_reason(
+    captain: str, organizers: frozenset[str]
+) -> CaptainUnavailableReason | None:
+    """None when the captain is set and is on this environment's organizer list.
+
+    LINE user IDs are opaque per provider, so an ID from another environment's
+    provider cannot be told apart and counts as not set.
+    """
+    if not captain:
+        return CaptainUnavailableReason.NOT_SET
+    if captain not in organizers:
+        return CaptainUnavailableReason.NOT_ORGANIZER
+    return None
+
+
 @dataclass(frozen=True, slots=True)
 class AccessConfig:
     session_secret: str
@@ -62,16 +90,7 @@ class AccessConfig:
 
     @property
     def captain_unavailable_reason(self) -> CaptainUnavailableReason | None:
-        """None when the captain is set and is on this environment's organizer list.
-
-        LINE user IDs are opaque per provider, so an ID from another
-        environment's provider cannot be told apart and counts as not set.
-        """
-        if not self.captain_subject:
-            return CaptainUnavailableReason.NOT_SET
-        if self.captain_subject not in self.organizer_subjects:
-            return CaptainUnavailableReason.NOT_ORGANIZER
-        return None
+        return captain_unavailable_reason(self.captain_subject, self.organizer_subjects)
 
 
 @dataclass(frozen=True, slots=True)

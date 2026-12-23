@@ -89,10 +89,9 @@ def test_the_ledger_reason_texts_never_say_someone_changed_or_restored_the_recor
         SendInterruptionReason.LEDGER_MISMATCH,
         SendInterruptionReason.LEDGER_CHANGED_DURING_SEND,
     ):
-        text = reason.text.lower()
-        assert "could not confirm" in text
-        assert "restored" not in text
-        assert "someone" not in text
+        assert "無法確認原因" in reason.text
+        assert "還原" not in reason.text
+        assert "有人" not in reason.text
 
 
 @pytest.mark.asyncio

@@ -19,6 +19,7 @@ and every read entry asks it before reading.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -33,6 +34,7 @@ from next_is_you.domain import ClinicScope, ClinicSession, SourceRefused
 _HOLD_KEY = "recovery_hold"
 _REASON_KEY = "recovery_hold_reason"
 _STARTED_AT_KEY = "recovery_hold_started_at"
+_ALERT_FAILURE_KEY = "recovery_hold_alert_failure"
 _RECONCILED_AT_KEY = "reconciled_at"
 _READING_STOPS_KEY = "reading_stops"
 
@@ -58,29 +60,44 @@ class SendInterruptionReason(StrEnum):
         return _REASON_TEXT[self]
 
 
-# Plain wording for the captain. The two ledger texts never say someone changed
-# or restored the send record: the gate's own failed writes (ADR 0007 cases
-# 2-4) enter an interruption too.
+# The captain's wording (#438), one per cause: the alert, the status and the
+# paused-service panel all show it. The two ledger texts never say someone
+# changed or restored the send record: the gate's own failed writes (ADR 0007
+# cases 2-4) enter an interruption too.
 _REASON_TEXT = {
-    SendInterruptionReason.MANUAL_HOLD: "Sending was paused by hand.",
-    SendInterruptionReason.LEDGER_MISMATCH: (
-        "The send record changed in a way the system could not confirm."
-    ),
+    SendInterruptionReason.MANUAL_HOLD: "手動暫停了發送。",
+    SendInterruptionReason.LEDGER_MISMATCH: "發送紀錄有變動，系統無法確認原因。",
     SendInterruptionReason.LEDGER_CHANGED_DURING_SEND: (
-        "The send record changed during a send in a way the system could not confirm."
+        "發送途中，發送紀錄有變動，系統無法確認原因。"
     ),
     SendInterruptionReason.OUTBOX_SETTLEMENT_MISSING: (
-        "A send finished but its result was not recorded."
+        "有一則 LINE 通知發送後，結果沒有記錄下來。"
     ),
 }
+_NO_REASON_TEXT = "沒有記錄到原因。"
 
 
-def reason_text(reason: str) -> str | None:
-    """The wording for a stored reason code, or None for an unknown or empty one."""
+class AlertFailure(StrEnum):
+    """Why LINE did not take the alert, beyond the captain and sender reasons."""
+
+    CAPTAIN_ID_INVALID = "captain_id_invalid"
+    MONTHLY_LIMIT = "monthly_limit_reached"
+    REFUSED = "line_refused"
+    # A timeout, a 5xx or a broken call: LINE may or may not have taken it.
+    UNCONFIRMED = "line_unconfirmed"
+
+
+# One alert attempt, the bot info lookup and the push together. It bounds how
+# long a LINE call that never answers can hold a tick or a gate call.
+ALERT_TIMEOUT_SECONDS: float = 10
+
+
+def reason_text(reason: str) -> str:
+    """The wording for a stored reason code, an unknown or empty one included."""
     try:
         return SendInterruptionReason(reason).text
     except ValueError:
-        return None
+        return _NO_REASON_TEXT
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,11 +105,14 @@ class SendInterruption:
     """An interruption in force.
 
     The reason and start time are empty for an interruption stored before they
-    were recorded.
+    were recorded. `alert_failure` says why the captain's alert did not go out,
+    and is None when LINE accepted it, or when the interruption started before
+    there was an alert, so none was sent.
     """
 
     reason: str
     started_at: str | None = None
+    alert_failure: str | None = None
 
 
 class ReadEntry(StrEnum):
@@ -148,6 +168,9 @@ class ReadingStop:
 
 _Read = TypeVar("_Read")
 
+# Sends the captain's alert for a cause: None, or why it did not go out.
+CaptainAlert = Callable[[SendInterruptionReason], Awaitable[str | None]]
+
 
 def committed_live(env: Any) -> bool:
     """Whether the environment is live (GLOSSARY.md: Live), from its committed config.
@@ -180,11 +203,21 @@ class PausedService:
         storage: DurableStorage,
         env: Any,
         held: frozenset[ReadEntry] = _HELD_BY_READING_STOP,
+        alert: CaptainAlert | None = None,
+        claim: asyncio.Lock | None = None,
+        alert_seconds: float = ALERT_TIMEOUT_SECONDS,
     ) -> None:
         self._storage = storage
         self._env = env
         # The read entries a reading stop holds back; today's rule by default.
         self._held = held
+        # Tells the captain that an interruption started (`captain_alert.py`).
+        # Only the send gate, which alone enters one, passes it.
+        self._alert = alert
+        self._alert_seconds = alert_seconds
+        # Makes looking for an interruption and entering one a single step.
+        # Callers that build a module per call pass one lock to all of them.
+        self._claim = claim or asyncio.Lock()
 
     @property
     def live(self) -> bool:
@@ -212,6 +245,7 @@ class PausedService:
         return SendInterruption(
             str(await self._storage.get(_REASON_KEY) or ""),
             (await self._storage.get(_STARTED_AT_KEY)) or None,
+            (await self._storage.get(_ALERT_FAILURE_KEY)) or None,
         )
 
     async def may_send(self) -> bool:
@@ -230,19 +264,57 @@ class PausedService:
         """Enter an interruption: the one entry every cause goes through.
 
         While one is in force, its first reason and start time stay; a later
-        cause goes to the Worker log only, and this returns False.
+        cause goes to the Worker log only, and this returns False. A new one
+        alerts the captain once; a failed alert is recorded and never raised.
         """
-        if await self.send_interruption() is not None:
+        async with self._claim:
+            if await self.send_interruption() is not None:
+                print(
+                    json.dumps(
+                        {"event": "send_interruption_ignored", "reason": reason.value}
+                    )
+                )
+                return False
+            if self._alert is not None:
+                # Stored before the hold, so a Worker cut short at any point
+                # does not leave an interruption that reads as alerted.
+                await self._record_alert(AlertFailure.UNCONFIRMED)
+            await self._storage.put(_HOLD_KEY, True)
+            await self._storage.put(_REASON_KEY, reason.value)
+            await self._storage.put(_STARTED_AT_KEY, now.isoformat())
+        if self._alert is not None:
+            await self._alert_captain(self._alert, reason)
+        return True
+
+    async def _alert_captain(
+        self, alert: CaptainAlert, reason: SendInterruptionReason
+    ) -> None:
+        try:
+            failure = await asyncio.wait_for(alert(reason), self._alert_seconds)
+        except Exception as error:
             print(
                 json.dumps(
-                    {"event": "send_interruption_ignored", "reason": reason.value}
+                    {"event": "captain_alert_failed", "error": type(error).__name__}
                 )
             )
-            return False
-        await self._storage.put(_HOLD_KEY, True)
-        await self._storage.put(_REASON_KEY, reason.value)
-        await self._storage.put(_STARTED_AT_KEY, now.isoformat())
-        return True
+            return
+        await self._record_alert(failure)
+        if failure:
+            print(json.dumps({"event": "captain_alert_failed", "reason": failure}))
+
+    async def _record_alert(self, failure: str | None) -> None:
+        """Keep how the alert went. A failed write never stops an interruption."""
+        try:
+            await self._storage.put(_ALERT_FAILURE_KEY, str(failure or ""))
+        except Exception as error:
+            print(
+                json.dumps(
+                    {
+                        "event": "captain_alert_record_failed",
+                        "error": type(error).__name__,
+                    }
+                )
+            )
 
     async def can_resume_send(self) -> bool:
         return self.local_test and await self.send_interruption() is not None
@@ -254,6 +326,7 @@ class PausedService:
         await self._storage.put(_HOLD_KEY, False)
         await self._storage.put(_REASON_KEY, "")
         await self._storage.put(_STARTED_AT_KEY, "")
+        await self._storage.put(_ALERT_FAILURE_KEY, "")
         await self._storage.put(_RECONCILED_AT_KEY, now.isoformat())
         return True
 

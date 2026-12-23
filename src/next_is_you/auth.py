@@ -10,6 +10,8 @@ import secrets
 from dataclasses import dataclass
 from typing import Any
 
+from next_is_you.organizer_link import PAUSED_SERVICE_PANEL
+
 
 SESSION_TTL_SECONDS = 4 * 60 * 60
 LOGIN_TRANSACTION_TTL_SECONDS = 10 * 60
@@ -47,6 +49,8 @@ class LoginTransaction:
     expires_at: int
     flow: str = "organizer"
     invitation_hash: str | None = None
+    # The organizer page panel to return to, from a fixed list; never a URL.
+    panel: str | None = None
 
 
 def issue_session(
@@ -122,6 +126,7 @@ def issue_login_transaction(
     ttl_seconds: int = LOGIN_TRANSACTION_TTL_SECONDS,
     flow: str = "organizer",
     invitation_hash: str | None = None,
+    panel: str | None = None,
 ) -> LoginTransaction:
     key = _secret_bytes(secret)
     if ttl_seconds < 1 or ttl_seconds > LOGIN_TRANSACTION_TTL_SECONDS:
@@ -130,6 +135,7 @@ def issue_login_transaction(
         raise AuthError("login flow is invalid")
     if (flow == "recipient") != bool(invitation_hash):
         raise AuthError("recipient login requires an invitation")
+    _require_known_panel(flow, panel)
     state = secrets.token_urlsafe(32)
     nonce = secrets.token_urlsafe(32)
     expires_at = now + ttl_seconds
@@ -139,13 +145,22 @@ def issue_login_transaction(
             "flow": flow,
             "invitation": invitation_hash,
             "nonce": nonce,
+            "panel": panel,
             "purpose": "login",
             "state": state,
             "v": 1,
         },
         key,
     )
-    return LoginTransaction(value, state, nonce, expires_at, flow, invitation_hash)
+    return LoginTransaction(
+        value, state, nonce, expires_at, flow, invitation_hash, panel
+    )
+
+
+def _require_known_panel(flow: str, panel: object) -> None:
+    """Only an organizer sign-in carries a panel, and only the one known."""
+    if panel is not None and (flow != "organizer" or panel != PAUSED_SERVICE_PANEL):
+        raise AuthError("login panel is invalid")
 
 
 def verify_login_transaction(
@@ -161,6 +176,7 @@ def verify_login_transaction(
     expires_at = payload.get("exp")
     flow = payload.get("flow", "organizer")
     invitation_hash = payload.get("invitation")
+    panel = payload.get("panel")
     if payload.get("purpose") != "login" or payload.get("v") != 1:
         raise AuthError("login transaction purpose is invalid")
     if (
@@ -180,13 +196,16 @@ def verify_login_transaction(
         raise AuthError("recipient login invitation is invalid")
     if flow == "organizer" and invitation_hash is not None:
         raise AuthError("organizer login cannot carry an invitation")
+    _require_known_panel(flow, panel)
     if (
         isinstance(expires_at, bool)
         or not isinstance(expires_at, int)
         or expires_at <= now
     ):
         raise AuthError("login transaction has expired")
-    return LoginTransaction(value, state, nonce, expires_at, flow, invitation_hash)
+    return LoginTransaction(
+        value, state, nonce, expires_at, flow, invitation_hash, panel
+    )
 
 
 def session_cookie_options(*, max_age: int = SESSION_TTL_SECONDS) -> dict[str, Any]:

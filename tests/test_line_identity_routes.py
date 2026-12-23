@@ -4,6 +4,7 @@ from dataclasses import fields
 from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlparse
 
+import pytest
 from httpx import ASGITransport, AsyncClient
 
 from local_d1 import LocalStore
@@ -463,3 +464,86 @@ def invite_hash(token: str) -> str:
     from next_is_you.identity import hash_invitation
 
     return hash_invitation(token)
+
+
+def organizer_login_lands_on(start_url: str) -> str:
+    """Sign the organizer in from this `/auth/line` URL; where the return leads."""
+
+    async def scenario():
+        app = make_app(LocalStore(), FakeFriendship(True))
+        app.state.line_oauth_client = FakeOAuth("line-organizer")
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="https://family.example"
+        ) as http:
+            start = await http.get(start_url)
+            authorize = urlparse(start.headers["location"])
+            parameters = parse_qs(authorize.query)
+            # The request never picks LINE's redirect either.
+            assert authorize.netloc == "access.line.me"
+            assert parameters["redirect_uri"] == [
+                "https://family.example/auth/line/callback"
+            ]
+            callback = await http.get(
+                "/auth/line/callback",
+                params={"code": "local-code", "state": parameters["state"][0]},
+            )
+            assert callback.status_code == 303
+            return callback.headers["location"]
+
+    return run(scenario())
+
+
+def test_an_organizer_sign_in_keeps_the_panel_parameter():
+    assert (
+        organizer_login_lands_on("/auth/line?panel=paused-service")
+        == "/?panel=paused-service"
+    )
+
+
+@pytest.mark.parametrize(
+    "start_url",
+    [
+        "/auth/line",
+        # Another target in the panel parameter itself.
+        "/auth/line?panel=https://other.example/",
+        "/auth/line?panel=//other.example",
+        "/auth/line?panel=%2F%2Fother.example",
+        "/auth/line?panel=%252F%252Fother.example",
+        "/auth/line?panel=%5C%5Cother.example",
+        "/auth/line?panel=/recipient/consent",
+        "/auth/line?panel=paused-service%26next%3D//other.example",
+        "/auth/line?panel=paused-service%0d%0aLocation:%20//other.example",
+        "/auth/line?panel=PAUSED-SERVICE",
+        "/auth/line?panel=",
+        # Return targets under other names are not read at all.
+        "/auth/line?next=https://other.example/",
+        "/auth/line?return_to=//other.example",
+        "/auth/line?redirect=%2F%2Fother.example",
+        "/auth/line?redirect_uri=https://other.example/auth/line/callback",
+    ],
+)
+def test_any_other_return_target_lands_on_the_plain_organizer_page(start_url):
+    assert organizer_login_lands_on(start_url) == "/"
+
+
+def test_the_callback_takes_no_return_target_of_its_own():
+    async def scenario():
+        app = make_app(LocalStore(), FakeFriendship(True))
+        app.state.line_oauth_client = FakeOAuth("line-organizer")
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="https://family.example"
+        ) as http:
+            start = await http.get("/auth/line")
+            state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
+            callback = await http.get(
+                "/auth/line/callback",
+                params={
+                    "code": "local-code",
+                    "state": state,
+                    "panel": "paused-service",
+                    "next": "//other.example",
+                },
+            )
+            assert callback.headers["location"] == "/"
+
+    run(scenario())

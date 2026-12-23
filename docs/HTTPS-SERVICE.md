@@ -592,10 +592,12 @@ established, and what it did not, is in
    Use an independently generated session signing secret of at least 32 UTF-8
    bytes. Paste values only into private masked controls, never into shell
    arguments, tracked files, logs, reports or chat. Do not provision
-   `LINE_CHANNEL_ACCESS_TOKEN` for a held bootstrap. Root `.env` and local
-   `.dev.vars` are not production provisioning sources. Keep
-   `NIY_ENVIRONMENT=production` and `NIY006_LOCAL_TEST_MODE=0`; neither is a
-   secret. [docs/SECRETS.md](SECRETS.md) is the inventory for both deployed
+   `LINE_CHANNEL_ACCESS_TOKEN` for a held bootstrap; it is set before the
+   restore rehearsal, for the captain alert only
+   ([PRE-LIVE-CHECKLIST.md](PRE-LIVE-CHECKLIST.md#how-an-environment-is-made-live)).
+   Root `.env` and local `.dev.vars` are not production provisioning sources.
+   Keep `NIY_ENVIRONMENT=production` and `NIY006_LOCAL_TEST_MODE=0`; neither is
+   a secret. [docs/SECRETS.md](SECRETS.md) is the inventory for both deployed
    environments.
 5. Register the exact callback above in LINE Console, with an appropriate
    channel status or tester permission for the account that will sign in. Once
@@ -693,8 +695,27 @@ console.log(await (await fetch('/api/organizer/scheduler/status')).json());
 // held: true, live: false, recovery_hold: true,
 // hospital_reader_available: false, line_unavailable_reason: "not_live",
 // captain_unavailable_reason: null,
+// captain_alert_failure: null, (or why the alert did not go out)
 // last_tick_at: "2026-10-27T03:05:00+00:00" (the last tick that ran to its end)
 ```
+
+A new send interruption, whatever its cause, sends the captain one LINE alert
+with no patient data; a later cause while it is in force sends nothing. The
+alert is attempted once. An environment that is not live sends it too, and no
+other message.
+`captain_alert_failure` is `null` when there is no interruption, when LINE
+accepted the alert, or when the interruption started before this alert was
+deployed (none was sent for it, and none will be). Otherwise it says why the
+alert did not go out: a captain or LINE token reason as in the other two fields,
+`captain_id_invalid`, `monthly_limit_reached`, `line_refused`, or
+`line_unconfirmed` (LINE did not answer clearly or within 10 seconds, or the
+attempt was cut short, so the alert may or may not arrive).
+
+The alert ends with a link to this environment's organizer page,
+`https://<origin of LINE_LOGIN_REDIRECT_URI>/?panel=paused-service`, and is sent
+without a link when that callback is not valid. Signing in from that page
+(`/auth/line?panel=paused-service`) returns to it. The sign-in takes no other
+return target: anything else lands on `/`.
 
 `last_tick_at` in the same answer is the tick time of the last scheduler tick
 that ran to its end, or `null` before the first one. A tick that returns early

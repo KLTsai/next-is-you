@@ -11,6 +11,7 @@ is a live provider check.
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import replace
 from datetime import date
 from urllib.parse import parse_qs, urlsplit
@@ -207,7 +208,7 @@ def open_line_sign_in(page: Page, origin: str, callback_query: str) -> None:
             },
         )
 
-    page.route("**/auth/line", line_answers)
+    page.route(re.compile(r"/auth/line(\?[^/]*)?$"), line_answers)
     page.get_by_role("link", name="使用 LINE Login").click()
 
 
@@ -258,5 +259,30 @@ def test_the_login_error_page_for_a_line_account_that_is_not_an_organizer(
         assert sent.value.status == 403
         expect(page.get_by_text("這個 LINE 帳號不是設定者。")).to_be_visible()
         expect(page.get_by_text("如果你是受邀的家人")).to_be_visible()
+
+    run_in_browser(journey, steps, screen, sign_in=False)
+
+
+@pytest.mark.parametrize(
+    ("opened", "returned_to"),
+    [
+        ("/?panel=paused-service", "/?panel=paused-service"),
+        # Any other value on the page is not carried into the sign-in.
+        ("/?panel=//other.example", "/"),
+    ],
+)
+def test_signing_in_from_the_alert_link_returns_to_the_same_page(
+    screen: dict, opened: str, returned_to: str
+) -> None:
+    journey = Journey()
+    journey.settings = READY_LINE_LOGIN
+    journey.line_client = FakeOAuth("niy006-synthetic-organizer")
+
+    def steps(page: Page) -> None:
+        origin = page.url.rstrip("/")
+        page.goto(origin + opened)
+        open_line_sign_in(page, origin, "code=c&state={state}")
+        expect(page.locator("#visit-form")).to_be_visible()
+        expect(page).to_have_url(origin + returned_to)
 
     run_in_browser(journey, steps, screen, sign_in=False)

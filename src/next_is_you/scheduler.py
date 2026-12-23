@@ -131,6 +131,8 @@ class OutboxScheduler:
                 drafts_rechecked=rechecked, drafts_confirmed_mismatch=mismatched
             )
 
+        # Before the reads, so a visit ending in this tick is not listed twice.
+        event_ids: list[str] = await self._visits.owed_final_events()
         rows = await self._visits.active_schedule_rows()
         by_visit: dict[str, list[Mapping[str, Any]]] = {}
         for row in rows:
@@ -139,7 +141,6 @@ class OutboxScheduler:
         evaluated = 0
         created = 0
         closed = 0
-        event_ids: list[str] = []
         cap_reached: list[tuple[str, str]] = []
 
         for visit_id, selected_rows in by_visit.items():

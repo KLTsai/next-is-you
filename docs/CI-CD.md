@@ -833,7 +833,8 @@ row is data loss only after checking that scheduled cleanup did not remove it:
 
 - During a send interruption, cleanup deletes expired drafts, and nothing else.
 - Without one, it also marks interrupted sends `unknown`, ends visits whose
-  stop has settled or whose day is over, deletes ended visits once
+  stop has settled or whose day is over, cancels an ended visit's final
+  message still owed at its day's cutoff, deletes ended visits once
   `delete_after` has passed, and erases lapsed pending invitees and withdrawn
   recipients; their visit recipients and outbound events go with them.
 

@@ -86,6 +86,7 @@ def remembered(
         own in ("checked_in", "in_consultation"),
         number_seen=own is not None,
         clinic_called=called,
+        listed_absent_reads=None if own is None else 0,
     )
 
 
@@ -692,7 +693,7 @@ def test_a_read_that_lists_numbers_without_the_patients_forgets_the_status(scope
     decision = decide35(scope, read, current=state(own="not_checked_in"))
 
     assert decision.memory == ReminderMemory(
-        0, None, number_seen=True, clinic_called=True
+        0, None, number_seen=True, clinic_called=True, listed_absent_reads=1
     )
 
 
@@ -738,7 +739,7 @@ def test_a_skipped_read_that_lists_numbers_records_the_status(scope):
     )
 
     assert decision.memory == ReminderMemory(
-        0, "first_visit", number_seen=True, clinic_called=True
+        0, "first_visit", number_seen=True, clinic_called=True, listed_absent_reads=0
     )
     assert decision.reminders == ()
 
@@ -890,7 +891,10 @@ def test_a_check_in_order_clinic_whose_position_never_moved_sends_nothing(scope)
     page = check_in_order_page(scope, 22, called=None)
     decision = decide(scope, waiting(scope, page, "clinic_not_started"))
     assert decision.reminders == ()
-    assert decision.memory == remembered(0, "checked_in", called=False)
+    # Nothing says this page is this session's, so it lists nobody yet (#169).
+    assert decision.memory == replace(
+        remembered(0, "checked_in", called=False), listed_absent_reads=None
+    )
 
 
 def test_a_number_being_seen_in_a_check_in_order_clinic_sends_none(scope):
@@ -942,11 +946,16 @@ def test_a_check_in_is_remembered_after_reads_that_leave_the_number_out(scope):
     memory = state()
     for page in (seen, absent, absent, absent):
         decision = decide(scope, waiting(scope, page), current=memory)
-        assert decision.reminders == ()
+        assert "check_in_order" not in [item.kind for item in decision.reminders]
         memory = ReminderState(decision.memory, memory.stored)
 
     assert memory.memory == ReminderMemory(
-        0, None, checked_in_shown=True, number_seen=True, clinic_called=True
+        0,
+        None,
+        checked_in_shown=True,
+        number_seen=True,
+        clinic_called=True,
+        listed_absent_reads=3,
     )
 
 

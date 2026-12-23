@@ -1262,7 +1262,7 @@ async def test_a_finished_visit_restored_to_active_still_holds_sending() -> None
 
 class FailingRunningVisitCheckD1(LocalD1):
     def prepare(self, sql: str) -> Prepared:
-        if "state IN ('active', 'stopping') LIMIT 1" in sql:
+        if "SELECT 1 WHERE EXISTS" in sql:
             raise RuntimeError("check failed")
         return super().prepare(sql)
 

@@ -450,7 +450,7 @@ class VisitRepository:
             f"""SELECT id, hospital, visit_date, department_code, clinic_code,
                 clinic_session, doctor_code, room_code, patient_number, state,
                 roster_frozen, consecutive_unusable_reads, previous_own_status,
-                checked_in_shown, number_seen, clinic_called,
+                checked_in_shown, number_seen, clinic_called, listed_absent_reads,
                 near_last_current_number, latest_observed_at, started_at,
                 end_reason, ended_at, delete_after
             FROM visits WHERE state != '{visit_lifecycle.DRAFT}' ORDER BY id"""
@@ -496,10 +496,17 @@ class VisitRepository:
         return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
     async def has_running_visit(self) -> bool:
-        """Whether any visit is running, so ticks must keep coming."""
+        """Whether ticks must keep coming each minute.
+
+        While any visit is running, or an ended one still owes its final message.
+        """
         running = visit_lifecycle.sql_states(visit_lifecycle.RUNNING_STATES)
         rows = await self._store.fetch_all(
-            Statement(f"SELECT 1 FROM visits WHERE state IN {running} LIMIT 1")
+            Statement(
+                f"""SELECT 1 WHERE EXISTS (
+                    SELECT 1 FROM visits WHERE state IN {running}
+                ) OR EXISTS ({visit_lifecycle.OWED_FINAL_MESSAGE})"""
+            )
         )
         return bool(rows)
 
@@ -534,7 +541,8 @@ class VisitRepository:
             (
                 Statement(
                     """SELECT consecutive_unusable_reads, previous_own_status,
-                        checked_in_shown, number_seen, clinic_called
+                        checked_in_shown, number_seen, clinic_called,
+                        listed_absent_reads
                     FROM visits WHERE id = ?""",
                     (visit_id,),
                 ),
@@ -555,12 +563,27 @@ class VisitRepository:
                 bool(memory_rows[0]["checked_in_shown"]),
                 bool(memory_rows[0]["number_seen"]),
                 bool(memory_rows[0]["clinic_called"]),
+                memory_rows[0]["listed_absent_reads"],
             ),
             StoredReminders.from_rows(
                 (str(row["recipient_id"]), str(row["event_kind"]), str(row["outcome"]))
                 for row in reminder_rows
             ),
         )
+
+    async def owed_final_events(self) -> list[str]:
+        """The ids of the final messages ended visits still owe (#169)."""
+        rows = await self._store.fetch_all(
+            Statement(
+                f"""SELECT e.id FROM outbound_events AS e
+                JOIN visits AS v ON v.id = e.visit_id
+                WHERE v.state = '{visit_lifecycle.ENDED}'
+                    AND e.outcome IN ('pending', 'unknown')
+                    AND {visit_lifecycle.may_still_send("e", "v")}
+                ORDER BY e.created_at, e.id"""
+            )
+        )
+        return [str(row["id"]) for row in rows]
 
     async def retryable_events(self, visit_id: str) -> list[Mapping[str, Any]]:
         return await self._store.fetch_all(
@@ -570,7 +593,9 @@ class VisitRepository:
                 JOIN recipients AS r ON r.id = e.recipient_id
                 JOIN visit_recipients AS vr
                     ON vr.visit_id = e.visit_id AND vr.recipient_id = e.recipient_id
+                JOIN visits AS v ON v.id = e.visit_id
                 WHERE e.visit_id = ? AND e.outcome IN ('pending', 'unknown')
+                    AND {visit_lifecycle.may_still_send("e", "v")}
                     AND {may_receive("r")}
                 ORDER BY e.created_at, e.id""",
                 (visit_id,),
@@ -587,7 +612,8 @@ class VisitRepository:
                     ON vr.visit_id = e.visit_id AND vr.recipient_id = e.recipient_id
                 JOIN visits AS v ON v.id = e.visit_id
                 WHERE e.id = ? AND e.outcome IN ('pending', 'unknown')
-                    AND v.state = 'active' AND {may_receive("r")}""",
+                    AND {visit_lifecycle.may_still_send("e", "v")}
+                    AND {may_receive("r")}""",
                 (event_id,),
             )
         )
@@ -606,7 +632,8 @@ class VisitRepository:
         The reminders, the skipped ones, the cap check and the reminder memory go
         together, so a crash can neither advance the memory without its reminder
         (which would lose one) nor leave a reminder without the memory (which would
-        repeat it). A reminder this refuses (a removed recipient, the cap of 8, a
+        repeat it). A decision that ends the visit ends it in the same batch, so
+        the final message and the end go together too. A reminder this refuses (a removed recipient, the cap of 8, a
         kind already stored) is an answer, not an error: it is not stored and the
         rest of the decision still is. Nothing writes `superseded` any more; the
         value stays in the `outcome` CHECK and `notification_count` until #247's
@@ -665,6 +692,7 @@ class VisitRepository:
                     checked_in_shown = ?,
                     number_seen = ?,
                     clinic_called = ?,
+                    listed_absent_reads = ?,
                     near_last_current_number = COALESCE(?, near_last_current_number),
                     latest_observed_at = ?
                 WHERE id = ? AND state = 'active'""",
@@ -674,12 +702,16 @@ class VisitRepository:
                     int(decision.memory.checked_in_shown),
                     int(decision.memory.number_seen),
                     int(decision.memory.clinic_called),
+                    decision.memory.listed_absent_reads,
                     decision.highest_called,
                     iso_utc(observed_at),
                     visit_id,
                 ),
             )
         )
+        if decision.ends_visit:
+            # Last: the writes above are for a visit still active.
+            statements.extend(self.lifecycle.number_left_list(visit_id, now))
         await self._store.batch(statements)
         if not event_ids:
             return 0
@@ -717,7 +749,8 @@ class VisitRepository:
                         SELECT 1 FROM visits AS v
                         JOIN visit_recipients AS vr ON vr.visit_id = v.id
                         JOIN recipients AS r ON r.id = vr.recipient_id
-                        WHERE v.id = outbound_events.visit_id AND v.state = 'active'
+                        WHERE v.id = outbound_events.visit_id
+                            AND {visit_lifecycle.may_still_send("outbound_events", "v")}
                             AND vr.recipient_id = outbound_events.recipient_id
                             AND {may_receive("r")}
                     )""",

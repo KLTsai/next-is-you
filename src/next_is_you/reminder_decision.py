@@ -41,6 +41,10 @@ ORGANIZER_NOTICE_KINDS = ("first_notice", "final_notice", "recovery_notice")
 # database enforces it too.
 REMINDER_CAP = 8
 UNAVAILABLE_FAILURE_THRESHOLD = 3
+# Reads in a row without a listed patient number before it has left the list, which
+# ends the visit (#169), and the final message (#136 g and h).
+LEFT_LIST_READS = 2
+LEFT_LIST, LEFT_LIST_NOT_CHECKED_IN = "left_list", "left_list_not_checked_in"
 # The checked-in reminders (#136 c, d, e), least to most urgent. A read owes the
 # kinds whose condition holds and that are not stored yet; only the most urgent is
 # sent and the others are stored as skipped.
@@ -78,7 +82,7 @@ def reminder_text(
 ) -> str:
     """The message of a reminder of a visit that has a number; the one place that words them.
 
-    `kind` is a checked-in reminder, (a), (b), (f), `BEING_SEEN` or `UNAVAILABLE`,
+    `kind` is a checked-in reminder, (a), (b), (f), (g), (h), `BEING_SEEN` or `UNAVAILABLE`,
     which says nothing of why (#400 words the reasons). Every other message
     starts with the clinic and the patient number. 已叫最大號 is named only when the
     read reports one; (a) always names it, so it needs one. The checked-in kinds name
@@ -94,6 +98,10 @@ def reminder_text(
     head = f"{clinic}：{patient_number} 號"
     if kind == UNAVAILABLE:
         return f"{head}，目前無法取得診間候診進度，請留意現場叫號。"
+    if kind == LEFT_LIST:
+        return f"{head}已經不在候診名單上，可能已提前叫號或看完，請到診間確認。"
+    if kind == LEFT_LIST_NOT_CHECKED_IN:
+        return f"{head}已經不在候診名單上，可能掛號有異動，請向櫃台確認。"
     called = f"已叫最大號 {highest_called}，" if highest_called is not None else ""
     if kind in CHECKED_IN_KINDS and check_in_position is not None:
         called = f"報到順序 {check_in_position}，"
@@ -139,6 +147,9 @@ class ReminderMemory:
     # A page of this visit has shown the clinic calling in its session. Once true
     # it stays true, so a failed read, which carries no page, still knows it.
     clinic_called: bool = False
+    # Reads in a row that listed this session's numbers without the patient
+    # number, after one that listed it. None until a read lists it.
+    listed_absent_reads: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,6 +215,8 @@ class ReminderDecision:
     highest_called: int | None = None
     # Recipients whose reminder the cap of 8 stopped.
     cap_blocked: tuple[str, ...] = ()
+    # The number left the list: the visit ends in the write that stores this.
+    ends_visit: bool = False
 
 
 CHECKED_IN_STATES = ("checked_in", BEING_SEEN_STATE)
@@ -223,7 +236,29 @@ def next_memory_after(
         previous.checked_in_shown or own in CHECKED_IN_STATES,
         previous.number_seen or _names_number(page, patient_number),
         previous.clinic_called or (page is not None and page.called_in_session is True),
+        previous.listed_absent_reads,
     )
+
+
+def _listed_absent_reads(
+    previous: int | None, page: QueueObservation, patient_number: int
+) -> int | None:
+    """The run of reads without the patient number after `page`.
+
+    `page` is one of this session. A page that lists no numbers proves neither
+    way. A number the page still shows as current or expected has not left.
+    """
+    if page.numbers is None:
+        return previous
+    if any(item.number == patient_number for item in page.numbers):
+        return 0
+    if previous is None:
+        return None
+    if patient_number == page.current_number or any(
+        call.number == patient_number for call in page.expected
+    ):
+        return 0
+    return previous + 1
 
 
 def _names_number(page: QueueObservation | None, patient_number: int) -> bool:
@@ -284,7 +319,10 @@ def after_start_read(
     """A visit starts on a usable read: nothing is owed and the unusable run ends."""
     return ReminderDecision(
         (),
-        next_memory_after(ReminderMemory(), observation, patient_number),
+        replace(
+            next_memory_after(ReminderMemory(), observation, patient_number),
+            listed_absent_reads=_listed_absent_reads(None, observation, patient_number),
+        ),
         session_highest_called(observation),
     )
 
@@ -353,6 +391,13 @@ def decide_reminders(
     read of the visit ever named. A later usable read sends nothing about it.
     Reminders and the unavailable message together stop at ``REMINDER_CAP``
     per recipient.
+
+    A listed number that ``LEFT_LIST_READS`` reads in a row no longer list ends
+    the visit (`ends_visit`). Only reads of this session count, the usable ones
+    and the skipped ones whose page shows the clinic calling, never an unobserved
+    situation: a page frozen from an earlier session lists other patients. A
+    recipient told (e) is told nothing more; any other is owed (g), or (h) when
+    no read showed the number checked in.
     """
     # A page of another clinic says nothing of this patient's status.
     own_page = (
@@ -361,6 +406,19 @@ def decide_reminders(
         else None
     )
     next_memory = next_memory_after(state.memory, own_page, patient_number)
+    if own_page is not None and _is_of_this_session(read, own_page, expected_scope):
+        absent = _listed_absent_reads(
+            state.memory.listed_absent_reads, own_page, patient_number
+        )
+        next_memory = replace(next_memory, listed_absent_reads=absent)
+        if absent is not None and absent >= LEFT_LIST_READS:
+            return _left_list(
+                patient_number=patient_number,
+                clinic=clinic,
+                recipients=recipients,
+                stored=state.stored,
+                understood=after_page_understood(own_page, next_memory),
+            )
     if read.skip_reason is not None:
         if read.page is None:
             return None
@@ -444,6 +502,46 @@ def decide_reminders(
             ),
         ),
     )
+
+
+def _is_of_this_session(
+    read: JudgedRead, page: QueueObservation, expected_scope: ClinicScope
+) -> bool:
+    """Whether the numbers on `page` are this session's, so their absence counts."""
+    if read.skip_reason is None:
+        return reads_current_number(page, expected_scope)
+    return read.skip_reason != "unobserved_situation" and page.called_in_session is True
+
+
+def _left_list(
+    *,
+    patient_number: int,
+    clinic: str,
+    recipients: Sequence[str],
+    stored: StoredReminders,
+    understood: ReminderDecision,
+) -> ReminderDecision:
+    """End the visit, telling (g) or (h) to each recipient who was not told (e).
+
+    Only an (e) LINE accepted counts as told: any other may never have arrived.
+    """
+    memory = understood.memory
+    kind = LEFT_LIST if memory.checked_in_shown else LEFT_LIST_NOT_CHECKED_IN
+    decision = _send_most_urgent(
+        (kind,),
+        recipients=tuple(
+            recipient
+            for recipient in recipients
+            if "accepted" not in stored.outcomes(recipient).get(ALMOST_TURN, ())
+        ),
+        stored=stored,
+        next_memory=memory,
+        highest_shown=understood.highest_called,
+        text=lambda message: reminder_text(
+            message, clinic=clinic, patient_number=patient_number
+        ),
+    )
+    return replace(decision, ends_visit=True)
 
 
 def _send_unavailable(
@@ -535,7 +633,7 @@ def _check_in_order_reminders(
         return understood
     own = own_status_after(page, patient_number, None)
     if own not in CHECKED_IN_STATES:
-        if understood.memory.checked_in_shown:
+        if understood.memory.checked_in_shown or understood.memory.listed_absent_reads:
             return understood
         due, ahead, position = [CHECK_IN_ORDER], None, None
     elif page.called_in_session is True:

@@ -244,6 +244,7 @@ export function startRefusalMessage({ code, ...facts }) {
 export const END_REASON_TEXTS = Object.freeze({
   organizer_stopped: "已停止追蹤，不會再發新的 LINE 通知。",
   day_over: "看診日期已過",
+  number_left_list: "看診號碼已不在候診名單上。",
 });
 
 // How the captain's pre-live read went, keyed by the backend's

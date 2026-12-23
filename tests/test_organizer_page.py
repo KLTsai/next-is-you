@@ -629,6 +629,26 @@ def test_a_day_over_visit_shows_its_own_sentence(organizer):
     expect(organizer.card(visit).get_by_role("status")).to_have_text("看診日期已過")
 
 
+def test_a_visit_whose_number_left_the_list_says_so_and_asks_for_no_correction(
+    organizer,
+):
+    # The rehearsal Worker's scripted hospital cannot take a number off the list.
+    if not isinstance(organizer.backend, FakeBackend):
+        pytest.skip("a number that left the list needs a backend that can seed one")
+    organizer.backend.open(organizer.page)
+    visit = organizer.backend.add_visit("ended", "number_left_list")
+    organizer.press(organizer.button("重新整理"))
+
+    expect(organizer.state(visit)).to_have_text("已結束")
+    expect(organizer.card(visit).get_by_role("status")).to_have_text(
+        "看診號碼已不在候診名單上。"
+    )
+    card = organizer.card(visit)
+    for prompt in ("確認日期", "診次是否正確", "修正"):
+        expect(card).not_to_contain_text(prompt)
+    expect(card.get_by_role("button", name="修正草稿")).to_have_count(0)
+
+
 def test_stop_on_a_visit_the_day_already_ended_names_the_day_over(organizer):
     # The rehearsal Worker cannot move time, so only the fake backend has one.
     if not isinstance(organizer.backend, FakeBackend):

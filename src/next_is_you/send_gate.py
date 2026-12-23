@@ -5,9 +5,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Awaitable, Callable, Mapping, Sequence
+from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 
 from next_is_you.line_messaging import (
     LineBotInfoClient,
@@ -105,6 +106,10 @@ IDLE_ALARM_DELAY = timedelta(minutes=5)
 _LAST_TICK_KEY = "last_tick_at"
 # ADR 0007, #272: reads of the digest after a gate write, the first one included.
 _OWN_WRITE_DIGEST_READS = 3
+
+
+class _SendRecordMismatch(Exception):
+    """A guarded write that must not go ahead on a send record changed outside."""
 
 
 class SystemSendGate(_DurableObjectBase):
@@ -261,25 +266,25 @@ class SystemSendGate(_DurableObjectBase):
             if event_id and await repository.event_is_in_flight_for_visit(
                 str(event_id), visit_id
             ):
-                if not await self._check_ledger():
+                try:
+                    async with self._send_record_write(
+                        timestamp, during_send=True, refuse_on_mismatch=True
+                    ) as repository:
+                        await self.ctx.storage.put("inflight_stop_visit_id", visit_id)
+                        if await repository.lifecycle.request_stop_during_send(
+                            visit_id
+                        ):
+                            return "stopping"
+                except _SendRecordMismatch:
                     return RefusalCode.SCHEDULER_HELD
-                await self.ctx.storage.put("inflight_stop_visit_id", visit_id)
-                if await repository.lifecycle.request_stop_during_send(visit_id):
-                    await self._save_ledger()
-                    return "stopping"
 
-        async with self._lock:
-            repository = self._step_repository()
-            await self._check_ledger()
-            await repository.recover_in_flight_events(timestamp)
+        async with self._send_record_write(timestamp) as repository:
             visit = await repository.get_visit(visit_id)
             if visit is None:
                 return None
             if not can_stop(visit["state"]):
                 return RequestError.VISIT_ACTION_NOT_ALLOWED
-            state = await repository.lifecycle.stop(visit_id, timestamp)
-            await self._save_ledger()
-            return state
+            return await repository.lifecycle.stop(visit_id, timestamp)
 
     async def update_draft(
         self,
@@ -679,30 +684,19 @@ class SystemSendGate(_DurableObjectBase):
         self, visit_id: str, recipient_id: str, now: str | None = None
     ) -> RecipientRemoval:
         """Take a recipient off a visit; the lifecycle module gives the outcome."""
-        async with self._lock:
-            timestamp = _datetime(now)
-            repository = self._step_repository()
-            await self._check_ledger()
-            await repository.recover_in_flight_events(timestamp)
+        async with self._send_record_write(_datetime(now)) as repository:
             outcome = await repository.lifecycle.remove_recipient(
                 visit_id, recipient_id
             )
             if outcome is RecipientRemoval.DONE:
                 await repository.erase_removed_recipient_events(visit_id, recipient_id)
-            await self._save_ledger()
             return outcome
 
     async def withdraw_recipient(
         self, recipient_id: str, now: str | None = None
     ) -> bool:
-        async with self._lock:
-            timestamp = _datetime(now)
-            repository = self._step_repository()
-            await self._check_ledger()
-            await repository.recover_in_flight_events(timestamp)
-            withdrawn = await repository.recipients.withdraw(recipient_id)
-            await self._save_ledger()
-            return withdrawn
+        async with self._send_record_write(_datetime(now)) as repository:
+            return await repository.recipients.withdraw(recipient_id)
 
     async def organizer_signed_in(
         self,
@@ -715,11 +709,8 @@ class SystemSendGate(_DurableObjectBase):
         The record's friendship time and active flag are part of the send
         record's digest, so the write is a guarded one like a withdrawal.
         """
-        async with self._lock:
-            timestamp = _datetime(now)
-            repository = self._step_repository()
-            await self._check_ledger()
-            await repository.recover_in_flight_events(timestamp)
+        timestamp = _datetime(now)
+        async with self._send_record_write(timestamp) as repository:
             await repository.recipients.organizer_signed_in(
                 line_subject,
                 timestamp,
@@ -727,18 +718,14 @@ class SystemSendGate(_DurableObjectBase):
                 if friendship_checked_at is None
                 else _datetime(friendship_checked_at),
             )
-            await self._save_ledger()
 
     async def hold_for_reconciliation(self) -> bool:
-        async with self._lock:
-            timestamp = datetime.now(timezone.utc)
-            await self._check_ledger()
-            await self._repository().recover_in_flight_events(timestamp)
-            await self._save_ledger()
-            await self._paused().interrupt_send(
-                SendInterruptionReason.MANUAL_HOLD, timestamp
-            )
-            return True
+        async with self._send_record_write(
+            datetime.now(timezone.utc),
+            then_interrupt=SendInterruptionReason.MANUAL_HOLD,
+        ):
+            pass
+        return True
 
     async def resume_after_reconciliation(self, reconciled: bool) -> bool:
         if reconciled is not True:
@@ -807,6 +794,40 @@ class SystemSendGate(_DurableObjectBase):
 
     def _paused(self) -> PausedService:
         return PausedService(self.ctx.storage, self.env)
+
+    @asynccontextmanager
+    async def _send_record_write(
+        self,
+        timestamp: datetime,
+        *,
+        during_send: bool = False,
+        refuse_on_mismatch: bool = False,
+        then_interrupt: SendInterruptionReason | None = None,
+    ) -> AsyncIterator[VisitRepository]:
+        """The one guard around an organizer's or captain's send-record write (ADR 0007).
+
+        Under the gate lock it checks the send record, which starts an
+        interruption on a mismatch, recovers in-flight sends, yields the
+        repository to write through and saves the send record. The write goes
+        ahead on a mismatch unless `refuse_on_mismatch` raises instead.
+        `then_interrupt` interrupts sending before the lock is released.
+
+        `during_send` is for a write made while the tick holds the gate lock for
+        a LINE request: the caller holds `_stop_transition_lock`, the send in
+        flight is not recovered, and only a statement that changes the record
+        saves it.
+        """
+        async with nullcontext() if during_send else self._lock:
+            if not await self._check_ledger() and refuse_on_mismatch:
+                raise _SendRecordMismatch
+            repository = self._step_repository()
+            if not during_send:
+                await repository.recover_in_flight_events(timestamp)
+            yield repository
+            if not during_send:
+                await self._save_ledger()
+            if then_interrupt is not None:
+                await self._paused().interrupt_send(then_interrupt, timestamp)
 
     async def _check_ledger(self) -> bool:
         digest = await self._repository().scheduler_ledger_digest()

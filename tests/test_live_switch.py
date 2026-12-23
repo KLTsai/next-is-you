@@ -2,7 +2,8 @@
 
 An environment is live (GLOSSARY.md: Live) only when its committed config
 says so. Live means it reads the hospital and sends LINE messages together;
-not live means it does neither. A live environment still sends nothing while
+not live means it does neither, except for the captain's pre-live read and the
+send interruption alert (#240). A live environment still sends nothing while
 its LINE token is missing or belongs to another Official Account, and the
 status says why.
 """
@@ -13,8 +14,8 @@ from typing import Any
 
 import pytest
 
+from line_http_support import FakeBotInfo, RecordingLineTransport
 from local_d1 import LocalD1
-from next_is_you.line_messaging import LinePushHttpResponse
 from next_is_you.send_gate import SystemSendGate
 from ntuh_reader_support import (
     DAY,
@@ -34,29 +35,6 @@ pytestmark = pytest.mark.usefixtures("serve_reader_values")
 
 STAGING_ACCOUNT = "@111aaaaa"
 PRODUCTION_ACCOUNT = "@222bbbbb"
-
-
-class RecordingLineTransport:
-    def __init__(self) -> None:
-        self.requests: list[dict[str, Any]] = []
-
-    async def post(
-        self, url: str, *, headers: dict[str, str], body: str
-    ) -> LinePushHttpResponse:
-        self.requests.append({"url": url, "headers": headers, "body": body})
-        return LinePushHttpResponse(status_code=200, request_id="fixture-request")
-
-
-class FakeBotInfo:
-    """Answers LINE's bot info lookup with the basic ID a token belongs to."""
-
-    def __init__(self, accounts: dict[str, str | None]) -> None:
-        self.accounts = accounts
-        self.lookups: list[str] = []
-
-    async def basic_id(self, channel_access_token: str) -> str | None:
-        self.lookups.append(channel_access_token)
-        return self.accounts.get(channel_access_token)
 
 
 TOKENS = {

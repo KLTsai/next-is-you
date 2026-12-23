@@ -135,8 +135,7 @@ def issue_login_transaction(
         raise AuthError("login flow is invalid")
     if (flow == "recipient") != bool(invitation_hash):
         raise AuthError("recipient login requires an invitation")
-    if panel is not None and (flow != "organizer" or panel != PAUSED_SERVICE_PANEL):
-        raise AuthError("login panel is invalid")
+    _require_known_panel(flow, panel)
     state = secrets.token_urlsafe(32)
     nonce = secrets.token_urlsafe(32)
     expires_at = now + ttl_seconds
@@ -156,6 +155,12 @@ def issue_login_transaction(
     return LoginTransaction(
         value, state, nonce, expires_at, flow, invitation_hash, panel
     )
+
+
+def _require_known_panel(flow: str, panel: object) -> None:
+    """Only an organizer sign-in carries a panel, and only the one known."""
+    if panel is not None and (flow != "organizer" or panel != PAUSED_SERVICE_PANEL):
+        raise AuthError("login panel is invalid")
 
 
 def verify_login_transaction(
@@ -191,8 +196,7 @@ def verify_login_transaction(
         raise AuthError("recipient login invitation is invalid")
     if flow == "organizer" and invitation_hash is not None:
         raise AuthError("organizer login cannot carry an invitation")
-    if panel is not None and (flow != "organizer" or panel != PAUSED_SERVICE_PANEL):
-        raise AuthError("login panel is invalid")
+    _require_known_panel(flow, panel)
     if (
         isinstance(expires_at, bool)
         or not isinstance(expires_at, int)

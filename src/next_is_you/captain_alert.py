@@ -10,26 +10,19 @@ the environment is live too, and it is the only message that does (#240).
 from __future__ import annotations
 
 import uuid
-from enum import StrEnum
 from typing import Any, Awaitable, Callable
 
-from next_is_you.access import AccessConfig, organizer_subjects
+from next_is_you.access import captain_unavailable_reason, organizer_subjects
 from next_is_you.line_messaging import LINE_USER_ID_PATTERN, LinePushClient
 from next_is_you.organizer_link import paused_service_link
-from next_is_you.paused_service import SendInterruptionReason, env_field
+from next_is_you.paused_service import (
+    AlertFailure,
+    SendInterruptionReason,
+    env_field,
+)
 
 # Answers the LINE client the alert may go out with, or why there is none.
 AlertSender = Callable[[], Awaitable[tuple[LinePushClient | None, str | None]]]
-
-
-class AlertFailure(StrEnum):
-    """Why LINE did not take the alert, beyond the captain and sender reasons."""
-
-    CAPTAIN_ID_INVALID = "captain_id_invalid"
-    MONTHLY_LIMIT = "monthly_limit_reached"
-    REFUSED = "line_refused"
-    # A timeout, a 5xx or a broken call: LINE may or may not have taken it.
-    UNCONFIRMED = "line_unconfirmed"
 
 
 def alert_text(reason: SendInterruptionReason, link: str | None) -> str:
@@ -47,13 +40,11 @@ async def send_captain_alert(
 ) -> str | None:
     """Push the alert once. None when LINE accepted it, else why it did not."""
     captain = str(env_field(env, "CAPTAIN_LINE_ID", "") or "").strip()
-    config = AccessConfig(
-        "",
-        organizer_subjects(env_field(env, "ORGANIZER_LINE_SUBJECTS", "")),
-        captain,
+    unusable = captain_unavailable_reason(
+        captain, organizer_subjects(env_field(env, "ORGANIZER_LINE_SUBJECTS", ""))
     )
-    if config.captain_unavailable_reason is not None:
-        return config.captain_unavailable_reason.value
+    if unusable is not None:
+        return unusable.value
     if not LINE_USER_ID_PATTERN.fullmatch(captain):
         return AlertFailure.CAPTAIN_ID_INVALID
     line, unavailable = await sender()

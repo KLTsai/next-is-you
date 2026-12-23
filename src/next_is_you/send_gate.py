@@ -60,6 +60,7 @@ from next_is_you.local_test_runtime import (
 )
 from next_is_you.ntuh_reader import WorkersFetcher
 from next_is_you.paused_service import (
+    ALERT_TIMEOUT_SECONDS,
     PausedService,
     reason_text,
     ReadEntry,
@@ -124,6 +125,8 @@ class SystemSendGate(_DurableObjectBase):
         super().__init__(ctx, env)
         self._lock = asyncio.Lock()
         self._stop_transition_lock = asyncio.Lock()
+        # A stop during a send and the tick can both enter an interruption.
+        self._interruption_claim = asyncio.Lock()
         self._pre_live_read = PreLiveRead(ctx.storage, env)
         self._test_request_started = asyncio.Event()
         self._test_request_release = asyncio.Event()
@@ -800,7 +803,13 @@ class SystemSendGate(_DurableObjectBase):
         )
 
     def _paused(self) -> PausedService:
-        return PausedService(self.ctx.storage, self.env, alert=self._alert_captain)
+        return PausedService(
+            self.ctx.storage,
+            self.env,
+            alert=self._alert_captain,
+            claim=self._interruption_claim,
+            alert_seconds=self.alert_seconds,
+        )
 
     async def _alert_captain(self, reason: SendInterruptionReason) -> str | None:
         return await send_captain_alert(self.env, self._alert_sender, reason)
@@ -1043,6 +1052,8 @@ class SystemSendGate(_DurableObjectBase):
     ntuh_fetcher = WorkersFetcher()
     # The time box of a pre-live read (#426); a fixture shortens it.
     pre_live_read_seconds: float = 60
+    # The bound on one captain alert attempt; a fixture shortens it.
+    alert_seconds: float = ALERT_TIMEOUT_SECONDS
     line_transport: LinePushTransport | None = None
     line_bot_info: LineBotInfoClient = WorkersLineBotInfoClient()
     # A fixture that reads through its own reader sets this; None builds the

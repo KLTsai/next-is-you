@@ -155,9 +155,11 @@ the switch itself and the checks right after it (split from #129, 2026-12-08).
   allowlist and captain LINE ID are set for that provider.
 - [ ] **Restore rehearsal on Staging, part 1** (#399), evidence label deployed.
   It starts from a send gate that already holds state and a manual interruption,
-  as production's has since 2026-10-27:
-  1. an interruption alert reaches the captain (token, `LINE_BOT_BASIC_ID` and
-     friendship set first, [above](#how-an-environment-is-made-live));
+  as production's has since 2026-10-27. An interruption already in force sends
+  no alert, then or later, so it cannot prove one:
+  1. with token, `LINE_BOT_BASIC_ID` and friendship set
+     ([above](#how-an-environment-is-made-live)), the captain resumes sending,
+     interrupts it again, and the interruption alert reaches the captain;
   2. the captain resumes sending.
 
   Steps 3 to 7 run right after the switch (below): while Staging is not live,

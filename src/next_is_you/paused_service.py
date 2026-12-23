@@ -19,6 +19,7 @@ and every read entry asks it before reading.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -76,6 +77,21 @@ _REASON_TEXT = {
 _NO_REASON_TEXT = "沒有記錄到原因。"
 
 
+class AlertFailure(StrEnum):
+    """Why LINE did not take the alert, beyond the captain and sender reasons."""
+
+    CAPTAIN_ID_INVALID = "captain_id_invalid"
+    MONTHLY_LIMIT = "monthly_limit_reached"
+    REFUSED = "line_refused"
+    # A timeout, a 5xx or a broken call: LINE may or may not have taken it.
+    UNCONFIRMED = "line_unconfirmed"
+
+
+# One alert attempt, the bot info lookup and the push together. It bounds how
+# long a LINE call that never answers can hold a tick or a gate call.
+ALERT_TIMEOUT_SECONDS: float = 10
+
+
 def reason_text(reason: str) -> str:
     """The wording for a stored reason code, an unknown or empty one included."""
     try:
@@ -90,7 +106,8 @@ class SendInterruption:
 
     The reason and start time are empty for an interruption stored before they
     were recorded. `alert_failure` says why the captain's alert did not go out,
-    and is None when LINE accepted it.
+    and is None when LINE accepted it, or when the interruption started before
+    there was an alert, so none was sent.
     """
 
     reason: str
@@ -153,7 +170,6 @@ _Read = TypeVar("_Read")
 
 # Sends the captain's alert for a cause: None, or why it did not go out.
 CaptainAlert = Callable[[SendInterruptionReason], Awaitable[str | None]]
-_ALERT_UNCONFIRMED = "line_unconfirmed"
 
 
 def committed_live(env: Any) -> bool:
@@ -188,6 +204,8 @@ class PausedService:
         env: Any,
         held: frozenset[ReadEntry] = _HELD_BY_READING_STOP,
         alert: CaptainAlert | None = None,
+        claim: asyncio.Lock | None = None,
+        alert_seconds: float = ALERT_TIMEOUT_SECONDS,
     ) -> None:
         self._storage = storage
         self._env = env
@@ -196,6 +214,10 @@ class PausedService:
         # Tells the captain that an interruption started (`captain_alert.py`).
         # Only the send gate, which alone enters one, passes it.
         self._alert = alert
+        self._alert_seconds = alert_seconds
+        # Makes looking for an interruption and entering one a single step.
+        # Callers that build a module per call pass one lock to all of them.
+        self._claim = claim or asyncio.Lock()
 
     @property
     def live(self) -> bool:
@@ -245,16 +267,21 @@ class PausedService:
         cause goes to the Worker log only, and this returns False. A new one
         alerts the captain once; a failed alert is recorded and never raised.
         """
-        if await self.send_interruption() is not None:
-            print(
-                json.dumps(
-                    {"event": "send_interruption_ignored", "reason": reason.value}
+        async with self._claim:
+            if await self.send_interruption() is not None:
+                print(
+                    json.dumps(
+                        {"event": "send_interruption_ignored", "reason": reason.value}
+                    )
                 )
-            )
-            return False
-        await self._storage.put(_HOLD_KEY, True)
-        await self._storage.put(_REASON_KEY, reason.value)
-        await self._storage.put(_STARTED_AT_KEY, now.isoformat())
+                return False
+            if self._alert is not None:
+                # Stored before the hold, so a Worker cut short at any point
+                # does not leave an interruption that reads as alerted.
+                await self._record_alert(AlertFailure.UNCONFIRMED)
+            await self._storage.put(_HOLD_KEY, True)
+            await self._storage.put(_REASON_KEY, reason.value)
+            await self._storage.put(_STARTED_AT_KEY, now.isoformat())
         if self._alert is not None:
             await self._alert_captain(self._alert, reason)
         return True
@@ -262,11 +289,8 @@ class PausedService:
     async def _alert_captain(
         self, alert: CaptainAlert, reason: SendInterruptionReason
     ) -> None:
-        # Stored first, so a Worker cut short during the request is not taken
-        # for a delivered alert.
-        await self._storage.put(_ALERT_FAILURE_KEY, _ALERT_UNCONFIRMED)
         try:
-            failure = await alert(reason)
+            failure = await asyncio.wait_for(alert(reason), self._alert_seconds)
         except Exception as error:
             print(
                 json.dumps(
@@ -274,9 +298,23 @@ class PausedService:
                 )
             )
             return
-        await self._storage.put(_ALERT_FAILURE_KEY, str(failure or ""))
+        await self._record_alert(failure)
         if failure:
             print(json.dumps({"event": "captain_alert_failed", "reason": failure}))
+
+    async def _record_alert(self, failure: str | None) -> None:
+        """Keep how the alert went. A failed write never stops an interruption."""
+        try:
+            await self._storage.put(_ALERT_FAILURE_KEY, str(failure or ""))
+        except Exception as error:
+            print(
+                json.dumps(
+                    {
+                        "event": "captain_alert_record_failed",
+                        "error": type(error).__name__,
+                    }
+                )
+            )
 
     async def can_resume_send(self) -> bool:
         return self.local_test and await self.send_interruption() is not None

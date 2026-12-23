@@ -594,10 +594,10 @@ established, and what it did not, is in
    arguments, tracked files, logs, reports or chat. Do not provision
    `LINE_CHANNEL_ACCESS_TOKEN` for a held bootstrap; it is set before the
    restore rehearsal, for the captain alert only
-   ([PRE-LIVE-CHECKLIST.md](PRE-LIVE-CHECKLIST.md#how-an-environment-is-made-live)). Root `.env` and local
-   `.dev.vars` are not production provisioning sources. Keep
-   `NIY_ENVIRONMENT=production` and `NIY006_LOCAL_TEST_MODE=0`; neither is a
-   secret. [docs/SECRETS.md](SECRETS.md) is the inventory for both deployed
+   ([PRE-LIVE-CHECKLIST.md](PRE-LIVE-CHECKLIST.md#how-an-environment-is-made-live)).
+   Root `.env` and local `.dev.vars` are not production provisioning sources.
+   Keep `NIY_ENVIRONMENT=production` and `NIY006_LOCAL_TEST_MODE=0`; neither is
+   a secret. [docs/SECRETS.md](SECRETS.md) is the inventory for both deployed
    environments.
 5. Register the exact callback above in LINE Console, with an appropriate
    channel status or tester permission for the account that will sign in. Once
@@ -703,11 +703,13 @@ A new send interruption, whatever its cause, sends the captain one LINE alert
 with no patient data; a later cause while it is in force sends nothing. The
 alert is attempted once. An environment that is not live sends it too, and no
 other message.
-`captain_alert_failure` is `null` when there is no interruption or LINE accepted
-the alert, and otherwise says why it did not go out: a captain or LINE token
-reason as in the other two fields, `captain_id_invalid`,
-`monthly_limit_reached`, `line_refused`, or `line_unconfirmed` (LINE did not
-answer clearly, so it may or may not arrive).
+`captain_alert_failure` is `null` when there is no interruption, when LINE
+accepted the alert, or when the interruption started before this alert was
+deployed (none was sent for it, and none will be). Otherwise it says why the
+alert did not go out: a captain or LINE token reason as in the other two fields,
+`captain_id_invalid`, `monthly_limit_reached`, `line_refused`, or
+`line_unconfirmed` (LINE did not answer clearly or within 10 seconds, or the
+attempt was cut short, so the alert may or may not arrive).
 
 The alert ends with a link to this environment's organizer page,
 `https://<origin of LINE_LOGIN_REDIRECT_URI>/?panel=paused-service`, and is sent

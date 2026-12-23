@@ -63,6 +63,19 @@ def test_a_page_reloaded_during_a_read_shows_its_end_on_its_own(screen):
     run_in_browser(site, steps, screen)
 
 
+def test_the_answer_is_shown_when_the_status_request_after_it_fails(screen):
+    site = journey(captain="niy006-synthetic-organizer")
+
+    def steps(page: Page) -> None:
+        section = page.get_by_role("region", name=HEADING)
+        expect(section.get_by_role("button", name="開始試讀")).to_be_enabled()
+        page.route("**/api/organizer/scheduler/status", lambda route: route.abort())
+        section.get_by_role("button", name="開始試讀").click()
+        expect(section.get_by_role("status")).to_contain_text("已讀到詳細頁。")
+
+    run_in_browser(site, steps, screen)
+
+
 def test_an_organizer_who_is_not_the_captain_does_not_see_the_section(screen):
     site = journey(captain="someone-else")
 

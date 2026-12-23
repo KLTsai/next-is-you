@@ -1035,7 +1035,9 @@ function bindActions(): void {
     clearActionOutcome();
     renderDashboard();
     try {
-      await startPreLiveRead({ ...preLiveChoice });
+      const last = await startPreLiveRead({ ...preLiveChoice });
+      // Shown even when the status request below gets no answer.
+      if (preLive) preLive = { ...preLive, last };
     } catch (error) {
       reportFailure(error);
     } finally {

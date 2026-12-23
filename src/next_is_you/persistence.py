@@ -569,9 +569,7 @@ class VisitRepository:
                 (str(row["recipient_id"]), str(row["event_kind"]), str(row["outcome"]))
                 for row in reminder_rows
             ),
-            None
-            if memory_rows[0]["latest_observed_at"] is None
-            else datetime.fromisoformat(str(memory_rows[0]["latest_observed_at"])),
+            memory_rows[0]["latest_observed_at"],
         )
 
     async def owed_final_events(self) -> list[str]:

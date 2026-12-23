@@ -282,7 +282,8 @@ async def test_the_visit_is_not_deleted_while_its_final_message_is_unsettled() -
 
 async def test_one_fetch_handed_out_twice_is_one_read() -> None:
     def same_fetch(scope, now):
-        return read(None)(scope, START + timedelta(minutes=2))
+        fetched = START + timedelta(minutes=2, microseconds=123456)
+        return read(None)(scope, fetched)
 
     gate, repository = await running_visit(
         ScriptedReader(read("checked_in"), same_fetch, same_fetch)

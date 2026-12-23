@@ -20,6 +20,7 @@ from typing import Callable, Iterable, Mapping, Sequence
 from next_is_you.domain import ClinicScope, NumberState, QueueObservation
 from next_is_you.read_verdict import JudgedRead, reads_current_number
 from next_is_you.refusal_catalog import SourceReadReason
+from next_is_you.storage import iso_utc
 
 UNAVAILABLE = "unavailable"
 # The final messages of a number that left the list (#136 g and h).
@@ -197,8 +198,9 @@ class ReminderState:
 
     memory: ReminderMemory
     stored: StoredReminders
-    # When the page of the latest stored read was fetched, None before any.
-    observed_at: datetime | None = None
+    # When the page of the latest stored read was fetched, as stored (`iso_utc`,
+    # whole seconds), None before any.
+    observed_at: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -414,7 +416,7 @@ def decide_reminders(
     if (
         own_page is not None
         and _is_of_this_session(read, own_page, expected_scope)
-        and datetime.fromisoformat(own_page.observed_at) != state.observed_at
+        and iso_utc(datetime.fromisoformat(own_page.observed_at)) != state.observed_at
     ):
         absent = _listed_absent_reads(
             state.memory.listed_absent_reads, own_page, patient_number
@@ -642,7 +644,7 @@ def _check_in_order_reminders(
         return understood
     own = own_status_after(page, patient_number, None)
     if own not in CHECKED_IN_STATES:
-        if understood.memory.checked_in_shown or understood.memory.listed_absent_reads:
+        if understood.memory.checked_in_shown:
             return understood
         due, ahead, position = [CHECK_IN_ORDER], None, None
     elif page.called_in_session is True:

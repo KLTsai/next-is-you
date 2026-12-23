@@ -1,7 +1,8 @@
 // The one map from a backend refusal code to the text the organizer reads and
 // the action it suggests. It is keyed by the codes in the backend catalog
 // (`src/next_is_you/refusal_catalog.py`); `tests/test_refusal_catalog.py` fails
-// when either side has a code the other lacks.
+// when either side has a code the other lacks. The recipient consent page also
+// shows the few codes `recipient-consent.ts` allows, so a recipient reads those.
 //
 // `text` is a string, or a function of the facts the code carries that returns
 // "" while those facts are missing. `action` names what the organizer should do

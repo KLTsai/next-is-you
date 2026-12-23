@@ -28,6 +28,7 @@ from next_is_you.domain import (
 )
 from next_is_you.hospital_registry import has_schedule_reader
 from next_is_you.schedule_check import SteppedReader
+from next_is_you.storage import TAIPEI
 
 BINDING = "SCHEDULE_READER"
 _NO_OBSERVATION = "no_observation"
@@ -187,18 +188,40 @@ class ReaderWorkerSchedule:
         The read is a complete one of the same Taipei day at most 4 hours old,
         whatever made it. The schedule page is never fetched in this call;
         `None` means the page has to drive a read first, or the reader cannot
-        answer. `after_read` is the page asking again after its steps, so a read
-        that failed answers as that failure does. The sessions are asked first:
-        they need the schedule, so a day without a read costs the hospital
-        nothing here.
+        answer. `after_read` is the page asking again after its steps: when the
+        new read did not come, the stored read answers however old it is, if it
+        lists the day's clinics (#344), and otherwise the failure does.
+        """
+        fresh = await self._picker_answer(
+            query, now, after_read, wire.picker_oldest(now)
+        )
+        if not after_read or (
+            fresh is not None and not _read_failed(fresh, query, now)
+        ):
+            return fresh
+        stored = await self._picker_answer(query, now, False, None)
+        if stored is None or isinstance(stored.roster, SourceRefused):
+            return fresh
+        return stored if stored.roster.available else fresh
+
+    async def _picker_answer(
+        self,
+        query: RosterQuery,
+        now: datetime,
+        after_read: bool,
+        oldest: datetime | None,
+    ) -> wire.PickerRead | None:
+        """One ask of the reader object, from a complete read no older than `oldest`.
+
+        The sessions are asked first: they need the schedule, so a day without a
+        read costs the hospital nothing here.
         """
         try:
             stub = self._namespace.getByName(
                 reader_name(query.hospital, query.department_code)
             )
-            oldest = wire.picker_oldest(now)
 
-            async def answer(operation: str) -> tuple[datetime, str] | None:
+            async def answer(operation: str) -> str | None:
                 text = str(
                     await stub.answer_rpc(
                         wire.encode_request(
@@ -210,19 +233,36 @@ class ReaderWorkerSchedule:
                         )
                     )
                 )
-                return None if wire.is_unsupported(text) else wire.decode_timed(text)
+                if wire.is_unsupported(text) or wire.decode_timed(text) is None:
+                    return None
+                return text
 
             sessions = await answer(wire.OFFERED_SESSIONS)
             roster = await answer(wire.LIST_CLINICS) if sessions else None
-            if sessions is None or roster is None:
+            timed_sessions = wire.decode_timed(sessions) if sessions else None
+            timed_roster = wire.decode_timed(roster) if roster else None
+            if roster is None or timed_sessions is None or timed_roster is None:
                 return None
             return wire.PickerRead(
-                wire.decode_roster(roster[1]),
-                wire.decode_sessions(sessions[1]),
-                min(sessions[0], roster[0]),
+                wire.decode_roster(timed_roster[1]),
+                wire.decode_sessions(timed_sessions[1]),
+                # The list's own read: the visit day's list is the live light
+                # table, which no stored read is behind.
+                wire.stored_read_at(roster),
             )
         except Exception:
             return None
+
+
+def _read_failed(read: wire.PickerRead, query: RosterQuery, now: datetime) -> bool:
+    """Whether the roster is missing for want of the schedule read just driven.
+
+    A refusal is not: the source said no, and reading stops. The visit day's
+    roster is the live light table, which a stored read cannot stand in for.
+    """
+    if isinstance(read.roster, SourceRefused) or read.roster.available:
+        return False
+    return query.visit_date != now.astimezone(TAIPEI).date()
 
 
 class ReaderWorkerReaders:

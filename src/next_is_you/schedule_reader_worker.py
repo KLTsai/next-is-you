@@ -367,6 +367,8 @@ class ClinicScheduleReader(_DurableObjectBase):
         if entry is None or entry.schedule_reader_type is None:
             return _dump(wire.UNSUPPORTED)
         used: list[datetime] = []
+        # The complete read the answer came from, when it came from one.
+        from_read: list[datetime] = []
 
         def stored_schedule() -> tuple[str, ClinicSchedule]:
             if failure is not None and (read is None or failure.at > read.fetched_at):
@@ -375,6 +377,7 @@ class ClinicScheduleReader(_DurableObjectBase):
             if read is None:
                 raise _NoStoredRead
             used.append(read.fetched_at)
+            from_read.append(read.fetched_at)
             return "ok", read.schedule
 
         reader = entry.schedule_reader_type(
@@ -384,7 +387,11 @@ class ClinicScheduleReader(_DurableObjectBase):
             result = await wire.run_operation(reader, operation, query, now)
         except _NoStoredRead:
             return _dump(wire.NO_READ)
-        return wire.encode_timed(used[0] if used else now, wire.encode_answer(result))
+        return wire.encode_timed(
+            used[0] if used else now,
+            wire.encode_answer(result),
+            from_read[0] if from_read else None,
+        )
 
     def _job_table(self) -> RecheckJobs:
         if self._jobs is None:

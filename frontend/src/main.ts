@@ -39,6 +39,7 @@ import {
   degradeNotice,
   TO_BE_CHOSEN_HINT,
   unpublishedDayNotice,
+  scheduleReadLabel,
 } from "./schedule-window.js";
 import { PRE_LIVE_OUTCOME_TEXTS, REFUSAL_TEXTS, SESSION_NAMES as sessionNames, startRefusalMessage as scheduleStartRefusalMessage, visitErrorMessage } from "./refusal-texts.js";
 import { endsSession, errorText, pickerFailure } from "./organizer-errors.js";
@@ -414,11 +415,10 @@ function clinicSectionMarkup(
   const choice = clinicChoiceFor(entry, selectedDept, selectedDate);
   const answer = rosterFor(entry.hospital, selectedDept, selectedDate);
   if (choice === "loading") {
-    const loadingText = selectedDate === todayTaipei()
-      ? "正在向院方讀取當天門診名單…"
-      : "正在向院方讀取該日門診排班…";
-    return `<div class="loading-row"><span class="spinner" aria-hidden="true"></span><span role="status">${loadingText}</span></div>`;
+    return `<div class="loading-row"><span class="spinner" aria-hidden="true"></span><span role="status">正在讀取臺大門診表…</span></div>`;
   }
+  const readLabel = scheduleReadLabel(answer?.schedule_read_at, todayTaipei());
+  const readTime = readLabel ? `<p class="gate-note schedule-read-at">${readLabel}</p>` : "";
   if (choice === "pick" && answer) {
     const options = answer.clinics
       .map((clinic) => `<option value="${escapeHtml(clinic.clinic_code)}" ${selectedClinic === clinic.clinic_code ? "selected" : ""}>${escapeHtml(clinic.label)}</option>`)
@@ -435,7 +435,7 @@ function clinicSectionMarkup(
       .map((detail) => `<div><dt>${escapeHtml(detail.label)}</dt><dd>${escapeHtml(detail.value)}</dd></div>`)
       .join("");
     const detailList = detailRows ? `<dl class="clinic-details" role="group" aria-label="院方公布的此診的資料">${detailRows}</dl>` : "";
-    return fieldMarkup(
+    return readTime + fieldMarkup(
       "clinic_code",
       "醫師 / 診間",
       (attributes) => `<select ${attributes} required><option value="" ${selectedClinic ? "" : "selected"}>請選擇醫師</option>${options}</select><input type="hidden" name="session" value="${escapeHtml(chosen?.session ?? "")}">`,
@@ -447,10 +447,10 @@ function clinicSectionMarkup(
     return `<div class="inline-state inline-error picker-unreachable" role="alert"><p>${escapeHtml(answer?.failure_text ?? "")}</p><button class="secondary-button" id="retry-clinics" type="button">再試一次</button></div>`;
   }
   if (choice === "past") return clinicNoticeMarkup(degradeNotice("visit_date_past"));
-  if (choice === "no_clinic") return clinicNoticeMarkup(NO_CLINIC_LISTED);
+  if (choice === "no_clinic") return readTime + clinicNoticeMarkup(NO_CLINIC_LISTED);
   if (choice === "keep") {
     const saved = editing?.visit;
-    return `<p class="edit-notice">${escapeHtml(degradeNotice(answer?.reason ?? ""))}已選的門診「${escapeHtml(saved ? clinicName(saved) : "")}」保留不變。</p>
+    return `${readTime}<p class="edit-notice">${escapeHtml(degradeNotice(answer?.reason ?? ""))}已選的門診「${escapeHtml(saved ? clinicName(saved) : "")}」保留不變。</p>
     <input type="hidden" name="clinic_code" value="${escapeHtml(saved?.clinic_code ?? "")}"><input type="hidden" name="session" value="${escapeHtml(saved?.session ?? "")}">`;
   }
   if (choice === "to_be_chosen") {
@@ -462,7 +462,7 @@ function clinicSectionMarkup(
         visitDate: selectedDate,
       })
       : degradeNotice(answer?.reason ?? "");
-    return `<p class="edit-notice">${escapeHtml(reason)}${TO_BE_CHOSEN_HINT}</p>
+    return `${readTime}<p class="edit-notice">${escapeHtml(reason)}${TO_BE_CHOSEN_HINT}</p>
     <input type="hidden" name="clinic_to_be_chosen" value="1">
     ${sessionFieldMarkup(entry, answer?.offered_sessions ?? [], selectedSession)}`;
   }

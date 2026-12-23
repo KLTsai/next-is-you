@@ -1032,7 +1032,7 @@ class SystemSendGate(_DurableObjectBase):
         answer = (
             PickerAnswer(LOCAL_TEST_ROSTER, None)
             if check is None
-            else await check.picker(query, when, after_read=schedule_read == "done")
+            else await check.picker(query, when, after_read=bool(schedule_read))
         )
         if answer is None:
             if schedule_read:

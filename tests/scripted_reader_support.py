@@ -39,7 +39,7 @@ class ScriptedReaderObject:
         if refusal_at_top and isinstance(result, SourceRefused):
             # The daily recheck's refusal is not a stored read's answer.
             return json.dumps(wire.REFUSED)
-        return wire.encode_timed(now, wire.encode_answer(result))
+        return wire.encode_timed(now, wire.encode_answer(result), None)
 
 
 class ScriptedReaderNamespace:

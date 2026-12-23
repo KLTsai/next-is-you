@@ -16,6 +16,8 @@ from next_is_you.domain import RosterQuery
 from next_is_you.ntuh_reader import SCHEDULE_PATH, FetchedPage
 from next_is_you.paused_service import PausedService, ReadEntry, ReadSource
 from next_is_you.schedule_reader_client import ReaderWorkerSchedule
+from reader_alarm_support import streamed
+from reader_alarm_support import capture_body
 from reader_alarm_support import CAPTURE_DAY, CAPTURE_NOW, TAIPEI, fire_one_alarm
 from stepped_start_support import LISTED, SteppedStartHarness, schedule_source
 
@@ -262,3 +264,83 @@ async def test_start_takes_over_a_stored_page_only_within_30_seconds_of_its_fetc
     await harness.step()  # Start's step
 
     assert schedule_requests(harness) == requests
+
+
+def _unreadable_page() -> FetchedPage:
+    """The schedule page cut off before its end marker: it does not read whole."""
+    body = capture_body("oph")
+    return streamed(body[: len(body) // 2])
+
+
+async def _a_stored_read_then_a_failing_page(
+    page: FetchedPage, later: timedelta = timedelta(hours=5)
+) -> tuple[SteppedStartHarness, dict]:
+    """A complete read, then `later` a picker load whose new read gets `page`."""
+    source = schedule_source()
+    harness = await SteppedStartHarness.with_draft(source)
+    await read_to_the_end(harness)
+    stored = await load(harness)
+    source.schedule = page
+    harness.clock.now += later
+    tomorrow = harness.clock.now.date() + timedelta(days=1)
+    assert "schedule_read" in await load(harness, day=tomorrow)
+    await read_to_the_end(harness)
+    return harness, stored
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "page",
+    [_unreadable_page(), FetchedPage(500, "")],
+    ids=["unreadable", "server_error"],
+)
+@pytest.mark.parametrize("ending", ["done", "unfinished"])
+async def test_a_failed_new_read_keeps_the_stored_read_and_its_time(page, ending):
+    harness, stored = await _a_stored_read_then_a_failing_page(page)
+
+    roster = await load(harness, ending)
+
+    assert stored["available"] and stored["schedule_read_at"] == CAPTURE_NOW.isoformat()
+    assert roster == stored
+
+
+@pytest.mark.asyncio
+async def test_a_stored_read_that_does_not_list_the_day_leaves_the_failure():
+    # Ten days on, the visit day has passed out of what the stored read lists.
+    harness, _ = await _a_stored_read_then_a_failing_page(
+        FetchedPage(500, ""), timedelta(days=10)
+    )
+    later = harness.clock.now.date() + timedelta(days=13)
+
+    roster = await load(harness, "done", later)
+
+    assert not roster["available"] and roster["reason"] == "no_observation"
+    assert "schedule_read_at" not in roster
+
+
+@pytest.mark.asyncio
+async def test_a_failed_read_with_none_stored_carries_no_read_time():
+    harness = await SteppedStartHarness.with_draft(
+        schedule_source(FetchedPage(500, ""))
+    )
+    await read_to_the_end(harness)
+
+    roster = await load(harness, "done")
+
+    assert not roster["available"]
+    assert "schedule_read_at" not in roster
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "day",
+    [CAPTURE_DAY - timedelta(days=1), CAPTURE_DAY + timedelta(days=30)],
+    ids=["past", "outside_the_window"],
+)
+async def test_an_answer_from_no_stored_read_carries_no_read_time(day):
+    harness = await SteppedStartHarness.with_draft()
+
+    roster = await load(harness, day=day)
+
+    assert not roster["available"]
+    assert "schedule_read_at" not in roster

@@ -209,9 +209,11 @@ async def test_the_pickers_request_asks_for_a_read_of_its_own_freshness() -> Non
     client = ReaderWorkerSchedule(_Namespace(Recording()))
     await client.picker_read(_roster(), NOW, True)
 
-    assert [request["operation"] for request in sent] == ["offered_sessions"]
+    assert [request["operation"] for request in sent] == ["offered_sessions"] * 2
     assert sent[0]["fetched_since"] == wire.picker_oldest(NOW).isoformat()
     assert sent[0]["after_read"] is True
+    # Nothing came of that: the stored read is asked for, however old (#344).
+    assert "fetched_since" not in sent[1] and not sent[1].get("after_read")
 
 
 @pytest.mark.asyncio
@@ -337,7 +339,7 @@ async def test_an_answer_this_version_cannot_read_is_no_observation() -> None:
     class Newer:
         async def recheck_rpc(self, request_json: str) -> str:
             return wire.encode_timed(
-                NOW, json.dumps({"kind": "a_kind_from_the_future"})
+                NOW, json.dumps({"kind": "a_kind_from_the_future"}), NOW
             )
 
     assert await ReaderWorkerSchedule(_Namespace(Newer())).recheck_clinic(

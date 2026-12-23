@@ -101,12 +101,24 @@ async def run_operation(
     return await reader.list_clinics(query, now)
 
 
-def encode_timed(fetched_at: datetime, answer: str) -> str:
-    """An answer (`encode_answer`) with the fetch time of the read behind it."""
+def encode_timed(fetched_at: datetime, answer: str, read_at: datetime | None) -> str:
+    """An answer (`encode_answer`) with the time its freshness is judged by.
+
+    `read_at` is the fetch time of the complete read the answer came from, and
+    is left out for an answer from no stored read: then `fetched_at` is the
+    failed read's or the request's time.
+    """
     return json.dumps(
-        {"fetched_at": fetched_at.isoformat(), "answer": json.loads(answer)},
+        {"fetched_at": fetched_at.isoformat(), "answer": json.loads(answer)}
+        | ({} if read_at is None else {"read_at": read_at.isoformat()}),
         separators=(",", ":"),
     )
+
+
+def stored_read_at(text: str) -> datetime | None:
+    """When the complete read behind a timed answer was fetched, if one was used."""
+    read_at = json.loads(text).get("read_at")
+    return datetime.fromisoformat(read_at) if read_at else None
 
 
 def decode_timed(text: str) -> tuple[datetime, str] | None:

@@ -3,6 +3,8 @@
 // published: it renders the end date and release time the backend states, and
 // checks a chosen clinic against the clinic schedule it was given.
 
+import { taipeiDay } from "./taipei-day.js";
+
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})/;
 
 // "2026-11-05" -> "11/5". Reads the date as written; no calendar arithmetic.
@@ -28,6 +30,15 @@ function taipeiMonthDayTime(iso) {
       .map((part) => [part.type, part.value]),
   );
   return `${parts.month}/${parts.day} ${parts.hour}:${parts.minute}`;
+}
+
+// When the stored read behind the picker's answer was made, or "" for an answer
+// from no stored read. A read of another day than `today` names its day.
+export function scheduleReadLabel(readAt, today) {
+  const dayTime = readAt ? taipeiMonthDayTime(readAt) : "";
+  if (!dayTime) return "";
+  const shown = taipeiDay(new Date(readAt)) === today ? dayTime.split(" ")[1] : dayTime;
+  return `門診表更新於 ${shown}`;
 }
 
 export function unpublishedDayNotice({ hospitalName, scheduleEnd, releaseTime, visitDate }) {

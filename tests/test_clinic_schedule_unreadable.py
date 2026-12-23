@@ -189,8 +189,7 @@ async def test_the_picker_on_an_unreadable_page_offers_no_clinic(
 ) -> None:
     _, gate, _ = await _draft(FakeSource(schedule=make(_page())))
     answer = await gate.list_clinics("ntuh-main", "OPH", "2026-11-26", NOW.isoformat())
-    # The failure is kept with the time it was read, like a read that stored.
-    assert datetime.fromisoformat(answer.pop("schedule_read_at")) == NOW
+    # No stored read is behind the answer, so it carries no read time (#344).
     assert answer == {"available": False, "reason": reason, "clinics": []}
 
 

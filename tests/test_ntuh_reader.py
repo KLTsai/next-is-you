@@ -1258,7 +1258,7 @@ async def test_gate_reports_end_date_and_release_time_for_an_unpublished_day() -
         taipei(14, 0).isoformat(),
     )
     # No schedule was needed, so no read is stored and none is requested.
-    assert datetime.fromisoformat(result.pop("schedule_read_at")) == taipei(14, 0)
+    assert "schedule_read_at" not in result
     assert result == {
         "available": False,
         "reason": "visit_date_out_of_schedule_window",

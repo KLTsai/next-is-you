@@ -539,16 +539,24 @@ class OrganizerPage:
             """window.scrollTrail = [];
             document.addEventListener("scroll", () => window.scrollTrail.push(window.scrollY));"""
         )
+        self._closing = False
+        self._routing = 0
         page.context.route("**/*", self._route)
 
     def close(self) -> None:
         """Close the page once no request is still inside the route handler.
 
-        The handler fetches a real answer, then reads its body. A close between
-        the two disposes that answer, and Playwright raises the handler's
-        "Response has been disposed" at whatever call comes next, often in
-        another test's fixture. Waiting lets the handler finish first.
+        The handler fetches a real answer, then reads its body and fulfills the
+        request. `unroute_all` lets an unanswered request go before it waits for
+        its handler, which then fails with "Route is already handled", and a
+        close between the fetch and the read disposes the answer. Playwright
+        raises either at whatever call comes next, often in another test's
+        fixture. So new requests are refused and the handlers already running
+        finish before anything is taken down.
         """
+        self._closing = True
+        while self._routing:
+            self.page.wait_for_timeout(10)
         self.page.context.unroute_all(behavior="wait")
         self.page.context.close()
 
@@ -559,6 +567,16 @@ class OrganizerPage:
         return key[0] == method and path.endswith(key[1])
 
     def _route(self, route) -> None:
+        if self._closing:
+            route.abort()
+            return
+        self._routing += 1
+        try:
+            self._answer_route(route)
+        finally:
+            self._routing -= 1
+
+    def _answer_route(self, route) -> None:
         method, path = route.request.method, urlsplit(route.request.url).path
         if "x-test-setup" in route.request.headers:
             self.backend.answer(route)
@@ -657,6 +675,10 @@ class OrganizerPage:
         self._published_day = (
             {**PUBLISHED_DAY, "incomplete": True} if incomplete else PUBLISHED_DAY
         )
+
+    def answer_the_picker(self, answer: dict) -> None:
+        """Answer the clinic picker with `answer`, with either backend."""
+        self._published_day = answer
 
     # Pages and repaints
 

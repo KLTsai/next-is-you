@@ -1,5 +1,7 @@
 import type { ClinicRoster } from "./organizer-api.js";
 
+export function scheduleReadLabel(readAt: string | undefined, today: string): string;
+
 export function unpublishedDayNotice(input: {
   hospitalName: string;
   scheduleEnd: string;

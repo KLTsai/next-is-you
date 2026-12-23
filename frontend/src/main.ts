@@ -79,7 +79,7 @@ const REMOVING_RECIPIENT = "正在移除通知對象…";
 const WAITING_FOR_STOP = "停止請求已送出，正在等候關閉確認。";
 let awaitedStopId = "";
 const STARTED_MESSAGE = "服務已回覆啟動成功。";
-const startFailures = new Map<string, { text: string; code: string }>();
+const startFailures = new Map<string, { text: string; code: string; duplicateId: string }>();
 // A refused Start whose draft card left the list with the reload (the visit was
 // deleted, or is no longer a draft). Shown above the drafts, naming the visit,
 // until the organizer's next action.
@@ -95,6 +95,8 @@ let invitationError = "";
 let signingOut = false;
 // What the last failed action says, in the warning style; the next action clears it.
 let actionError = "";
+// The visit that action duplicates, linked after its text.
+let actionErrorDuplicate = "";
 let copyFeedback = "";
 const pendingMemberWithdrawals = new Set<string>();
 // The captain's pre-live read (#426); null for every other organizer.
@@ -177,7 +179,32 @@ const SIGN_OUT_NOT_FINISHED = "登出未完成，請再按一次登出。";
 // ends the session instead. `fallback` is the sentence for an answer with no
 // catalog text, naming the next step of the action that failed.
 function reportFailure(error: unknown, fallback?: string): void {
-  if (!endSessionOnAccessError(error)) actionError = errorText(error, fallback);
+  if (endSessionOnAccessError(error)) return;
+  actionError = errorText(error, fallback);
+  actionErrorDuplicate = duplicateIdOf(error);
+}
+
+function duplicateIdOf(error: unknown): string {
+  return error instanceof OrganizerApiError && error.code === "duplicate_visit" ? error.visitId ?? "" : "";
+}
+
+// The visit, or the save of it, was refused because it changed since the page
+// showed it (or its state no longer allows the action).
+function isOutOfDate(error: unknown): error is OrganizerApiError {
+  return error instanceof OrganizerApiError && error.code === "visit_action_not_allowed";
+}
+
+// What the refusal says needs attention now, as a sentence to add, or "".
+function currentReasons(error: OrganizerApiError): string {
+  const texts = error.attentionReasons.flatMap(({ code, detail }) => visitErrorMessage(code, detail ?? {}) || []);
+  return texts.length ? ` 目前需要處理：${texts.join("；")}。` : "";
+}
+
+// The link from a duplicate refusal to the visit that already exists, or "" when
+// that visit is not on the page.
+function existingVisitLink(id: string): string {
+  if (!visits.some((visit) => visit.id === id)) return "";
+  return ` <a class="existing-visit-link" href="#visit-${escapeHtml(id)}" data-show-visit="${escapeHtml(id)}">前往那一筆叫號追蹤</a>`;
 }
 
 // Back to the login screen, dropping what only a signed-in page holds. `reason`
@@ -194,6 +221,7 @@ function showLoginScreen(reason: string): void {
   invitationUrl = null;
   invitationError = "";
   actionError = "";
+  actionErrorDuplicate = "";
   recipients = [];
   visits = [];
   preLive = null;
@@ -565,6 +593,7 @@ function attentionNotice(item: OrganizerVisit): string {
 function clearActionOutcome(): void {
   message = "";
   actionError = "";
+  actionErrorDuplicate = "";
   departedStartFailure = null;
 }
 
@@ -608,7 +637,7 @@ function visitCard(item: OrganizerVisit): string {
     ${item.state === "stopping" ? `<p class="inline-state" role="status">停止已送出，正在等候關閉確認。</p>` : ""}
     ${item.state === "ended" ? `<p class="inline-state" role="status">${escapeHtml(endReasonText(item) ?? "")}</p>` : ""}
     ${pendingStart ? `<p class="inline-state" role="status">${readingClinicSchedules.has(item.id) ? "正在確認門診表…" : "正在檢查可信院方觀察…"}</p>` : ""}
-    ${startFailures.has(item.id) && !pendingStart && item.state === "draft" ? `<p class="inline-state inline-error" role="alert">${escapeHtml(startFailures.get(item.id)?.text ?? "")}${runningVisitLink(item)}</p>` : ""}
+    ${startFailures.has(item.id) && !pendingStart && item.state === "draft" ? `<p class="inline-state inline-error" role="alert">${escapeHtml(startFailures.get(item.id)?.text ?? "")}${runningVisitLink(item)}${existingVisitLink(startFailures.get(item.id)?.duplicateId ?? "")}</p>` : ""}
     <div class="visit-actions">
       ${item.state === "draft" ? `<button class="secondary-button" type="button" data-edit="${escapeHtml(item.id)}">修正草稿</button><button class="primary-button" type="button" data-start="${escapeHtml(item.id)}" ${canRequestStart(item) && !pendingStart && editing?.visit.id !== item.id ? "" : "disabled"}>${pendingStart ? "重新檢查中…" : "重新檢查並開始"}</button>` : ""}
     </div>
@@ -812,7 +841,7 @@ function renderDashboard(preserveCurrentForm = true): void {
   const fieldFocus = captureFieldFocus();
   // One box for both, so that neither covers the other where they stick.
   const outcomes = [
-    actionError ? `<p class="message message-warning" role="alert">${escapeHtml(actionError)}</p>` : "",
+    actionError ? `<p class="message message-warning" role="alert">${escapeHtml(actionError)}${existingVisitLink(actionErrorDuplicate)}</p>` : "",
     message ? `<p class="message" role="status">${escapeHtml(message)}</p>` : "",
   ].join("");
   app.innerHTML = `<div class="dashboard-top"><h1>叫號追蹤</h1><div class="dashboard-actions"><button class="secondary-button refresh-button" id="refresh" type="button" ${loading ? "disabled" : ""}>重新整理</button><button class="secondary-button sign-out-button" id="sign-out" type="button" ${signingOut ? "disabled" : ""}>${signingOut ? "登出中…" : "登出"}</button></div></div>
@@ -1106,6 +1135,16 @@ function bindActions(): void {
       await loadDashboard();
     }
   }));
+  // The visit may be a draft in the collapsed list, so the list opens first.
+  document.querySelectorAll<HTMLAnchorElement>("[data-show-visit]").forEach((link) => link.addEventListener("click", (event) => {
+    event.preventDefault();
+    const id = link.dataset.showVisit;
+    if (visits.some((visit) => visit.id === id && visit.state === "draft")) {
+      draftsCollapsed = false;
+      renderDashboard();
+    }
+    document.getElementById(`visit-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }));
   document.querySelector<HTMLButtonElement>("[data-drafts-toggle]")?.addEventListener("click", () => {
     draftsCollapsed = !draftsCollapsed;
     renderDashboard();
@@ -1210,7 +1249,7 @@ function bindActions(): void {
     try {
       const previous = editing;
       if (!previous) await createVisit(input);
-      else await updateVisit(previous.visit.id, input);
+      else await updateVisit(previous.visit.id, { ...input, version: previous.visit.version });
       if (previous) startFailures.delete(previous.visit.id);
       editing = null;
       formValues = null;
@@ -1225,7 +1264,21 @@ function bindActions(): void {
     } catch (error) {
       formSaving = false;
       reportFailure(error);
-      renderDashboard();
+      if (editing && isOutOfDate(error)) {
+        // The form was filled from what is now out of date: show the visit as
+        // it is, so saving again cannot overwrite what changed.
+        actionError += `${currentReasons(error)} 剛才的修改沒有儲存。`;
+        editing = null;
+        formValues = null;
+        initialPatientNumber = null;
+        discardFormOnNextRender = true;
+        await loadDashboard();
+      } else if (duplicateIdOf(error)) {
+        // The other visit may be newer than this page's list.
+        await loadDashboard();
+      } else {
+        renderDashboard();
+      }
     }
   });
 
@@ -1236,7 +1289,7 @@ function bindActions(): void {
     clearActionOutcome();
     button.disabled = true;
     try {
-      const correction = await getVisitCorrection(item.id);
+      const correction = await getVisitCorrection(item.id, item.version);
       initialPatientNumber = String(correction.patient_number);
       formValues = null;
       editing = { visit: item };
@@ -1249,7 +1302,12 @@ function bindActions(): void {
       document.querySelector("#setup-heading")?.scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (error) {
       reportFailure(error);
-      renderDashboard();
+      if (isOutOfDate(error)) {
+        actionError += currentReasons(error);
+        await loadDashboard();
+      } else {
+        renderDashboard();
+      }
     }
   }));
   document.querySelectorAll<HTMLButtonElement>("[data-start]").forEach((button) => button.addEventListener("click", async () => {
@@ -1264,7 +1322,7 @@ function bindActions(): void {
     let answerLost = false;
     try {
       const result = await withScheduleRead({
-        ask: (scheduleRead) => startVisit(id, { scheduleRead }),
+        ask: (scheduleRead) => startVisit(id, item.version, { scheduleRead }),
         step: (target, signal) => stepScheduleRead(target, { signal }),
         onReading: () => {
           readingClinicSchedules.add(id);
@@ -1277,6 +1335,7 @@ function bindActions(): void {
       startFailures.set(id, {
         text: startFailureText(error, item),
         code: error instanceof OrganizerApiError ? error.code : "",
+        duplicateId: duplicateIdOf(error),
       });
     } finally {
       pendingStarts.delete(id);

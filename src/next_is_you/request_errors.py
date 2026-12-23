@@ -40,8 +40,12 @@ class RequestError(StrEnum):
     # A binding the route needs is missing, so the service cannot answer.
     SERVICE_UNAVAILABLE = "service_unavailable"
     VISIT_NOT_FOUND = "visit_not_found"
+    # Another draft or running visit follows the same appointment (#151). The
+    # answer names it in `visit_id`. Create, draft edit and Start return it.
+    DUPLICATE_VISIT = "duplicate_visit"
     # The visit's state no longer allows this action: Start, Stop, correction,
-    # draft edit (and recipient removal, #430). Reload to see the current state.
+    # draft edit (and recipient removal, #430), or the visit changed since the
+    # organizer saw it (#151). Reload to see the current state.
     VISIT_ACTION_NOT_ALLOWED = "visit_action_not_allowed"
     # The captain asked to resume sending but the interruption is still in force.
     SEND_RESUME_REFUSED = "send_resume_refused"
@@ -65,6 +69,7 @@ REQUEST_ERROR_STATUSES = MappingProxyType(
         RequestError.CAPTAIN_NOT_CONFIGURED: 403,
         RequestError.SERVICE_UNAVAILABLE: 503,
         RequestError.VISIT_NOT_FOUND: 404,
+        RequestError.DUPLICATE_VISIT: 409,
         RequestError.VISIT_ACTION_NOT_ALLOWED: 409,
         RequestError.SEND_RESUME_REFUSED: 409,
         RequestError.PRE_LIVE_READ_UNAVAILABLE: 409,
@@ -107,7 +112,7 @@ def catalog_code(code: str) -> str:
     return str(code)
 
 
-def api_error(code: str, **details: str) -> JSONResponse:
+def api_error(code: str, **details: object) -> JSONResponse:
     """The JSON answer for an error code, with its status from the catalog."""
     return JSONResponse(
         {"error": {"code": str(code), **details}}, status_code=status_of(code)

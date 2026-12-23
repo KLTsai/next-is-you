@@ -38,6 +38,7 @@ def organizer_visit_view(
                 else picker_clinic_name(str(row["hospital"]), code),
                 "session": str(row["clinic_session"]),
                 "state": state,
+                "version": int(row["version"]),
                 "end_reason": row["end_reason"],
                 "observation": {
                     "highest_called": row["near_last_current_number"],

@@ -85,7 +85,11 @@ from next_is_you.line_messaging import (
     LineFriendshipClient,
     WorkersLineFriendshipClient,
 )
-from next_is_you.persistence import CloudflareD1Store, VisitRepository
+from next_is_you.persistence import (
+    CloudflareD1Store,
+    DuplicateVisit,
+    VisitRepository,
+)
 from next_is_you.storage import iso_utc
 
 from next_is_you.organizer_link import (
@@ -530,6 +534,8 @@ def create_app(
             created = await repository.create_organizer_draft(
                 visit_id=visit_id, now=_now(request), **parsed
             )
+        except DuplicateVisit as duplicate:
+            return api_error(RequestError.DUPLICATE_VISIT, visit_id=duplicate.visit_id)
         except Exception:
             return api_error(RefusalCode.INELIGIBLE_RECIPIENTS)
         if not created:
@@ -541,7 +547,13 @@ def create_app(
         _, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
         if denied:
             return denied
-        parsed = _draft_input(await _organizer_body(request))
+        body = await _organizer_body(request)
+        version = None if body is None else _version(body.get("version"))
+        if body is None or version is None:
+            return api_error(RequestError.INVALID_REQUEST)
+        parsed = _draft_input(
+            {key: value for key, value in body.items() if key != "version"}
+        )
         if isinstance(parsed, Response):
             return parsed
         gate = _send_gate(request)
@@ -558,11 +570,13 @@ def create_app(
                 "patient_number": parsed["patient_number"],
                 "recipient_ids": list(parsed["recipient_ids"]),
                 "now": iso_utc(_now(request)),
+                "version": version,
             },
             separators=(",", ":"),
         )
-        if not await gate.update_draft_rpc(rpc_request):
-            return api_error(RequestError.VISIT_ACTION_NOT_ALLOWED)
+        outcome = json.loads(await gate.update_draft_rpc(rpc_request))
+        if "error" in outcome:
+            return await _visit_refusal(request, visit_id, outcome)
         return JSONResponse({"id": visit_id, "state": "draft"})
 
     @app.get("/api/organizer/visits/{visit_id}/correction")
@@ -578,6 +592,11 @@ def create_app(
             return api_error(RequestError.VISIT_NOT_FOUND)
         if not can_correct(visit["state"]):
             return api_error(RequestError.VISIT_ACTION_NOT_ALLOWED)
+        seen = request.query_params.get("version", "")
+        if not seen.isdecimal():
+            return api_error(RequestError.INVALID_REQUEST)
+        if int(seen) != visit["version"]:
+            return await _stale_refusal(repository, visit_id)
         return JSONResponse({"patient_number": int(visit["patient_number"])})
 
     @app.post("/api/organizer/visits/{visit_id}/start")
@@ -591,12 +610,15 @@ def create_app(
         # "done" or "unfinished" from a page that drove the schedule read (#368).
         body = await _organizer_body(request)
         schedule_read = body.get("schedule_read") if body else None
-        if schedule_read not in (None, "done", "unfinished"):
+        version = None if body is None else _version(body.get("version"))
+        if schedule_read not in (None, "done", "unfinished") or version is None:
             return api_error(RequestError.INVALID_REQUEST)
         result = await gate.start_visit(
-            visit_id, iso_utc(_now(request)), schedule_read or ""
+            visit_id, iso_utc(_now(request)), schedule_read or "", version
         )
         if "error" in result:
+            if "stale" in result or "visit_id" in result:
+                return await _visit_refusal(request, visit_id, result)
             code = result["error"]
             if not is_catalog_code(code):
                 code = RequestError.SERVICE_UNAVAILABLE
@@ -1036,6 +1058,40 @@ async def _organizer_body(request: Request) -> Mapping[str, Any] | None:
     except Exception:
         return None
     return body if isinstance(body, Mapping) else None
+
+
+def _version(value: Any) -> int | None:
+    """The visit version the organizer saw (#151), or None when it is not one."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        return None
+    return value
+
+
+async def _visit_refusal(
+    request: Request, visit_id: str, outcome: Mapping[str, Any]
+) -> JSONResponse:
+    """The answer for a save or Start the send gate refused."""
+    if "visit_id" in outcome:
+        return api_error(outcome["error"], visit_id=outcome["visit_id"])
+    repository = _visit_repository(request)
+    if "stale" in outcome and repository is not None:
+        return await _stale_refusal(repository, visit_id)
+    return api_error(outcome["error"])
+
+
+async def _stale_refusal(repository: VisitRepository, visit_id: str) -> JSONResponse:
+    """Refuse an out-of-date visit and say why it needs attention now (#151)."""
+    reasons = (await repository.attention_reasons()).get(visit_id, ())
+    return api_error(
+        RequestError.VISIT_ACTION_NOT_ALLOWED,
+        attention_reasons=[
+            {
+                "code": reason.code,
+                "detail": None if reason.detail is None else dict(reason.detail),
+            }
+            for reason in reasons
+        ],
+    )
 
 
 def _visit_input(body: Mapping[str, Any]) -> dict[str, Any] | None:

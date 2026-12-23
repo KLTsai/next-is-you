@@ -17,7 +17,11 @@ from next_is_you.line_messaging import (
     LinePushTransport,
     WorkersLineBotInfoClient,
 )
-from next_is_you.persistence import CloudflareD1Store, VisitRepository
+from next_is_you.persistence import (
+    CloudflareD1Store,
+    DuplicateVisit,
+    VisitRepository,
+)
 from next_is_you.storage import TAIPEI, Statement
 from next_is_you.visit_lifecycle import (
     ACTIVE,
@@ -305,24 +309,40 @@ class SystemSendGate(_DurableObjectBase):
         patient_number: int,
         recipient_ids: Sequence[str],
         now: datetime,
-    ) -> bool:
+        version: int,
+    ) -> dict[str, Any]:
+        """Save an edited draft, unless it changed since version `version`.
+
+        Answers `{}` once saved, else the refusal: `error`, with `stale` for an
+        out-of-date version or `visit_id` for the visit it duplicates.
+        """
         async with self._lock:
-            return await self._repository().update_draft(
-                visit_id=visit_id,
-                hospital=hospital,
-                visit_day=visit_day,
-                department_code=department_code,
-                clinic_code=clinic_code,
-                clinic_session=clinic_session,
-                patient_number=patient_number,
-                recipient_ids=recipient_ids,
-                now=now,
+            repository = self._repository()
+            visit = await repository.get_visit(visit_id)
+            if visit is not None and visit["version"] != version:
+                return dict(_STALE)
+            try:
+                saved = await repository.update_draft(
+                    visit_id=visit_id,
+                    hospital=hospital,
+                    visit_day=visit_day,
+                    department_code=department_code,
+                    clinic_code=clinic_code,
+                    clinic_session=clinic_session,
+                    patient_number=patient_number,
+                    recipient_ids=recipient_ids,
+                    now=now,
+                )
+            except DuplicateVisit as duplicate:
+                return _duplicate(duplicate)
+            return (
+                {} if saved else {"error": str(RequestError.VISIT_ACTION_NOT_ALLOWED)}
             )
 
-    async def update_draft_rpc(self, request_json: str) -> bool:
+    async def update_draft_rpc(self, request_json: str) -> str:
         """Decode the primitive Worker RPC envelope before updating a draft."""
         request = json.loads(request_json)
-        return await self.update_draft(
+        outcome = await self.update_draft(
             visit_id=str(request["visit_id"]),
             hospital=str(request["hospital"]),
             visit_day=date.fromisoformat(str(request["visit_day"])),
@@ -334,10 +354,16 @@ class SystemSendGate(_DurableObjectBase):
             patient_number=int(request["patient_number"]),
             recipient_ids=tuple(str(value) for value in request["recipient_ids"]),
             now=_datetime(str(request["now"])),
+            version=int(request["version"]),
         )
+        return json.dumps(outcome)
 
     async def start_visit(
-        self, visit_id: str, now: str | None = None, schedule_read: str = ""
+        self,
+        visit_id: str,
+        now: str | None = None,
+        schedule_read: str = "",
+        version: int | None = None,
     ) -> dict[str, Any]:
         """Start only after the gate obtains a fresh trusted exact-scope sample.
 
@@ -368,7 +394,7 @@ class SystemSendGate(_DurableObjectBase):
         way a Start without a fresh read is then refused as not finished.
         """
         timestamp = _datetime(now)
-        result = await self._start_visit(visit_id, timestamp, schedule_read)
+        result = await self._start_visit(visit_id, timestamp, schedule_read, version)
         if result.get("state") == ACTIVE:
             await self._set_alarm(timestamp + ACTIVE_ALARM_DELAY, only_if_earlier=True)
         if "error" in result:
@@ -376,7 +402,11 @@ class SystemSendGate(_DurableObjectBase):
         return result
 
     async def _start_visit(
-        self, visit_id: str, timestamp: datetime, schedule_read: str
+        self,
+        visit_id: str,
+        timestamp: datetime,
+        schedule_read: str,
+        version: int | None,
     ) -> dict[str, Any]:
         async with self._lock:
             repository = self._step_repository()
@@ -392,6 +422,8 @@ class SystemSendGate(_DurableObjectBase):
             # Checked under the gate lock before anything is read or stored.
             if await repository.has_other_running_visit(visit_id):
                 return {"error": RefusalCode.ANOTHER_VISIT_RUNNING}
+            if version is not None and visit["version"] != version:
+                return dict(_STALE)
             visit_date = date.fromisoformat(str(visit["visit_date"]))
             today = timestamp.astimezone(TAIPEI).date()
             if visit_date < today:
@@ -674,14 +706,18 @@ class SystemSendGate(_DurableObjectBase):
             await repository.set_source_read(visit_id, "unavailable", source_reason)
             return {"error": RefusalCode.SCHEDULE_UNAVAILABLE}
 
-        await repository.clear_confirmed_mismatch(visit_id)
         if (
             visit_date == today
             and match.clinic_code
             and match.clinic_code != clinic_code
         ):
-            await repository.update_clinic_code(visit_id, match.clinic_code)
+            # Before the reasons are cleared: a refused Start changes nothing.
+            try:
+                await repository.update_clinic_code(visit_id, match.clinic_code)
+            except DuplicateVisit as duplicate:
+                return _duplicate(duplicate)
             clinic_code = match.clinic_code
+        await repository.clear_confirmed_mismatch(visit_id)
         return {
             "clinic_code": clinic_code,
             "substitute_doctor": match.substitute_doctor,
@@ -1308,6 +1344,17 @@ class _GateStepStore(CloudflareD1Store):
         changes = await super().batch(statements)
         await self._save()
         return changes
+
+
+# The visit changed since the organizer saw it: the route adds its reasons.
+_STALE = {"error": str(RequestError.VISIT_ACTION_NOT_ALLOWED), "stale": True}
+
+
+def _duplicate(duplicate: DuplicateVisit) -> dict[str, Any]:
+    return {
+        "error": str(RequestError.DUPLICATE_VISIT),
+        "visit_id": duplicate.visit_id,
+    }
 
 
 _START_WAITS = frozenset(

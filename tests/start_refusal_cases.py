@@ -103,6 +103,20 @@ def another_visit_is_running(journey: Any, case: StartRefusalCase) -> None:
     asyncio.run(run_another())
 
 
+OTHER_DRAFT_ID = "draft-of-the-same-clinic"
+
+
+def another_draft_holds_the_clinic(journey: Any, case: StartRefusalCase) -> None:
+    """Start resolves the draft's old clinic code onto this draft's (#151)."""
+
+    async def draft_it() -> None:
+        await seed_draft(
+            journey, OTHER_DRAFT_ID, replace(case, clinic_code=CLINIC_CODE)
+        )
+
+    asyncio.run(draft_it())
+
+
 def reader_whose_reads_are_too_old(journey: Any, case: StartRefusalCase) -> None:
     """A real reader Worker whose clock is behind, so no read is fresh for Start (#368)."""
     clock = FakeClock(case.now - timedelta(seconds=61))
@@ -133,7 +147,12 @@ class StartRefusalCase:
 # The request errors a Start can answer: the gate is missing, the visit is gone,
 # or its state no longer allows Start.
 START_REQUEST_ERRORS = frozenset(
-    {"service_unavailable", "visit_not_found", "visit_action_not_allowed"}
+    {
+        "service_unavailable",
+        "visit_not_found",
+        "visit_action_not_allowed",
+        "duplicate_visit",
+    }
 )
 
 START_REFUSAL_CASES: tuple[StartRefusalCase, ...] = (
@@ -155,6 +174,14 @@ START_REFUSAL_CASES: tuple[StartRefusalCase, ...] = (
         text="這筆追蹤的狀態已經變了，請重新載入看最新狀態。",
         visit_day=TODAY,
         now=CUTOFF,
+    ),
+    StartRefusalCase(
+        code="duplicate_visit",
+        # The second sentence is the link to the other draft's card.
+        text="已經有一筆同一天、同診次、同門診、同看診號碼的叫號追蹤。 前往那一筆叫號追蹤",
+        clinic_code="old-code",
+        visit_day=TODAY,
+        arrange=another_draft_holds_the_clinic,
     ),
     StartRefusalCase(
         code="another_visit_running",

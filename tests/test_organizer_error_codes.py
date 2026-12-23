@@ -316,15 +316,18 @@ DRAFT = {
     "recipient_ids": ["nobody"],
 }
 UNKNOWN_VISIT = "/api/organizer/visits/unknown"
+# An edit and a Start carry the visit version the organizer saw (#151).
+SEEN = {"version": 1}
+DRAFT_EDIT = DRAFT | SEEN
 
 
 @pytest.mark.parametrize(
     ("method", "path", "request_body", "status", "code"),
     [
-        ("GET", f"{UNKNOWN_VISIT}/correction", None, 404, "visit_not_found"),
+        ("GET", f"{UNKNOWN_VISIT}/correction?version=1", None, 404, "visit_not_found"),
         # The edit answers one code for a missing visit and one that cannot change.
-        ("PATCH", UNKNOWN_VISIT, DRAFT, 409, "visit_action_not_allowed"),
-        ("POST", f"{UNKNOWN_VISIT}/start", {}, 404, "visit_not_found"),
+        ("PATCH", UNKNOWN_VISIT, DRAFT_EDIT, 409, "visit_action_not_allowed"),
+        ("POST", f"{UNKNOWN_VISIT}/start", SEEN, 404, "visit_not_found"),
         ("POST", f"{UNKNOWN_VISIT}/stop", None, 404, "visit_not_found"),
         ("DELETE", f"{UNKNOWN_VISIT}/recipients/nobody", None, 404, "visit_not_found"),
         ("POST", "/api/organizer/visits", DRAFT, 409, "ineligible_recipients"),
@@ -379,7 +382,8 @@ def test_an_unreadable_clinic_code_is_refused_and_nothing_is_stored(
             answer = await browser.request(
                 method,
                 path,
-                json={**UNREADABLE, "clinic_code": clinic_code},
+                json={**UNREADABLE, "clinic_code": clinic_code}
+                | (SEEN if method == "PATCH" else {}),
                 headers=csrf(browser),
             )
             listed = await browser.get("/api/organizer/visits")
@@ -427,7 +431,7 @@ def test_a_clinic_to_be_chosen_is_saved_updated_and_listed_as_null() -> None:
             )
             updated = await browser.patch(
                 f"/api/organizer/visits/{saved.json()['id']}",
-                json={**TO_BE_CHOSEN, "patient_number": 86},
+                json={**TO_BE_CHOSEN, "patient_number": 86} | SEEN,
                 headers=csrf(browser),
             )
             listed = await browser.get("/api/organizer/visits")

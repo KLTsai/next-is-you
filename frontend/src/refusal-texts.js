@@ -111,6 +111,10 @@ export const REFUSAL_TEXTS = Object.freeze({
   // Frontend-only (FRONTEND_ONLY_CODES): the request got no response at all.
   [SERVICE_UNREACHABLE]: { text: "連不到叫號追蹤服務，請稍後再試。", action: "retry_later" },
   visit_not_found: { text: "找不到這筆追蹤，請重新載入。", action: "reload" },
+  duplicate_visit: {
+    text: "已經有一筆同一天、同診次、同門診、同看診號碼的叫號追蹤。",
+    action: "open_existing_visit",
+  },
   visit_action_not_allowed: {
     text: "這筆追蹤的狀態已經變了，請重新載入看最新狀態。",
     action: "reload",

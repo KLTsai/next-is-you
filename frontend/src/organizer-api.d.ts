@@ -87,6 +87,8 @@ export interface OrganizerVisit {
   clinic_picker_name: string | null;
   session: "morning" | "afternoon" | "evening";
   state: VisitState;
+  // Moves when the draft changes, so an action on an older one is refused.
+  version: number;
   end_reason?: EndReason | null;
   patient_number?: number;
   observation: { highest_called: number | null; checked_at: string | null };
@@ -116,6 +118,8 @@ export class OrganizerApiError extends Error {
   doctor: string | null;
   room: string | null;
   session: string | null;
+  visitId: string | null;
+  attentionReasons: AttentionReason[];
   // Set when Start refuses a day the hospital has not published yet.
   scheduleEnd: string | null;
   releaseTime: string | null;
@@ -126,13 +130,13 @@ export function listVisits(options?: object): Promise<{ visits: OrganizerVisit[]
 export function listHospitals(options?: object): Promise<{ hospitals: HospitalCatalogEntry[] }>;
 // Without a stored read of the day the answer is only `schedule_read`: the page to step (#371).
 export function listClinics(hospital: string, department: string, date: string, options?: object): Promise<ClinicRoster & { schedule_read?: ScheduleReadTarget }>;
-export function getVisitCorrection(id: string, options?: object): Promise<{ patient_number: number }>;
+export function getVisitCorrection(id: string, version: number, options?: object): Promise<{ patient_number: number }>;
 export function createVisit(input: VisitInput, options?: object): Promise<{ id: string; state: "draft" }>;
-export function updateVisit(id: string, input: VisitInput, options?: object): Promise<{ id: string; state: "draft" }>;
+export function updateVisit(id: string, input: VisitInput & { version: number }, options?: object): Promise<{ id: string; state: "draft" }>;
 export interface ScheduleReadTarget { hospital: string; department_code: string; since: string; for?: "picker" }
 // A Start that has to wait for the clinic schedule answers with what to read.
 export interface StartResult { state: "active" | "draft"; schedule_read?: ScheduleReadTarget }
-export function startVisit(id: string, options?: object): Promise<StartResult>;
+export function startVisit(id: string, version: number, options?: object): Promise<StartResult>;
 export function stepScheduleRead(target: ScheduleReadTarget, options?: object): Promise<{ read: string }>;
 export function stopVisit(id: string, options?: object): Promise<{ state: "stopping" | "ended" }>;
 export function removeVisitRecipient(visitId: string, recipientId: string, options?: object): Promise<null>;

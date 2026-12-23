@@ -30,11 +30,12 @@ class Gate:
         return self.interrupted
 
     async def update_draft(self, visit_id: str, **values: Any):
-        return await self.visits.update_draft(visit_id=visit_id, **values)
+        saved = await self.visits.update_draft(visit_id=visit_id, **values)
+        return {} if saved else {"error": "visit_action_not_allowed"}
 
     async def update_draft_rpc(self, request_json: str):
         request = json.loads(request_json)
-        return await self.update_draft(
+        outcome = await self.update_draft(
             str(request["visit_id"]),
             hospital=str(request["hospital"]),
             visit_day=date.fromisoformat(str(request["visit_day"])),
@@ -45,8 +46,11 @@ class Gate:
             recipient_ids=tuple(request["recipient_ids"]),
             now=datetime.fromisoformat(str(request["now"]).replace("Z", "+00:00")),
         )
+        return json.dumps(outcome)
 
-    async def start_visit(self, visit_id: str, _now: str, _schedule_read: str = ""):
+    async def start_visit(
+        self, visit_id: str, _now: str, _schedule_read: str = "", _version: int = 1
+    ):
         scripted = {
             "unpublished": {
                 "error": "visit_date_out_of_schedule_window",
@@ -167,7 +171,7 @@ def test_organizer_reads_eligible_roster_and_creates_draft_with_auth_and_csrf(
             updated_body = {**body, "session": "evening", "patient_number": 86}
             updated = await http.patch(
                 f"/api/organizer/visits/{created.json()['id']}",
-                json=updated_body,
+                json={**updated_body, "version": 1},
                 headers=headers,
             )
             assert updated.status_code == 200
@@ -251,13 +255,17 @@ def test_a_saved_draft_edit_keeps_exactly_the_selected_recipients(before, after)
                 return sorted(item["id"] for item in visit["recipients"])
 
             updated = await http.patch(
-                url, json={**body, "recipient_ids": after}, headers=headers
+                url,
+                json={**body, "recipient_ids": after, "version": 1},
+                headers=headers,
             )
             assert updated.status_code == 200
             assert await stored() == after
 
             emptied = await http.patch(
-                url, json={**body, "recipient_ids": []}, headers=headers
+                url,
+                json={**body, "recipient_ids": [], "version": 2},
+                headers=headers,
             )
             assert emptied.status_code == 400
             assert await stored() == after
@@ -302,7 +310,9 @@ def test_correction_patient_number_is_single_visit_authorized_csrf_protected_dat
                 headers=organizer_headers,
             )
             assert first.status_code == second.status_code == 201
-            selected_url = f"/api/organizer/visits/{first.json()['id']}/correction"
+            selected_url = (
+                f"/api/organizer/visits/{first.json()['id']}/correction?version=1"
+            )
 
             missing_csrf = await http.get(selected_url)
             assert missing_csrf.status_code == 403
@@ -321,7 +331,7 @@ def test_correction_patient_number_is_single_visit_authorized_csrf_protected_dat
             reopened = await http.get(selected_url, headers=organizer_headers)
             assert reopened.json() == {"patient_number": 85}
             other = await http.get(
-                f"/api/organizer/visits/{second.json()['id']}/correction",
+                f"/api/organizer/visits/{second.json()['id']}/correction?version=1",
                 headers=organizer_headers,
             )
             assert other.json() == {"patient_number": 42}
@@ -343,11 +353,14 @@ def test_mutations_recheck_allowlist_and_start_returns_typed_safe_error():
             authorize(http, subject="removed-organizer")
             denied = await http.post(
                 "/api/organizer/visits/id/start",
+                json={"version": 1},
                 headers={"x-csrf-token": http.cookies[CSRF_COOKIE_NAME]},
             )
             assert denied.status_code == 403
             headers = authorize(http)
-            started = await http.post("/api/organizer/visits/id/start", headers=headers)
+            started = await http.post(
+                "/api/organizer/visits/id/start", json={"version": 1}, headers=headers
+            )
             assert started.status_code == 503
             assert started.json() == {"error": {"code": "observation_unavailable"}}
             assert "detail" not in started.json()
@@ -363,7 +376,9 @@ def test_start_on_a_current_number_only_hospital_returns_its_typed_refusals():
         try:
             headers = authorize(http)
             day_only = await http.post(
-                "/api/organizer/visits/day-only/start", headers=headers
+                "/api/organizer/visits/day-only/start",
+                json={"version": 1},
+                headers=headers,
             )
             assert day_only.status_code == 409
             assert day_only.json() == {
@@ -373,14 +388,18 @@ def test_start_on_a_current_number_only_hospital_returns_its_typed_refusals():
                 }
             }
             not_found = await http.post(
-                "/api/organizer/visits/not-found/start", headers=headers
+                "/api/organizer/visits/not-found/start",
+                json={"version": 1},
+                headers=headers,
             )
             assert not_found.status_code == 409
             assert not_found.json() == {
                 "error": {"code": "hospital_cannot_find_clinic"}
             }
             unreachable = await http.post(
-                "/api/organizer/visits/unreachable/start", headers=headers
+                "/api/organizer/visits/unreachable/start",
+                json={"version": 1},
+                headers=headers,
             )
             assert unreachable.status_code == 503
             assert unreachable.json() == {
@@ -398,7 +417,9 @@ def test_start_refusal_for_unpublished_day_carries_end_date_and_release_time():
         try:
             headers = authorize(http)
             refused = await http.post(
-                "/api/organizer/visits/unpublished/start", headers=headers
+                "/api/organizer/visits/unpublished/start",
+                json={"version": 1},
+                headers=headers,
             )
             assert refused.status_code == 409
             assert refused.json() == {
@@ -410,6 +431,7 @@ def test_start_refusal_for_unpublished_day_carries_end_date_and_release_time():
             }
             bare = await http.post(
                 "/api/organizer/visits/unpublished-no-release/start",
+                json={"version": 1},
                 headers=headers,
             )
             assert bare.json() == {
@@ -541,7 +563,9 @@ def test_unknown_hospital_id_is_rejected_on_every_accepting_path_with_no_write()
 
             create = await http.post("/api/organizer/visits", json=bad, headers=headers)
             update = await http.patch(
-                f"/api/organizer/visits/{visit_id}", json=bad, headers=headers
+                f"/api/organizer/visits/{visit_id}",
+                json=bad | {"version": 1},
+                headers=headers,
             )
             clinics = await http.get(
                 f"/api/organizer/hospitals/{UNKNOWN_HOSPITAL}/clinics",
@@ -580,7 +604,9 @@ def test_unsupported_hospital_is_refused_on_every_draft_path_with_no_write():
                 "/api/organizer/visits", json=unsupported, headers=headers
             )
             update = await http.patch(
-                f"/api/organizer/visits/{visit_id}", json=unsupported, headers=headers
+                f"/api/organizer/visits/{visit_id}",
+                json=unsupported | {"version": 1},
+                headers=headers,
             )
 
             for response in (create, update):
@@ -666,7 +692,9 @@ def test_start_with_several_matching_cards_returns_the_typed_refusal():
         try:
             headers = authorize(http)
             refused = await http.post(
-                "/api/organizer/visits/ambiguous/start", headers=headers
+                "/api/organizer/visits/ambiguous/start",
+                json={"version": 1},
+                headers=headers,
             )
             assert refused.status_code == 409
             assert refused.json() == {"error": {"code": "clinic_ambiguous"}}
@@ -757,7 +785,12 @@ def test_the_visit_list_carries_a_draft_s_reasons_until_its_setup_changes():
 
             updated = await http.patch(
                 f"/api/organizer/visits/{visit_id}",
-                json={**body, "clinic_code": "09/合成醫師甲/角膜"},
+                json={
+                    **body,
+                    "clinic_code": "09/合成醫師甲/角膜",
+                    # The moved reason raised the version.
+                    "version": 2,
+                },
                 headers=headers,
             )
             assert updated.status_code == 200

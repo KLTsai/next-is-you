@@ -57,7 +57,9 @@ NEEDS_FETCH = "needs_fetch"
 # Start accepts a read fetched at most this long ago (#188 decision 6).
 START_FRESHNESS = timedelta(seconds=60)
 # The clinic picker accepts a complete read of the same Taipei day at most this
-# old (#371); `advance_rpc` and `answer_rpc` apply the same bound.
+# old without a new read (#371), and `advance_rpc` applies the same bound. When
+# the read its page drove does not come, it asks `answer_rpc` for a complete read
+# of any age (#344).
 PICKER_FRESHNESS = timedelta(hours=4)
 # `for` in a read target and in a step request: whose freshness the read follows.
 FOR_PICKER = "picker"
@@ -75,9 +77,10 @@ def picker_oldest(now: datetime) -> datetime:
 
 @dataclass(frozen=True, slots=True)
 class PickerRead:
-    """The picker's roster and offered sessions, with when the stored read behind them was made.
+    """The picker's roster and offered sessions, with when the stored read behind the roster was made.
 
-    `fetched_at` is `None` for an answer that came from no stored read.
+    `fetched_at` is `None` for a roster that came from no stored read, such as
+    the visit day's live light table.
     """
 
     roster: ClinicRoster | SourceRefused

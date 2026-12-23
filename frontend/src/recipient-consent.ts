@@ -19,7 +19,8 @@ function csrfFromCookie(): string {
 }
 
 // The refusals that are about the caller's own account or page, not the
-// invitation: each reads its catalog text. Any other answer reads by status.
+// invitation: each reads its catalog text. `errorTextFor` words `session_expired`
+// itself, and any other answer by its status.
 const CODES_WITH_OWN_TEXT = new Set(["not_an_active_recipient", "page_expired"]);
 
 async function codeOf(response: Response): Promise<string> {

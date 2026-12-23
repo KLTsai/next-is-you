@@ -26,7 +26,8 @@ UNAVAILABLE = "unavailable"
 # The final messages of a number that left the list (#136 g and h).
 LEFT_LIST, LEFT_LIST_NOT_CHECKED_IN = "left_list", "left_list_not_checked_in"
 # The reminder kinds of #136, in its letter order (a) to (h). Each is stored at most
-# once per recipient and visit; `passed` also covers "being seen while not checked in".
+# once per recipient and visit; `passed` also covers "being seen while not checked in"
+# and "may have been called" (#487).
 REMINDER_KINDS = (
     "check_in_soon",
     "passed",
@@ -62,7 +63,10 @@ CHECK_IN_SOON_WITHIN = 10
 # The message of a number being seen while it is not checked in. It is stored as
 # `passed`, so each recipient gets at most one of it and (b).
 BEING_SEEN = "being_seen"
-_STORED_KIND = {BEING_SEEN: PASSED}
+# The message of a number that is not checked in, labelled 已叫最大號 but not proven
+# called: a call may have fallen between two reads (#487). Stored as `passed` too.
+MAY_HAVE_BEEN_CALLED = "may_have_been_called"
+_STORED_KIND = {BEING_SEEN: PASSED, MAY_HAVE_BEEN_CALLED: PASSED}
 NOT_CHECKED_IN_STATES = ("not_checked_in", "first_visit")
 BEING_SEEN_STATE = "in_consultation"
 # The reminder of a check-in-order clinic that is not checked in (#136 f). Such a
@@ -85,8 +89,8 @@ def reminder_text(
 ) -> str:
     """The message of a reminder of a visit that has a number; the one place that words them.
 
-    `kind` is a checked-in reminder, (a), (b), (f), (g), (h), `BEING_SEEN` or `UNAVAILABLE`,
-    which says nothing of why (#400 words the reasons). Every other message
+    `kind` is a checked-in reminder, (a), (b), (f), (g), (h), `BEING_SEEN`,
+    `MAY_HAVE_BEEN_CALLED` or `UNAVAILABLE`, which says nothing of why (#400 words the reasons). Every other message
     starts with the clinic and the patient number. 已叫最大號 is named only when the
     read reports one; (a) always names it, so it needs one. The checked-in kinds name
     `ahead`, so they need it. In a check-in-order clinic `check_in_position` (報到順序)
@@ -114,6 +118,8 @@ def reminder_text(
         return (
             f"{head}已經叫過了，但還沒報到。請盡快到診間插卡報到，報到後會再安排看診。"
         )
+    if kind == MAY_HAVE_BEEN_CALLED:
+        return f"{head}可能已經叫過，或正要叫到，但還沒報到。請盡快到診間插卡報到。"
     if kind == BEING_SEEN:
         return (
             f"{clinic}：診間正在叫 {patient_number} 號，系統剛才看到還沒報到。"
@@ -367,7 +373,8 @@ def decide_reminders(
     own day and never a failed read: it ends a run of unusable reads when it
     carried a page, and decides nothing (None) when it carried none. It owes only a
     check-in-order clinic's reminders and, on a page blank after its calls, the
-    unavailable message for a number never seen. Any other read is judged by
+    may-have-been-called message or the unavailable message for a number never
+    seen. Any other read is judged by
     whether its page names a number to compare.
 
     `recipients` must already exclude recipients removed or withdrawn. `clinic`
@@ -380,7 +387,11 @@ def decide_reminders(
     (a) once the session's highest called is 1 to 10 below the number and (b)
     once it is past it, in a number-order clinic only. A number being seen is
     owed the being-seen message, stored as (b), only when the memory shows the
-    previous read had it not checked in. Each kind is sent once per recipient:
+    previous read had it not checked in. A patient not checked in whose number
+    the page labels 已叫最大號 in this session, while the light is another number
+    or blank and 預計叫號 does not list it, is owed the may-have-been-called
+    message, stored as (b): a call may have fallen between two reads. The label
+    proves nothing else. Each kind is sent once per recipient:
     when several are due in one read only the most urgent is sent and the others
     are stored as skipped. The current light alone owes nothing, a read that
     lists no numbers owes nothing (it is never 0 ahead), a number the page does
@@ -434,6 +445,22 @@ def decide_reminders(
         if read.page is None:
             return None
         understood = after_page_understood(read.page, next_memory)
+        # A clinic that called its last number between two reads goes blank.
+        if (
+            own_page is not None
+            and read.skip_reason == "blank_after_call"
+            and _may_have_been_called(own_page, patient_number)
+        ):
+            return _send_most_urgent(
+                (MAY_HAVE_BEEN_CALLED,),
+                recipients=recipients,
+                stored=state.stored,
+                next_memory=understood.memory,
+                highest_shown=understood.highest_called,
+                text=lambda message: reminder_text(
+                    message, clinic=clinic, patient_number=patient_number
+                ),
+            )
         # A page gone blank after its calls still proves what was called.
         if (
             own_page is not None
@@ -709,17 +736,35 @@ def _due(
     if ahead is not None:
         return _checked_in_due(observation, patient_number, ahead)
     if own in NOT_CHECKED_IN_STATES:
-        if highest_called is None:
-            return []
         due = []
-        if 0 < patient_number - highest_called <= CHECK_IN_SOON_WITHIN:
-            due.append(CHECK_IN_SOON)
-        if highest_called > patient_number:
-            due.append(PASSED)
+        if highest_called is not None:
+            if 0 < patient_number - highest_called <= CHECK_IN_SOON_WITHIN:
+                due.append(CHECK_IN_SOON)
+            if highest_called > patient_number:
+                due.append(PASSED)
+        if _may_have_been_called(observation, patient_number):
+            due.append(MAY_HAVE_BEEN_CALLED)
         return due
     if own == BEING_SEEN_STATE and previous_own in NOT_CHECKED_IN_STATES:
         return [BEING_SEEN]
     return []
+
+
+def _may_have_been_called(page: QueueObservation, patient_number: int) -> bool:
+    """Whether the number may have been called without any read seeing it (#487).
+
+    All of it holds on one page of this session: the number is not checked in, the
+    page labels it 已叫最大號, the light is another number or blank, and 預計叫號
+    does not list it.
+    """
+    return (
+        not page.check_in_order
+        and page.called_in_session is True
+        and page.labelled_highest_called == patient_number
+        and page.current_number != patient_number
+        and own_status_after(page, patient_number, None) in NOT_CHECKED_IN_STATES
+        and all(call.number != patient_number for call in page.expected)
+    )
 
 
 def _checked_in_due(

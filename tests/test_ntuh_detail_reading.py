@@ -452,6 +452,7 @@ async def test_a_number_called_past_warns_only_when_it_never_appeared(
         pytest.param(80, ((28, "not_checked_in"),), id="passed"),
         pytest.param(22, ((28, "not_checked_in"),), id="check-in-soon"),
         pytest.param(80, ((29, "checked_in"),), id="never-seen"),
+        pytest.param(28, ((28, "not_checked_in"),), id="may-have-been-called"),
     ],
 )
 async def test_a_frozen_highest_called_still_shown_after_a_call_is_not_used(

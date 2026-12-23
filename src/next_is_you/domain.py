@@ -141,6 +141,10 @@ class QueueObservation:
     # A reader fills `highest_called_number` through `proven_highest_called`,
     # never straight from a source's label.
     current_flag: CallKind | None = None
+    # The number the source labels 已叫最大號 in this session, proven or not
+    # (#487). It is not the highest called: only the may-have-been-called message,
+    # worded to be true either way, reads it.
+    labelled_highest_called: int | None = None
     # The clinic calls by check-in order, so it has no highest called.
     check_in_order: bool = False
     check_in_position: int | None = None

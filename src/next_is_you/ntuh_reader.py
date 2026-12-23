@@ -1241,9 +1241,10 @@ class NtuhProgressReader:
         substitute = bool(entry.get("substitute"))
         proven_highest = facts.proven_highest_called
         position = page.check_in_position
+        labelled_highest = page.highest_called
         if called:
             if page.highest_called == left_highest:
-                proven_highest = None
+                proven_highest = labelled_highest = None
             if position == left_position:
                 position = None
         progress = QueueObservation(
@@ -1253,6 +1254,7 @@ class NtuhProgressReader:
             highest_called_number=proven_highest,
             substitute_doctor=substitute,
             current_flag=page.current_flag,
+            labelled_highest_called=labelled_highest,
             check_in_order=page.check_in_order,
             check_in_position=position,
             last_check_in_position=memory.last_check_in_position,

@@ -281,6 +281,29 @@ def test_production_python_that_takes_a_day_from_a_name_bound_to_a_utc_instant_f
 
 
 @pytest.mark.parametrize(
+    "body",
+    [
+        # Rebinding a parameter from itself does not convert it.
+        "moment = moment or datetime.now(UTC)\n    return moment.date()",
+        "moment = moment if moment else clock()\n    return moment.date()",
+        "moment = moment.replace(microsecond=0)\n    return moment.date()",
+        "moment = moment + timedelta(days=1)\n    return moment.date()",
+        # A name that holds an instant, however it is assigned.
+        "n: datetime = datetime.now(UTC)\n    return n.date()",
+        "n = datetime.fromtimestamp(1.5)\n    return n.date()",
+        "n = datetime.fromtimestamp(1.5)\n    return n.strftime('%Y-%m-%d')",
+    ],
+)
+def test_production_python_that_takes_a_day_from_an_assigned_name_fails(tmp_path, body):
+    source = f"def f(moment=None):\n    {body}\n"
+
+    errors = run_production(tmp_path, {"src/mod.py": source})
+
+    assert len(errors) == 1
+    assert errors[0].startswith("src/mod.py:3:")
+
+
+@pytest.mark.parametrize(
     "source",
     [
         # An instant may be UTC; only a day taken from it is not.

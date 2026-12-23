@@ -311,32 +311,50 @@ def _formatted_day_receiver(node: ast.AST) -> ast.expr | None:
 
 
 def _root_names(node: ast.AST) -> Iterator[str]:
-    """The names an instant is built from: `x`, `x + delta`, `x.replace(...)`."""
+    """The names an instant may come from: `x`, `x + delta`, `x.replace(...)`,
+    `x or y` and `x if c else y`."""
     if isinstance(node, ast.Name):
         yield node.id
-    elif isinstance(node, ast.BinOp):
-        yield from _root_names(node.left)
-        yield from _root_names(node.right)
-    elif (receiver := _method_receiver(node, "replace")) is not None:
-        yield from _root_names(receiver)
+        return
+    if isinstance(node, ast.BinOp):
+        parts = [node.left, node.right]
+    elif isinstance(node, ast.BoolOp):
+        parts = node.values
+    elif isinstance(node, ast.IfExp):
+        parts = [node.body, node.orelse]
+    else:
+        receiver = _method_receiver(node, "replace")
+        parts = [] if receiver is None else [receiver]
+    for part in parts:
+        yield from _root_names(part)
 
 
 def _scope_names(
     scope: ast.FunctionDef | ast.AsyncFunctionDef,
-) -> tuple[set[str], set[str]]:
-    """(names bound once to a UTC instant, parameters never rebound)."""
+) -> tuple[set[str], set[str], set[str]]:
+    """(names bound once to a UTC instant, names bound once to a local instant,
+    parameters never assigned a value that is not built from themselves)."""
     bound: dict[str, int] = {}
     utc: set[str] = set()
+    local: set[str] = set()
+    converted: set[str] = set()
     for node in ast.walk(scope):
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
             bound[node.id] = bound.get(node.id, 0) + 1
-        if (
-            isinstance(node, ast.Assign)
-            and len(node.targets) == 1
-            and isinstance(node.targets[0], ast.Name)
-            and _is_utc_now(node.value)
-        ):
-            utc.add(node.targets[0].id)
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target, value = node.targets[0], node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            target, value = node.target, node.value
+        else:
+            continue
+        if not isinstance(target, ast.Name):
+            continue
+        if _is_utc_now(value):
+            utc.add(target.id)
+        if _is_local_instant(value):
+            local.add(target.id)
+        if target.id not in _root_names(value):
+            converted.add(target.id)
     args = scope.args
     parameters = {
         arg.arg
@@ -349,7 +367,14 @@ def _scope_names(
         )
         if arg is not None
     }
-    return {name for name in utc if bound[name] == 1}, parameters - set(bound)
+    once = {name for name, times in bound.items() if times == 1}
+    return utc & once, local & once, parameters - converted
+
+
+def _is_date_fromtimestamp(node: ast.Call) -> bool:
+    """`date.fromtimestamp(t)`: the day in the machine's zone."""
+    owner = _method_receiver(node, "fromtimestamp")
+    return isinstance(owner, ast.Name) and owner.id == "date"
 
 
 def production_python_violations(source: str) -> list[tuple[int, str]]:
@@ -358,12 +383,7 @@ def production_python_violations(source: str) -> list[tuple[int, str]]:
     found: set[tuple[int, str]] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and (
-            _is_local_day(node)
-            or (
-                (owner := _method_receiver(node, "fromtimestamp")) is not None
-                and isinstance(owner, ast.Name)
-                and owner.id == "date"
-            )
+            _is_local_day(node) or _is_date_fromtimestamp(node)
         ):
             found.add((node.lineno, "local-day"))
         receiver = _method_receiver(node, "date") or _formatted_day_receiver(node)
@@ -374,20 +394,23 @@ def production_python_violations(source: str) -> list[tuple[int, str]]:
                 found.add((node.lineno, "utc-day"))
             if _is_local_instant(inner):
                 found.add((node.lineno, "local-day"))
-    # A name that holds a UTC instant inside one function.
+    # A name that holds an instant inside one function.
     for scope in ast.walk(tree):
         if not isinstance(scope, ast.FunctionDef | ast.AsyncFunctionDef):
             continue
-        utc, parameters = _scope_names(scope)
+        utc, local, parameters = _scope_names(scope)
         for node in ast.walk(scope):
+            date_of = _method_receiver(node, "date")
+            formatted = _formatted_day_receiver(node)
             # A parameter's zone is unknown, so `.date()` on it needs converting.
             # Formatting one does not count: it may be a `date`.
-            for receiver, names in (
-                (_method_receiver(node, "date"), utc | parameters),
-                (_formatted_day_receiver(node), utc),
+            for receiver, names, kind in (
+                (date_of, utc | parameters, "utc-day"),
+                (formatted, utc, "utc-day"),
+                (date_of or formatted, local, "local-day"),
             ):
                 if receiver is not None and names.intersection(_root_names(receiver)):
-                    found.add((node.lineno, "utc-day"))
+                    found.add((node.lineno, kind))
     return sorted(found)
 
 

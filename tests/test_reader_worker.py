@@ -8,7 +8,7 @@ Durable Object binding does, and the hospital is a scripted source.
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -209,11 +209,14 @@ async def test_the_pickers_request_asks_for_a_read_of_its_own_freshness() -> Non
     client = ReaderWorkerSchedule(_Namespace(Recording()))
     await client.picker_read(_roster(), NOW, True)
 
-    assert [request["operation"] for request in sent] == ["offered_sessions"] * 2
-    assert sent[0]["fetched_since"] == wire.picker_oldest(NOW).isoformat()
+    assert [request["operation"] for request in sent] == ["offered_sessions"] * 3
+    # A failure counts only from the page's own drive of about a minute.
+    assert sent[0]["fetched_since"] == (NOW - timedelta(seconds=60)).isoformat()
     assert sent[0]["after_read"] is True
+    assert sent[1]["fetched_since"] == wire.picker_oldest(NOW).isoformat()
+    assert not sent[1].get("after_read")
     # Nothing came of that: the stored read is asked for, however old (#344).
-    assert "fetched_since" not in sent[1] and not sent[1].get("after_read")
+    assert "fetched_since" not in sent[2] and not sent[2].get("after_read")
 
 
 @pytest.mark.asyncio

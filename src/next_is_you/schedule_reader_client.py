@@ -188,13 +188,19 @@ class ReaderWorkerSchedule:
         The read is a complete one of the same Taipei day at most 4 hours old,
         whatever made it. The schedule page is never fetched in this call;
         `None` means the page has to drive a read first, or the reader cannot
-        answer. `after_read` is the page asking again after its steps: when the
-        new read did not come, the stored read answers however old it is, if it
-        lists the day's clinics (#344), and otherwise the failure does.
+        answer. `after_read` is the page asking again after its steps: a failure
+        counts only when it is of the read this page drove (`PICKER_DRIVE`).
+        When the new read did not come, the stored read answers however old it
+        is, if it lists the day's clinics (#344), and otherwise the failure does.
         """
-        fresh = await self._picker_answer(
-            query, now, after_read, wire.picker_oldest(now)
-        )
+        fresh = None
+        if after_read:
+            fresh = await self._picker_answer(query, now, True, now - wire.PICKER_DRIVE)
+        if fresh is None:
+            # Also a read the page joined, whose page was fetched before its drive.
+            fresh = await self._picker_answer(
+                query, now, False, wire.picker_oldest(now)
+            )
         # The visit day's list is the live light table, which no stored read
         # stands in for, and asking again would ask the hospital again. A
         # refusal is not replaced: the source said no, and reading stops.

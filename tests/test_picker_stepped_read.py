@@ -50,6 +50,21 @@ async def step(harness: SteppedStartHarness, since: str = "") -> str:
     )
 
 
+async def picker_stop(harness: SteppedStartHarness) -> str | None:
+    """The reason of the reading stop recorded for the picker today, if any."""
+    paused = PausedService(
+        harness.gate.ctx.storage,
+        harness.gate.env,
+        held=frozenset((ReadEntry.CLINIC_PICKER,)),
+    )
+    stop = await paused.reading_stop(
+        ReadEntry.CLINIC_PICKER,
+        ReadSource("ntuh-main", "OPH", None),
+        harness.clock.now.date(),
+    )
+    return None if stop is None else stop.reason
+
+
 async def read_to_the_end(harness: SteppedStartHarness) -> None:
     for _ in range(100):
         if await step(harness) == "done":
@@ -210,15 +225,7 @@ async def test_a_refused_sessions_read_on_the_visit_day_records_a_reading_stop()
     # The picker's answer is as before: the live roster, with no offered sessions.
     assert roster["reason"] != "access_denied"
     assert "offered_sessions" not in roster
-    paused = PausedService(
-        harness.gate.ctx.storage,
-        harness.gate.env,
-        held=frozenset((ReadEntry.CLINIC_PICKER,)),
-    )
-    stop = await paused.reading_stop(
-        ReadEntry.CLINIC_PICKER, ReadSource("ntuh-main", "OPH", None), CAPTURE_DAY
-    )
-    assert stop is not None and stop.reason == "access_denied"
+    assert await picker_stop(harness) == "access_denied"
 
 
 @pytest.mark.asyncio
@@ -347,12 +354,58 @@ async def test_an_answer_from_no_stored_read_carries_no_read_time(day):
 
 
 @pytest.mark.asyncio
-async def test_a_visit_day_read_the_page_gave_up_on_asks_the_hospital_nothing():
+async def test_a_refusal_of_an_earlier_read_does_not_answer_a_page_that_gave_up():
+    harness, stored = await _a_stored_read_then_a_failing_page(FetchedPage(403, ""))
+    harness.clock.now += timedelta(hours=2)
+    assert "schedule_read" in await load(harness)
+
+    roster = await load(harness, "unfinished")
+
+    assert roster == stored
+    assert await picker_stop(harness) is None
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_just_before_midnight_is_not_replaced_after_it():
+    before_midnight = datetime(2026, 11, 25, 23, 59, 55, tzinfo=TAIPEI)
+    harness, _ = await _a_stored_read_then_a_failing_page(
+        FetchedPage(403, ""), before_midnight - CAPTURE_NOW
+    )
+    harness.clock.now += timedelta(seconds=6)
+
+    roster = await load(harness, "done", CAPTURE_DAY + timedelta(days=2))
+
+    assert roster["available"] is False and roster["reason"] == "access_denied"
+    assert await picker_stop(harness) == "access_denied"
+
+
+@pytest.mark.asyncio
+async def test_a_joined_read_fetched_before_the_drive_offers_the_visit_days_sessions():
+    harness = await SteppedStartHarness.with_draft(visit_day=CAPTURE_DAY)
+    await read_to_the_end(harness)
+    harness.clock.now += timedelta(minutes=2)
+
+    roster = await load(harness, "done", CAPTURE_DAY)
+
+    assert roster["offered_sessions"]
+    assert schedule_requests(harness) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failed",
+    [None, FetchedPage(500, ""), FetchedPage(403, "")],
+    ids=["still_reading", "server_error", "refused"],
+)
+async def test_a_visit_day_read_the_page_gave_up_on_asks_the_hospital_nothing(failed):
     """The visit day's list is the live light table: an older schedule read must
     not bring a light table request into the gate's answer (#344)."""
     harness = await SteppedStartHarness.with_draft()
     await read_to_the_end(harness)
     harness.clock.now = datetime(2026, 11, 26, 9, 0, tzinfo=TAIPEI)
+    if failed is not None:
+        harness.source.schedule = failed
+        await read_to_the_end(harness)
     requests = len(harness.source.requests)
 
     roster = await load(harness, "unfinished", CAPTURE_DAY + timedelta(days=1))

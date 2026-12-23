@@ -136,8 +136,9 @@ commits after `v0.4.0`. Staging runs a commit, not a version, so read the line
 as a distance from the last version, never as a release staging runs.
 
 Staging is not live: its committed config sets `NIY_LIVE` to `"false"`, so it
-reads no hospital data and sends no LINE message, and it has no LINE access
-token (see [Evidence boundaries](#evidence-boundaries) and the [pre-live
+sends no LINE message and reads no hospital data except a pre-live read the
+captain starts (`GLOSSARY.md`), and it has no LINE access token (see
+[Evidence boundaries](#evidence-boundaries) and the [pre-live
 checklist](PRE-LIVE-CHECKLIST.md#how-an-environment-is-made-live)).
 
 Skips are decided on the `Deploy staging` job, not by path filters, so a skipped
@@ -269,8 +270,9 @@ pinned database id in `wrangler.staging.jsonc`, so that needs the owner's decisi
    - **Look at it.** Open the staging site: its URL is on the `Deploy staging`
      job's summary and behind **View deployment** on the staging deployment.
      Sign in as an organizer and try what the release PR's changelog says
-     changed. Staging sends nothing and reads no hospital data, so this checks
-     the product's own screens and behavior only (see [Evidence
+     changed. Staging is not live (see
+     [Staging follows main](#staging-follows-main)), so this checks the
+     product's own screens and behavior only (see [Evidence
      boundaries](#evidence-boundaries)).
 5. Run **Promote** with the version number (see [Promote](#promote)). Read the
    warning there about migrations before the first Promote of a version that

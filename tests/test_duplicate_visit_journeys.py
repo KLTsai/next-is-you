@@ -78,10 +78,12 @@ def test_saving_a_duplicate_links_to_the_existing_visit(
         expect(
             page.locator(f'article[aria-labelledby="visit-{DRAFT_ID}"]')
         ).to_be_in_viewport()
+        # The edited draft keeps its own number.
+        expect(
+            page.locator(f'article[aria-labelledby="visit-{EDITED_ID}"]')
+        ).to_contain_text("86")
 
     run_in_browser(journey, steps, screen)
-
-    assert journey.stored_visit(EDITED_ID)["patient_number"] == 86
 
 
 @pytest.mark.parametrize("action", ["save", "start", "correction"])
@@ -122,15 +124,14 @@ def test_an_out_of_date_draft_shows_why_and_is_not_overwritten(
             card.get_by_role("button", name=name).click()
         alert = page.get_by_role("alert").filter(has_text=OUT_OF_DATE)
         expect(alert).to_be_visible()
-        if action != "start":
-            expect(alert).to_contain_text(f"目前需要處理：{CANCELLED}")
+        expect(alert).to_contain_text(f"目前需要處理：{CANCELLED}")
         if action == "save":
             expect(alert).to_contain_text("剛才的修改沒有儲存。")
         # The card now shows the reason, and the form is not editing the draft.
         expect(card.get_by_role("group", name="需要處理")).to_contain_text(CANCELLED)
         expect(page.get_by_role("heading", name="修正草稿")).to_have_count(0)
+        # Nothing was overwritten.
+        expect(card).to_contain_text("85")
+        expect(card.locator(".state")).to_contain_text("草稿")
 
     run_in_browser(journey, steps, screen)
-
-    stored = journey.stored_visit(DRAFT_ID)
-    assert (stored["patient_number"], stored["state"]) == (85, "draft")

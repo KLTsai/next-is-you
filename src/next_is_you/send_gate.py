@@ -1342,7 +1342,9 @@ class _GateStepStore(CloudflareD1Store):
 
     async def batch(self, statements: Sequence[Statement]) -> list[int]:
         changes = await super().batch(statements)
-        await self._save()
+        # A batch that changes nothing the record covers costs no digest read.
+        if any(item.operation != OUTSIDE_SEND_RECORD for item in statements):
+            await self._save()
         return changes
 
 

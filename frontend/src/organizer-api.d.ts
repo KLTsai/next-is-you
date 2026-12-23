@@ -119,7 +119,8 @@ export class OrganizerApiError extends Error {
   room: string | null;
   session: string | null;
   visitId: string | null;
-  attentionReasons: AttentionReason[];
+  // Null unless the visit was out of date.
+  attentionReasons: AttentionReason[] | null;
   // Set when Start refuses a day the hospital has not published yet.
   scheduleEnd: string | null;
   releaseTime: string | null;

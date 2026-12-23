@@ -15,7 +15,7 @@ export class OrganizerApiError extends Error {
     // The visit a duplicate refusal names.
     this.visitId = details.visitId ?? null;
     // Why the visit needs attention now, on the refusal of an out-of-date one.
-    this.attentionReasons = details.attentionReasons ?? [];
+    this.attentionReasons = details.attentionReasons ?? null;
   }
 }
 
@@ -49,7 +49,7 @@ async function request(path, { method = "GET", body, fetcher = fetch, csrfToken 
       room: payload?.error?.room ?? null,
       session: payload?.error?.session ?? null,
       visitId: payload?.error?.visit_id ?? null,
-      attentionReasons: payload?.error?.attention_reasons ?? [],
+      attentionReasons: payload?.error?.attention_reasons ?? null,
     });
   }
   return payload;

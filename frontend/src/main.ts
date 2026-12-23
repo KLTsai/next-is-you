@@ -196,7 +196,7 @@ function isOutOfDate(error: unknown): error is OrganizerApiError {
 
 // What the refusal says needs attention now, as a sentence to add, or "".
 function currentReasons(error: OrganizerApiError): string {
-  const texts = error.attentionReasons.flatMap(({ code, detail }) => visitErrorMessage(code, detail ?? {}) || []);
+  const texts = (error.attentionReasons ?? []).flatMap(({ code, detail }) => visitErrorMessage(code, detail ?? {}) || []);
   return texts.length ? ` 目前需要處理：${texts.join("；")}。` : "";
 }
 
@@ -241,7 +241,7 @@ function startFailureText(error: unknown, item: OrganizerVisit): string {
       room: error.room,
       session: error.session,
     });
-    if (refusal) return refusal;
+    if (refusal) return `${refusal}${currentReasons(error)}`;
   }
   return errorText(error);
 }
@@ -639,7 +639,7 @@ function visitCard(item: OrganizerVisit): string {
     ${pendingStart ? `<p class="inline-state" role="status">${readingClinicSchedules.has(item.id) ? "正在確認門診表…" : "正在檢查可信院方觀察…"}</p>` : ""}
     ${startFailures.has(item.id) && !pendingStart && item.state === "draft" ? `<p class="inline-state inline-error" role="alert">${escapeHtml(startFailures.get(item.id)?.text ?? "")}${runningVisitLink(item)}${existingVisitLink(startFailures.get(item.id)?.duplicateId ?? "")}</p>` : ""}
     <div class="visit-actions">
-      ${item.state === "draft" ? `<button class="secondary-button" type="button" data-edit="${escapeHtml(item.id)}">修正草稿</button><button class="primary-button" type="button" data-start="${escapeHtml(item.id)}" ${canRequestStart(item) && !pendingStart && editing?.visit.id !== item.id ? "" : "disabled"}>${pendingStart ? "重新檢查中…" : "重新檢查並開始"}</button>` : ""}
+      ${item.state === "draft" ? `<button class="secondary-button" type="button" data-edit="${escapeHtml(item.id)}" ${formSaving ? "disabled" : ""}>修正草稿</button><button class="primary-button" type="button" data-start="${escapeHtml(item.id)}" ${canRequestStart(item) && !pendingStart && !formSaving && editing?.visit.id !== item.id ? "" : "disabled"}>${pendingStart ? "重新檢查中…" : "重新檢查並開始"}</button>` : ""}
     </div>
     ${item.state === "draft" && editing?.visit.id === item.id ? `<p class="gate-note">清單仍顯示已儲存的草稿。先儲存或取消修正，再重新檢查並開始。</p>` : item.state === "draft" && !canRequestStart(item) ? `<p class="gate-note">開始前請填妥醫院、日期、科別、診間、診次，並選擇至少一位通知對象。</p>` : item.state === "draft" ? `<p class="gate-note">服務會重新檢查來源資料。只有取得新鮮、可信且完全符合診次的觀察後，服務才會回覆啟動成功；失敗時維持草稿。</p>` : ""}
   </article>`;
@@ -1264,7 +1264,7 @@ function bindActions(): void {
     } catch (error) {
       formSaving = false;
       reportFailure(error);
-      if (editing && isOutOfDate(error)) {
+      if (editing && isOutOfDate(error) && error.attentionReasons) {
         // The form was filled from what is now out of date: show the visit as
         // it is, so saving again cannot overwrite what changed.
         actionError += `${currentReasons(error)} 剛才的修改沒有儲存。`;

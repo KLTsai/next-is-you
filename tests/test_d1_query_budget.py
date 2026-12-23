@@ -28,17 +28,23 @@ from typing import Any, Awaitable, Callable
 import pytest
 
 from counting_d1_support import CountingD1 as LimitedD1
+from next_is_you import hospital_registry
 from next_is_you.domain import NumberStatus, QueueObservation
+from next_is_you.hospital_registry import ReaderDeps
 from next_is_you.line_messaging import LinePushHttpResponse
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.send_gate import SystemSendGate
+from scripted_reader_support import ScriptedReaderNamespace
 from send_gate_support import LocalContext, LocalDurableStorage
+from start_refusal_cases import TOMORROW, full_schedule_registration
 
 # Self-imposed regression budget. The measured Workers Free limit is 1,000 (#278).
 QUERY_BUDGET_PER_INVOCATION = 50
 
 DAY = date(2026, 9, 27)
 NOW = datetime(2026, 9, 27, 13, 0, tzinfo=timezone.utc)
+# 14:00 in Taipei, when the daily recheck runs.
+RECHECK_AT = datetime(2026, 9, 27, 6, 0, tzinfo=timezone.utc)
 
 
 class CountingD1(LimitedD1):
@@ -239,3 +245,37 @@ async def test_the_send_record_digest_is_one_query() -> None:
         ).scheduler_ledger_digest()
 
     assert count.queries == 1
+
+
+@pytest.mark.asyncio
+async def test_rechecking_a_draft_with_nothing_to_report_costs_no_send_record_read(
+    monkeypatch,
+) -> None:
+    """The daily recheck shares one invocation's queries between all drafts (#151)."""
+
+    async def queries_to_recheck(drafts: int) -> int:
+        registration = full_schedule_registration()
+        monkeypatch.setitem(hospital_registry.HOSPITAL_REGISTRY, *registration)
+        reader = registration[1].make_reader(ReaderDeps(storage=None, fetch=None))
+        database = CountingD1()
+        # A live environment with no running visit: the tick is the recheck.
+        home = Household(database, current=None)
+        home.gate.hospital_reader_override = None
+        home.gate.env["SCHEDULE_READER"] = ScriptedReaderNamespace(reader)
+        visits = VisitRepository(CloudflareD1Store(database))
+        for number in range(drafts):
+            await visits.create_draft(
+                visit_id=f"v{number}",
+                hospital=registration[0],
+                visit_day=TOMORROW,
+                department_code="OPH",
+                clinic_code="A-12",
+                clinic_session="afternoon",
+                patient_number=85 + number,
+                now=RECHECK_AT,
+            )
+        with database.invocation() as count:
+            await home.gate.scheduled_tick(RECHECK_AT.isoformat())
+        return count.queries
+
+    assert await queries_to_recheck(3) - await queries_to_recheck(1) == 4

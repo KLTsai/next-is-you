@@ -33,14 +33,21 @@ def schedule_requests(harness: SteppedStartHarness) -> int:
 async def load(
     harness: SteppedStartHarness, schedule_read: str = "", day: date = DAY
 ) -> dict:
-    """The picker's clinics request, as the organizer page sends it."""
-    return await harness.gate.list_clinics(
+    """The picker's clinics request, as the organizer page sends it.
+
+    Asking again, the page sends back the `since` of the read it was told to step.
+    """
+    answer = await harness.gate.list_clinics(
         "ntuh-main",
         "OPH",
         day.isoformat(),
         harness.clock.now.isoformat(),
         schedule_read,
+        harness.picker_since if schedule_read else "",
     )
+    if "schedule_read" in answer:
+        harness.picker_since = answer["schedule_read"]["since"]
+    return answer
 
 
 async def step(harness: SteppedStartHarness, since: str = "") -> str:
@@ -330,6 +337,7 @@ async def test_a_failed_read_with_none_stored_carries_no_read_time():
     harness = await SteppedStartHarness.with_draft(
         schedule_source(FetchedPage(500, ""))
     )
+    assert "schedule_read" in await load(harness)
     await read_to_the_end(harness)
 
     roster = await load(harness, "done")
@@ -366,6 +374,34 @@ async def test_a_refusal_of_an_earlier_read_does_not_answer_a_page_that_gave_up(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ["done", "unfinished"])
+async def test_a_refusal_is_heard_by_a_page_that_slept_before_asking_again(ending):
+    """A locked phone stops the page's timers, so its last ask can come minutes late."""
+    harness, _ = await _a_stored_read_then_a_failing_page(FetchedPage(403, ""))
+    harness.clock.now += timedelta(minutes=5)
+
+    roster = await load(harness, ending)
+
+    assert roster["available"] is False and roster["reason"] == "access_denied"
+    assert await picker_stop(harness) == "access_denied"
+
+
+@pytest.mark.asyncio
+async def test_a_visit_day_page_that_slept_after_a_failed_read_still_gets_the_list():
+    harness = await SteppedStartHarness.with_draft(
+        schedule_source(FetchedPage(500, "")), visit_day=CAPTURE_DAY
+    )
+    assert "schedule_read" in await load(harness, day=CAPTURE_DAY)
+    await read_to_the_end(harness)
+    prompt = await load(harness, "done", CAPTURE_DAY)
+    asked = len(harness.source.requests)
+    harness.clock.now += timedelta(minutes=5)
+
+    assert await load(harness, "done", CAPTURE_DAY) == prompt
+    assert len(harness.source.requests) > asked  # the live light table
+
+
+@pytest.mark.asyncio
 async def test_a_refusal_just_before_midnight_is_not_replaced_after_it():
     before_midnight = datetime(2026, 11, 25, 23, 59, 55, tzinfo=TAIPEI)
     harness, _ = await _a_stored_read_then_a_failing_page(
@@ -384,6 +420,7 @@ async def test_a_joined_read_fetched_before_the_drive_offers_the_visit_days_sess
     harness = await SteppedStartHarness.with_draft(visit_day=CAPTURE_DAY)
     await read_to_the_end(harness)
     harness.clock.now += timedelta(minutes=2)
+    harness.picker_since = harness.clock.now.isoformat()
 
     roster = await load(harness, "done", CAPTURE_DAY)
 
@@ -403,6 +440,7 @@ async def test_a_visit_day_read_the_page_gave_up_on_asks_the_hospital_nothing(fa
     harness = await SteppedStartHarness.with_draft()
     await read_to_the_end(harness)
     harness.clock.now = datetime(2026, 11, 26, 9, 0, tzinfo=TAIPEI)
+    assert "schedule_read" in await load(harness, day=CAPTURE_DAY + timedelta(days=1))
     if failed is not None:
         harness.source.schedule = failed
         await read_to_the_end(harness)

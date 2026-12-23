@@ -327,14 +327,20 @@ class DrivenSendGate(SystemSendGate):
         visit_date: str,
         now: str,
         schedule_read: str = "",
+        since: str = "",
     ) -> dict[str, Any]:
         answer = await super().list_clinics(
-            hospital, department_code, visit_date, now, schedule_read
+            hospital, department_code, visit_date, now, schedule_read, since
         )
         if "schedule_read" in answer and not schedule_read:
             await self._step_read(answer["schedule_read"], now)
             return await super().list_clinics(
-                hospital, department_code, visit_date, now, "done"
+                hospital,
+                department_code,
+                visit_date,
+                now,
+                "done",
+                answer["schedule_read"]["since"],
             )
         return answer
 

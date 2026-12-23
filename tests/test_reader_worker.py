@@ -124,10 +124,10 @@ async def test_the_picker_answers_as_the_whole_page_parse_does() -> None:
         stored_schedule=lambda: ("ok", whole),
     )
     query = RosterQuery("ntuh-main", "OPH", capture_match("oph").visit_date)
-    assert await client.picker_read(query, CAPTURE_NOW, False) is None
+    assert await client.picker_read(query, CAPTURE_NOW, None) is None
     await _read_to_the_end(client)
 
-    picked = await client.picker_read(query, CAPTURE_NOW, False)
+    picked = await client.picker_read(query, CAPTURE_NOW, None)
 
     assert picked is not None
     assert picked.roster == await direct.list_clinics(query, CAPTURE_NOW)
@@ -150,7 +150,7 @@ async def test_a_refusal_crosses_the_binding_as_a_refusal(page) -> None:
     client, _ = _client(FakeSource(schedule=page))
     await _read_to_the_end(client)
 
-    picked = await client.picker_read(_roster(), NOW, True)
+    picked = await client.picker_read(_roster(), NOW, NOW)
 
     assert picked is not None and isinstance(picked.roster, SourceRefused)
     assert isinstance(await client.recheck_clinic(_match(), NOW), ClinicMatch)
@@ -189,34 +189,89 @@ async def test_two_departments_reach_two_objects_and_one_department_reaches_one(
     client = ReaderWorkerSchedule(namespace)
     other = RosterQuery("ntuh-main", "MED", SCHEDULE_FIRST_VISIT)
 
-    await client.picker_read(_roster(), NOW, False)
-    await client.picker_read(_roster(), NOW, False)
+    await client.picker_read(_roster(), NOW, None)
+    await client.picker_read(_roster(), NOW, None)
     assert namespace.names == ["ntuh-main:OPH"] * 2
 
-    await client.picker_read(other, NOW, False)
+    await client.picker_read(other, NOW, None)
     assert namespace.names[-1] == "ntuh-main:MED"
+
+
+class _ScriptedAnswers:
+    """A reader object that answers each `answer_rpc` call in turn, or raises it."""
+
+    def __init__(self, *answers) -> None:
+        self.answers = list(answers)
+        self.sent: list[dict] = []
+
+    async def answer_rpc(self, request_json: str) -> str:
+        self.sent.append(json.loads(request_json))
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+NO_READ = json.dumps(wire.NO_READ)
 
 
 @pytest.mark.asyncio
 async def test_the_pickers_request_asks_for_a_read_of_its_own_freshness() -> None:
-    sent: list[dict] = []
+    reader = _ScriptedAnswers(NO_READ, NO_READ, NO_READ)
+    since = NOW - timedelta(minutes=5)
 
-    class Recording:
-        async def answer_rpc(self, request_json: str) -> str:
-            sent.append(json.loads(request_json))
-            return json.dumps(wire.UNSUPPORTED)
+    client = ReaderWorkerSchedule(_Namespace(reader))
+    assert await client.picker_read(_roster(), NOW, since) is None
 
-    client = ReaderWorkerSchedule(_Namespace(Recording()))
-    await client.picker_read(_roster(), NOW, True)
-
+    sent = reader.sent
     assert [request["operation"] for request in sent] == ["offered_sessions"] * 3
-    # A failure counts only from the page's own drive of about a minute.
-    assert sent[0]["fetched_since"] == (NOW - timedelta(seconds=60)).isoformat()
+    # A failure counts only from when the page began its read.
+    assert sent[0]["fetched_since"] == since.isoformat()
     assert sent[0]["after_read"] is True
     assert sent[1]["fetched_since"] == wire.picker_oldest(NOW).isoformat()
     assert not sent[1].get("after_read")
     # Nothing came of that: the stored read is asked for, however old (#344).
     assert "fetched_since" not in sent[2] and not sent[2].get("after_read")
+
+
+@pytest.mark.asyncio
+async def test_a_visit_day_list_that_fails_is_not_asked_for_again() -> None:
+    sessions = wire.encode_timed(
+        NOW, wire.encode_answer(frozenset((ClinicSession.MORNING,))), NOW
+    )
+    reader = _ScriptedAnswers(sessions, RuntimeError("a deploy in progress"))
+    today = RosterQuery("ntuh-main", "OPH", NOW.date())
+
+    picked = await ReaderWorkerSchedule(_Namespace(reader)).picker_read(today, NOW, NOW)
+
+    assert picked is not None and not isinstance(picked.roster, SourceRefused)
+    assert picked.roster.reason == "no_observation"
+    assert [request["operation"] for request in reader.sent] == [
+        "offered_sessions",
+        "list_clinics",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_is_kept_when_the_list_call_after_it_fails() -> None:
+    refused = wire.encode_timed(NOW, wire.encode_answer(SourceRefused()), None)
+    reader = _ScriptedAnswers(refused, RuntimeError("a deploy in progress"))
+
+    picked = await ReaderWorkerSchedule(_Namespace(reader)).picker_read(
+        _roster(), NOW, NOW
+    )
+
+    assert picked is not None and isinstance(picked.sessions, SourceRefused)
+    assert len(reader.sent) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_failed_call_is_not_taken_for_a_reader_without_a_read() -> None:
+    reader = _ScriptedAnswers(RuntimeError("a deploy in progress"))
+    client = ReaderWorkerSchedule(_Namespace(reader))
+
+    assert await client.picker_read(_roster(), NOW, NOW) is None
+    assert len(reader.sent) == 1
 
 
 @pytest.mark.asyncio
@@ -235,7 +290,7 @@ async def test_a_reader_that_fails_is_no_observation_and_never_raises_into_the_c
     assert await client.recheck_clinic(_match(), NOW) == ClinicMatch(
         MatchKind.UNAVAILABLE, reason="no_observation"
     )
-    assert await client.picker_read(_roster(), NOW, False) is None
+    assert await client.picker_read(_roster(), NOW, None) is None
 
 
 @pytest.mark.asyncio
@@ -252,7 +307,7 @@ async def test_a_reader_that_does_not_know_the_operation_is_no_observation() -> 
     assert await client.recheck_clinic(_match(), NOW) == ClinicMatch(
         MatchKind.UNAVAILABLE, reason="no_observation"
     )
-    assert await client.picker_read(_roster(), NOW, False) is None
+    assert await client.picker_read(_roster(), NOW, None) is None
 
 
 @pytest.mark.asyncio
@@ -330,7 +385,9 @@ async def test_the_gate_reads_the_schedule_through_the_binding_and_never_itself(
     asked = await gate.list_clinics("ntuh-main", "OPH", day, now)
     assert "schedule_read" in asked and not source.requests
     await _read_to_the_end(ReaderWorkerSchedule(namespace))
-    roster = await gate.list_clinics("ntuh-main", "OPH", day, now, "done")
+    roster = await gate.list_clinics(
+        "ntuh-main", "OPH", day, now, "done", asked["schedule_read"]["since"]
+    )
 
     assert roster["available"] and roster["clinics"]
     assert set(namespace.names) == {"ntuh-main:OPH"}

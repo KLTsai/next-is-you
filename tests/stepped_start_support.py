@@ -73,6 +73,8 @@ class SteppedStartHarness:
         self.namespace = namespace
         self.source: FakeSource = namespace.worker.fetcher
         self.clock: FakeClock = namespace.worker.clock
+        # The `since` of the read the picker's page was last told to step.
+        self.picker_since = ""
 
     @classmethod
     async def with_draft(

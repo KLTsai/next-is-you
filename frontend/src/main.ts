@@ -923,7 +923,7 @@ async function maybeFetchRoster(): Promise<void> {
   rosterLoading = true;
   try {
     roster = await withScheduleRead({
-      ask: (scheduleRead) => listClinics(hospital, department, date, { scheduleRead }),
+      ask: (scheduleRead, target) => listClinics(hospital, department, date, { scheduleRead, since: target?.since }),
       step: (target, signal) => stepScheduleRead(target, { signal }),
     });
   } catch (error) {

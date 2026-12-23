@@ -59,9 +59,6 @@ START_FRESHNESS = timedelta(seconds=60)
 # The clinic picker accepts a complete read of the same Taipei day at most this
 # old (#371); `advance_rpc` and `answer_rpc` apply the same bound.
 PICKER_FRESHNESS = timedelta(hours=4)
-# How far back a picker page's own drive reaches when it asks again: its 30 s of
-# steps and the requests around them. A failure older than this is another read's.
-PICKER_DRIVE = timedelta(seconds=60)
 # `for` in a read target and in a step request: whose freshness the read follows.
 FOR_PICKER = "picker"
 # Start's waiting page takes over a stored page only this soon after its fetch,

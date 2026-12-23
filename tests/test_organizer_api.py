@@ -638,8 +638,10 @@ def test_a_hospital_registered_only_in_the_registry_passes_id_validation(
     )
     seen: list[str] = []
 
-    async def list_clinics(self, hospital, department, day, now, schedule_read=""):
-        seen.append(hospital)
+    async def list_clinics(
+        self, hospital, department, day, now, schedule_read="", since=""
+    ):
+        seen.append((hospital, schedule_read, since))
         return {"available": False, "reason": "unsupported", "clinics": []}
 
     monkeypatch.setattr(Gate, "list_clinics", list_clinics, raising=False)
@@ -653,7 +655,20 @@ def test_a_hospital_registered_only_in_the_registry_passes_id_validation(
                 params={"department": "OPH", "date": "2026-09-29"},
             )
             assert response.status_code == 200
-            assert seen == ["registry-only-test"]
+            again = await http.get(
+                "/api/organizer/hospitals/registry-only-test/clinics",
+                params={
+                    "department": "OPH",
+                    "date": "2026-09-29",
+                    "schedule_read": "done",
+                    "since": "2026-09-27T02:15:00+00:00",
+                },
+            )
+            assert again.status_code == 200
+            assert seen == [
+                ("registry-only-test", "", ""),
+                ("registry-only-test", "done", "2026-09-27T02:15:00+00:00"),
+            ]
         finally:
             await http.aclose()
 

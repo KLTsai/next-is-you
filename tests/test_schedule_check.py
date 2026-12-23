@@ -90,7 +90,7 @@ class Harness:
         answer = await self.check.picker(query, at)
         if answer is None:
             await self._step(query, at, picker=True)
-            answer = await self.check.picker(query, at, after_read=True)
+            answer = await self.check.picker(query, at, since=at)
         assert answer is not None
         return answer
 

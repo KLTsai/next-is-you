@@ -5,6 +5,7 @@ import {
   createInvitation,
   createVisit,
   getVisitCorrection,
+  listClinics,
   listRecipients,
   listVisits,
   removeVisitRecipient,
@@ -42,6 +43,20 @@ test("GET clients use the approved organizer list routes and response envelopes"
   assert.deepEqual(calls.map(([path, options]) => [path, options.method, options.headers.accept]), [
     ["/api/organizer/recipients", "GET", "application/json"],
     ["/api/organizer/visits", "GET", "application/json"],
+  ]);
+});
+
+test("the clinics request says how the read ended and since when only after one", async () => {
+  const sent = [];
+  const fetcher = async (path) => {
+    sent.push(Object.fromEntries(new URL(path, "https://organizer.example").searchParams));
+    return response({ available: false, reason: "no_observation", clinics: [] });
+  };
+  await listClinics("ntuh-main", "OPH", "2026-11-26", { fetcher });
+  await listClinics("ntuh-main", "OPH", "2026-11-26", { fetcher, scheduleRead: "done", since: "2026-11-25T02:15:00+00:00" });
+  assert.deepEqual(sent, [
+    { department: "OPH", date: "2026-11-26" },
+    { department: "OPH", date: "2026-11-26", schedule_read: "done", since: "2026-11-25T02:15:00+00:00" },
   ]);
 });
 

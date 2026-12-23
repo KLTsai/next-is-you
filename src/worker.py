@@ -509,12 +509,18 @@ def create_app(
         gate = _send_gate(request)
         if gate is None:
             return api_error(RequestError.SERVICE_UNAVAILABLE)
-        # "done" or "unfinished" from a page that drove the schedule read (#371).
+        # "done" or "unfinished" from a page that drove the schedule read (#371),
+        # with the `since` of the read it was told to step (#344).
         schedule_read = request.query_params.get("schedule_read", "")
         if schedule_read not in ("", "done", "unfinished"):
             return api_error(RequestError.INVALID_REQUEST)
         roster = await gate.list_clinics(
-            hospital, department, day, iso_utc(_now(request)), schedule_read
+            hospital,
+            department,
+            day,
+            iso_utc(_now(request)),
+            schedule_read,
+            request.query_params.get("since", ""),
         )
         return JSONResponse(roster)
 

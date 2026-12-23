@@ -72,6 +72,15 @@ async def test_non_test_environment_cannot_send_or_resume_even_with_test_flag(
         "last_tick_at": "2026-09-27T13:00:00+00:00",
         "hospital_reader_available": False,
         "line_unavailable_reason": "not_live",
+        "pre_live_read": {
+            "available": True,
+            "departments": [
+                {"code": "OPH", "display_name": "眼科"},
+                {"code": "MED", "display_name": "內科"},
+            ],
+            "sessions": ["morning", "afternoon", "evening"],
+            "last": None,
+        },
     }
     assert (
         database.connection.execute("SELECT COUNT(*) FROM outbound_events").fetchone()[

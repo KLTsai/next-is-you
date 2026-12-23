@@ -157,7 +157,7 @@ A deployed environment that reads real hospitals and sends real LINE reminders. 
 _Avoid_: Send hold, configuration hold, production hold, go-live
 
 **Pre-live read**:
-The one exception to "not live reads no hospital": the captain starts a single, time-boxed read of one real hospital page, either one progress page or one clinic schedule page, to measure the environment's cost before it is made live. It belongs to no visit, sends no message, keeps nothing for organizers, and must be started again to repeat.
+The one exception to "not live reads no hospital": the captain starts a single, time-boxed read of one real hospital page, either one progress page or one clinic schedule page, to measure the environment's cost before it is made live. It belongs to no visit, sends no message, keeps nothing for organizers, and must be started again to repeat. Shown to users as 上線前試讀.
 _Avoid_: Test read, probe, dry run
 
 **Send record**:

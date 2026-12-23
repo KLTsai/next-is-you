@@ -5,7 +5,8 @@ with. Attention reasons are the codes a visit carries while it needs the
 organizer's attention. Source-read reasons are
 a third family: why the latest read of a visit was or was not usable. End
 reasons are a fourth: why an ended visit ended, each with its own organizer
-sentence and no action (#363). Request errors, a fifth kind, are the codes any
+sentence and no action (#363). Pre-live read outcomes are a fifth: how the
+captain's one read went (#426). Request errors, a sixth kind, are the codes any
 organizer API call can return; they live in `request_errors.py` (#428), and
 Start looks codes up in both. No code name appears in two kinds. The
 frontend keeps one text map keyed by the same codes, and `tests/test_refusal_catalog.py` fails
@@ -124,6 +125,17 @@ class EndReason(StrEnum):
 
 
 END_REASONS: frozenset[str] = frozenset(m.value for m in EndReason)
+
+
+class PreLiveReadOutcome(StrEnum):
+    """How the captain's pre-live read went (#426); `running` until it ends."""
+
+    RUNNING = "running"
+    READ = "read"
+    NO_DETAIL_LINK = "no_detail_link"
+    FAILED = "failed"
+    REFUSED = "refused"
+    TIMED_OUT = "timed_out"
 
 
 class ConfirmedMismatch(StrEnum):

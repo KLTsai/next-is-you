@@ -12,10 +12,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Any, Awaitable, Callable, Mapping
+from typing import Any, Awaitable, Callable, Mapping, Protocol, runtime_checkable
 
 from next_is_you.domain import (
     ClinicScope,
+    ClinicSession,
     HospitalId,
     HospitalReader,
     QueueObservation,
@@ -35,7 +36,17 @@ from next_is_you.ntuh_reader import (
     forget_other_days as ntuh_forget_other_days,
     published_start as ntuh_published_start,
 )
+from next_is_you.refusal_catalog import PreLiveReadOutcome
 from next_is_you.storage import TAIPEI
+
+
+@runtime_checkable
+class PreLiveDetailReader(Protocol):
+    """A hospital reader that can also run the pre-live detail page read (#426)."""
+
+    async def read_first_linked_detail(
+        self, department_code: str, session: ClinicSession
+    ) -> PreLiveReadOutcome: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +87,9 @@ class HospitalEntry:
     build_reader: Callable[[ReaderDeps], HospitalReader] | None = None
     # Departments the setup picker may offer; empty when none are supported yet.
     departments: tuple[SupportedDepartment, ...] = ()
+    # Departments only the pre-live read may also read, to measure a page before
+    # it is offered (#426).
+    pre_live_departments: tuple[SupportedDepartment, ...] = ()
     # Labels for the manual clinic-code parts, so the setup form can show a parse
     # preview without hard-coding any hospital's format. Empty = freeform.
     clinic_code_labels: tuple[str, ...] = ()
@@ -125,6 +139,8 @@ HOSPITAL_REGISTRY: Mapping[HospitalId, HospitalEntry] = {
         ),
         # Only ophthalmology is evidenced today (#180 adds more).
         departments=(SupportedDepartment("OPH", "眼科"),),
+        # The heaviest list, measured before #180 can offer it.
+        pre_live_departments=(SupportedDepartment("MED", "內科"),),
         clinic_code_labels=("診間", "醫師", "門診別"),
         forget_other_days=ntuh_forget_other_days,
         short_name="台大",
@@ -231,6 +247,16 @@ def offers_department(hospital: HospitalId, department_code: str) -> bool:
     )
 
 
+def pre_live_read_target() -> tuple[HospitalId, tuple[SupportedDepartment, ...]]:
+    """The hospital the pre-live read measures, and the departments it may read."""
+    hospital, entry = next(
+        (hospital, entry)
+        for hospital, entry in HOSPITAL_REGISTRY.items()
+        if entry.pre_live_departments
+    )
+    return hospital, (*entry.departments, *entry.pre_live_departments)
+
+
 class RegistryHospitalReader:
     """Dispatch each read to the reader registered for `scope.hospital`."""
 
@@ -257,6 +283,15 @@ class RegistryHospitalReader:
         if not offers_department(scope.hospital, scope.department_code):
             return ReadFailed("scope_mismatch", "scope_mismatch")
         return await reader.observe_for_start(scope, now)
+
+    async def read_pre_live_detail(
+        self, department_code: str, session: ClinicSession
+    ) -> PreLiveReadOutcome:
+        """The captain's one detail page read (#426), offered departments or not."""
+        hospital, _ = pre_live_read_target()
+        reader = self._reader_for(hospital)
+        assert isinstance(reader, PreLiveDetailReader)
+        return await reader.read_first_linked_detail(department_code, session)
 
     def _reader_for(self, hospital: HospitalId) -> HospitalReader | None:
         cached = self._readers.get(hospital)

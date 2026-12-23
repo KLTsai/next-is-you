@@ -797,6 +797,28 @@ def create_app(
             return api_error(RequestError.SEND_RESUME_REFUSED)
         return Response(status_code=204)
 
+    @app.post("/api/organizer/pre-live-read")
+    async def start_pre_live_read(request: Request) -> Response:
+        """The captain's one read of a real detail page before going live (#426)."""
+        actor, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
+        if denied:
+            return denied
+        assert actor is not None  # `_authorized` refused nothing
+        if (not_captain := _captain_only_denial(request, actor)) is not None:
+            return not_captain
+        body = await _organizer_body(request) or {}
+        department = body.get("department_code")
+        session = body.get("session")
+        if not isinstance(department, str) or not isinstance(session, str):
+            return api_error(RequestError.INVALID_REQUEST)
+        gate = _send_gate(request)
+        if gate is None:
+            return api_error(RequestError.SERVICE_UNAVAILABLE)
+        result = await gate.pre_live_read(department, session, iso_utc(_now(request)))
+        if "error" in result:
+            return api_error(result["error"])
+        return JSONResponse(result)
+
     @app.post("/__niy006_test/{operation}")
     async def local_scheduler_test_control(
         operation: str, request: Request

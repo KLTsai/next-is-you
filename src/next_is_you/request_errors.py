@@ -45,6 +45,10 @@ class RequestError(StrEnum):
     VISIT_ACTION_NOT_ALLOWED = "visit_action_not_allowed"
     # The captain asked to resume sending but the interruption is still in force.
     SEND_RESUME_REFUSED = "send_resume_refused"
+    # The pre-live read (#426): the environment cannot run one (it is live, or a
+    # local rehearsal without the real reader), or one is still running.
+    PRE_LIVE_READ_UNAVAILABLE = "pre_live_read_unavailable"
+    PRE_LIVE_READ_RUNNING = "pre_live_read_running"
 
 
 REQUEST_ERROR_STATUSES = MappingProxyType(
@@ -63,6 +67,8 @@ REQUEST_ERROR_STATUSES = MappingProxyType(
         RequestError.VISIT_NOT_FOUND: 404,
         RequestError.VISIT_ACTION_NOT_ALLOWED: 409,
         RequestError.SEND_RESUME_REFUSED: 409,
+        RequestError.PRE_LIVE_READ_UNAVAILABLE: 409,
+        RequestError.PRE_LIVE_READ_RUNNING: 409,
     }
 )
 

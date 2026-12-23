@@ -415,7 +415,9 @@ class RehearsalBackend:
 
     def start_elsewhere(self, visit_id: str) -> None:
         """The draft is started from somewhere other than this page."""
-        started = self._call("POST", f"/api/organizer/visits/{visit_id}/start")
+        started = self._call(
+            "POST", f"/api/organizer/visits/{visit_id}/start", {"version": 1}
+        )
         assert started["state"] == "active", started
 
     def add_visit(self, state: str) -> str:

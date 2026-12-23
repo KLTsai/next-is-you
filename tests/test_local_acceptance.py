@@ -164,7 +164,9 @@ def test_local_http_acceptance_journey() -> None:
             visit_id = created.json()["id"]
 
             unavailable_start = await http.post(
-                f"/api/organizer/visits/{visit_id}/start", headers=headers
+                f"/api/organizer/visits/{visit_id}/start",
+                headers=headers,
+                json={"version": 1},
             )
             assert unavailable_start.status_code == 503
             assert unavailable_start.json() == {
@@ -177,7 +179,9 @@ def test_local_http_acceptance_journey() -> None:
             )
             assert configured.json() == {"configured": True}
             started = await http.post(
-                f"/api/organizer/visits/{visit_id}/start", headers=headers
+                f"/api/organizer/visits/{visit_id}/start",
+                headers=headers,
+                json={"version": 1},
             )
             assert started.status_code == 200
             assert started.json() == {"state": "active"}

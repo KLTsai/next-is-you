@@ -104,6 +104,7 @@ test("a refused Start while another visit runs tells the organizer to stop it fi
 });
 
 const KNOWN_ACTIONS = new Set([
+  "open_existing_visit",
   "retry_later",
   "reload",
   "pick_recipients",

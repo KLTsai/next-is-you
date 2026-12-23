@@ -62,7 +62,7 @@ test("visit projection preserves trusted source links for both supported hospita
 
 test("correction initialization uses a single-visit route with CSRF", async () => {
   let call;
-  const result = await getVisitCorrection("draft/one", {
+  const result = await getVisitCorrection("draft/one", 3, {
     fetcher: async (path, options) => {
       call = [path, options];
       return response({ patient_number: 85 });
@@ -70,7 +70,7 @@ test("correction initialization uses a single-visit route with CSRF", async () =
     csrfToken: "csrf-local",
   });
   assert.deepEqual(result, { patient_number: 85 });
-  assert.equal(call[0], "/api/organizer/visits/draft%2Fone/correction");
+  assert.equal(call[0], "/api/organizer/visits/draft%2Fone/correction?version=3");
   assert.equal(call[1].method, "GET");
   assert.equal(call[1].headers["x-csrf-token"], "csrf-local");
 });
@@ -97,7 +97,7 @@ test("draft create, edit, Start, and Stop use approved routes and CSRF", async (
   };
   await createVisit(draftInput, { fetcher, csrfToken: "csrf-local" });
   await updateVisit("v1", draftInput, { fetcher, csrfToken: "csrf-local" });
-  await startVisit("v1", { fetcher, csrfToken: "csrf-local" });
+  await startVisit("v1", 1, { fetcher, csrfToken: "csrf-local" });
   await stopVisit("v1", { fetcher, csrfToken: "csrf-local" });
 
   assert.deepEqual(calls.map(([path, options]) => [path, options.method]), [
@@ -108,7 +108,7 @@ test("draft create, edit, Start, and Stop use approved routes and CSRF", async (
   ]);
   for (const [, options] of calls) assert.equal(options.headers["x-csrf-token"], "csrf-local");
   assert.deepEqual(JSON.parse(calls[0][1].body), draftInput);
-  assert.equal(calls[2][1].body, undefined);
+  assert.deepEqual(JSON.parse(calls[2][1].body), { version: 1 });
 });
 
 test("invitation creation uses the approved route with CSRF", async () => {
@@ -143,7 +143,7 @@ test("member withdrawal uses the organizer removal route with CSRF", async () =>
 
 test("typed API failures expose only the approved error code", async () => {
   const fetcher = async () => response({ error: { code: "observation_unavailable" } }, 503);
-  await assert.rejects(startVisit("v1", { fetcher, csrfToken: "csrf-local" }), (error) => {
+  await assert.rejects(startVisit("v1", 1, { fetcher, csrfToken: "csrf-local" }), (error) => {
     assert.ok(error instanceof OrganizerApiError);
     assert.equal(error.status, 503);
     assert.equal(error.code, "observation_unavailable");
@@ -159,7 +159,7 @@ test("a refused Start for an unpublished day exposes the end date and release ti
       release_time: "2026-11-21T00:00:00+08:00",
     },
   }, 409);
-  await assert.rejects(startVisit("v1", { fetcher, csrfToken: "csrf-local" }), (error) => {
+  await assert.rejects(startVisit("v1", 1, { fetcher, csrfToken: "csrf-local" }), (error) => {
     assert.equal(error.code, "visit_date_out_of_schedule_window");
     assert.equal(error.scheduleEnd, "2026-12-01");
     assert.equal(error.releaseTime, "2026-11-21T00:00:00+08:00");
@@ -169,7 +169,7 @@ test("a refused Start for an unpublished day exposes the end date and release ti
 
 test("a refusal without a release time leaves it null", async () => {
   const fetcher = async () => response({ error: { code: "visit_date_out_of_schedule_window", schedule_end: "2026-12-01" } }, 409);
-  await assert.rejects(startVisit("v1", { fetcher, csrfToken: "csrf-local" }), (error) => {
+  await assert.rejects(startVisit("v1", 1, { fetcher, csrfToken: "csrf-local" }), (error) => {
     assert.equal(error.releaseTime, null);
     return true;
   });
@@ -178,7 +178,7 @@ test("a refusal without a release time leaves it null", async () => {
 test("the visit-day refusal exposes the visit date the backend names", async () => {
   const fetcher = async () =>
     response({ error: { code: "start_on_visit_day_only", visit_date: "2026-11-20" } }, 409);
-  await assert.rejects(startVisit("v1", { fetcher, csrfToken: "csrf-local" }), (error) => {
+  await assert.rejects(startVisit("v1", 1, { fetcher, csrfToken: "csrf-local" }), (error) => {
     assert.ok(error instanceof OrganizerApiError);
     assert.equal(error.code, "start_on_visit_day_only");
     assert.equal(error.visitDate, "2026-11-20");

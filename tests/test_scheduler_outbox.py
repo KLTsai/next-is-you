@@ -673,6 +673,7 @@ async def test_removal_waits_for_draft_update_and_wins_roster_ordering() -> None
             patient_number=86,
             recipient_ids=("r1", "r2"),
             now=timestamp,
+            version=1,
         )
     )
     await eligible_read.wait()
@@ -683,7 +684,7 @@ async def test_removal_waits_for_draft_update_and_wins_roster_ordering() -> None
     assert not removing.done()
     continue_update.set()
 
-    assert await updating
+    assert await updating == {}
     assert await removing == "done"
     assert await repository.selected_recipient_ids("draft-v1") == {"r2"}
 

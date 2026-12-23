@@ -38,6 +38,8 @@ READ_NO_LONGER_SUPPORTS = "read_no_longer_supports"
 
 # A running visit holds the one running slot and keeps the tick coming.
 RUNNING_STATES = (ACTIVE, STOPPING)
+# A visit that is not over: no two may follow one appointment (#151).
+OPEN_STATES = (DRAFT, *RUNNING_STATES)
 
 # The states each action is accepted in.
 START_FROM = (DRAFT,)

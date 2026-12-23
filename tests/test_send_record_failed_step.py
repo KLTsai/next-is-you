@@ -681,7 +681,11 @@ async def test_start_fails_after_starting_the_visit(
         visit_id = await create_draft(http, database, **changes)
 
     await failing_request(
-        database, gate, fragment, f"/api/organizer/visits/{visit_id}/start"
+        database,
+        gate,
+        fragment,
+        f"/api/organizer/visits/{visit_id}/start",
+        json={"version": 1},
     )
 
     assert database.state(visit_id) == "active"
@@ -746,7 +750,9 @@ async def test_outside_change_before_a_start_refuses_it_and_interrupts() -> None
     async with organizer(database, gate) as http:
         visit_id = await create_draft(http, database)
         database.sql(CHANGE)
-        response = await http.post(f"/api/organizer/visits/{visit_id}/start")
+        response = await http.post(
+            f"/api/organizer/visits/{visit_id}/start", json={"version": 1}
+        )
 
     assert response.status_code == 503
     assert await gate.sending_interrupted() is True

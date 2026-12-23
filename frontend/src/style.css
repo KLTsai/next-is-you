@@ -171,7 +171,7 @@ footer p { margin: 0; }
   .stop-action { justify-items: stretch; max-width: none; text-align: center; }
   .invitation-link-row { flex-direction: column; }
 }
-.running-visit-link { color: inherit; font-weight: 700; text-decoration: underline; white-space: nowrap; }
+.running-visit-link, .existing-visit-link { color: inherit; font-weight: 700; text-decoration: underline; white-space: nowrap; }
 .visit-heading h3 { scroll-margin-top: 96px; }
 /* A refusal on the consent page wraps at its punctuation, not inside a phrase (#481). */
 .consent-panel [role="alert"] { word-break: keep-all; overflow-wrap: anywhere; }

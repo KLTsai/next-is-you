@@ -133,6 +133,18 @@ def _still_the_draft_of(
     )
 
 
+class DuplicateVisit(Exception):
+    """A draft or running visit already follows that appointment (#151).
+
+    The database's unique indexes refuse the write; `visit_id` names the visit
+    that holds the key.
+    """
+
+    def __init__(self, visit_id: str) -> None:
+        super().__init__(visit_id)
+        self.visit_id = visit_id
+
+
 class VisitRepository:
     """Owns the stored visits, not the external send-serialization gate.
 
@@ -182,7 +194,7 @@ class VisitRepository:
         return await self._store.fetch_all(
             Statement(
                 """SELECT v.id, v.hospital, v.visit_date, v.department_code, v.clinic_code,
-                v.clinic_session, v.patient_number, v.state, v.end_reason, v.near_last_current_number, v.latest_observed_at,
+                v.clinic_session, v.patient_number, v.state, v.version, v.end_reason, v.near_last_current_number, v.latest_observed_at,
                 v.latest_source_read_status, v.latest_source_read_reason,
                 vr.recipient_id, r.display_name, r.is_organizer,
                 SUM(CASE WHEN e.outcome NOT IN ('superseded', 'skipped') THEN 1 ELSE 0 END) AS notification_count,
@@ -234,6 +246,15 @@ class VisitRepository:
             else json.dumps(dict(reason.detail), sort_keys=True, separators=(",", ":"))
         )
         still = _still_the_draft_of(visit_id, clinic)
+        changed = Statement(
+            f"""UPDATE visits SET version = version + 1
+            WHERE id = ? AND {_STILL_THE_DRAFT_OF} AND NOT EXISTS (
+                SELECT 1 FROM visit_attention_reasons
+                WHERE visit_id = ? AND reason = ? AND detail IS ?
+            )""",
+            (visit_id, *still, visit_id, reason.code, detail),
+            OUTSIDE_SEND_RECORD,
+        )
         upsert = Statement(
             f"""INSERT INTO visit_attention_reasons (visit_id, reason, detail, found_at)
             SELECT ?, ?, ?, ? WHERE {_STILL_THE_DRAFT_OF}
@@ -243,8 +264,9 @@ class VisitRepository:
             (visit_id, reason.code, detail, iso_utc(now), *still),
             OUTSIDE_SEND_RECORD,
         )
+        # The version moves first, while the reason it compares with is still stored.
         if reason.code not in CONFIRMED_MISMATCHES:
-            await self._store.execute(upsert)
+            await self._store.batch((changed, upsert))
             return
         others = sorted(CONFIRMED_MISMATCHES - {reason.code})
         delete_others = _delete_attention_reasons(visit_id, others)
@@ -253,11 +275,24 @@ class VisitRepository:
             (*delete_others.values, *still),
             OUTSIDE_SEND_RECORD,
         )
-        await self._store.batch((guarded_delete, upsert))
+        await self._store.batch((changed, guarded_delete, upsert))
 
     async def clear_confirmed_mismatch(self, visit_id: str) -> None:
-        await self._store.execute(
-            _delete_attention_reasons(visit_id, sorted(CONFIRMED_MISMATCHES))
+        codes = sorted(CONFIRMED_MISMATCHES)
+        placeholders = ",".join("?" for _ in codes)
+        await self._store.batch(
+            (
+                Statement(
+                    f"""UPDATE visits SET version = version + 1
+                    WHERE id = ? AND EXISTS (
+                        SELECT 1 FROM visit_attention_reasons
+                        WHERE visit_id = ? AND reason IN ({placeholders})
+                    )""",
+                    (visit_id, visit_id, *codes),
+                    OUTSIDE_SEND_RECORD,
+                ),
+                _delete_attention_reasons(visit_id, codes),
+            )
         )
 
     async def attention_reasons(self) -> dict[str, tuple[AttentionReason, ...]]:
@@ -303,16 +338,28 @@ class VisitRepository:
         recipient_ids: Sequence[str],
         now: datetime,
     ) -> bool:
-        await self.create_draft(
-            visit_id=visit_id,
-            hospital=hospital,
-            visit_day=visit_day,
-            department_code=department_code,
-            clinic_code=clinic_code,
-            clinic_session=clinic_session,
-            patient_number=patient_number,
-            now=now,
-        )
+        try:
+            await self.create_draft(
+                visit_id=visit_id,
+                hospital=hospital,
+                visit_day=visit_day,
+                department_code=department_code,
+                clinic_code=clinic_code,
+                clinic_session=clinic_session,
+                patient_number=patient_number,
+                now=now,
+            )
+        except Exception:
+            await self._refuse_duplicate(
+                visit_id,
+                hospital=hospital,
+                visit_day=visit_day,
+                department_code=department_code,
+                clinic_code=clinic_code,
+                clinic_session=clinic_session,
+                patient_number=patient_number,
+            )
+            raise
         for recipient_id in dict.fromkeys(recipient_ids):
             if not await self.add_recipient(visit_id, recipient_id, now):
                 await self.delete_draft(visit_id)
@@ -854,12 +901,27 @@ class VisitRepository:
         code for the visit projection. Visit-day matching itself uses room and
         doctor, so scheduled reads do not depend on this update.
         """
-        changes = await self._store.execute(
-            Statement(
-                "UPDATE visits SET clinic_code = ? WHERE id = ? AND state = 'draft'",
-                (clinic_code, visit_id),
+        try:
+            changes = await self._store.execute(
+                Statement(
+                    """UPDATE visits SET clinic_code = ?, version = version + 1
+                    WHERE id = ? AND state = 'draft'""",
+                    (clinic_code, visit_id),
+                )
             )
-        )
+        except Exception:
+            visit = await self.get_visit(visit_id)
+            assert visit is not None
+            await self._refuse_duplicate(
+                visit_id,
+                hospital=str(visit["hospital"]),
+                visit_day=date.fromisoformat(str(visit["visit_date"])),
+                department_code=str(visit["department_code"]),
+                clinic_code=clinic_code,
+                clinic_session=str(visit["clinic_session"]),
+                patient_number=int(visit["patient_number"]),
+            )
+            raise
         return changes == 1
 
     async def correct_clinic(
@@ -888,36 +950,88 @@ class VisitRepository:
             clinic_code,
             clinic_session,
         )
-        _, corrected = await self._store.batch(
-            (
-                # First, while the row still holds the clinic the reasons are about.
-                Statement(
-                    """DELETE FROM visit_attention_reasons WHERE visit_id = ?
+        statements = (
+            # First, while the row still holds the clinic the reasons are about.
+            Statement(
+                """DELETE FROM visit_attention_reasons WHERE visit_id = ?
                     AND EXISTS (
                         SELECT 1 FROM visits WHERE id = ? AND state = 'draft'
                         AND NOT (hospital IS ? AND visit_date IS ?
                             AND department_code IS ? AND clinic_code IS ?
                             AND clinic_session IS ?)
                     )""",
-                    (visit_id, visit_id, *clinic),
-                ),
-                Statement(
-                    """UPDATE visits SET hospital = ?, visit_date = ?, department_code = ?,
+                (visit_id, visit_id, *clinic),
+            ),
+            Statement(
+                """UPDATE visits SET hospital = ?, visit_date = ?, department_code = ?,
                         clinic_code = ?, clinic_session = ?, patient_number = ?,
-                        doctor_code = ?, room_code = ?, draft_expires_at = ?
+                        doctor_code = ?, room_code = ?, draft_expires_at = ?,
+                        version = version + 1
                     WHERE id = ? AND state = 'draft'""",
-                    (
-                        *clinic,
-                        patient_number,
-                        doctor_code,
-                        room_code,
-                        iso_utc(visit_lifecycle.draft_expiry(visit_day)),
-                        visit_id,
-                    ),
+                (
+                    *clinic,
+                    patient_number,
+                    doctor_code,
+                    room_code,
+                    iso_utc(visit_lifecycle.draft_expiry(visit_day)),
+                    visit_id,
+                ),
+            ),
+        )
+        try:
+            _, corrected = await self._store.batch(statements)
+        except Exception:
+            await self._refuse_duplicate(
+                visit_id,
+                hospital=hospital,
+                visit_day=visit_day,
+                department_code=department_code,
+                clinic_code=clinic_code,
+                clinic_session=clinic_session,
+                patient_number=patient_number,
+            )
+            raise
+        return corrected == 1
+
+    async def _refuse_duplicate(
+        self,
+        visit_id: str,
+        *,
+        hospital: str,
+        visit_day: date,
+        department_code: str,
+        clinic_code: str | None,
+        clinic_session: str,
+        patient_number: int,
+    ) -> None:
+        """Raise `DuplicateVisit` when another open visit holds this key.
+
+        Called after a write failed, so the database's own indexes decide and no
+        check can race them. The two branches mirror those two indexes: a chosen
+        clinic compares by its code, one to be chosen by its department.
+        """
+        if clinic_code is None:
+            column, value = "clinic_code IS NULL AND department_code", department_code
+        else:
+            column, value = "clinic_code", clinic_code
+        open_states = visit_lifecycle.sql_states(visit_lifecycle.OPEN_STATES)
+        rows = await self._store.fetch_all(
+            Statement(
+                f"""SELECT id FROM visits WHERE id != ? AND state IN {open_states}
+                AND hospital = ? AND visit_date = ? AND clinic_session = ?
+                AND patient_number = ? AND {column} = ?""",
+                (
+                    visit_id,
+                    hospital,
+                    visit_day.isoformat(),
+                    clinic_session,
+                    patient_number,
+                    value,
                 ),
             )
         )
-        return corrected == 1
+        if rows:
+            raise DuplicateVisit(str(rows[0]["id"]))
 
     async def drafts_due_for_preflight_sweep(
         self, today: date

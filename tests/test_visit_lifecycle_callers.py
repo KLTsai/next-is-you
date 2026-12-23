@@ -278,8 +278,12 @@ async def test_an_ended_visit_is_never_reopened_for_correction(end_reason: str) 
         "recipient_ids": ["r1"],
     }
 
-    read = await http.get("/api/organizer/visits/v1/correction", headers=headers)
-    saved = await http.patch("/api/organizer/visits/v1", headers=headers, json=body)
+    read = await http.get(
+        "/api/organizer/visits/v1/correction?version=1", headers=headers
+    )
+    saved = await http.patch(
+        "/api/organizer/visits/v1", headers=headers, json=body | {"version": 1}
+    )
     corrected = await http.post(
         "/api/organizer/visits/v1/correct", headers=headers, json=body
     )
@@ -318,12 +322,16 @@ async def test_saving_editing_and_correcting_an_evening_draft_read_no_schedule()
     saved = await http.post(
         "/api/organizer/visits", headers=headers, json={**body, "patient_number": 88}
     )
-    edited = await http.patch("/api/organizer/visits/v1", headers=headers, json=body)
-    loaded = await http.get("/api/organizer/visits/v1/correction", headers=headers)
+    edited = await http.patch(
+        "/api/organizer/visits/v1", headers=headers, json=body | {"version": 1}
+    )
+    loaded = await http.get(
+        "/api/organizer/visits/v1/correction?version=2", headers=headers
+    )
     corrected = await http.patch(
         "/api/organizer/visits/v1",
         headers=headers,
-        json={**body, "patient_number": 87},
+        json={**body, "patient_number": 87, "version": 2},
     )
 
     assert [r.status_code for r in (saved, edited, loaded, corrected)] == [

@@ -308,12 +308,16 @@ class DrivenSendGate(SystemSendGate):
     """
 
     async def start_visit(
-        self, visit_id: str, now: str | None = None, schedule_read: str = ""
+        self,
+        visit_id: str,
+        now: str | None = None,
+        schedule_read: str = "",
+        version: int | None = None,
     ) -> dict[str, Any]:
-        answer = await super().start_visit(visit_id, now, schedule_read)
+        answer = await super().start_visit(visit_id, now, schedule_read, version)
         if "schedule_read" in answer and not schedule_read:
             await self._step_read(answer["schedule_read"], now)
-            return await super().start_visit(visit_id, now, "done")
+            return await super().start_visit(visit_id, now, "done", version)
         return answer
 
     async def list_clinics(

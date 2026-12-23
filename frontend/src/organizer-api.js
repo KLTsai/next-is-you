@@ -12,6 +12,10 @@ export class OrganizerApiError extends Error {
     this.doctor = details.doctor ?? null;
     this.room = details.room ?? null;
     this.session = details.session ?? null;
+    // The visit a duplicate refusal names.
+    this.visitId = details.visitId ?? null;
+    // Why the visit needs attention now, on the refusal of an out-of-date one.
+    this.attentionReasons = details.attentionReasons ?? null;
   }
 }
 
@@ -44,6 +48,8 @@ async function request(path, { method = "GET", body, fetcher = fetch, csrfToken 
       doctor: payload?.error?.doctor ?? null,
       room: payload?.error?.room ?? null,
       session: payload?.error?.session ?? null,
+      visitId: payload?.error?.visit_id ?? null,
+      attentionReasons: payload?.error?.attention_reasons ?? null,
     });
   }
   return payload;
@@ -67,8 +73,9 @@ export function listClinics(hospital, department, date, { scheduleRead, ...optio
   return request(`/api/organizer/hospitals/${encodeURIComponent(hospital)}/clinics?${query}`, options);
 }
 
-export function getVisitCorrection(id, options = {}) {
-  return request(`/api/organizer/visits/${encodeURIComponent(id)}/correction`, { ...options, csrf: true });
+// `version` is the visit's version as the organizer saw it (#151).
+export function getVisitCorrection(id, version, options = {}) {
+  return request(`/api/organizer/visits/${encodeURIComponent(id)}/correction?version=${encodeURIComponent(version)}`, { ...options, csrf: true });
 }
 
 export function createVisit(input, options = {}) {
@@ -79,12 +86,13 @@ export function updateVisit(id, input, options = {}) {
   return request(`/api/organizer/visits/${encodeURIComponent(id)}`, { ...options, method: "PATCH", body: input });
 }
 
+// `version` is the visit's version as the organizer saw it (#151).
 // `scheduleRead` is sent by a Start that waited for the read: "done" or "unfinished".
-export function startVisit(id, { scheduleRead, ...options } = {}) {
+export function startVisit(id, version, { scheduleRead, ...options } = {}) {
   return request(`/api/organizer/visits/${encodeURIComponent(id)}/start`, {
     ...options,
     method: "POST",
-    ...(scheduleRead ? { body: { schedule_read: scheduleRead } } : {}),
+    body: { version, ...(scheduleRead ? { schedule_read: scheduleRead } : {}) },
   });
 }
 

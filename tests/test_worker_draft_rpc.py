@@ -148,6 +148,7 @@ def test_wrangler_draft_save_crosses_real_worker_durable_object_binding(tmp_path
             "clinic_code": "01/SYN-2/OPD",
             "session": "evening",
             "patient_number": 86,
+            "version": 1,
         }
         status, body, _ = _request(
             base_url + f"/api/organizer/visits/{visit_id}",
@@ -284,7 +285,10 @@ def test_wrangler_recipient_removal_crosses_real_worker_durable_object_binding(
         )
         assert status == 200, body.decode()
         status, body, _ = _request(
-            visit_url + "/start", method="POST", headers=authorized
+            visit_url + "/start",
+            method="POST",
+            headers=authorized,
+            body={"version": 1},
         )
         assert status == 200, body.decode()
         assert json.loads(body)["state"] == "active"

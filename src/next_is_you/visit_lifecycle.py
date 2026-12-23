@@ -18,6 +18,7 @@ from enum import StrEnum
 
 from next_is_you.recipient_lifecycle import may_receive
 from next_is_you.refusal_catalog import EndReason
+from next_is_you.reminder_decision import LEFT_LIST, LEFT_LIST_NOT_CHECKED_IN
 from next_is_you.storage import TAIPEI, SqlStore, Statement, iso_utc
 
 DRAFT = "draft"
@@ -26,10 +27,16 @@ STOPPING = "stopping"
 ENDED = "ended"
 STATES = (DRAFT, ACTIVE, STOPPING, ENDED)
 
-# Why a visit ended (ADR 0009). Only these two have a writer today; the other
-# three are in the schema's CHECK so #169, #138 and #244 need no migration.
+# Why a visit ended (ADR 0009). The other two, `clinic_quiet` and
+# `recipients_removed`, are in the schema's CHECK so #138 and #244 need no migration.
 ORGANIZER_STOPPED = EndReason.ORGANIZER_STOPPED.value
 DAY_OVER = EndReason.DAY_OVER.value
+NUMBER_LEFT_LIST = EndReason.NUMBER_LEFT_LIST.value
+
+# The final messages of an ended visit, (g) and (h): the end does not cancel them,
+# and they are retried until the visit day's cutoff (#169).
+FINAL_MESSAGE_KINDS = (LEFT_LIST, LEFT_LIST_NOT_CHECKED_IN)
+_FINAL_KINDS = "(" + ", ".join(f"'{kind}'" for kind in FINAL_MESSAGE_KINDS) + ")"
 
 # The one cancel cause that is neither an end reason nor a confirmed mismatch: a
 # running visit's unsent message that the latest usable read no longer supports
@@ -75,11 +82,30 @@ class _Ending:
 
 _FINALIZED_STOP = _Ending(STOPPING, ORGANIZER_STOPPED, waits_for_sends=True)
 _DAY_OVER = _Ending(ACTIVE, DAY_OVER, waits_for_sends=False)
+_NUMBER_LEFT_LIST = _Ending(ACTIVE, NUMBER_LEFT_LIST, waits_for_sends=False)
 
 _NO_SEND_IN_FLIGHT = """NOT EXISTS (
     SELECT 1 FROM outbound_events
     WHERE visit_id = visits.id AND outcome = 'in_flight'
 )"""
+
+
+def may_still_send(event: str, visit: str) -> str:
+    """SQL: whether the visit's state lets the message `event` still be sent.
+
+    A running visit's messages, and the final message of an ended one.
+    """
+    return (
+        f"({visit}.state = '{ACTIVE}' OR ({visit}.state = '{ENDED}'"
+        f" AND {event}.event_kind IN {_FINAL_KINDS}))"
+    )
+
+
+# SQL: a final message still owed, by any visit.
+OWED_FINAL_MESSAGE = f"""SELECT ended_visit.id FROM outbound_events AS owed
+    JOIN visits AS ended_visit ON ended_visit.id = owed.visit_id
+    WHERE ended_visit.state = '{ENDED}' AND owed.event_kind IN {_FINAL_KINDS}
+    AND owed.outcome IN ('pending', 'in_flight', 'unknown')"""
 
 
 def can_start(state: str) -> bool:
@@ -211,8 +237,20 @@ class VisitLifecycle:
             finalized += await self._finish(_FINALIZED_STOP, str(row["id"]), now)
         return finalized
 
+    def number_left_list(
+        self, visit_id: str, now: datetime
+    ) -> tuple[Statement, Statement]:
+        """The end step of a number that left the list (#169).
+
+        Returned, not run: it commits in one batch with the final message.
+        """
+        return self._end(_NUMBER_LEFT_LIST, visit_id, now, cancelled_at=now)
+
     async def end_day_over_visits(self, now: datetime) -> int:
-        """End every active visit whose day is over, as of that day's cutoff."""
+        """End every active visit whose day is over, as of that day's cutoff.
+
+        It also gives up an ended visit's final message still owed by then.
+        """
         if now.tzinfo is None:
             raise ValueError("timestamps must be timezone-aware")
         local_now = now.astimezone(TAIPEI)
@@ -224,6 +262,20 @@ class VisitLifecycle:
                 f"""SELECT id, visit_date FROM visits
                 WHERE state = '{_DAY_OVER.from_state}' AND {date_clause}""",
                 (today.isoformat(),),
+            )
+        )
+        await self._store.execute(
+            Statement(
+                f"""UPDATE outbound_events
+                SET outcome = 'cancelled', cancel_cause = '{DAY_OVER}',
+                    cancelled_at = ?
+                WHERE outcome IN ('pending', 'unknown')
+                AND event_kind IN {_FINAL_KINDS}
+                AND visit_id IN (
+                    SELECT id FROM visits
+                    WHERE state = '{ENDED}' AND {date_clause}
+                )""",
+                (iso_utc(now), today.isoformat()),
             )
         )
         if not rows:
@@ -293,12 +345,13 @@ class VisitLifecycle:
         )
 
     async def delete_expired_visits(self, now: datetime) -> int:
-        """Ended visits whose 48 hours have run out."""
+        """Ended visits whose 48 hours have run out and that owe no final message."""
         return await self._store.execute(
             Statement(
                 f"""DELETE FROM visits
                 WHERE state = '{ENDED}' AND delete_after <= ?
-                AND {_NO_SEND_IN_FLIGHT}""",
+                AND {_NO_SEND_IN_FLIGHT}
+                AND id NOT IN ({OWED_FINAL_MESSAGE})""",
                 (iso_utc(now),),
             )
         )
@@ -322,7 +375,8 @@ class VisitLifecycle:
         The first sets the state, the end reason, the ended clock and the 48-hour
         deletion time. The second cancels every reminder of the visit that is
         still `pending` or `unknown`, with the end reason as its cause and the time
-        it was cancelled, so nothing reaches the family after the visit ended. A
+        it was cancelled, so nothing reaches the family after the visit ended but
+        its final message, which this step leaves alone. A
         day-over visit is dated with its cutoff, which is earlier than that time.
         It cancels only once the visit is `ended`, so a stop still waiting for a
         send cancels nothing. What every end must also do belongs here.
@@ -341,6 +395,7 @@ class VisitLifecycle:
                 cancel_cause = (SELECT end_reason FROM visits WHERE id = ?),
                 cancelled_at = ?
             WHERE visit_id = ? AND outcome IN ('pending', 'unknown')
+            AND event_kind NOT IN {_FINAL_KINDS}
             AND EXISTS (
                 SELECT 1 FROM visits WHERE id = ? AND state = '{ENDED}'
             )""",

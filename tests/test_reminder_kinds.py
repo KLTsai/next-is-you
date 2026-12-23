@@ -404,6 +404,8 @@ async def test_a_number_once_shown_checked_in_is_never_told_to_check_in(shown):
     later = [absent, absent, [[85, "not_checked_in", None]], absent]
     results = [await read(4 + 2 * index, page) for index, page in enumerate(later)]
 
-    assert [result["requests_started"] for result in results] == [0, 0, 0, 0]
-    assert await outcomes(repository) == told
-    assert "check_in_order" not in told
+    # The second read without the number ends the visit (#169): silently after
+    # (e), with (g) when (e) was never sent.
+    gone = 0 if "almost_turn" in told else 1
+    assert [result["requests_started"] for result in results] == [0, gone, 0, 0]
+    assert "check_in_order" not in await outcomes(repository)

@@ -714,9 +714,10 @@ Do not edit an applied migration, not even to add comments.
 A migration that rewrites what the send gate's scheduler ledger digest covers
 (the non-draft visits and their state columns) leaves the digest stored in the
 Durable Object out of step, and the next tick holds sending with a ledger
-mismatch. `0011`, `0012`, `0013`, `0015` and `0016` are five: Promote them only
-while production holds no non-draft visit (`0013`, `0015` and `0016` only add
-columns, but the digest reads them). `0012` also fails to apply if two draft or running visits share
+mismatch. `0011`, `0012`, `0013`, `0015`, `0016` and `0017` are six: Promote them
+only while production holds no non-draft visit (`0013`, `0015`, `0016` and `0017`
+only add columns, but the digest reads them). `0012` also fails to apply if two
+draft or running visits share
 a hospital, date, session, clinic and patient number. If sending is held with a ledger mismatch anyway, the captain checks the
 visits and releases the hold with the existing reconciliation resume
 (`POST /api/organizer/scheduler/resume` with `{"reconciled":true}`, see
@@ -833,7 +834,8 @@ row is data loss only after checking that scheduled cleanup did not remove it:
 
 - During a send interruption, cleanup deletes expired drafts, and nothing else.
 - Without one, it also marks interrupted sends `unknown`, ends visits whose
-  stop has settled or whose day is over, deletes ended visits once
+  stop has settled or whose day is over, cancels an ended visit's final
+  message still owed at its day's cutoff, deletes ended visits once
   `delete_after` has passed, and erases lapsed pending invitees and withdrawn
   recipients; their visit recipients and outbound events go with them.
 

@@ -115,13 +115,14 @@ SOURCE_READ_REASONS: frozenset[str] = frozenset(m.value for m in SourceReadReaso
 class EndReason(StrEnum):
     """Why a visit ended, for the end reasons that have an organizer sentence.
 
-    The visits table's CHECK also admits `number_left_list` (#169),
-    `clinic_quiet` (#138) and `recipients_removed` (#244); each joins this list
-    with its sentence in the frontend text map.
+    The visits table's CHECK also admits `clinic_quiet` (#138) and
+    `recipients_removed` (#244); each joins this list with its sentence in the
+    frontend text map.
     """
 
     ORGANIZER_STOPPED = "organizer_stopped"
     DAY_OVER = "day_over"
+    NUMBER_LEFT_LIST = "number_left_list"
 
 
 END_REASONS: frozenset[str] = frozenset(m.value for m in EndReason)

@@ -15,6 +15,7 @@ from next_is_you.send_gate import SystemSendGate
 from next_is_you.visit_lifecycle import RecipientRemoval
 from visit_states import send_in_flight, sendable_event_id, store_reminder
 from send_gate_support import (
+    epoch_ms,
     LocalContext,
     LocalDurableStorage,
     RecordingLine,
@@ -1056,10 +1057,6 @@ async def test_a_changed_own_status_is_a_ledger_mismatch() -> None:
     assert held["reason"] == "d1_ledger_mismatch"
 
 
-def epoch_ms(when: str) -> int:
-    return int(datetime.fromisoformat(when.replace("Z", "+00:00")).timestamp() * 1000)
-
-
 @pytest.mark.asyncio
 async def test_alarm_with_an_active_visit_schedules_the_next_alarm_a_minute_later() -> (
     None
@@ -1262,7 +1259,7 @@ async def test_a_finished_visit_restored_to_active_still_holds_sending() -> None
 
 class FailingRunningVisitCheckD1(LocalD1):
     def prepare(self, sql: str) -> Prepared:
-        if "state IN ('active', 'stopping') LIMIT 1" in sql:
+        if "SELECT 1 WHERE EXISTS" in sql:
             raise RuntimeError("check failed")
         return super().prepare(sql)
 

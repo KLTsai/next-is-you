@@ -1302,7 +1302,8 @@ class SystemSendGate(_DurableObjectBase):
         events = await store.fetch_all(
             Statement(
                 """SELECT id, visit_id, recipient_id, event_kind, retry_key,
-                    payload_json, outcome, attempt_count, first_request_at
+                    payload_json, outcome, attempt_count, first_request_at,
+                    cancel_cause
                 FROM outbound_events ORDER BY created_at, id"""
             )
         )

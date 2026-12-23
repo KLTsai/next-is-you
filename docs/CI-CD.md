@@ -370,8 +370,9 @@ environment without copying production data:
    and may be narrowed to a staging-only organizer instead.
    [docs/SECRETS.md](SECRETS.md) is the inventory for both environments.
 
-   `LINE_CHANNEL_ACCESS_TOKEN` remains absent. The application keeps sending
-   held in staging and production until Issue #22 authorizes a live pilot.
+   `LINE_CHANNEL_ACCESS_TOKEN` is set before an environment's restore
+   rehearsal, for the captain alert only. Every other send stays held until the
+   environment is live ([PRE-LIVE-CHECKLIST.md](PRE-LIVE-CHECKLIST.md)).
 
 ### GitHub environments
 

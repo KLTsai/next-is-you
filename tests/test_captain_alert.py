@@ -56,8 +56,11 @@ class Line:
 
 
 class BotInfo:
+    def __init__(self, account: str | None = ACCOUNT) -> None:
+        self.account = account
+
     async def basic_id(self, channel_access_token: str) -> str | None:
-        return ACCOUNT
+        return self.account
 
 
 async def live_gate(**overrides: str) -> tuple[SystemSendGate, LocalD1, Line]:
@@ -145,7 +148,6 @@ async def test_an_alert_line_refuses_or_cannot_be_reached_shows_why(answer, fail
             "captain_id_invalid",
         ),
         ({"LINE_CHANNEL_ACCESS_TOKEN": ""}, "line_token_missing"),
-        ({"NIY_LIVE": "false"}, "not_live"),
     ],
 )
 async def test_an_alert_that_cannot_be_sent_shows_why(env, failure):
@@ -203,6 +205,51 @@ async def test_during_an_interruption_only_the_alert_goes_out_not_the_captains_r
     # The queued reminder is the captain's own (#257), and it stays unsent.
     assert [push["to"] for push in line.pushes] == [CAPTAIN]
     assert line.texts() == ["LINE 通知已暫停發送。\n原因：手動暫停了發送。"]
+
+
+@pytest.mark.asyncio
+async def test_before_live_the_alert_reaches_the_captain_and_nothing_else_is_sent():
+    gate, _, line = await live_gate(NIY_LIVE="false")
+
+    # Nothing goes out without an interruption, the queued reminder included.
+    for minute in (2, 3):
+        assert (await tick(gate, minute))["held"] is True
+    assert line.pushes == []
+
+    await gate.hold_for_reconciliation()
+    for minute in (4, 5, 6):
+        await tick(gate, minute)
+
+    # The queued reminder is the captain's own as a recipient (#257).
+    assert [push["to"] for push in line.pushes] == [CAPTAIN]
+    assert line.texts() == ["LINE 通知已暫停發送。\n原因：手動暫停了發送。"]
+    status = await gate.scheduler_status()
+    assert status["captain_alert_failure"] is None
+    assert status["live"] is False
+    assert status["line_unavailable_reason"] == "not_live"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("env", "account", "failure"),
+    [
+        ({"LINE_CHANNEL_ACCESS_TOKEN": ""}, ACCOUNT, "line_token_missing"),
+        ({"LINE_BOT_BASIC_ID": ""}, ACCOUNT, "line_account_not_committed"),
+        ({}, "@222bbbbb", "line_token_other_account"),
+        ({}, None, "line_account_unverified"),
+    ],
+)
+async def test_before_live_an_alert_needs_the_environments_own_account(
+    env, account, failure
+):
+    gate, _, line = await live_gate(NIY_LIVE="false", **env)
+    gate.line_bot_info = BotInfo(account)
+
+    await gate.hold_for_reconciliation()
+    await tick(gate)
+
+    assert line.pushes == []
+    assert (await gate.scheduler_status())["captain_alert_failure"] == failure
 
 
 OUTSIDE_CHANGE = "UPDATE visits SET near_last_current_number = 70"

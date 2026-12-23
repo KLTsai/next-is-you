@@ -3,7 +3,8 @@
 The paused service module asks for it from its one entry into an interruption.
 It is attempted once: a refusal or an unclear answer is reported for the status
 endpoint and nothing retries it. It is not part of the send record, so it never
-changes the record the interruption distrusts (ADR 0007).
+changes the record the interruption distrusts (ADR 0007). It goes out before
+the environment is live too, and it is the only message that does (#240).
 """
 
 from __future__ import annotations

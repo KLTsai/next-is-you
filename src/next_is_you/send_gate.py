@@ -803,7 +803,7 @@ class SystemSendGate(_DurableObjectBase):
         return PausedService(self.ctx.storage, self.env, alert=self._alert_captain)
 
     async def _alert_captain(self, reason: SendInterruptionReason) -> str | None:
-        return await send_captain_alert(self.env, self._line_sender, reason)
+        return await send_captain_alert(self.env, self._alert_sender, reason)
 
     @asynccontextmanager
     async def _send_record_write(
@@ -1055,12 +1055,8 @@ class SystemSendGate(_DurableObjectBase):
     async def _line_sender(self) -> tuple[LinePushClient | None, str | None]:
         """The LINE client this environment may send with, or why there is none.
 
-        A live environment sends only with a token of its own Official Account:
-        the basic ID LINE reports for the token must equal the one committed in
-        `LINE_BOT_BASIC_ID`. LINE's answer is kept per token, so LINE is asked
-        again only when the token changes; the kept basic ID is compared with
-        the committed one on every call. An unreadable answer is not kept and
-        is asked again on the next tick.
+        Only a live environment (or the synthetic local rehearsal) has one.
+        Every send but the captain alert asks here.
         """
         if self._paused().local_test:
             transport = LocalTestLineTransport(
@@ -1072,6 +1068,28 @@ class SystemSendGate(_DurableObjectBase):
             return LinePushClient("local-test-only-token", transport), None
         if not self._paused().live:
             return None, "not_live"
+        return await self._own_account_sender()
+
+    async def _alert_sender(self) -> tuple[LinePushClient | None, str | None]:
+        """The captain alert's LINE client, live or not (#240).
+
+        The alert is the one message an environment that is not live sends, so
+        this client goes to `send_captain_alert` and nowhere else.
+        """
+        if self._paused().local_test:
+            return await self._line_sender()
+        return await self._own_account_sender()
+
+    async def _own_account_sender(self) -> tuple[LinePushClient | None, str | None]:
+        """A client for this environment's own Official Account, or why not.
+
+        It does not ask whether the environment is live: only `_line_sender` and
+        `_alert_sender` call it. The basic ID LINE reports for the token must
+        equal the one committed in `LINE_BOT_BASIC_ID`. LINE's answer is kept
+        per token, so LINE is asked again only when the token changes; the kept
+        basic ID is compared with the committed one on every call. An unreadable
+        answer is not kept and is asked again the next time.
+        """
         token = str(env_field(self.env, "LINE_CHANNEL_ACCESS_TOKEN", "") or "").strip()
         if not token:
             return None, "line_token_missing"

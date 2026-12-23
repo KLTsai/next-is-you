@@ -9,7 +9,7 @@ Conversation with the captain may mix Traditional Chinese and English when it ha
 
 - Before planning or coding, reconcile the relevant GitHub issue, linked decisions, and `docs/agents/issue-tracker.md`. Define new work with scope, observable checks, dependencies, and non-goals before coding. Preserve accepted historical decisions under `docs/archive/tickets/`.
 - Follow dependency order and accepted scope. Separate requirements from suggestions or unresolved choices. For API or source gaps, record the gap and narrow scope or create a dependent ticket before expanding behavior.
-- Keep unrelated repository maintenance or contribution work outside product scope unless an accepted ticket names the dependency.
+- Keep unrelated repository maintenance or contribution work outside product scope unless an accepted ticket names the dependency. This narrows the global "fix it along the way" rule: fix what your change caused, what the ticket covers, or what blocks your pull request. Open an issue for anything else.
 
 ## Evidence and user outcomes
 

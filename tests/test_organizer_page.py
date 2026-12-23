@@ -514,6 +514,67 @@ def test_starting_a_visit_shows_the_result_and_keeps_the_scroll_position(organiz
         expect(organizer.state(draft)).to_have_text("追蹤中")
 
 
+def expect_outcome_in_view(organizer, text: str) -> None:
+    """The outcome is wholly on the screen as the organizer left it (#457)."""
+    expect(organizer.page.get_by_text(text)).to_be_in_viewport(ratio=1)
+
+
+def test_the_outcome_of_saving_a_new_draft_is_in_view(organizer):
+    organizer.open("ended")
+    organizer.fill_visit_form(next(SAVED_NUMBERS))
+    organizer.press(organizer.button("建立草稿"))
+
+    expect(organizer.button("建立草稿")).to_be_enabled()
+    expect_outcome_in_view(organizer, "草稿已建立。建立草稿不會開始追蹤或傳送通知。")
+    expect(organizer.page.get_by_text("正在儲存草稿…")).to_have_count(0)
+
+
+def test_the_outcome_of_saving_an_edited_draft_is_in_view(organizer):
+    [draft] = organizer.open("draft")
+    organizer.press(organizer.button("展開草稿"))
+    organizer.press(
+        organizer.card(draft).get_by_role("button", name="修正草稿", exact=True)
+    )
+    expect(organizer.button("儲存草稿")).to_be_enabled()
+    # A number of its own: the rehearsal keeps the draft this leaves behind.
+    organizer.field("patient_number").fill(next(SAVED_NUMBERS))
+    organizer.press(organizer.button("儲存草稿"))
+
+    expect(organizer.button("建立草稿")).to_be_visible()
+    expect_outcome_in_view(
+        organizer, "草稿修改已儲存。請在已儲存草稿按「重新檢查並開始」。"
+    )
+    expect(organizer.page.get_by_text("正在儲存草稿…")).to_have_count(0)
+
+
+def test_the_outcome_of_starting_a_visit_is_in_view(organizer):
+    [draft] = organizer.open("draft")
+    organizer.press(organizer.button("展開草稿"))
+    organizer.press(organizer.start_button(draft))
+
+    expect(organizer.state(draft)).to_have_text("追蹤中")
+    expect_outcome_in_view(organizer, "服務已回覆啟動成功。")
+    for pending in ("正在確認門診表…", "正在檢查可信院方觀察…", "重新檢查中…"):
+        expect(organizer.page.get_by_text(pending)).to_have_count(0)
+
+
+def test_the_reason_a_start_was_refused_is_in_view(organizer):
+    [draft] = organizer.open("draft")
+    organizer.press(organizer.button("展開草稿"))
+    organizer.backend.set_source_readable(False)
+    organizer.press(organizer.start_button(draft))
+
+    expect(organizer.start_button(draft)).to_have_text("重新檢查並開始")
+    expect_outcome_in_view(organizer, UNREADABLE_SOURCE_TEXT)
+    for pending in ("正在確認門診表…", "正在檢查可信院方觀察…", "重新檢查中…"):
+        expect(organizer.page.get_by_text(pending)).to_have_count(0)
+
+    # Started after all: the rehearsal keeps any draft a test leaves behind.
+    organizer.backend.set_source_readable(True)
+    organizer.press(organizer.start_button(draft))
+    expect(organizer.state(draft)).to_have_text("追蹤中")
+
+
 def test_the_visit_list_counts_ended_visits_without_calling_them_running(organizer):
     organizer.open("ended", "active")
 
@@ -788,7 +849,7 @@ def test_a_failed_save_says_so_and_the_next_save_works(organizer):
         # A failure is an alert in the warning style, not the success banner.
         alert = organizer.page.get_by_role("alert")
         expect(alert).to_have_text(REQUEST_FAILED_TEXT)
-        expect(alert).to_have_class("message message-warning")
+        expect(alert).to_have_class("message message-warning outcome")
         assert organizer.entered() == entered
 
     organizer.press(organizer.button("建立草稿"))

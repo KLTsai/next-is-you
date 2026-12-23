@@ -31,6 +31,7 @@ FIRST = "selected-family"
 SECOND = "tagalong-family"
 VISIT_ACTION_NOT_ALLOWED = "這筆追蹤的狀態已經變了，請重新載入看最新狀態。"
 GENERIC_FAILURE = "操作未完成，請重新載入後再試。"
+REMOVING = "正在移除通知對象…"
 
 
 def seed_two_recipients(journey: Journey) -> None:
@@ -170,13 +171,37 @@ def test_removing_what_became_the_last_recipient_reads_the_state_changed_text(
             )
         assert sent.value.status == 409
         assert sent.value.json() == {"error": {"code": "visit_action_not_allowed"}}
-        expect(page.get_by_text(VISIT_ACTION_NOT_ALLOWED)).to_be_visible()
+        expect(page.get_by_text(VISIT_ACTION_NOT_ALLOWED)).to_be_in_viewport(ratio=1)
         expect(page.get_by_text(GENERIC_FAILURE)).to_have_count(0)
         # The reloaded card keeps the one recipient it has left.
         expect(names).to_have_text(["Selected family"])
+        expect(page.get_by_text(REMOVING)).to_have_count(0)
 
     run_in_browser(journey, steps, screen)
     assert journey.stored_visit(VISIT_ID)["recipients"] == [FIRST]
+
+
+def test_a_removal_that_failed_shows_only_its_failure_where_it_can_be_read(
+    screen: dict,
+) -> None:
+    journey = Journey()
+    seed_two_recipients(journey)
+    seed_started_visit(journey)
+
+    def steps(page: Page) -> None:
+        card = visit_card(page)
+        path = f"/api/organizer/visits/{VISIT_ID}/recipients/{SECOND}"
+        page.route(f"**{path}", lambda route: route.fulfill(status=503, body="{}"))
+        press(
+            page,
+            screen,
+            card.get_by_role("button", name="移除通知對象 Second family"),
+        )
+        expect(page.get_by_text(GENERIC_FAILURE)).to_be_in_viewport(ratio=1)
+        expect(page.get_by_text(REMOVING)).to_have_count(0)
+        expect(card.locator(".recipient-summary li span")).to_have_count(2)
+
+    run_in_browser(journey, steps, screen)
 
 
 def test_removing_someone_from_the_recipient_list_takes_them_off_the_list(

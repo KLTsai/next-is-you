@@ -28,9 +28,10 @@ Rule 9 also binds production code. `check_production` reads `src/` (Python) and
 `frontend/src/` (TypeScript and JavaScript) and fails on a day taken from the UTC
 clock or the machine's local clock: `datetime.now(timezone.utc).date()`,
 `date.today()`, `toISOString().slice(0, 10)`, `toLocaleDateString()` without
-`timeZone`, `getDate()` and the like. A deliberate exception goes in
-scripts/production_day_allowlist.txt as `path::kind` (`utc-day` or `local-day`);
-that file also fails on a stale entry. scripts/ is out of scope on purpose:
+`timeZone`, `getDate()` and the like. A UTC instant converted with
+`.astimezone(TAIPEI)` is a Taipei day. A deliberate exception is a comment on the
+reported line itself, `rule9-allow: utc-day` (or `local-day`) with the reason; it
+allows that line only, and one that matches nothing fails. scripts/ is out of scope on purpose:
 scripts/cloudflare_usage.py counts UTC days because Cloudflare's quota resets at
 00:00 UTC.
 """
@@ -40,13 +41,11 @@ from __future__ import annotations
 import ast
 import re
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWLIST = Path(__file__).resolve().with_name("test_hygiene_allowlist.txt")
-PRODUCTION_ALLOWLIST = (
-    Path(__file__).resolve().with_name("production_day_allowlist.txt")
-)
 STANDARDS = "CODING_STANDARDS.md"
 
 # Calls that name an attribute by string: getattr(obj, "_x"), monkeypatch.setattr(obj, "_x", v).
@@ -171,23 +170,6 @@ def _is_local_day(node: ast.Call) -> bool:
     return func.attr in {"today", "now"} and owner in {"date", "datetime"}
 
 
-def _is_local_instant_day(node: ast.Call) -> bool:
-    """`.date()` on `x.astimezone()` (the machine's zone), or `date.fromtimestamp(t)`."""
-    func = node.func
-    if not isinstance(func, ast.Attribute):
-        return False
-    if func.attr == "fromtimestamp":
-        return isinstance(func.value, ast.Name) and func.value.id == "date"
-    return func.attr == "date" and any(
-        isinstance(inner, ast.Call)
-        and isinstance(inner.func, ast.Attribute)
-        and inner.func.attr == "astimezone"
-        and not inner.args
-        and not inner.keywords
-        for inner in ast.walk(func.value)
-    )
-
-
 def _is_real_time_page_clock(node: ast.Call) -> bool:
     """`<page>.clock.install()` given no time."""
     func = node.func
@@ -249,8 +231,100 @@ def violations_in(source: str) -> list[tuple[int, str, str]]:
     return found
 
 
-def _utc_names(scope: ast.AST) -> set[str]:
-    """Names a scope binds once, to a UTC instant: `now = datetime.now(UTC)`."""
+def _is_taipei_zone(zone: ast.AST | None) -> bool:
+    """`TAIPEI`, `<module>.TAIPEI` or `ZoneInfo("Asia/Taipei")`."""
+    if isinstance(zone, ast.Name):
+        return zone.id == "TAIPEI"
+    if isinstance(zone, ast.Attribute):
+        return zone.attr == "TAIPEI"
+    return (
+        isinstance(zone, ast.Call)
+        and bool(zone.args)
+        and isinstance(zone.args[0], ast.Constant)
+        and zone.args[0].value == "Asia/Taipei"
+    )
+
+
+def _unconverted(node: ast.AST) -> Iterator[ast.AST]:
+    """`ast.walk`, not entering anything already converted to Taipei time."""
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "astimezone"
+        and _is_taipei_zone(_zone_argument(node, 0))
+    ):
+        return
+    yield node
+    for child in ast.iter_child_nodes(node):
+        yield from _unconverted(child)
+
+
+def _is_local_instant(node: ast.AST) -> bool:
+    """An instant in the machine's zone: `x.astimezone()` or `datetime.fromtimestamp(t)`."""
+    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+        return False
+    if node.func.attr == "astimezone":
+        return not node.args and not node.keywords
+    owner = node.func.value
+    return (
+        node.func.attr == "fromtimestamp"
+        and isinstance(owner, ast.Name)
+        and owner.id == "datetime"
+        and _zone_argument(node, 1) is None
+    )
+
+
+# A strftime directive that writes some part of a date.
+_DATE_DIRECTIVE = re.compile(r"%[-#]?[aAbBcdDeFGhjmuUVwWxyY]")
+
+
+def _method_receiver(node: ast.AST, method: str) -> ast.expr | None:
+    """`x` in the call `x.<method>(...)`."""
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == method
+    ):
+        return node.func.value
+    return None
+
+
+def _formatted_day_receiver(node: ast.AST) -> ast.expr | None:
+    """`x` in `x.strftime("%Y-%m-%d")` or `x.isoformat()[:10]`."""
+    if isinstance(node, ast.Call):
+        fmt = node.args[0] if node.args else None
+        if (
+            isinstance(fmt, ast.Constant)
+            and isinstance(fmt.value, str)
+            and _DATE_DIRECTIVE.search(fmt.value)
+        ):
+            return _method_receiver(node, "strftime")
+        return None
+    if (
+        isinstance(node, ast.Subscript)
+        and isinstance(node.slice, ast.Slice)
+        and isinstance(node.slice.upper, ast.Constant)
+        and node.slice.upper.value == 10
+    ):
+        return _method_receiver(node.value, "isoformat")
+    return None
+
+
+def _root_names(node: ast.AST) -> Iterator[str]:
+    """The names an instant is built from: `x`, `x + delta`, `x.replace(...)`."""
+    if isinstance(node, ast.Name):
+        yield node.id
+    elif isinstance(node, ast.BinOp):
+        yield from _root_names(node.left)
+        yield from _root_names(node.right)
+    elif (receiver := _method_receiver(node, "replace")) is not None:
+        yield from _root_names(receiver)
+
+
+def _scope_names(
+    scope: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> tuple[set[str], set[str]]:
+    """(names bound once to a UTC instant, parameters never rebound)."""
     bound: dict[str, int] = {}
     utc: set[str] = set()
     for node in ast.walk(scope):
@@ -263,7 +337,19 @@ def _utc_names(scope: ast.AST) -> set[str]:
             and _is_utc_now(node.value)
         ):
             utc.add(node.targets[0].id)
-    return {name for name in utc if bound[name] == 1}
+    args = scope.args
+    parameters = {
+        arg.arg
+        for arg in (
+            *args.posonlyargs,
+            *args.args,
+            *args.kwonlyargs,
+            args.vararg,
+            args.kwarg,
+        )
+        if arg is not None
+    }
+    return {name for name in utc if bound[name] == 1}, parameters - set(bound)
 
 
 def production_python_violations(source: str) -> list[tuple[int, str]]:
@@ -272,25 +358,36 @@ def production_python_violations(source: str) -> list[tuple[int, str]]:
     found: set[tuple[int, str]] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and (
-            _is_local_day(node) or _is_local_instant_day(node)
+            _is_local_day(node)
+            or (
+                (owner := _method_receiver(node, "fromtimestamp")) is not None
+                and isinstance(owner, ast.Name)
+                and owner.id == "date"
+            )
         ):
             found.add((node.lineno, "local-day"))
-        if isinstance(node, ast.Call) and _utc_day(node):
-            found.add((node.lineno, "utc-day"))
-    # A name bound once, to a UTC instant, inside one function.
+        receiver = _method_receiver(node, "date") or _formatted_day_receiver(node)
+        if receiver is None:
+            continue
+        for inner in _unconverted(receiver):
+            if _is_utc_now(inner):
+                found.add((node.lineno, "utc-day"))
+            if _is_local_instant(inner):
+                found.add((node.lineno, "local-day"))
+    # A name that holds a UTC instant inside one function.
     for scope in ast.walk(tree):
         if not isinstance(scope, ast.FunctionDef | ast.AsyncFunctionDef):
             continue
-        names = _utc_names(scope)
+        utc, parameters = _scope_names(scope)
         for node in ast.walk(scope):
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "date"
-                and isinstance(node.func.value, ast.Name)
-                and node.func.value.id in names
+            # A parameter's zone is unknown, so `.date()` on it needs converting.
+            # Formatting one does not count: it may be a `date`.
+            for receiver, names in (
+                (_method_receiver(node, "date"), utc | parameters),
+                (_formatted_day_receiver(node), utc),
             ):
-                found.add((node.lineno, "utc-day"))
+                if receiver is not None and names.intersection(_root_names(receiver)):
+                    found.add((node.lineno, "utc-day"))
     return sorted(found)
 
 
@@ -305,6 +402,11 @@ _LOCAL_DAY_JS = re.compile(
 )
 # Formatters that use the browser's zone unless given a `timeZone`.
 _ZONED_JS = re.compile(r"\b(?:toLocaleDateString|DateTimeFormat)\s*\(")
+_UTC_ZONE_JS = re.compile(
+    r"""\btimeZone\s*:\s*["'`](?:Etc/)?(?:UTC|GMT)["'`]""", re.IGNORECASE
+)
+# A production line that takes such a day on purpose says so in its own comment.
+_ALLOWED_LINE = re.compile(r"(?:#|//|/\*)\s*rule9-allow:\s*(utc-day|local-day)\b")
 
 
 def _blank_comments(source: str) -> str:
@@ -332,8 +434,11 @@ def production_script_violations(source: str) -> list[tuple[int, str]]:
     found = [(line_of(m.start()), "utc-day") for m in _UTC_DAY_JS.finditer(text)]
     found += [(line_of(m.start()), "local-day") for m in _LOCAL_DAY_JS.finditer(text)]
     for match in _ZONED_JS.finditer(text):
-        if "timeZone" not in _call_arguments(text, match.end() - 1):
+        arguments = _call_arguments(text, match.end() - 1)
+        if "timeZone" not in arguments:
             found.append((line_of(match.start()), "local-day"))
+        elif _UTC_ZONE_JS.search(arguments):
+            found.append((line_of(match.start()), "utc-day"))
     return sorted(set(found))
 
 
@@ -385,10 +490,8 @@ def check(tests_dir: Path, allowlist: Path, root: Path) -> list[str]:
     return errors
 
 
-def check_production(root: Path, allowlist: Path) -> list[str]:
+def check_production(root: Path) -> list[str]:
     """Error messages for production code that takes a day from UTC or the local clock."""
-    allowed = load_allowlist(allowlist)
-    seen: set[str] = set()
     errors: list[str] = []
     sources = [
         (path, production_python_violations)
@@ -400,11 +503,14 @@ def check_production(root: Path, allowlist: Path) -> list[str]:
     ]
     for path, scan in sources:
         rel = path.relative_to(root).as_posix()
-        for line, kind in scan(path.read_text(encoding="utf-8")):
-            key = f"{rel}::{kind}"
-            seen.add(key)
-            if key in allowed:
-                continue
+        source = path.read_text(encoding="utf-8")
+        found = set(scan(source))
+        allowed = {
+            (line, kind)
+            for line, text in enumerate(source.split("\n"), 1)
+            for kind in _ALLOWED_LINE.findall(text)
+        }
+        for line, kind in sorted(found - allowed):
             why = (
                 "takes a day from the UTC clock"
                 if kind == "utc-day"
@@ -415,16 +521,17 @@ def check_production(root: Path, allowlist: Path) -> list[str]:
                 f"(Asia/Taipei, UTC+8), so convert to Taipei first or give the "
                 f"formatter timeZone: Asia/Taipei ({STANDARDS} rule 9)"
             )
-    for key in sorted(allowed - seen):
-        errors.append(
-            f"{allowlist.name}: stale entry {key} matches no violation; delete the line"
-        )
+        for line, kind in sorted(allowed - found):
+            errors.append(
+                f"{rel}:{line}: stale rule9-allow: {kind} matches no violation "
+                f"on this line; delete the comment"
+            )
     return errors
 
 
 def main() -> int:
     errors = check(ROOT / "tests", ALLOWLIST, ROOT)
-    errors += check_production(ROOT, PRODUCTION_ALLOWLIST)
+    errors += check_production(ROOT)
     for error in errors:
         print(error, file=sys.stderr)
     if errors:

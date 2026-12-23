@@ -18,7 +18,7 @@ import re
 import subprocess
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -1044,6 +1044,30 @@ def test_the_picker_shows_the_stored_read_with_its_time(organizer):
     expect(label).to_be_visible()
     doctor_label = organizer.page.get_by_text("醫師 / 診間", exact=True)
     assert organizer.box(label)["bottom"] <= organizer.box(doctor_label)["top"]
+
+
+def test_a_stored_read_and_its_time_stay_shown_after_a_new_read_fails(organizer):
+    organizer.open("ended")
+    midnight = datetime.combine(taipei_day(), datetime.min.time(), TAIPEI)
+    earlier = midnight - timedelta(hours=8)
+    target = {
+        "hospital": "synthetic",
+        "department_code": "SYN",
+        "since": midnight.isoformat(),
+        "for": "picker",
+    }
+    # The first ask needs a read; after its step the service has only the
+    # stored one.
+    organizer.answer_the_picker(
+        {"schedule_read": target},
+        {**PUBLISHED_DAY, "schedule_read_at": earlier.isoformat()},
+    )
+    _choose_a_department_and_day(organizer)
+
+    expect(organizer.field("clinic_code").locator("option")).to_have_count(3)
+    label = f"門診表更新於 {earlier.month}/{earlier.day} 16:00"
+    expect(organizer.page.get_by_text(label, exact=True)).to_be_visible()
+    assert organizer.count_sent("POST", "/schedule-read") == 1
 
 
 def test_the_picker_says_it_is_reading_while_it_waits(organizer):

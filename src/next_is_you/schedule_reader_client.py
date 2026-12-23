@@ -195,8 +195,16 @@ class ReaderWorkerSchedule:
         fresh = await self._picker_answer(
             query, now, after_read, wire.picker_oldest(now)
         )
-        if not after_read or (
-            fresh is not None and not _read_failed(fresh, query, now)
+        # The visit day's list is the live light table, which no stored read
+        # stands in for, and asking again would ask the hospital again. A
+        # refusal is not replaced: the source said no, and reading stops.
+        if (
+            not after_read
+            or query.visit_date == now.astimezone(TAIPEI).date()
+            or (
+                fresh is not None
+                and (isinstance(fresh.roster, SourceRefused) or fresh.roster.available)
+            )
         ):
             return fresh
         stored = await self._picker_answer(query, now, False, None)
@@ -252,17 +260,6 @@ class ReaderWorkerSchedule:
             )
         except Exception:
             return None
-
-
-def _read_failed(read: wire.PickerRead, query: RosterQuery, now: datetime) -> bool:
-    """Whether the roster is missing for want of the schedule read just driven.
-
-    A refusal is not: the source said no, and reading stops. The visit day's
-    roster is the live light table, which a stored read cannot stand in for.
-    """
-    if isinstance(read.roster, SourceRefused) or read.roster.available:
-        return False
-    return query.visit_date != now.astimezone(TAIPEI).date()
 
 
 class ReaderWorkerReaders:

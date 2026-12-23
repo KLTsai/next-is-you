@@ -344,3 +344,18 @@ async def test_an_answer_from_no_stored_read_carries_no_read_time(day):
 
     assert not roster["available"]
     assert "schedule_read_at" not in roster
+
+
+@pytest.mark.asyncio
+async def test_a_visit_day_read_the_page_gave_up_on_asks_the_hospital_nothing():
+    """The visit day's list is the live light table: an older schedule read must
+    not bring a light table request into the gate's answer (#344)."""
+    harness = await SteppedStartHarness.with_draft()
+    await read_to_the_end(harness)
+    harness.clock.now = datetime(2026, 11, 26, 9, 0, tzinfo=TAIPEI)
+    requests = len(harness.source.requests)
+
+    roster = await load(harness, "unfinished", CAPTURE_DAY + timedelta(days=1))
+
+    assert roster == {"available": False, "reason": "no_observation", "clinics": []}
+    assert len(harness.source.requests) == requests

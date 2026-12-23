@@ -529,7 +529,7 @@ class OrganizerPage:
         # The catalog code a failing route answers with; none means a bare `{}`.
         self._failing_codes: dict[tuple[str, str], str] = {}
         self._held: dict[tuple[str, str], list] = {}
-        self._published_day: dict | None = None
+        self._picker_answers: list[dict] = []
         self._typed_entry = False
         # Each repaint jumps this clock a minute (POLL_JUMP_MS). From the real
         # time, a run just before Taipei midnight would turn the day a test
@@ -600,11 +600,16 @@ class OrganizerPage:
                         else json.dumps({"error": {"code": code}}),
                     )
                 return
-        if self._published_day and path.endswith("/clinics"):
+        answers = self._picker_answers
+        if answers and path.endswith("/clinics"):
+            answer = answers.pop(0) if len(answers) > 1 else answers[0]
             route.fulfill(
-                status=200,
-                content_type="application/json",
-                body=json.dumps(self._published_day),
+                status=200, content_type="application/json", body=json.dumps(answer)
+            )
+            return
+        if answers and path.endswith("/schedule-read"):
+            route.fulfill(
+                status=200, content_type="application/json", body='{"read": "done"}'
             )
             return
         if (method, path) == ("GET", "/api/organizer/hospitals") and self._typed_entry:
@@ -672,13 +677,14 @@ class OrganizerPage:
     def publish_the_day(self, *, incomplete: bool = False) -> None:
         """Answer the clinic picker with `PUBLISHED_DAY`; `incomplete` says a
         clinic of the day did not read."""
-        self._published_day = (
+        self.answer_the_picker(
             {**PUBLISHED_DAY, "incomplete": True} if incomplete else PUBLISHED_DAY
         )
 
-    def answer_the_picker(self, answer: dict) -> None:
-        """Answer the clinic picker with `answer`, with either backend."""
-        self._published_day = answer
+    def answer_the_picker(self, *answers: dict) -> None:
+        """Answer the clinic picker with each of `answers` in turn, then the
+        last one, with either backend. A step of a read it asks for is done."""
+        self._picker_answers = list(answers)
 
     # Pages and repaints
 

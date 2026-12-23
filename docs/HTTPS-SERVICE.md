@@ -73,8 +73,8 @@ D1 and DO operations fail when their Free quotas are exhausted; these are
 availability limits, not permission to upgrade. Account quotas include other
 applications. The Cron runs every 5 minutes (288 invocations/day) and only restores
 a missing alarm on the named gate ([ADR 0005](adr/0005-scheduler-tick-runs-from-a-durable-object-alarm.md)).
-The alarm runs the tick: every minute while a visit is running, every 5 minutes
-otherwise. While production is not live, a tick returns before hospital access or LINE sends,
+The alarm runs the tick: every minute while a visit is running or an ended one still owes
+its final message ([end reasons](END-REASONS.md)), every 5 minutes otherwise. While production is not live, a tick returns before hospital access or LINE sends,
 but data cleanup still runs on every tick (Issue #117), so each one reads
 and may write D1. The [daily budget](#daily-budget-issue-192) below adds these up.
 Do not store patient data in this bootstrap. Full live workload/retention measurement belongs to acceptance criterion 6 of #22.

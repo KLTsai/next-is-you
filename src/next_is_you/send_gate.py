@@ -108,8 +108,12 @@ _LAST_TICK_KEY = "last_tick_at"
 _OWN_WRITE_DIGEST_READS = 3
 
 
-class _SendRecordMismatch(Exception):
-    """A guarded write that must not go ahead on a send record changed outside."""
+class _Refused(Exception):
+    """Leaves the send-record guard without its closing save, carrying the answer."""
+
+    def __init__(self, answer: str | None) -> None:
+        super().__init__(answer)
+        self.answer = answer
 
 
 class SystemSendGate(_DurableObjectBase):
@@ -260,13 +264,12 @@ class SystemSendGate(_DurableObjectBase):
         return catalog_code(answer)
 
     async def _stop_visit(self, visit_id: str, timestamp: datetime) -> str | None:
-        async with self._stop_transition_lock:
-            event_id = await self.ctx.storage.get("inflight_event_id")
-            repository = self._repository()
-            if event_id and await repository.event_is_in_flight_for_visit(
-                str(event_id), visit_id
-            ):
-                try:
+        try:
+            async with self._stop_transition_lock:
+                event_id = await self.ctx.storage.get("inflight_event_id")
+                if event_id and await self._repository().event_is_in_flight_for_visit(
+                    str(event_id), visit_id
+                ):
                     async with self._send_record_write(
                         timestamp, during_send=True, refuse_on_mismatch=True
                     ) as repository:
@@ -275,16 +278,16 @@ class SystemSendGate(_DurableObjectBase):
                             visit_id
                         ):
                             return "stopping"
-                except _SendRecordMismatch:
-                    return RefusalCode.SCHEDULER_HELD
 
-        async with self._send_record_write(timestamp) as repository:
-            visit = await repository.get_visit(visit_id)
-            if visit is None:
-                return None
-            if not can_stop(visit["state"]):
-                return RequestError.VISIT_ACTION_NOT_ALLOWED
-            return await repository.lifecycle.stop(visit_id, timestamp)
+            async with self._send_record_write(timestamp) as repository:
+                visit = await repository.get_visit(visit_id)
+                if visit is None:
+                    raise _Refused(None)
+                if not can_stop(visit["state"]):
+                    raise _Refused(RequestError.VISIT_ACTION_NOT_ALLOWED)
+                return await repository.lifecycle.stop(visit_id, timestamp)
+        except _Refused as refused:
+            return refused.answer
 
     async def update_draft(
         self,
@@ -721,8 +724,7 @@ class SystemSendGate(_DurableObjectBase):
 
     async def hold_for_reconciliation(self) -> bool:
         async with self._send_record_write(
-            datetime.now(timezone.utc),
-            then_interrupt=SendInterruptionReason.MANUAL_HOLD,
+            then_interrupt=SendInterruptionReason.MANUAL_HOLD
         ):
             pass
         return True
@@ -798,7 +800,7 @@ class SystemSendGate(_DurableObjectBase):
     @asynccontextmanager
     async def _send_record_write(
         self,
-        timestamp: datetime,
+        timestamp: datetime | None = None,
         *,
         during_send: bool = False,
         refuse_on_mismatch: bool = False,
@@ -808,9 +810,11 @@ class SystemSendGate(_DurableObjectBase):
 
         Under the gate lock it checks the send record, which starts an
         interruption on a mismatch, recovers in-flight sends, yields the
-        repository to write through and saves the send record. The write goes
-        ahead on a mismatch unless `refuse_on_mismatch` raises instead.
-        `then_interrupt` interrupts sending before the lock is released.
+        repository to write through and saves the send record. A body that raises
+        skips that save. The write goes ahead on a mismatch unless
+        `refuse_on_mismatch` refuses with `scheduler_held`. `then_interrupt`
+        interrupts sending before the lock is released. Without a `timestamp`
+        the time is taken once the lock is held.
 
         `during_send` is for a write made while the tick holds the gate lock for
         a LINE request: the caller holds `_stop_transition_lock`, the send in
@@ -819,7 +823,8 @@ class SystemSendGate(_DurableObjectBase):
         """
         async with nullcontext() if during_send else self._lock:
             if not await self._check_ledger() and refuse_on_mismatch:
-                raise _SendRecordMismatch
+                raise _Refused(RefusalCode.SCHEDULER_HELD)
+            timestamp = timestamp or datetime.now(timezone.utc)
             repository = self._step_repository()
             if not during_send:
                 await repository.recover_in_flight_events(timestamp)

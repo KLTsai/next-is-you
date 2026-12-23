@@ -75,7 +75,7 @@ def test_a_stop_on_a_visit_whose_state_changed_reads_the_state_changed_text(
         # A failure reads as one: the warning style and an alert, not the green
         # success banner.
         warning = page.get_by_role("alert").filter(has_text=VISIT_ACTION_NOT_ALLOWED)
-        expect(warning).to_have_class("message message-warning outcome")
+        expect(warning).to_have_class("message message-warning")
         expect(page.locator("p.message[role=status]")).to_have_count(0)
         # The page reloaded the list, so the card shows the state it now has.
         expect(card.locator(".state")).to_contain_text("草稿")

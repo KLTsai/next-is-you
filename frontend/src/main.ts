@@ -71,6 +71,7 @@ const pendingStops = new Set<string>();
 const pendingStarts = new Set<string>();
 // Pending Starts that are waiting for the clinic schedule read (#368).
 const readingClinicSchedules = new Set<string>();
+const REMOVING_RECIPIENT = "正在移除通知對象…";
 const STARTED_MESSAGE = "服務已回覆啟動成功。";
 const startFailures = new Map<string, { text: string; code: string }>();
 // A refused Start whose draft card left the list with the reload (the visit was
@@ -274,7 +275,6 @@ function hasUnsavedFormChanges(): boolean {
 
 function blockNavigationWithUnsavedChanges(): boolean {
   if (!hasUnsavedFormChanges()) return false;
-  clearActionOutcome();
   message = "目前設定尚未儲存。請先儲存或取消修正，再開啟其他追蹤。";
   renderDashboard();
   return true;
@@ -739,9 +739,13 @@ function renderDashboard(preserveCurrentForm = true): void {
   }
   const { drafts, reminders, reminderCount } = projectDashboardVisits(visits);
   const fieldFocus = captureFieldFocus();
+  // One box for both, so that neither covers the other where they stick.
+  const outcomes = [
+    actionError ? `<p class="message message-warning" role="alert">${escapeHtml(actionError)}</p>` : "",
+    message ? `<p class="message" role="status">${escapeHtml(message)}</p>` : "",
+  ].join("");
   app.innerHTML = `<div class="dashboard-top"><h1>叫號追蹤</h1><div class="dashboard-actions"><button class="secondary-button refresh-button" id="refresh" type="button" ${loading ? "disabled" : ""}>重新整理</button><button class="secondary-button sign-out-button" id="sign-out" type="button" ${signingOut ? "disabled" : ""}>${signingOut ? "登出中…" : "登出"}</button></div></div>
-    ${actionError ? `<p class="message message-warning outcome" role="alert">${escapeHtml(actionError)}</p>` : ""}
-    ${message ? `<p class="message outcome" role="status">${escapeHtml(message)}</p>` : ""}
+    ${outcomes ? `<div class="outcomes">${outcomes}</div>` : ""}
     ${refreshWarning ? `<p class="message message-warning" role="status">${escapeHtml(refreshWarning)}</p>` : ""}
     ${membersPanel()}
     ${formMarkup()}
@@ -1079,13 +1083,12 @@ function bindActions(): void {
     if (!(form instanceof HTMLFormElement)) return;
     if (!form.reportValidity()) return;
     if (!validateForm(form)) {
-      clearActionOutcome();
+      message = "";
       renderDashboard();
       return;
     }
     const input = readForm(form);
     if (!input) {
-      clearActionOutcome();
       message = "請輸入完整診次資料並選擇至少一位通知對象。";
       renderDashboard();
       return;
@@ -1217,14 +1220,14 @@ function bindActions(): void {
     if (pendingRecipientRemovals.has(removalKey)) return;
     pendingRecipientRemovals.add(removalKey);
     clearActionOutcome();
-    message = "正在移除通知對象…";
+    message = REMOVING_RECIPIENT;
     renderDashboard();
     try {
       await removeVisitRecipient(visitId, recipientId);
       message = "已移除通知對象。";
     } catch (error) {
-      // The pending text ends with the action, whatever it ended in.
-      message = "";
+      // The pending text ends with the action; another action's outcome stays.
+      if (message === REMOVING_RECIPIENT) message = "";
       reportFailure(error);
     } finally {
       pendingRecipientRemovals.delete(removalKey);

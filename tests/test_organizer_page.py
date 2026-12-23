@@ -519,6 +519,11 @@ def expect_outcome_in_view(organizer, text: str) -> None:
     expect(organizer.page.get_by_text(text)).to_be_in_viewport(ratio=1)
 
 
+def expect_start_check_texts_gone(organizer) -> None:
+    for pending in ("正在確認門診表…", "正在檢查可信院方觀察…", "重新檢查中…"):
+        expect(organizer.page.get_by_text(pending)).to_have_count(0)
+
+
 def test_the_outcome_of_saving_a_new_draft_is_in_view(organizer):
     organizer.open("ended")
     organizer.fill_visit_form(next(SAVED_NUMBERS))
@@ -554,8 +559,7 @@ def test_the_outcome_of_starting_a_visit_is_in_view(organizer):
 
     expect(organizer.state(draft)).to_have_text("追蹤中")
     expect_outcome_in_view(organizer, "服務已回覆啟動成功。")
-    for pending in ("正在確認門診表…", "正在檢查可信院方觀察…", "重新檢查中…"):
-        expect(organizer.page.get_by_text(pending)).to_have_count(0)
+    expect_start_check_texts_gone(organizer)
 
 
 def test_the_reason_a_start_was_refused_is_in_view(organizer):
@@ -566,8 +570,7 @@ def test_the_reason_a_start_was_refused_is_in_view(organizer):
 
     expect(organizer.start_button(draft)).to_have_text("重新檢查並開始")
     expect_outcome_in_view(organizer, UNREADABLE_SOURCE_TEXT)
-    for pending in ("正在確認門診表…", "正在檢查可信院方觀察…", "重新檢查中…"):
-        expect(organizer.page.get_by_text(pending)).to_have_count(0)
+    expect_start_check_texts_gone(organizer)
 
     # Started after all: the rehearsal keeps any draft a test leaves behind.
     organizer.backend.set_source_readable(True)
@@ -608,7 +611,9 @@ def test_a_running_visit_is_named_with_the_agreed_words_through_its_stop(organiz
 
     organizer.press(stop)
     expect(organizer.state(visit)).to_have_text("已停止")
-    expect(organizer.page.locator("#app > .message")).to_have_text(STOPPED_TEXT)
+    expect(organizer.page.locator("#app > .outcomes > .message")).to_have_text(
+        STOPPED_TEXT
+    )
     expect(organizer.card(visit).get_by_role("status")).to_have_text(STOPPED_TEXT)
 
 
@@ -634,7 +639,9 @@ def test_stop_on_a_visit_the_day_already_ended_names_the_day_over(organizer):
     organizer.press(organizer.stop_button(visit))
 
     expect(organizer.state(visit)).to_have_text("已結束")
-    expect(organizer.page.locator("#app > .message")).to_have_text("看診日期已過")
+    expect(organizer.page.locator("#app > .outcomes > .message")).to_have_text(
+        "看診日期已過"
+    )
     expect(organizer.card(visit).get_by_role("status")).to_have_text("看診日期已過")
 
 
@@ -849,7 +856,7 @@ def test_a_failed_save_says_so_and_the_next_save_works(organizer):
         # A failure is an alert in the warning style, not the success banner.
         alert = organizer.page.get_by_role("alert")
         expect(alert).to_have_text(REQUEST_FAILED_TEXT)
-        expect(alert).to_have_class("message message-warning outcome")
+        expect(alert).to_have_class("message message-warning")
         assert organizer.entered() == entered
 
     organizer.press(organizer.button("建立草稿"))

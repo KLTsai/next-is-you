@@ -196,7 +196,10 @@ class FakeBackend:
             return 404, {"error": {"code": "visit_not_found"}}
         action = match[2]
         if method == "PATCH":
-            body.pop("recipient_ids")
+            visit["recipients"] = [
+                {"id": item, "display_name": "Synthetic recipient"}
+                for item in body.pop("recipient_ids")
+            ]
             visit.update(body)
             return 200, {"id": visit["id"], "state": visit["state"]}
         if action == "correction":

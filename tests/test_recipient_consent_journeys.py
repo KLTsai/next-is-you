@@ -22,7 +22,7 @@ pytestmark = pytest.mark.usefixtures("built_ui")
 
 NOT_ON_THE_LIST = "這個 LINE 帳號不在通知名單上，請聯絡服務負責人。"
 PAGE_EXPIRED = "頁面已過期，請重新載入。"
-SESSION_EXPIRED = "登入已過期，請重新登入。"
+SESSION_EXPIRED = "登入已過期。請聯絡設定者重新發送邀請連結。"
 INVITATION_EXPIRED = "這個邀請連結已經失效，請聯絡設定者重新發送邀請連結。"
 ALREADY_JOINED = "這個帳號已經加入過，或目前無法完成確認。可以關閉這個頁面了。"
 TRY_AGAIN = "目前無法完成加入，請稍後再試一次。"
@@ -99,7 +99,7 @@ def answered(status: int, body: str) -> Callable[[Journey, Page], None]:
         pytest.param(lapsed_session, SESSION_EXPIRED, id="session-expired"),
     ],
 )
-def test_a_refusal_with_a_code_reads_that_codes_text(
+def test_a_refusal_with_a_code_reads_the_text_for_that_code(
     arrange: Callable[[Journey, Page], None], text: str
 ) -> None:
     refused_opt_in(arrange, text)

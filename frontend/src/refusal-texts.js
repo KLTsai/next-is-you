@@ -100,11 +100,11 @@ export const REFUSAL_TEXTS = Object.freeze({
     action: "pick_again",
   },
   not_captain: {
-    text: "只有服務負責人可以暫停或恢復發送 LINE 通知。",
+    text: "只有服務負責人可以執行這項操作。",
     action: "contact_captain",
   },
   captain_not_configured: {
-    text: "尚未設定服務負責人，目前沒有人可以暫停或恢復發送 LINE 通知。",
+    text: "尚未設定服務負責人，目前沒有人可以執行這項操作。",
     action: "contact_captain",
   },
   service_unavailable: { text: "目前無法使用提醒服務。", action: "retry_later" },
@@ -118,6 +118,14 @@ export const REFUSAL_TEXTS = Object.freeze({
   // Invented wording (#429); #241 shows it when resuming sending fails.
   send_resume_refused: {
     text: "還不能恢復發送，暫停的原因仍然存在。",
+    action: "retry_later",
+  },
+  pre_live_read_unavailable: {
+    text: "這個環境不能執行上線前試讀。",
+    action: "reload",
+  },
+  pre_live_read_running: {
+    text: "上一次試讀還沒結束，請稍後再試。",
     action: "retry_later",
   },
   another_visit_running: {
@@ -232,4 +240,15 @@ export function startRefusalMessage({ code, ...facts }) {
 export const END_REASON_TEXTS = Object.freeze({
   organizer_stopped: "已停止追蹤，不會再發新的 LINE 通知。",
   day_over: "看診日期已過",
+});
+
+// How the captain's pre-live read went, keyed by the backend's
+// `PreLiveReadOutcome` (#426); the same test fails on drift.
+export const PRE_LIVE_OUTCOME_TEXTS = Object.freeze({
+  running: "讀取中，最多 60 秒。",
+  read: "已讀到詳細頁。",
+  no_detail_link: "今天所選診次的名單沒有可讀的詳細頁。",
+  failed: "讀取失敗。",
+  refused: "院方拒絕讀取，今天不再讀同一科別與診次。",
+  timed_out: "超過 60 秒，已停止讀取。",
 });

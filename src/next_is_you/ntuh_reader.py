@@ -72,6 +72,7 @@ from next_is_you.ntuh_detail import (
 from next_is_you.page_markers import page_status
 from next_is_you.ntuh_clinic_schedule import ClinicSchedule
 from next_is_you.read_verdict import FRESH_MAX_AGE
+from next_is_you.refusal_catalog import PreLiveReadOutcome
 from next_is_you.storage import TAIPEI
 
 # Both hosts serve the same application; this one is what the owner opens and
@@ -151,6 +152,8 @@ _VOID_ELEMENTS = frozenset(
 _TOKEN_FIELD = "__RequestVerificationToken"
 _TRANSIENT_STATUSES = {408, 429}
 _DENIED_STATUSES = {401, 403, 451}
+# A list read's status when the source turned the reader away.
+_REFUSED_PAGES = ("access_denied", "challenge", "denied")
 
 # A doctor-tag whose status marker is one of these means the clinic will not
 # run on that day. Other markers (`額滿`, `已逾當日掛號時間`, `代診不續掛`,
@@ -519,6 +522,32 @@ class NtuhProgressReader:
         self, scope: ClinicScope, now: datetime
     ) -> QueueObservation | ReadSkipped | ReadFailed | SourceRefused:
         return await self._read(scope, now, for_start=True)
+
+    async def read_first_linked_detail(
+        self, department_code: str, session: ClinicSession
+    ) -> PreLiveReadOutcome | SourceRefused:
+        """The pre-live read's three pages, the way a running visit's read asks (#426).
+
+        The selector page, the session's list, then the detail page of the first
+        card that links to one. It belongs to no visit, so it reads and keeps no
+        reader state and no clinic.
+        """
+        status, rows = await self._session_rows(department_code, session)
+        if status in _REFUSED_PAGES:
+            return SourceRefused()
+        if status != "ok":
+            return PreLiveReadOutcome.FAILED
+        row = next((row for row in rows if row.service_id), None)
+        if row is None:
+            return PreLiveReadOutcome.NO_DETAIL_LINK
+        detail = await self._read_detail_page(
+            row.service_id, ClinicKey(row.room, row.doctor, row.clinic_type)
+        )
+        if detail.get("blocked"):
+            return SourceRefused()
+        if "failure" in detail:
+            return PreLiveReadOutcome.FAILED
+        return PreLiveReadOutcome.READ
 
     async def list_clinics(
         self, query: RosterQuery, now: datetime

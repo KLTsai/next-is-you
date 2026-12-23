@@ -92,6 +92,15 @@ export function stepScheduleRead(target, options = {}) {
   return request("/api/organizer/schedule-read", { ...options, method: "POST", body: target });
 }
 
+export function getSchedulerStatus(options = {}) {
+  return request("/api/organizer/scheduler/status", options);
+}
+
+// The captain's one read of a real detail page (#426); answers when the read ends.
+export function startPreLiveRead(choice, options = {}) {
+  return request("/api/organizer/pre-live-read", { ...options, method: "POST", body: choice });
+}
+
 export function stopVisit(id, options = {}) {
   return request(`/api/organizer/visits/${encodeURIComponent(id)}/stop`, { ...options, method: "POST" });
 }

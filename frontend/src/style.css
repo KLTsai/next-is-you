@@ -93,6 +93,7 @@ h3 { margin-bottom: 0; font-size: 1.05rem; }
 .outcomes { position: sticky; top: 8px; z-index: 1; display: grid; gap: 8px; }
 .outcomes > .message { margin: 0; box-shadow: 0 4px 14px rgb(23 49 35 / 16%); }
 .panel-heading + .message { margin: 12px 0 0; }
+.pre-live-panel .message { margin: 16px 0 0; }
 .action-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .primary-button, .secondary-button, .stop-button { min-height: 48px; border-radius: 10px; padding: 0 16px; font-weight: 750; cursor: pointer; }
 .primary-button { border: 0; color: white; background: var(--green); }

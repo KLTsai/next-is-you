@@ -122,7 +122,7 @@ export class OrganizerApiError extends Error {
 }
 
 export function listRecipients(options?: object): Promise<{ recipients: Recipient[] }>;
-export function listVisits(options?: object): Promise<{ visits: OrganizerVisit[]; sending_interrupted: boolean; paused_services?: string[] }>;
+export function listVisits(options?: object): Promise<{ visits: OrganizerVisit[]; sending_interrupted: boolean; is_captain?: boolean; paused_services?: string[] }>;
 export function listHospitals(options?: object): Promise<{ hospitals: HospitalCatalogEntry[] }>;
 // Without a stored read of the day the answer is only `schedule_read`: the page to step (#371).
 export function listClinics(hospital: string, department: string, date: string, options?: object): Promise<ClinicRoster & { schedule_read?: ScheduleReadTarget }>;
@@ -139,3 +139,15 @@ export function removeVisitRecipient(visitId: string, recipientId: string, optio
 export function createInvitation(memberLabel: string, options?: object): Promise<{ invitation_url: string; expires_at: string }>;
 export function withdrawMember(recipientId: string, options?: object): Promise<null>;
 export function signOut(options?: object): Promise<null>;
+
+export interface PreLiveReadChoice { department_code: string; session: "morning" | "afternoon" | "evening" }
+export interface PreLiveReadRecord extends PreLiveReadChoice { outcome: string; started_at: string }
+export interface PreLiveRead {
+  // False once the environment is live, or where no real hospital may be read.
+  available: boolean;
+  departments: SupportedDepartment[];
+  sessions: PreLiveReadChoice["session"][];
+  last: PreLiveReadRecord | null;
+}
+export function getSchedulerStatus(options?: object): Promise<{ pre_live_read?: PreLiveRead }>;
+export function startPreLiveRead(choice: PreLiveReadChoice, options?: object): Promise<PreLiveReadRecord>;

@@ -24,6 +24,7 @@ from next_is_you.refusal_catalog import (
     ATTENTION_REASONS,
     CONFIRMED_MISMATCHES,
     END_REASONS,
+    PreLiveReadOutcome,
     START_REFUSAL_CODES,
     SOURCE_READ_REASONS,
 )
@@ -346,3 +347,20 @@ def test_the_catalog_check_fails_when_a_code_is_in_two_kinds():
 
 def test_service_unreachable_is_the_one_frontend_only_code():
     assert frontend_only_codes() == {"service_unreachable"}
+
+
+def test_every_pre_live_read_outcome_has_a_frontend_text_and_no_text_is_extra():
+    node = shutil.which("node")
+    assert node, "node is required to read the frontend text map"
+    script = (
+        "import { PRE_LIVE_OUTCOME_TEXTS } from './frontend/src/refusal-texts.js';"
+        "console.log(JSON.stringify(Object.keys(PRE_LIVE_OUTCOME_TEXTS)));"
+    )
+    result = subprocess.run(
+        [node, "--input-type=module", "-e", script],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert set(json.loads(result.stdout)) == {o.value for o in PreLiveReadOutcome}

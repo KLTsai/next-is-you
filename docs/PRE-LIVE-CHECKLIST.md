@@ -68,6 +68,9 @@ the switch itself and the checks right after it (split from #129, 2026-12-08).
   at or below 10 ms under `wrangler tail`. #242 owns this gate and measures it.
   Last measured 5 to 9 ms (#162, #170), before PR #333 made a list read that finds
   a card also read its detail page (up to 3 requests). Evidence label deployed.
+  The detail page read is started from the captain's 上線前試讀 section of the
+  organizer page (#426); filter `wrangler tail` or Workers Logs for
+  `niy_pre_live_read` to find its invocation.
 - [ ] #179: a refusal stops the whole hospital, and Start and the picker follow it.
 - [x] #181: scheduled reads begin one hour before the session's published start.
   Evidence: PR #194, fixture/mock (#181).

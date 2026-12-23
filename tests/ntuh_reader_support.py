@@ -254,11 +254,15 @@ class TwoPageSource:
     """A source whose session list and detail page are set independently.
 
     `listed` and `detail` may be a page, a `FetchedPage` or an exception to raise;
-    `delay` makes every request take that long.
+    `delay` makes every request take that long; `hold` keeps every request
+    waiting until it is set.
     """
 
-    def __init__(self, listed, detail, *, delay: float = 0) -> None:
+    def __init__(
+        self, listed, detail, *, delay: float = 0, hold: asyncio.Event | None = None
+    ) -> None:
         self.listed, self.detail, self.delay = listed, detail, delay
+        self.hold = hold
         self.requests: list[PageRequest] = []
 
     @property
@@ -273,6 +277,8 @@ class TwoPageSource:
         self.requests.append(request)
         if self.delay:
             await asyncio.sleep(self.delay)
+        if self.hold is not None:
+            await self.hold.wait()
         if request.url.startswith(DETAIL_PATH):
             return _page(self.detail)
         if request.method == "POST":

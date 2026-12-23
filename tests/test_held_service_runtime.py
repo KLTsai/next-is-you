@@ -142,6 +142,15 @@ def test_held_native_configuration_and_recovery_hold_persist_across_restart(
             "hospital_reader_available": False,
             "line_unavailable_reason": "not_live",
             "captain_unavailable_reason": None,
+            "pre_live_read": {
+                "available": True,
+                "departments": [
+                    {"code": "OPH", "display_name": "眼科"},
+                    {"code": "MED", "display_name": "內科"},
+                ],
+                "sessions": ["morning", "afternoon", "evening"],
+                "last": None,
+            },
         }
         # Invitation persistence exercises real local D1 without inventing
         # consent or using any production synthetic control endpoint.

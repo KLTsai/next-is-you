@@ -8,7 +8,8 @@ it, and nothing else reads or writes its storage.
 Its storage is the send gate's Durable Object storage, the only adapter. How a
 send enters an interruption stays ADR 0007's guarded write, and the digest save
 after the gate's own writes stays in the gated store; neither is a transition
-here. The pre-live read (#242) joins this module.
+here. It also says whether the pre-live read, the one exception to "not live
+reads no hospital", may run (#426).
 
 The module also owns the reading stop: a hospital source that refused a read is
 left alone for the rest of that Taipei day. A reader reports the refusal as a
@@ -102,13 +103,18 @@ class ReadEntry(StrEnum):
     CLINIC_PICKER = "clinic_picker"
     START_SCHEDULE = "start_schedule"
     DAILY_RECHECK = "daily_recheck"
+    PRE_LIVE_DETAIL = "pre_live_detail"
 
 
 # Today's answer (#179 widens it): a reading stop holds back the progress reads
-# only. The schedule reads (picker, Start's schedule check, the daily recheck)
-# still go ahead.
+# only, the pre-live read of a progress page among them. The schedule reads
+# (picker, Start's schedule check, the daily recheck) still go ahead.
 _HELD_BY_READING_STOP = frozenset(
-    (ReadEntry.SCHEDULED_PROGRESS, ReadEntry.START_PROGRESS)
+    (
+        ReadEntry.SCHEDULED_PROGRESS,
+        ReadEntry.START_PROGRESS,
+        ReadEntry.PRE_LIVE_DETAIL,
+    )
 )
 
 
@@ -187,6 +193,17 @@ class PausedService:
     @property
     def local_test(self) -> bool:
         return local_test_mode(self._env)
+
+    @property
+    def may_pre_live_read(self) -> bool:
+        """Whether the captain may start a pre-live read here (#426).
+
+        Only before the environment is live. A local rehearsal runs one only
+        when it was asked to use the real reader, as for every other read.
+        """
+        if self.local_test:
+            return str(env_field(self._env, "NTUH_READER_ENABLED", "")) == "1"
+        return not self.live
 
     async def send_interruption(self) -> SendInterruption | None:
         """The interruption in force, or None. Not being live is not one."""
@@ -279,24 +296,18 @@ class PausedService:
         read: Callable[[], Awaitable[_Read]],
     ) -> _Read | SourceRefused:
         """Run a progress read unless a stop holds it, and record a refusal it reports."""
-        source = ReadSource.of(scope)
-        if await self.reading_stop(entry, source, scope.visit_date) is not None:
-            return SourceRefused()
-        result = await read()
-        if isinstance(result, SourceRefused):
-            await self.stop_reading(
-                source, scope.visit_date, ReadingStopReason.ACCESS_DENIED
-            )
-        return result
+        return await self.read_source(
+            entry, ReadSource.of(scope), scope.visit_date, read
+        )
 
-    async def read_schedule(
+    async def read_source(
         self,
         entry: ReadEntry,
         source: ReadSource,
         day: date,
         read: Callable[[], Awaitable[_Read]],
     ) -> _Read | SourceRefused:
-        """Run a schedule read unless a stop holds it, and record a refusal it reports."""
+        """Run a read of a source unless a stop holds it, and record a refusal it reports."""
         if await self.reading_stop(entry, source, day) is not None:
             return SourceRefused()
         result = await read()

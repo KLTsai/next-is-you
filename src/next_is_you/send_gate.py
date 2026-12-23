@@ -72,6 +72,7 @@ from next_is_you.refusal_catalog import (
 from next_is_you.read_verdict import judge_read, judged_read
 from next_is_you.request_errors import RequestError, catalog_code
 from next_is_you.reminder_decision import after_start_read, decide_reminders
+from next_is_you.pre_live_read import PreLiveRead
 from next_is_you import schedule_wire as wire
 from next_is_you.schedule_check import PickerAnswer, ScheduleCheck
 from next_is_you.schedule_reader_client import (
@@ -113,6 +114,7 @@ class SystemSendGate(_DurableObjectBase):
         super().__init__(ctx, env)
         self._lock = asyncio.Lock()
         self._stop_transition_lock = asyncio.Lock()
+        self._pre_live_read = PreLiveRead(ctx.storage, env)
         self._test_request_started = asyncio.Event()
         self._test_request_release = asyncio.Event()
 
@@ -763,6 +765,18 @@ class SystemSendGate(_DurableObjectBase):
         # not an interruption.
         return await self._paused().send_interruption() is not None
 
+    async def pre_live_read(
+        self, department_code: str, session: str, now: str | None = None
+    ) -> dict[str, Any]:
+        """The captain's pre-live read (`pre_live_read.py`); it takes no gate lock."""
+        return await self._pre_live_read.start(
+            department_code,
+            session,
+            now=_datetime(now),
+            fetch=self.ntuh_fetcher,
+            seconds=self.pre_live_read_seconds,
+        )
+
     async def scheduler_status(self) -> dict[str, Any]:
         paused = self._paused()
         interruption = await paused.send_interruption()
@@ -783,6 +797,7 @@ class SystemSendGate(_DurableObjectBase):
             and self._hospital_reader() is not None,
             # Why LINE messages cannot be sent, or None when they can.
             "line_unavailable_reason": unavailable,
+            "pre_live_read": await self._pre_live_read.status(),
         }
 
     async def _delete_expired_drafts(self, now: datetime) -> LifecycleCounts:
@@ -989,6 +1004,8 @@ class SystemSendGate(_DurableObjectBase):
     # The system edges. Fixtures replace them on an instance; the defaults reach
     # the real hospital and LINE (None sends through the Workers fetch API).
     ntuh_fetcher = WorkersFetcher()
+    # The time box of a pre-live read (#426); a fixture shortens it.
+    pre_live_read_seconds: float = 60
     line_transport: LinePushTransport | None = None
     line_bot_info: LineBotInfoClient = WorkersLineBotInfoClient()
     # A fixture that reads through its own reader sets this; None builds the

@@ -3,6 +3,7 @@ import {
   OrganizerApiError,
   createInvitation,
   createVisit,
+  getSchedulerStatus,
   getVisitCorrection,
   listClinics,
   listHospitals,
@@ -10,6 +11,7 @@ import {
   listVisits,
   removeVisitRecipient,
   signOut,
+  startPreLiveRead,
   startVisit,
   stepScheduleRead,
   stopVisit,
@@ -21,6 +23,8 @@ import type {
   Hospital,
   HospitalCatalogEntry,
   OrganizerVisit,
+  PreLiveRead,
+  PreLiveReadChoice,
   Recipient,
   VisitInput,
 } from "./organizer-api.js";
@@ -36,7 +40,7 @@ import {
   TO_BE_CHOSEN_HINT,
   unpublishedDayNotice,
 } from "./schedule-window.js";
-import { REFUSAL_TEXTS, SESSION_NAMES as sessionNames, startRefusalMessage as scheduleStartRefusalMessage, visitErrorMessage } from "./refusal-texts.js";
+import { PRE_LIVE_OUTCOME_TEXTS, REFUSAL_TEXTS, SESSION_NAMES as sessionNames, startRefusalMessage as scheduleStartRefusalMessage, visitErrorMessage } from "./refusal-texts.js";
 import { endsSession, errorText, pickerFailure } from "./organizer-errors.js";
 import { withScheduleRead } from "./schedule-read.js";
 
@@ -93,6 +97,10 @@ let signingOut = false;
 let actionError = "";
 let copyFeedback = "";
 const pendingMemberWithdrawals = new Set<string>();
+// The captain's pre-live read (#426); null for every other organizer.
+let preLive: PreLiveRead | null = null;
+let preLivePending = false;
+const preLiveChoice: PreLiveReadChoice = { department_code: "", session: "morning" };
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] || char);
@@ -188,6 +196,7 @@ function showLoginScreen(reason: string): void {
   actionError = "";
   recipients = [];
   visits = [];
+  preLive = null;
 }
 
 function startFailureText(error: unknown, item: OrganizerVisit): string {
@@ -614,6 +623,57 @@ function membersPanel(): string {
   </section>`;
 }
 
+// The captain's own section: one read of one real detail page, only before the
+// environment is live (#426).
+function preLivePanel(): string {
+  if (!preLive?.available) return "";
+  const { departments, sessions, last } = preLive;
+  if (!preLiveChoice.department_code) preLiveChoice.department_code = departments[0]?.code ?? "";
+  const option = (value: string, label: string, selected: string) =>
+    `<option value="${escapeHtml(value)}" ${value === selected ? "selected" : ""}>${escapeHtml(label)}</option>`;
+  const departmentOptions = departments
+    .map((department) => option(department.code, department.display_name, preLiveChoice.department_code))
+    .join("");
+  const sessionOptions = sessions.map((session) => option(session, sessionNames[session], preLiveChoice.session)).join("");
+  const running = preLivePending || last?.outcome === "running";
+  let result = "";
+  if (preLivePending) {
+    result = `<p class="message message-warning" role="status">${PRE_LIVE_OUTCOME_TEXTS.running}</p>`;
+  } else if (last) {
+    const department = departments.find((item) => item.code === last.department_code)?.display_name ?? last.department_code;
+    // Green once the page was read, amber while running or when it was not.
+    const tone = last.outcome === "read" ? "" : " message-warning";
+    result = `<p class="message${tone}" role="status">上次試讀：${escapeHtml(department)}・${sessionNames[last.session]}（${escapeHtml(formatCheckedAt(last.started_at))}）<br>${PRE_LIVE_OUTCOME_TEXTS[last.outcome] ?? ""}</p>`;
+  }
+  return `<section class="panel pre-live-panel" aria-labelledby="pre-live-heading">
+    <div class="panel-heading"><div><p class="eyebrow">服務負責人</p><h2 id="pre-live-heading">上線前試讀</h2></div></div>
+    <p class="intro">開通前讀一次臺大的一頁看診進度，用來量測系統負擔。不會發 LINE 通知，也不會建立追蹤。</p>
+    <div class="form-grid"><div class="field"><label for="pre-live-department">試讀科別</label><select id="pre-live-department">${departmentOptions}</select></div><div class="field"><label for="pre-live-session">試讀診次</label><select id="pre-live-session">${sessionOptions}</select></div></div>
+    <div class="action-row"><button class="primary-button" id="pre-live-start" type="button" ${running ? "disabled" : ""}>${running ? "讀取中…" : "開始試讀"}</button></div>
+    ${result}
+  </section>`;
+}
+
+async function refreshPreLive(): Promise<void> {
+  // Without an answer the section stays as it was.
+  preLive = await getSchedulerStatus().then((status) => status.pre_live_read ?? null, () => preLive);
+}
+
+const PRE_LIVE_RECHECK_MS = 3000;
+let preLiveRecheck: number | null = null;
+
+// A read still running that this page is not waiting for, such as after a
+// reload: ask until it ends.
+function followRunningPreLiveRead(): void {
+  if (preLiveRecheck !== null || preLivePending || preLive?.last?.outcome !== "running") return;
+  preLiveRecheck = window.setTimeout(async () => {
+    preLiveRecheck = null;
+    if (!authorized) return;
+    await refreshPreLive();
+    repaintInBackground();
+  }, PRE_LIVE_RECHECK_MS);
+}
+
 type FieldFocus = { selector: string; start: number | null; end: number | null };
 
 // The dashboard repaints wholesale (polling, fetches, button actions), which
@@ -679,7 +739,7 @@ document.addEventListener("focusout", endComposition);
 function serverState(): string {
   return JSON.stringify([
     authorized, loading, localTestMode, message, refreshWarning,
-    recipients, visits, sendingInterrupted, pausedServices, hospitals,
+    recipients, visits, sendingInterrupted, pausedServices, hospitals, preLive,
   ]);
 }
 
@@ -753,9 +813,11 @@ function renderDashboard(preserveCurrentForm = true): void {
     ${membersPanel()}
     ${formMarkup()}
     <section class="visits saved-drafts" aria-labelledby="drafts-heading"><div class="section-heading"><div><p class="eyebrow">草稿設定</p><h2 id="drafts-heading">已儲存草稿 <span class="draft-count">${drafts.length}</span></h2></div><button class="secondary-button drafts-toggle" type="button" data-drafts-toggle aria-expanded="${!draftsCollapsed}" aria-controls="saved-drafts-list">${draftsCollapsed ? "展開草稿" : "收合草稿"}</button></div>${departedStartFailure ? `<p class="inline-state inline-error departed-start-failure" role="alert">${escapeHtml(departedStartFailure.visit)}<br>${escapeHtml(departedStartFailure.text)}</p>` : ""}<div id="saved-drafts-list" class="draft-list" ${draftsCollapsed ? "hidden" : ""}>${drafts.length ? drafts.map(visitCard).join("") : `<div class="empty-state"><h3>尚無已儲存草稿</h3><p>建立草稿後，會顯示在這裡。</p></div>`}</div></section>
-    <section class="visits" aria-labelledby="visits-heading"><div class="section-heading"><div><p class="eyebrow">狀態與控制</p><h2 id="visits-heading">叫號追蹤清單 <span class="draft-count">${reminderCount}</span></h2></div></div>${reminders.length ? reminders.map(visitCard).join("") : `<div class="empty-state"><h3>目前沒有進行中的叫號追蹤</h3><p>開始追蹤後會顯示在這裡。</p></div>`}</section>`;
+    <section class="visits" aria-labelledby="visits-heading"><div class="section-heading"><div><p class="eyebrow">狀態與控制</p><h2 id="visits-heading">叫號追蹤清單 <span class="draft-count">${reminderCount}</span></h2></div></div>${reminders.length ? reminders.map(visitCard).join("") : `<div class="empty-state"><h3>目前沒有進行中的叫號追蹤</h3><p>開始追蹤後會顯示在這裡。</p></div>`}</section>
+    ${preLivePanel()}`;
   bindActions();
   restoreFieldFocus(fieldFocus);
+  followRunningPreLiveRead();
 }
 
 // What the poller needs to know about the latest answer.
@@ -859,6 +921,9 @@ async function loadDashboard(preserveSaveConfirmation = false): Promise<void> {
     ]);
     recipients = recipientRoster.recipients;
     takeVisits(projection);
+    // Only the captain has the section.
+    if (projection.is_captain) await refreshPreLive();
+    else preLive = null;
     hospitals = catalog.hospitals;
     authorized = true;
     refreshWarning = "";
@@ -956,6 +1021,31 @@ function showDepartedStartFailure(item: OrganizerVisit): void {
 }
 
 function bindActions(): void {
+  const preLiveDepartment = document.querySelector<HTMLSelectElement>("#pre-live-department");
+  preLiveDepartment?.addEventListener("change", () => {
+    preLiveChoice.department_code = preLiveDepartment.value;
+  });
+  const preLiveSession = document.querySelector<HTMLSelectElement>("#pre-live-session");
+  preLiveSession?.addEventListener("change", () => {
+    preLiveChoice.session = preLiveSession.value as PreLiveReadChoice["session"];
+  });
+  document.querySelector<HTMLButtonElement>("#pre-live-start")?.addEventListener("click", async () => {
+    if (preLivePending) return;
+    preLivePending = true;
+    clearActionOutcome();
+    renderDashboard();
+    try {
+      const last = await startPreLiveRead({ ...preLiveChoice });
+      // Shown even when the status request below gets no answer.
+      if (preLive) preLive = { ...preLive, last };
+    } catch (error) {
+      reportFailure(error);
+    } finally {
+      preLivePending = false;
+      // The status says how it went, also when the answer was lost on the way.
+      await loadDashboard();
+    }
+  });
   document.querySelector<HTMLInputElement>("#member-label")?.addEventListener("input", (event) => {
     memberLabelDraft = (event.target as HTMLInputElement).value;
   });

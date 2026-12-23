@@ -19,8 +19,9 @@ function csrfFromCookie(): string {
 }
 
 // The refusals that are about the caller's own account or page, not the
-// invitation: each reads its catalog text. Any other answer reads by status.
-const CODES_WITH_OWN_TEXT = new Set(["not_an_active_recipient", "page_expired", "session_expired"]);
+// invitation: each reads its catalog text. `errorTextFor` words `session_expired`
+// itself, and any other answer by its status.
+const CODES_WITH_OWN_TEXT = new Set(["not_an_active_recipient", "page_expired"]);
 
 async function codeOf(response: Response): Promise<string> {
   try {
@@ -33,6 +34,9 @@ async function codeOf(response: Response): Promise<string> {
 }
 
 function errorTextFor(status: number, code: string): string {
+  // This page cannot sign a recipient in again, so it does not use the catalog's
+  // text: only a new invitation gets a lapsed sign-in back here (#481).
+  if (code === "session_expired") return "登入已過期。請聯絡設定者重新發送邀請連結。";
   if (CODES_WITH_OWN_TEXT.has(code)) return visitErrorMessage(code);
   if (status === 409) return "這個帳號已經加入過，或目前無法完成確認。可以關閉這個頁面了。";
   if (status === 401 || status === 403) return "這個邀請連結已經失效，請聯絡設定者重新發送邀請連結。";

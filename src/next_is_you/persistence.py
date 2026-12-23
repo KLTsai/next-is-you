@@ -542,7 +542,7 @@ class VisitRepository:
                 Statement(
                     """SELECT consecutive_unusable_reads, previous_own_status,
                         checked_in_shown, number_seen, clinic_called,
-                        listed_absent_reads
+                        listed_absent_reads, latest_observed_at
                     FROM visits WHERE id = ?""",
                     (visit_id,),
                 ),
@@ -569,6 +569,9 @@ class VisitRepository:
                 (str(row["recipient_id"]), str(row["event_kind"]), str(row["outcome"]))
                 for row in reminder_rows
             ),
+            None
+            if memory_rows[0]["latest_observed_at"] is None
+            else datetime.fromisoformat(str(memory_rows[0]["latest_observed_at"])),
         )
 
     async def owed_final_events(self) -> list[str]:

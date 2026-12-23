@@ -42,6 +42,11 @@ class Clock:
         monkeypatch.setattr(send_gate_module, "datetime", FakeDatetime)
 
 
+def epoch_ms(when: str) -> int:
+    """An alarm's time as the Durable Object storage holds it."""
+    return int(datetime.fromisoformat(when.replace("Z", "+00:00")).timestamp() * 1000)
+
+
 class LocalDurableStorage:
     def __init__(self, state: dict[str, Any] | None = None) -> None:
         self.values = state if state is not None else {}

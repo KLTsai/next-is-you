@@ -299,6 +299,10 @@ class FakeBackend:
     def set_source_readable(self, readable: bool) -> None:
         self.source_readable = readable
 
+    def take_number_off_the_list(self, visit_id: str) -> None:
+        visit = self._find(visit_id)
+        visit["state"], visit["end_reason"] = "ended", "number_left_list"
+
     def show_highest_called(self, visit_id: str, number: int) -> None:
         """The visit has read a page whose highest called is `number`."""
         self._find(visit_id)["observation"]["highest_called"] = number
@@ -461,6 +465,21 @@ class RehearsalBackend:
             hour=4, tzinfo=timezone.utc
         )
         self.control("tick", now=visit_day_noon.isoformat())
+
+    def take_number_off_the_list(self, visit_id: str) -> None:
+        """Scheduled reads list patient 85, then twice leave the number out."""
+        noon = datetime.fromisoformat(visit_day()).replace(hour=4, tzinfo=timezone.utc)
+        for minute, listed in enumerate((85, 84, 84)):
+            self.control(
+                "observation",
+                current_number=70,
+                trustworthy=True,
+                progress={
+                    "called_in_session": True,
+                    "numbers": [[listed, "checked_in", None]],
+                },
+            )
+            self.control("tick", now=(noon + timedelta(minutes=minute)).isoformat())
 
     def hold_stop(self) -> None:
         """Put a fake LINE send in flight for the running visit: Stop has to wait."""

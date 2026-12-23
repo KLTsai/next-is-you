@@ -18,6 +18,7 @@ from enum import StrEnum
 
 from next_is_you.recipient_lifecycle import may_receive
 from next_is_you.refusal_catalog import EndReason
+from next_is_you.reminder_decision import LEFT_LIST, LEFT_LIST_NOT_CHECKED_IN
 from next_is_you.storage import TAIPEI, SqlStore, Statement, iso_utc
 
 DRAFT = "draft"
@@ -34,7 +35,7 @@ NUMBER_LEFT_LIST = EndReason.NUMBER_LEFT_LIST.value
 
 # The final messages of an ended visit, (g) and (h): the end does not cancel them,
 # and they are retried until the visit day's cutoff (#169).
-FINAL_MESSAGE_KINDS = ("left_list", "left_list_not_checked_in")
+FINAL_MESSAGE_KINDS = (LEFT_LIST, LEFT_LIST_NOT_CHECKED_IN)
 _FINAL_KINDS = "(" + ", ".join(f"'{kind}'" for kind in FINAL_MESSAGE_KINDS) + ")"
 
 # The one cancel cause that is neither an end reason nor a confirmed mismatch: a
@@ -101,9 +102,9 @@ def may_still_send(event: str, visit: str) -> str:
 
 
 # SQL: a final message still owed, by any visit.
-OWED_FINAL_MESSAGE = f"""SELECT over.id FROM outbound_events AS owed
-    JOIN visits AS over ON over.id = owed.visit_id
-    WHERE over.state = '{ENDED}' AND owed.event_kind IN {_FINAL_KINDS}
+OWED_FINAL_MESSAGE = f"""SELECT ended_visit.id FROM outbound_events AS owed
+    JOIN visits AS ended_visit ON ended_visit.id = owed.visit_id
+    WHERE ended_visit.state = '{ENDED}' AND owed.event_kind IN {_FINAL_KINDS}
     AND owed.outcome IN ('pending', 'in_flight', 'unknown')"""
 
 

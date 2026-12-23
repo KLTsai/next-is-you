@@ -15,6 +15,7 @@ from next_is_you.send_gate import SystemSendGate
 from next_is_you.visit_lifecycle import RecipientRemoval
 from visit_states import send_in_flight, sendable_event_id, store_reminder
 from send_gate_support import (
+    epoch_ms,
     LocalContext,
     LocalDurableStorage,
     RecordingLine,
@@ -1054,10 +1055,6 @@ async def test_a_changed_own_status_is_a_ledger_mismatch() -> None:
 
     assert held["held"] is True
     assert held["reason"] == "d1_ledger_mismatch"
-
-
-def epoch_ms(when: str) -> int:
-    return int(datetime.fromisoformat(when.replace("Z", "+00:00")).timestamp() * 1000)
 
 
 @pytest.mark.asyncio

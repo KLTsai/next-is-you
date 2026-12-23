@@ -14,6 +14,7 @@ Notices to an organizer are not reminders: they do not count toward the cap.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Callable, Iterable, Mapping, Sequence
 
 from next_is_you.domain import ClinicScope, NumberState, QueueObservation
@@ -21,6 +22,8 @@ from next_is_you.read_verdict import JudgedRead, reads_current_number
 from next_is_you.refusal_catalog import SourceReadReason
 
 UNAVAILABLE = "unavailable"
+# The final messages of a number that left the list (#136 g and h).
+LEFT_LIST, LEFT_LIST_NOT_CHECKED_IN = "left_list", "left_list_not_checked_in"
 # The reminder kinds of #136, in its letter order (a) to (h). Each is stored at most
 # once per recipient and visit; `passed` also covers "being seen while not checked in".
 REMINDER_KINDS = (
@@ -30,8 +33,8 @@ REMINDER_KINDS = (
     "getting_close",
     "almost_turn",
     "check_in_order",
-    "left_list",
-    "left_list_not_checked_in",
+    LEFT_LIST,
+    LEFT_LIST_NOT_CHECKED_IN,
 )
 # Organizer notices are stored beside the reminders but are not reminders: they
 # never count toward the cap (#152 writes them).
@@ -42,9 +45,8 @@ ORGANIZER_NOTICE_KINDS = ("first_notice", "final_notice", "recovery_notice")
 REMINDER_CAP = 8
 UNAVAILABLE_FAILURE_THRESHOLD = 3
 # Reads in a row without a listed patient number before it has left the list, which
-# ends the visit (#169), and the final message (#136 g and h).
+# ends the visit (#169).
 LEFT_LIST_READS = 2
-LEFT_LIST, LEFT_LIST_NOT_CHECKED_IN = "left_list", "left_list_not_checked_in"
 # The checked-in reminders (#136 c, d, e), least to most urgent. A read owes the
 # kinds whose condition holds and that are not stored yet; only the most urgent is
 # sent and the others are stored as skipped.
@@ -195,6 +197,8 @@ class ReminderState:
 
     memory: ReminderMemory
     stored: StoredReminders
+    # When the page of the latest stored read was fetched, None before any.
+    observed_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -392,7 +396,7 @@ def decide_reminders(
     Reminders and the unavailable message together stop at ``REMINDER_CAP``
     per recipient.
 
-    A listed number that ``LEFT_LIST_READS`` reads in a row no longer list ends
+    A listed number that ``LEFT_LIST_READS`` fetches in a row no longer list ends
     the visit (`ends_visit`). Only reads of this session count, the usable ones
     and the skipped ones whose page shows the clinic calling, never an unobserved
     situation: a page frozen from an earlier session lists other patients. A
@@ -406,7 +410,12 @@ def decide_reminders(
         else None
     )
     next_memory = next_memory_after(state.memory, own_page, patient_number)
-    if own_page is not None and _is_of_this_session(read, own_page, expected_scope):
+    # A fetch the reader hands out again is the same read, not a second one.
+    if (
+        own_page is not None
+        and _is_of_this_session(read, own_page, expected_scope)
+        and datetime.fromisoformat(own_page.observed_at) != state.observed_at
+    ):
         absent = _listed_absent_reads(
             state.memory.listed_absent_reads, own_page, patient_number
         )

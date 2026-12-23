@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from next_is_you.domain import NumberState, NumberStatus, QueueObservation, ReadSkipped
-from send_gate_support import accept_database_edits
+from send_gate_support import accept_database_edits, epoch_ms
 from tick_read_support import START, ScriptedReader, minute, running_visit
 
 pytestmark = pytest.mark.asyncio
@@ -61,8 +61,8 @@ async def ticks(gate, count: int, first: int = 1) -> None:
 
 
 async def messages(gate) -> list[tuple[str, str, str]]:
-    snapshot = await gate.test_snapshot()
     """Every message but those skipped for a more urgent one."""
+    snapshot = await gate.test_snapshot()
     return [
         (event["recipient_id"], event["event_kind"], event["outcome"])
         for event in snapshot["events"]
@@ -77,6 +77,12 @@ async def texts(gate, kind: str) -> list[str]:
         for event in snapshot["events"]
         if event["event_kind"] == kind
     ]
+
+
+async def cancel_cause(gate, kind: str) -> str | None:
+    snapshot = await gate.test_snapshot()
+    [event] = [e for e in snapshot["events"] if e["event_kind"] == kind]
+    return event["cancel_cause"]
 
 
 async def ending(repository) -> tuple[str, str | None]:
@@ -212,10 +218,7 @@ async def test_ending_cancels_every_other_unsettled_reminder_with_the_end_reason
         ("r1", "almost_turn", "cancelled"),
         ("r1", "left_list", "accepted"),
     ]
-    row = gate.env["DB"].connection.execute(
-        "SELECT cancel_cause FROM outbound_events WHERE event_kind = 'almost_turn'"
-    )
-    assert row.fetchone()[0] == "number_left_list"
+    assert await cancel_cause(gate, "almost_turn") == "number_left_list"
 
 
 async def test_the_final_message_is_retried_with_its_key_after_the_visit_ended() -> (
@@ -228,7 +231,7 @@ async def test_the_final_message_is_retried_with_its_key_after_the_visit_ended()
     await gate.set_test_line_mode("unknown")
     await ticks(gate, 1, first=3)
     assert await ending(repository) == ENDED
-    assert gate.ctx.storage.alarm == _epoch_ms(minute(4))
+    assert gate.ctx.storage.alarm == epoch_ms(minute(4))
 
     await ticks(gate, 1, first=4)
     await gate.set_test_line_mode("accepted")
@@ -259,10 +262,7 @@ async def test_an_owed_final_message_is_given_up_at_the_cutoff() -> None:
     assert [m for m in await messages(gate) if m[1] == "left_list"] == [
         ("r1", "left_list", "cancelled")
     ]
-    row = gate.env["DB"].connection.execute(
-        "SELECT cancel_cause FROM outbound_events WHERE event_kind = 'left_list'"
-    )
-    assert row.fetchone()[0] == "day_over"
+    assert await cancel_cause(gate, "left_list") == "day_over"
 
 
 async def test_the_visit_is_not_deleted_while_its_final_message_is_unsettled() -> None:
@@ -280,5 +280,14 @@ async def test_the_visit_is_not_deleted_while_its_final_message_is_unsettled() -
     assert await repository.get_visit("v1") is not None
 
 
-def _epoch_ms(when: str) -> int:
-    return int(datetime.fromisoformat(when.replace("Z", "+00:00")).timestamp() * 1000)
+async def test_one_fetch_handed_out_twice_is_one_read() -> None:
+    def same_fetch(scope, now):
+        return read(None)(scope, START + timedelta(minutes=2))
+
+    gate, repository = await running_visit(
+        ScriptedReader(read("checked_in"), same_fetch, same_fetch)
+    )
+
+    await ticks(gate, 3)
+
+    assert await ending(repository) == RUNNING

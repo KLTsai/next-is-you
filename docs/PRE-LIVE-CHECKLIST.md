@@ -12,10 +12,24 @@ Each environment's live state is `vars.NIY_LIVE` in its own committed config,
 until that environment's gates below pass. No dashboard variable or secret
 decides it, and every deploy writes the committed value.
 
+Before the environment's restore rehearsal, and so before it is live, the
+captain alert needs three things; it is the only message an environment that is
+not live sends (#240):
+
+- the `LINE_CHANNEL_ACCESS_TOKEN` secret of the environment's own Official
+  Account ([SECRETS.md](SECRETS.md));
+- `"LINE_BOT_BASIC_ID"` in the environment's config, the bot basic ID of that
+  account (LINE Developers console, Messaging API tab, for example `@123abcde`),
+  merged through its own pull request and deployed;
+- the captain has added that Official Account as a friend (organizer sign-in
+  offers this since #257).
+
+If the alert does not go out, `captain_alert_failure` on the status endpoint
+says why.
+
 1. Open a pull request that sets `"NIY_LIVE": "true"` in that environment's
-   config and adds `"LINE_BOT_BASIC_ID"`, the bot basic ID of the environment's
-   own Official Account (LINE Developers console, Messaging API tab, for example
-   `@123abcde`). A test refuses a live config without it. Open it only once no
+   config, which already holds `"LINE_BOT_BASIC_ID"` (above). A test refuses a
+   live config without it. Open it only once no
    CI or Promote run created before #237 merged can still be re-run (GitHub
    allows re-runs for 30 days after a run first ran), or the captain confirms
    none will be re-run.
@@ -142,7 +156,8 @@ the switch itself and the checks right after it (split from #129, 2026-12-08).
 - [ ] **Restore rehearsal on Staging, part 1** (#399), evidence label deployed.
   It starts from a send gate that already holds state and a manual interruption,
   as production's has since 2026-10-27:
-  1. an interruption alert reaches the captain;
+  1. an interruption alert reaches the captain (token, `LINE_BOT_BASIC_ID` and
+     friendship set first, [above](#how-an-environment-is-made-live));
   2. the captain resumes sending.
 
   Steps 3 to 7 run right after the switch (below): while Staging is not live,

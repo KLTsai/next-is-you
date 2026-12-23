@@ -865,6 +865,71 @@ def test_a_failed_save_says_so_and_the_next_save_works(organizer):
     organizer.expect_never_reloaded()
 
 
+def fail_a_save(organizer) -> None:
+    with organizer.failing("POST", "/api/organizer/visits"):
+        organizer.press(organizer.button("建立草稿"))
+        expect(organizer.page.get_by_text(REQUEST_FAILED_TEXT)).to_be_visible()
+
+
+def test_a_refused_correction_replaces_the_failure_of_the_last_save(organizer):
+    [draft] = organizer.open("draft")
+    organizer.press(organizer.button("展開草稿"))
+    organizer.enter_everything()
+    fail_a_save(organizer)
+
+    organizer.press(
+        organizer.card(draft).get_by_role("button", name="修正草稿", exact=True)
+    )
+    expect_outcome_in_view(
+        organizer, "目前設定尚未儲存。請先儲存或取消修正，再開啟其他追蹤。"
+    )
+    expect(organizer.page.get_by_text(REQUEST_FAILED_TEXT)).to_have_count(0)
+
+    # Started after all: the rehearsal keeps any draft a test leaves behind.
+    organizer.press(organizer.start_button(draft))
+    expect(organizer.state(draft)).to_have_text("追蹤中")
+
+
+def test_a_save_the_form_refuses_takes_away_the_failure_of_the_last_save(organizer):
+    organizer.open("ended")
+    organizer.enter_everything()
+    failure = organizer.page.get_by_text(REQUEST_FAILED_TEXT)
+    save = organizer.button("建立草稿")
+
+    # The browser itself refuses an empty number.
+    fail_a_save(organizer)
+    organizer.field("patient_number").fill("")
+    organizer.press(save)
+    expect(failure).to_have_count(0)
+    expect(organizer.field("patient_number")).to_be_focused()
+
+    organizer.field("patient_number").fill("88")
+    fail_a_save(organizer)
+    organizer.field("recipient_ids").uncheck()
+    organizer.press(save)
+    expect_outcome_in_view(organizer, "請輸入完整診次資料並選擇至少一位通知對象。")
+    expect(failure).to_have_count(0)
+
+    organizer.field("recipient_ids").check()
+    fail_a_save(organizer)
+    organizer.field("date").fill(lapsing_day())
+    organizer.press(save)
+    expect(organizer.page.locator("#visit-form").get_by_role("alert")).to_have_text(
+        PAST_DATE_TEXT
+    )
+    expect(failure).to_have_count(0)
+
+
+def test_an_invitation_takes_away_the_failure_of_the_last_save(organizer):
+    organizer.open("ended")
+    organizer.enter_everything()
+    fail_a_save(organizer)
+
+    organizer.press(organizer.button("邀請家人"))
+    expect(organizer.page.get_by_label("邀請連結（限一次使用）")).to_be_visible()
+    expect(organizer.page.get_by_text(REQUEST_FAILED_TEXT)).to_have_count(0)
+
+
 UNREACHABLE_TEXT = "連不到叫號追蹤服務，請稍後再試。"
 
 

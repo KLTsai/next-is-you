@@ -275,6 +275,7 @@ function hasUnsavedFormChanges(): boolean {
 
 function blockNavigationWithUnsavedChanges(): boolean {
   if (!hasUnsavedFormChanges()) return false;
+  clearActionOutcome();
   message = "目前設定尚未儲存。請先儲存或取消修正，再開啟其他追蹤。";
   renderDashboard();
   return true;
@@ -955,6 +956,7 @@ function bindActions(): void {
     if (invitationCreating) return;
     const memberLabel = memberLabelDraft.trim();
     invitationCreating = true;
+    clearActionOutcome();
     invitationError = "";
     renderDashboard();
     try {
@@ -970,6 +972,7 @@ function bindActions(): void {
   });
   document.querySelector<HTMLButtonElement>("#copy-invitation")?.addEventListener("click", async () => {
     if (!invitationUrl) return;
+    clearActionOutcome();
     try {
       await navigator.clipboard.writeText(invitationUrl);
       copyFeedback = "已複製";
@@ -1030,6 +1033,7 @@ function bindActions(): void {
     rememberFormValues();
     roster = null;
     rosterKey = "";
+    clearActionOutcome();
     renderDashboard(false);
   });
   document.querySelector<HTMLButtonElement>("#cancel-edit")?.addEventListener("click", () => {
@@ -1080,10 +1084,11 @@ function bindActions(): void {
   document.querySelector<HTMLFormElement>("#visit-form")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
-    if (!(form instanceof HTMLFormElement)) return;
+    if (!(form instanceof HTMLFormElement) || formSaving) return;
+    clearActionOutcome();
+    document.querySelector(".outcomes")?.remove();
     if (!form.reportValidity()) return;
     if (!validateForm(form)) {
-      message = "";
       renderDashboard();
       return;
     }
@@ -1094,9 +1099,7 @@ function bindActions(): void {
       return;
     }
     formErrors = {};
-    if (formSaving) return;
     formSaving = true;
-    clearActionOutcome();
     refreshWarning = "";
     renderDashboard();
     try {

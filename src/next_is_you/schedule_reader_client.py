@@ -194,8 +194,8 @@ class ReaderWorkerSchedule:
         lists the day's clinics (#344), and otherwise the failure does.
         """
         visit_day = query.visit_date == now.astimezone(TAIPEI).date()
+        answer = None
         try:
-            answer = None
             if since is not None:
                 answer = await self._picker_answer(query, now, True, since)
             if answer is None:
@@ -221,7 +221,7 @@ class ReaderWorkerSchedule:
                 return answer
             stored = await self._picker_answer(query, now, False, None)
         except Exception:
-            return None
+            return answer
         if stored is None or isinstance(stored.roster, SourceRefused):
             return answer
         return stored if stored.roster.available else answer
@@ -235,10 +235,11 @@ class ReaderWorkerSchedule:
     ) -> wire.PickerRead | None:
         """One ask of the reader object, from a complete read no older than `oldest`.
 
-        `None` only when the reader says it holds no such read. The sessions are
-        asked first: they need the schedule, so a day without a read costs the
-        hospital nothing here, and a sessions call that fails raises. A list
-        call that fails after them is an unavailable roster beside the sessions.
+        `None` when the reader holds no such read. The sessions are asked first:
+        they need the schedule, so a day without a read costs the hospital
+        nothing here, and a sessions call that fails raises. A list call that
+        fails after them is an unavailable roster beside the sessions on the
+        visit day and after a drive, and `None` otherwise, so the page asks again.
         """
         stub = self._namespace.getByName(
             reader_name(query.hospital, query.department_code)
@@ -272,6 +273,9 @@ class ReaderWorkerSchedule:
                 wire.decode_roster(timed_roster[1]), sessions, wire.stored_read_at(text)
             )
         except Exception:
+            visit_day = query.visit_date == now.astimezone(TAIPEI).date()
+            if not after_read and not visit_day:
+                return None
             return wire.PickerRead(
                 ClinicRoster(False, (), _NO_OBSERVATION), sessions, None
             )

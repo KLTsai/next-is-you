@@ -16,6 +16,7 @@ from next_is_you import schedule_wire as wire
 from next_is_you.attention_reasons import AttentionReason
 from next_is_you.domain import (
     ClinicMatch,
+    ClinicRoster,
     ClinicSession,
     MatchKind,
     MatchQuery,
@@ -263,6 +264,43 @@ async def test_a_refusal_is_kept_when_the_list_call_after_it_fails() -> None:
 
     assert picked is not None and isinstance(picked.sessions, SourceRefused)
     assert len(reader.sent) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_first_ask_whose_list_fails_has_the_page_ask_again() -> None:
+    sessions = wire.encode_timed(
+        NOW, wire.encode_answer(frozenset((ClinicSession.MORNING,))), NOW
+    )
+    reader = _ScriptedAnswers(sessions, RuntimeError("a deploy in progress"))
+    client = ReaderWorkerSchedule(_Namespace(reader))
+
+    assert await client.picker_read(_roster(), NOW, None) is None
+    assert len(reader.sent) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answered_first", [0, 1], ids=["sessions", "list"])
+async def test_a_failed_ask_for_the_stored_read_keeps_the_reads_own_failure(
+    answered_first,
+) -> None:
+    sessions = wire.encode_timed(NOW, wire.encode_answer(None), None)
+    timed_out = wire.encode_timed(
+        NOW, wire.encode_answer(ClinicRoster(False, (), "timeout")), None
+    )
+    reader = _ScriptedAnswers(
+        sessions,
+        timed_out,
+        *[sessions] * answered_first,
+        RuntimeError("a deploy in progress"),
+    )
+
+    picked = await ReaderWorkerSchedule(_Namespace(reader)).picker_read(
+        _roster(), NOW, NOW
+    )
+
+    assert picked is not None and not isinstance(picked.roster, SourceRefused)
+    assert picked.roster.reason == "timeout"
+    assert reader.answers == []
 
 
 @pytest.mark.asyncio

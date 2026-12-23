@@ -130,7 +130,7 @@ class ScheduleCheck:
             return PickerAnswer(self._no_reader_roster(query), None)
         source = ReadSource(query.hospital, query.department_code, None)
 
-        result = await self._paused.read_schedule(
+        result = await self._paused.read_source(
             ReadEntry.CLINIC_PICKER,
             source,
             _day(now),
@@ -181,7 +181,7 @@ class ScheduleCheck:
         if reader is None:
             return self._no_reader_roster(query)
         source = ReadSource(query.hospital, query.department_code, None)
-        result = await self._paused.read_schedule(
+        result = await self._paused.read_source(
             ReadEntry.DAILY_RECHECK,
             source,
             _day(now),
@@ -221,7 +221,7 @@ class ScheduleCheck:
         if reader is None:
             return ClinicMatch(MatchKind.UNAVAILABLE, reason="no_observation")
         source = ReadSource(query.hospital, query.department_code, query.session)
-        result = await self._paused.read_schedule(
+        result = await self._paused.read_source(
             entry, source, _day(now), lambda: read(reader)
         )
         if isinstance(result, SourceRefused):

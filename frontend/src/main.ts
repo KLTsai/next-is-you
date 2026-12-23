@@ -654,6 +654,26 @@ function preLivePanel(): string {
   </section>`;
 }
 
+async function refreshPreLive(): Promise<void> {
+  // Without an answer the section stays as it was.
+  preLive = await getSchedulerStatus().then((status) => status.pre_live_read ?? null, () => preLive);
+}
+
+const PRE_LIVE_RECHECK_MS = 3000;
+let preLiveRecheck: number | null = null;
+
+// A read still running that this page is not waiting for, such as after a
+// reload: ask until it ends.
+function followRunningPreLiveRead(): void {
+  if (preLiveRecheck !== null || preLivePending || preLive?.last?.outcome !== "running") return;
+  preLiveRecheck = window.setTimeout(async () => {
+    preLiveRecheck = null;
+    if (!authorized) return;
+    await refreshPreLive();
+    repaintInBackground();
+  }, PRE_LIVE_RECHECK_MS);
+}
+
 type FieldFocus = { selector: string; start: number | null; end: number | null };
 
 // The dashboard repaints wholesale (polling, fetches, button actions), which
@@ -797,6 +817,7 @@ function renderDashboard(preserveCurrentForm = true): void {
     ${preLivePanel()}`;
   bindActions();
   restoreFieldFocus(fieldFocus);
+  followRunningPreLiveRead();
 }
 
 // What the poller needs to know about the latest answer.
@@ -900,10 +921,9 @@ async function loadDashboard(preserveSaveConfirmation = false): Promise<void> {
     ]);
     recipients = recipientRoster.recipients;
     takeVisits(projection);
-    // Only the captain has the section; without an answer it stays as it was.
-    preLive = projection.is_captain
-      ? await getSchedulerStatus().then((status) => status.pre_live_read ?? null, () => preLive)
-      : null;
+    // Only the captain has the section.
+    if (projection.is_captain) await refreshPreLive();
+    else preLive = null;
     hospitals = catalog.hospitals;
     authorized = true;
     refreshWarning = "";

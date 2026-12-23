@@ -46,7 +46,7 @@ class PreLiveDetailReader(Protocol):
 
     async def read_first_linked_detail(
         self, department_code: str, session: ClinicSession
-    ) -> PreLiveReadOutcome: ...
+    ) -> PreLiveReadOutcome | SourceRefused: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -286,7 +286,7 @@ class RegistryHospitalReader:
 
     async def read_pre_live_detail(
         self, department_code: str, session: ClinicSession
-    ) -> PreLiveReadOutcome:
+    ) -> PreLiveReadOutcome | SourceRefused:
         """The captain's one detail page read (#426), offered departments or not."""
         hospital, _ = pre_live_read_target()
         reader = self._reader_for(hospital)

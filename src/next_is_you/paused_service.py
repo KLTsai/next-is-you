@@ -107,8 +107,8 @@ class ReadEntry(StrEnum):
 
 
 # Today's answer (#179 widens it): a reading stop holds back the progress reads
-# only, the pre-live read of a progress page among them. The schedule reads (picker, Start's schedule check, the daily recheck)
-# still go ahead.
+# only, the pre-live read of a progress page among them. The schedule reads
+# (picker, Start's schedule check, the daily recheck) still go ahead.
 _HELD_BY_READING_STOP = frozenset(
     (
         ReadEntry.SCHEDULED_PROGRESS,
@@ -300,30 +300,18 @@ class PausedService:
             entry, ReadSource.of(scope), scope.visit_date, read
         )
 
-    async def read_schedule(
-        self,
-        entry: ReadEntry,
-        source: ReadSource,
-        day: date,
-        read: Callable[[], Awaitable[_Read]],
-    ) -> _Read | SourceRefused:
-        """Run a schedule read unless a stop holds it, and record a refusal it reports."""
-        return await self.read_source(entry, source, day, read)
-
     async def read_source(
         self,
         entry: ReadEntry,
         source: ReadSource,
         day: date,
         read: Callable[[], Awaitable[_Read]],
-        *,
-        refused: Any = SourceRefused(),
-    ) -> Any:
-        """The one rule every read runs under; `refused` is how this read says so."""
+    ) -> _Read | SourceRefused:
+        """Run a read of a source unless a stop holds it, and record a refusal it reports."""
         if await self.reading_stop(entry, source, day) is not None:
-            return refused
+            return SourceRefused()
         result = await read()
-        if isinstance(result, SourceRefused) or result == refused:
+        if isinstance(result, SourceRefused):
             await self.stop_reading(source, day, ReadingStopReason.ACCESS_DENIED)
         return result
 

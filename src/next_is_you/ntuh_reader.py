@@ -525,7 +525,7 @@ class NtuhProgressReader:
 
     async def read_first_linked_detail(
         self, department_code: str, session: ClinicSession
-    ) -> PreLiveReadOutcome:
+    ) -> PreLiveReadOutcome | SourceRefused:
         """The pre-live read's three pages, the way a running visit's read asks (#426).
 
         The selector page, the session's list, then the detail page of the first
@@ -534,7 +534,7 @@ class NtuhProgressReader:
         """
         status, rows = await self._session_rows(department_code, session)
         if status in _REFUSED_PAGES:
-            return PreLiveReadOutcome.REFUSED
+            return SourceRefused()
         if status != "ok":
             return PreLiveReadOutcome.FAILED
         row = next((row for row in rows if row.service_id), None)
@@ -544,7 +544,7 @@ class NtuhProgressReader:
             row.service_id, ClinicKey(row.room, row.doctor, row.clinic_type)
         )
         if detail.get("blocked"):
-            return PreLiveReadOutcome.REFUSED
+            return SourceRefused()
         if "failure" in detail:
             return PreLiveReadOutcome.FAILED
         return PreLiveReadOutcome.READ

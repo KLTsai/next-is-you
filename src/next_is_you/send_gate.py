@@ -48,7 +48,6 @@ from next_is_you.hospital_registry import (
     is_after_published_start,
     doctor_of,
     forget_other_days,
-    pre_live_read_target,
     require_registered,
 )
 from next_is_you.local_test_runtime import (
@@ -62,12 +61,10 @@ from next_is_you.paused_service import (
     PausedService,
     reason_text,
     ReadEntry,
-    ReadSource,
     env_field,
     SendInterruptionReason,
 )
 from next_is_you.refusal_catalog import (
-    PreLiveReadOutcome,
     RefusalCode,
     SourceReadReason,
     SourceReadStatus,
@@ -75,6 +72,7 @@ from next_is_you.refusal_catalog import (
 from next_is_you.read_verdict import judge_read, judged_read
 from next_is_you.request_errors import RequestError, catalog_code
 from next_is_you.reminder_decision import after_start_read, decide_reminders
+from next_is_you.pre_live_read import PreLiveRead
 from next_is_you import schedule_wire as wire
 from next_is_you.schedule_check import PickerAnswer, ScheduleCheck
 from next_is_you.schedule_reader_client import (
@@ -103,10 +101,6 @@ except ModuleNotFoundError as error:
 ACTIVE_ALARM_DELAY = timedelta(minutes=1)
 IDLE_ALARM_DELAY = timedelta(minutes=5)
 
-# The captain's last pre-live read, for the status endpoint (#426).
-_PRE_LIVE_READ_KEY = "pre_live_read"
-# On every log line of a pre-live read, to filter its invocation by (#426).
-_PRE_LIVE_READ_MARKER = "niy_pre_live_read"
 # The last tick that ran to its end (#422, #455), for the status endpoint.
 _LAST_TICK_KEY = "last_tick_at"
 # ADR 0007, #272: reads of the digest after a gate write, the first one included.
@@ -120,7 +114,7 @@ class SystemSendGate(_DurableObjectBase):
         super().__init__(ctx, env)
         self._lock = asyncio.Lock()
         self._stop_transition_lock = asyncio.Lock()
-        self._pre_live_reading = False
+        self._pre_live_read = PreLiveRead(ctx.storage, env)
         self._test_request_started = asyncio.Event()
         self._test_request_release = asyncio.Event()
 
@@ -774,100 +768,14 @@ class SystemSendGate(_DurableObjectBase):
     async def pre_live_read(
         self, department_code: str, session: str, now: str | None = None
     ) -> dict[str, Any]:
-        """The captain's one read of one real detail page before going live (#426).
-
-        It takes no gate lock, belongs to no visit and sends nothing. A refused
-        read is recorded as any refused progress read is, and nothing else is
-        kept but how it went. It ends after `pre_live_read_seconds`.
-        """
-        paused = self._paused()
-        if not paused.may_pre_live_read:
-            return {"error": RequestError.PRE_LIVE_READ_UNAVAILABLE.value}
-        hospital, departments = pre_live_read_target()
-        if department_code not in {d.code for d in departments} or session not in {
-            s.value for s in ClinicSession
-        }:
-            return {"error": RequestError.INVALID_REQUEST.value}
-        if self._pre_live_reading:
-            return {"error": RequestError.PRE_LIVE_READ_RUNNING.value}
-        # Before the first await, so a second start cannot pass the check above.
-        self._pre_live_reading = True
-        try:
-            return await self._run_pre_live_read(
-                hospital, department_code, ClinicSession(session), _datetime(now)
-            )
-        finally:
-            self._pre_live_reading = False
-
-    async def _run_pre_live_read(
-        self,
-        hospital: str,
-        department_code: str,
-        session: ClinicSession,
-        started: datetime,
-    ) -> dict[str, Any]:
-        record = {
-            "outcome": PreLiveReadOutcome.RUNNING.value,
-            "department_code": department_code,
-            "session": session.value,
-            "started_at": started.isoformat(),
-        }
-
-        def log(event: str, **fields: str) -> None:
-            line = {
-                "marker": _PRE_LIVE_READ_MARKER,
-                "event": event,
-                "department_code": department_code,
-                "session": session.value,
-            }
-            print(json.dumps({**line, **fields}))
-
-        log("pre_live_read_started")
-        await self.ctx.storage.put(_PRE_LIVE_READ_KEY, json.dumps(record))
-        reader = RegistryHospitalReader(
-            ReaderDeps(storage=self.ctx.storage, fetch=self.ntuh_fetcher)
+        """The captain's pre-live read (`pre_live_read.py`); it takes no gate lock."""
+        return await self._pre_live_read.start(
+            department_code,
+            session,
+            now=_datetime(now),
+            fetch=self.ntuh_fetcher,
+            seconds=self.pre_live_read_seconds,
         )
-        try:
-            answer = await asyncio.wait_for(
-                self._paused().read_source(
-                    ReadEntry.PRE_LIVE_DETAIL,
-                    ReadSource(hospital, department_code, session),
-                    started.astimezone(TAIPEI).date(),
-                    lambda: reader.read_pre_live_detail(department_code, session),
-                    refused=PreLiveReadOutcome.REFUSED,
-                ),
-                self.pre_live_read_seconds,
-            )
-        except TimeoutError:
-            answer = PreLiveReadOutcome.TIMED_OUT
-        except Exception as error:
-            log("pre_live_read_error", error=type(error).__name__)
-            answer = PreLiveReadOutcome.FAILED
-        record["outcome"] = answer.value
-        await self.ctx.storage.put(_PRE_LIVE_READ_KEY, json.dumps(record))
-        log("pre_live_read_ended", outcome=answer.value)
-        return record
-
-    async def _pre_live_read_status(self) -> dict[str, Any]:
-        _, departments = pre_live_read_target()
-        stored = await self.ctx.storage.get(_PRE_LIVE_READ_KEY)
-        last = json.loads(stored) if stored else None
-        if (
-            last is not None
-            and last["outcome"] == PreLiveReadOutcome.RUNNING
-            and not self._pre_live_reading
-        ):
-            # The runtime stopped the object mid-read, for example at its CPU
-            # limit, so no end was written.
-            last["outcome"] = PreLiveReadOutcome.FAILED.value
-        return {
-            "available": self._paused().may_pre_live_read,
-            "departments": [
-                {"code": d.code, "display_name": d.display_name} for d in departments
-            ],
-            "sessions": [session.value for session in ClinicSession],
-            "last": last,
-        }
 
     async def scheduler_status(self) -> dict[str, Any]:
         paused = self._paused()
@@ -889,7 +797,7 @@ class SystemSendGate(_DurableObjectBase):
             and self._hospital_reader() is not None,
             # Why LINE messages cannot be sent, or None when they can.
             "line_unavailable_reason": unavailable,
-            "pre_live_read": await self._pre_live_read_status(),
+            "pre_live_read": await self._pre_live_read.status(),
         }
 
     async def _delete_expired_drafts(self, now: datetime) -> LifecycleCounts:

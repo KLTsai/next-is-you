@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import replace
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -23,10 +22,16 @@ from next_is_you.ntuh_reader import (
     FetchedPage,
     selector_page_url,
 )
+from next_is_you.paused_service import (
+    PausedService,
+    ReadEntry,
+    ReadingStop,
+    ReadSource,
+)
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.send_gate import SystemSendGate
-from ntuh_reader_support import taipei
-from pre_live_read_support import UNLINKED_LIST, Source
+from ntuh_reader_support import TwoPageSource, taipei
+from pre_live_read_support import UNLINKED_LIST, hospital
 from send_gate_support import LocalContext, LocalDurableStorage
 from worker import LineLoginSettings, create_app
 
@@ -41,7 +46,9 @@ ONE_READ = [selector_page_url().split("?")[0], LIGHT_TABLE_URL, DETAIL_PATH]
 
 
 class Site:
-    def __init__(self, source: Source, *, env=None, captain: str = "captain") -> None:
+    def __init__(
+        self, source: TwoPageSource, *, env=None, captain: str = "captain"
+    ) -> None:
         self.source = source
         self.database = LocalD1()
         self.storage = LocalDurableStorage()
@@ -91,6 +98,10 @@ class Site:
 
         await asyncio.wait_for(first_request(), 5)
 
+    @property
+    def urls(self) -> list[str]:
+        return [request.url.split("?")[0] for request in self.source.requests]
+
     async def shown(self) -> dict:
         return (await self.client.get(STATUS)).json()["pre_live_read"]
 
@@ -106,7 +117,7 @@ def outcome_of(outcome: str, department: str = "MED", session: str = "morning"):
 
 @pytest.mark.asyncio
 async def test_an_organizer_who_is_not_the_captain_reads_nothing():
-    site = Site(Source())
+    site = Site(hospital())
     site.sign_in("organizer")
     answer = await site.read()
     assert answer.status_code == 403
@@ -116,7 +127,7 @@ async def test_an_organizer_who_is_not_the_captain_reads_nothing():
 
 @pytest.mark.asyncio
 async def test_without_a_usable_captain_nobody_reads():
-    site = Site(Source(), captain="")
+    site = Site(hospital(), captain="")
     for subject in ("organizer", "captain"):
         site.sign_in(subject)
         answer = await site.read()
@@ -127,7 +138,7 @@ async def test_without_a_usable_captain_nobody_reads():
 
 @pytest.mark.asyncio
 async def test_one_start_reads_the_three_pages_once_and_opens_nothing_else():
-    site = Site(Source())
+    site = Site(hospital())
     before = await site.shown()
     assert before == {
         "available": True,
@@ -144,7 +155,7 @@ async def test_one_start_reads_the_three_pages_once_and_opens_nothing_else():
     assert answer.status_code == 200
     assert answer.json() == outcome_of("read")
     assert (await site.shown())["last"] == outcome_of("read")
-    assert site.source.urls == ONE_READ
+    assert site.urls == ONE_READ
     assert dict(site.source.requests[1].headers)["Referer"] == selector_page_url()
     assert "DeptCode=MED" in (site.source.requests[1].body or "")
 
@@ -155,15 +166,15 @@ async def test_one_start_reads_the_three_pages_once_and_opens_nothing_else():
     )
     assert clinics["available"] is False
     assert await site.gate.may_read_hospital() is False
-    assert site.source.urls == ONE_READ
+    assert site.urls == ONE_READ
 
     await site.read()
-    assert site.source.urls == ONE_READ * 2
+    assert site.urls == ONE_READ * 2
 
 
 @pytest.mark.asyncio
 async def test_the_picker_and_start_still_refuse_internal_medicine():
-    site = Site(Source())
+    site = Site(hospital())
     catalog = (await site.client.get("/api/organizer/hospitals")).json()
     assert catalog["hospitals"][0]["departments"] == [
         {"code": "OPH", "display_name": "眼科"}
@@ -196,7 +207,7 @@ async def test_the_picker_and_start_still_refuse_internal_medicine():
     ],
 )
 async def test_each_outcome_is_answered_and_shown_on_status(pages, outcome):
-    site = Site(Source(**pages))
+    site = Site(hospital(**pages))
     answer = await site.read()
     assert answer.json() == outcome_of(outcome)
     assert (await site.shown())["last"] == outcome_of(outcome)
@@ -205,7 +216,7 @@ async def test_each_outcome_is_answered_and_shown_on_status(pages, outcome):
 @pytest.mark.asyncio
 async def test_a_read_still_going_after_its_time_limit_is_ended_as_timed_out():
     assert SystemSendGate.pre_live_read_seconds == 60
-    site = Site(Source(hang=True))
+    site = Site(hospital(hold=asyncio.Event()))
     site.gate.pre_live_read_seconds = 0.05
     answer = await site.read()
     assert answer.json() == outcome_of("timed_out")
@@ -215,7 +226,7 @@ async def test_a_read_still_going_after_its_time_limit_is_ended_as_timed_out():
 
 @pytest.mark.asyncio
 async def test_a_second_start_while_one_is_running_is_refused():
-    site = Site(Source(hang=True))
+    site = Site(hospital(hold=asyncio.Event()))
     running = asyncio.create_task(site.read())
     await site.requested()
     assert (await site.shown())["last"] == outcome_of("running")
@@ -224,33 +235,37 @@ async def test_a_second_start_while_one_is_running_is_refused():
 
     assert second.status_code == 409
     assert second.json() == {"error": {"code": "pre_live_read_running"}}
-    site.source.release.set()
+    site.source.hold.set()
     assert (await running).json() == outcome_of("read")
-    assert site.source.urls == ONE_READ
+    assert site.urls == ONE_READ
 
 
 @pytest.mark.asyncio
 async def test_a_read_the_runtime_cut_off_is_shown_as_failed():
     """A Worker stopped for its CPU never writes an end; status does not say running."""
-    site = Site(Source(hang=True))
+    site = Site(hospital(hold=asyncio.Event()))
     running = asyncio.create_task(site.read())
     await site.requested()
     # The object that comes back holds the same storage and no running read.
     restarted = SystemSendGate(LocalContext(site.storage), site.gate.env)
     status = await restarted.scheduler_status()
     assert status["pre_live_read"]["last"] == outcome_of("failed")
-    site.source.release.set()
+    site.source.hold.set()
     await running
 
 
 @pytest.mark.asyncio
 async def test_a_refusal_stops_that_source_for_the_day_and_records_nothing_more():
-    site = Site(Source(listed=FetchedPage(403, "")))
+    site = Site(hospital(listed=FetchedPage(403, "")))
     await site.read()
-    assert set(site.storage.values) == {"reading_stops", "pre_live_read"}
-    assert json.loads(site.storage.values["reading_stops"]) == {
-        "ntuh-main|MED|morning|2026-10-22": {"reason": "access_denied"}
-    }
+    paused = PausedService(site.storage, site.gate.env)
+    source = ReadSource("ntuh-main", "MED", ClinicSession.MORNING)
+    stop = await paused.reading_stop(ReadEntry.SCHEDULED_PROGRESS, source, NOW.date())
+    assert stop == ReadingStop("access_denied")
+    assert await paused.send_interruption() is None
+    assert (
+        await paused.reading_stop(ReadEntry.CLINIC_PICKER, source, NOW.date()) is None
+    )
     requested = len(site.source.requests)
 
     # The stop holds this source back, as after any refused read.
@@ -263,7 +278,7 @@ async def test_a_refusal_stops_that_source_for_the_day_and_records_nothing_more(
 
 @pytest.mark.asyncio
 async def test_every_log_line_of_the_read_carries_the_marker(capsys):
-    site = Site(Source(detail=replace(FetchedPage(200, ""), status=403)))
+    site = Site(hospital(detail=FetchedPage(403, "")))
     capsys.readouterr()
     await site.read()
     lines = capsys.readouterr().out.splitlines()
@@ -298,7 +313,7 @@ async def test_every_log_line_of_the_read_carries_the_marker(capsys):
     ],
 )
 async def test_an_environment_that_cannot_run_one_refuses_and_reads_nothing(env):
-    site = Site(Source(), env=env)
+    site = Site(hospital(), env=env)
     answer = await site.read()
     assert answer.status_code == 409
     assert answer.json() == {"error": {"code": "pre_live_read_unavailable"}}
@@ -317,7 +332,7 @@ async def test_an_environment_that_cannot_run_one_refuses_and_reads_nothing(env)
     ],
 )
 async def test_a_department_or_session_outside_the_list_is_invalid(body):
-    site = Site(Source())
+    site = Site(hospital())
     answer = await site.client.post(ROUTE, headers=site.headers, json=body)
     assert answer.status_code == 400
     assert answer.json() == {"error": {"code": "invalid_request"}}

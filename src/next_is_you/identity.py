@@ -95,12 +95,3 @@ class IdentityRepository:
             )
         )
         return str(rows[0]["id"]) if rows else None
-
-    async def recipient_subject(self, recipient_id: str) -> str | None:
-        rows = await self._store.fetch_all(
-            Statement(
-                f"SELECT line_subject FROM recipients WHERE id = ? AND {may_receive()}",
-                (recipient_id,),
-            )
-        )
-        return str(rows[0]["line_subject"]) if rows else None

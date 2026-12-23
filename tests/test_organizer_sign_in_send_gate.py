@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, urlparse
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 
-from line_identity_support import FakeFriendship
+from line_identity_support import SECRET, FakeFriendship, FakeOAuth
 from local_d1 import LocalD1
+from next_is_you.identity import IdentityRepository
 from next_is_you.organizer_recipient import record_organizer_sign_in
+from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from send_gate_support import make_gate, seed, set_checked_in, tick
+from worker import create_app
 
 ORGANIZER = "line-organizer"
 NOW = datetime(2026, 9, 27, 13, 0, tzinfo=timezone.utc)
@@ -85,3 +90,44 @@ async def test_a_failed_gate_call_still_completes_and_logs_without_the_identity(
     assert friend is True
     assert json.loads(out)["reason"] == "record_failed"
     assert ORGANIZER not in out and "transient" not in out
+
+
+@pytest.mark.asyncio
+async def test_the_login_callback_records_the_sign_in_through_the_real_gate() -> None:
+    database, gate = await _gate_with_organizer_recipient("active")
+    database.connection.execute(
+        "UPDATE recipients SET friendship_checked_at = NULL WHERE line_subject = ?",
+        (ORGANIZER,),
+    )
+    assert await gate.hold_for_reconciliation()
+    assert await gate.resume_after_reconciliation(True)
+    store = CloudflareD1Store(database)
+    app = create_app(
+        settings={
+            "line_login_channel_id": "local-channel",
+            "line_login_channel_secret": "local-channel-secret",
+            "line_login_redirect_uri": "https://family.example/auth/line/callback",
+            "session_secret": SECRET,
+            "organizer_subjects": {ORGANIZER},
+        },
+        line_client=FakeOAuth(ORGANIZER),
+        friendship_client=FakeFriendship(True),
+        identity_repository=IdentityRepository(store),
+        visit_repository=VisitRepository(store),
+        send_gate=gate,
+        clock=lambda: int(NOW.timestamp()),
+    )
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="https://family.example"
+    ) as http:
+        start = await http.get("/auth/line")
+        state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
+        callback = await http.get(
+            "/auth/line/callback", params={"code": "local-code", "state": state}
+        )
+    await tick(gate, (NOW + timedelta(minutes=1)).isoformat())
+
+    assert callback.status_code == 303
+    assert _checked_at(database) is not None
+    assert await gate.sending_interrupted() is False

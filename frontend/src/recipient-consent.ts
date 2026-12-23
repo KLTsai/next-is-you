@@ -1,4 +1,5 @@
 import "./style.css";
+import { visitErrorMessage } from "./refusal-texts.js";
 
 const app = document.querySelector<HTMLElement>("#consent-app");
 
@@ -17,7 +18,22 @@ function csrfFromCookie(): string {
   return item ? decodeURIComponent(item.slice("__Host-ny_csrf=".length)) : "";
 }
 
-function errorTextFor(status: number): string {
+// The refusals that are about the caller's own account or page, not the
+// invitation: each reads its catalog text. Any other answer reads by status.
+const CODES_WITH_OWN_TEXT = new Set(["not_an_active_recipient", "page_expired", "session_expired"]);
+
+async function codeOf(response: Response): Promise<string> {
+  try {
+    const body: { error?: { code?: unknown } } | null = await response.json();
+    const code = body?.error?.code;
+    return typeof code === "string" ? code : "";
+  } catch {
+    return "";
+  }
+}
+
+function errorTextFor(status: number, code: string): string {
+  if (CODES_WITH_OWN_TEXT.has(code)) return visitErrorMessage(code);
   if (status === 409) return "這個帳號已經加入過，或目前無法完成確認。可以關閉這個頁面了。";
   if (status === 401 || status === 403) return "這個邀請連結已經失效，請聯絡設定者重新發送邀請連結。";
   return "目前無法完成加入，請稍後再試一次。";
@@ -55,7 +71,7 @@ async function submit(): Promise<void> {
       state = "joined";
     } else {
       state = "error";
-      errorMessage = errorTextFor(response.status);
+      errorMessage = errorTextFor(response.status, await codeOf(response));
     }
   } catch {
     state = "error";

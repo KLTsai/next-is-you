@@ -15,7 +15,7 @@ A family member who accepted an invitation and agreed to receive reminders on LI
 _Avoid_: Member, subscriber, audience, 成員
 
 **Recipient list**:
-Every recipient, whether they accepted an organizer's invitation or are an organizer: the people the organizer chooses a visit's recipients from. Removing someone from it removes them from every visit, while removing a recipient from one visit leaves them on the list. An organizer who removes themselves has withdrawn and stays off it after later sign-ins. Shown to users as 通知名單.
+Every recipient, whether they accepted an organizer's invitation or are an organizer: the people the organizer chooses a visit's recipients from. Removing someone from it removes them from every visit, while removing a recipient from one visit leaves them on the list. An organizer taken off it has withdrawn and stays off it after later sign-ins; only the captain can put an organizer back. Shown to users as 通知名單.
 _Avoid_: Member list, family list, 家庭成員, 成員管理
 
 **Pending invitee**:
@@ -95,7 +95,7 @@ A patient telling the clinic they have arrived, by card or at the desk. Some cli
 _Avoid_: Arrive, register, 掛號
 
 **Passed**:
-A patient number whose call came while the patient had not checked in. The patient must check in at once to be seen. Shown to users as 過號.
+A patient number whose call came while the patient had not checked in. The patient must check in at once to be seen. When the page only suggests the call, because it labels the patient number as highest called without proving it, the family is told the number may have been called, never that it was. Shown to users as 過號.
 _Avoid_: Skipped, missed, expired
 
 **Called next**:
@@ -119,7 +119,7 @@ A problem the system cannot be sure of, such as the hospital's site being unread
 _Avoid_: Source problem, soft failure, transient error
 
 **Read verdict**:
-The answer to "is this one read of the hospital's page usable for following the clinic, and if not, why", given the read, the visit's clinic and the time. A read is usable when it is no more than 2 minutes old, is for the visit's clinic, and shows a trusted positive current number. Start, the scheduled progress read and the reminders all ask the same verdict. It says how one read went, never whether the visit needs attention. The reminders receive it with the page the read carried (a judged read), so a stale read keeps its page. Stored on the visit as a source-read status and reason.
+The answer to "is this one read of the hospital's page usable for following the clinic, and if not, why", given the read, the visit's clinic and the time. A read is usable when it is no more than 2 minutes old, is for the visit's clinic, and shows a trusted positive current number. Start, the scheduled progress read and the reminders all ask the same verdict. It says how one read went, never whether the visit needs attention. The reminders receive it with the page the read carried (a judged read), so a stale read keeps its page. A read can be not usable and still have been understood: a page of the visit's clinic that shows no number to compare, such as a check-in-order clinic's or a blank light, still decides which reminders are sent and which unsent ones are cancelled. A read that failed cancels nothing. Stored on the visit as a source-read status and reason.
 _Avoid_: Read status check, freshness check
 
 **Clinic to be chosen**:

@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from playwright.sync_api import Page, expect
 
-from browser_journey_support import Journey, run_in_browser
+from browser_journey_support import Journey, run_in_browser, set_cookie
 from line_identity_support import FakeOAuth
 from local_acceptance_support import NOW
 from next_is_you.auth import CSRF_COOKIE_NAME
@@ -63,14 +63,7 @@ def refresh(page: Page) -> None:
 
 def set_csrf_cookie(page: Page, value: str) -> str:
     """Set the page's CSRF cookie; returns the value it had."""
-    return page.evaluate(
-        """([name, value]) => {
-            const before = document.cookie.split("; ").find((c) => c.startsWith(name + "="));
-            document.cookie = `${name}=${value}; Path=/; Secure; SameSite=Lax`;
-            return before ? before.slice(name.length + 1) : "";
-        }""",
-        [CSRF_COOKIE_NAME, value],
-    )
+    return set_cookie(page, CSRF_COOKIE_NAME, value)
 
 
 def remove_from_organizer_list(journey: Journey) -> None:

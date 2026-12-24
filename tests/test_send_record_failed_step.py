@@ -622,6 +622,9 @@ class ScheduledClinicReader:
     async def match_clinic(self, query, now):
         return ClinicMatch(MatchKind.MATCHED)
 
+    async def match_today(self, query, now):
+        return await self.match_clinic(query, now)
+
     async def offered_sessions(self, query, now):
         return None
 

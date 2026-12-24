@@ -70,7 +70,7 @@ from next_is_you.ntuh_detail import (
     parse_detail_page,
 )
 from next_is_you.page_markers import page_status
-from next_is_you.ntuh_clinic_schedule import ClinicSchedule
+from next_is_you.ntuh_clinic_schedule import ClinicSchedule, ScheduleRow
 from next_is_you.read_verdict import FRESH_MAX_AGE
 from next_is_you.refusal_catalog import PreLiveReadOutcome
 from next_is_you.storage import TAIPEI
@@ -433,7 +433,7 @@ def _matches(row: ListRow, key: ClinicKey) -> bool:
 _SUBSTITUTE_MARKS = ("(代)", "（代）")
 
 
-def _is_substitute(row: ListRow) -> bool:
+def _is_substitute(row: ListRow | ScheduleRow) -> bool:
     doctor = "".join(row.doctor.split())
     return any(mark in doctor for mark in _SUBSTITUTE_MARKS)
 
@@ -628,6 +628,22 @@ class NtuhProgressReader:
         exactly one running row of that day answers as moved, with that room and
         session, unless the draft's doctor is a role title.
         """
+        return await self._match_schedule(query, now, today_from_rows=False)
+
+    async def match_today(
+        self, query: MatchQuery, now: datetime
+    ) -> ClinicMatch | SourceRefused:
+        """`match_clinic` for today, answered by the clinic schedule's rows (#484).
+
+        The light table never says a clinic was cancelled or moved. As on the
+        light table, a substitute card in the visit's room stands in for the
+        visit, unless the visit's own clinic is marked cancelled.
+        """
+        return await self._match_schedule(query, now, today_from_rows=True)
+
+    async def _match_schedule(
+        self, query: MatchQuery, now: datetime, *, today_from_rows: bool
+    ) -> ClinicMatch | SourceRefused:
         if query.hospital != HOSPITAL_ID:
             return ClinicMatch(MatchKind.UNAVAILABLE, reason="scope_mismatch")
         today = now.astimezone(TAIPEI).date()
@@ -651,7 +667,8 @@ class NtuhProgressReader:
         # nothing. A failed schedule read on the visit day only skips the
         # session check.
         status, schedule = "ok", ClinicSchedule()
-        if days_ahead > 0 or query.session in SESSIONS_REFUSED_WHEN_UNLISTED:
+        light_table = days_ahead == 0 and not today_from_rows
+        if not light_table or query.session in SESSIONS_REFUSED_WHEN_UNLISTED:
             status, schedule = await self._future_schedule()
             if _is_refusal(status):
                 return SourceRefused()
@@ -672,7 +689,7 @@ class NtuhProgressReader:
                 and _norm(doctor) == _norm(key.doctor)
             )
 
-        if days_ahead == 0:
+        if light_table:
             roster = await self._list_today_roster(query.department_code)
             if _is_refusal(roster.reason):
                 return SourceRefused()
@@ -720,6 +737,15 @@ class NtuhProgressReader:
             if r.status in _SCHEDULE_CANCELLED_STATUSES
         ):
             return ClinicMatch(MatchKind.CANCELLED)
+        if days_ahead == 0 and any(
+            r.session == query.session
+            and _room_norm(r.room) == _room_norm(key.room)
+            and _is_substitute(r)
+            for r in live
+        ):
+            return ClinicMatch(
+                MatchKind.MATCHED, query.clinic_code, substitute_doctor=True
+            )
         if (query.visit_date, query.session) in schedule.unreadable:
             # The clinic may be on a card of that session that did not read.
             return ClinicMatch(MatchKind.UNAVAILABLE, reason="schema_drift")

@@ -17,6 +17,12 @@ environment is live, a draft still needs it, the paused service module). A readi
 stop does not hold the daily recheck today (#179), so a refused read is retried on
 this schedule too.
 
+The visit-day check (#484) asks for a read fetched since its own time. Its reads
+are counted apart, per that time: neither the day's reads above nor their retry
+time hold it back. A failed one is retried 30 minutes after it started, then
+hourly, for as long as the main Worker still asks, which is until the session's
+published start.
+
 No read starts from 21:50 Taipei time on, and a start held back this way is not
 counted. The main Worker stops calling at 22:00 and learns of a refusal only by
 calling, so these last minutes let it record the stop on the day of the read.
@@ -64,6 +70,13 @@ _ATTEMPTS_SCHEMA = (
     " reads INTEGER NOT NULL, retry_at TEXT NOT NULL, asked INTEGER NOT NULL)"
 )
 
+# The visit-day check's reads of the day (#484), for the check's time `since`.
+_CHECK_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS recheck_visit_day ("
+    " id INTEGER PRIMARY KEY CHECK (id = 1), since TEXT NOT NULL,"
+    " reads INTEGER NOT NULL, retry_at TEXT NOT NULL)"
+)
+
 # The visit day's live cards, asked for drafts that name no clinic (#150). Only
 # a try that found no clinic is counted, on the schedule read's retry times.
 _ROSTER_SCHEMA = (
@@ -93,6 +106,7 @@ class RecheckJobs:
         sql.execute(_SCHEMA)
         sql.execute(_ATTEMPTS_SCHEMA)
         sql.execute(_ROSTER_SCHEMA)
+        sql.execute(_CHECK_SCHEMA)
 
     def get(self) -> RecheckJob | None:
         rows = self._sql.execute(
@@ -113,10 +127,24 @@ class RecheckJobs:
             datetime.fromisoformat(touched),
         )
 
-    def start(self, hospital: str, department: str, today: date, now: datetime) -> bool:
-        """Start a read of the page, if the time and the day's schedule allow one."""
-        too_late = now.astimezone(TAIPEI).time() >= NO_START_FROM
-        if too_late or not self._take_read(today, now):
+    def start(
+        self,
+        hospital: str,
+        department: str,
+        today: date,
+        now: datetime,
+        since: datetime | None = None,
+    ) -> bool:
+        """Start a read of the page, if the time and the retry schedule allow one.
+
+        With `since`, the read is the visit-day check's (#484).
+        """
+        if now.astimezone(TAIPEI).time() >= NO_START_FROM:
+            return False
+        if since is None:
+            if not self._take_read(today, now):
+                return False
+        elif not self._take_check_read(since, now):
             return False
         self._put(
             RecheckJob(hospital, department, today, STORE, "", 0, now + ALARM_GAP, now)
@@ -148,6 +176,14 @@ class RecheckJobs:
 
     def clear(self) -> None:
         self._sql.execute("DELETE FROM recheck_job WHERE id = 1")
+
+    def check_since(self, day: date) -> datetime | None:
+        """The time of the visit-day check asked for on `day`, if one was."""
+        rows = self._sql.execute("SELECT since FROM recheck_visit_day WHERE id = 1")
+        if not rows:
+            return None
+        since = datetime.fromisoformat(rows[0][0])
+        return since if since.astimezone(TAIPEI).date() == day else None
 
     def next_due(self) -> datetime | None:
         """When the reader object next has something to do, for its one alarm."""
@@ -196,6 +232,32 @@ class RecheckJobs:
             reads + 1,
             (now + wait).isoformat(),
         )
+        return True
+
+    def _take_check_read(self, since: datetime, now: datetime) -> bool:
+        rows = self._sql.execute(
+            "SELECT since, reads, retry_at FROM recheck_visit_day WHERE id = 1"
+        )
+        reads = 0
+        if rows and datetime.fromisoformat(rows[0][0]) == since:
+            if now < datetime.fromisoformat(rows[0][2]):
+                return False
+            reads = int(rows[0][1])
+        wait = FIRST_RETRY_AFTER if reads == 0 else LATER_RETRY_AFTER
+        self._sql.execute(
+            "INSERT OR REPLACE INTO recheck_visit_day (id, since, reads, retry_at)"
+            " VALUES (1, ?, ?, ?)",
+            since.isoformat(),
+            reads + 1,
+            (now + wait).isoformat(),
+        )
+        # `asked` is kept with the day's reads: this read's request is not out.
+        self._sql.execute(
+            "INSERT OR IGNORE INTO recheck_attempts"
+            " (id, today, reads, retry_at, asked) VALUES (1, '', 0, ?, 0)",
+            now.isoformat(),
+        )
+        self._sql.execute("UPDATE recheck_attempts SET asked = 0 WHERE id = 1")
         return True
 
     def _put(self, job: RecheckJob) -> None:

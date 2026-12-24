@@ -162,6 +162,9 @@ class SyntheticNoClinicsReader:
     async def match_clinic(self, query: MatchQuery, now: datetime) -> ClinicMatch:
         return self._match
 
+    async def match_today(self, query: MatchQuery, now: datetime) -> ClinicMatch:
+        return await self.match_clinic(query, now)
+
     async def offered_sessions(self, query: RosterQuery, now: datetime) -> None:
         return None
 
@@ -211,6 +214,9 @@ class SyntheticScriptedScheduleReader:
 
     async def match_clinic(self, query: MatchQuery, now: datetime) -> ClinicMatch:
         return self.answer
+
+    async def match_today(self, query: MatchQuery, now: datetime) -> ClinicMatch:
+        return await self.match_clinic(query, now)
 
     async def offered_sessions(self, query: RosterQuery, now: datetime) -> None:
         return None

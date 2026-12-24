@@ -1119,11 +1119,12 @@ class VisitRepository:
             raise DuplicateVisit(str(rows[0]["id"]))
 
     async def visits_due_for_recheck(self, today: date) -> list[Mapping[str, Any]]:
-        """Drafts and running visits the daily recheck has not checked today.
+        """Drafts and running visits the daily recheck still has to check.
 
-        Those dated after today, and a draft whose clinic is to be chosen on its
-        visit day too (#150): that day's list of cards is what it can be picked
-        from.
+        Those dated after today and not checked today, and a draft whose clinic
+        is to be chosen on its visit day too (#150): that day's list of cards is
+        what it can be picked from. A running visit dated today is listed until
+        its visit-day check answers (#484), whatever was marked earlier.
 
         No day count bounds the query: each hospital's reader answers whether
         a day is published yet.
@@ -1135,12 +1136,25 @@ class VisitRepository:
                     clinic_session, doctor_code, room_code, state
                 FROM visits
                 WHERE state IN ('{visit_lifecycle.DRAFT}', '{visit_lifecycle.ACTIVE}')
-                    AND (visit_date > ?
-                        OR (visit_date = ? AND clinic_code IS NULL))
-                    AND (preflight_last_checked_date IS NULL
-                         OR preflight_last_checked_date != ?)
+                    AND (((visit_date > ?
+                            OR (visit_date = ? AND clinic_code IS NULL))
+                        AND (preflight_last_checked_date IS NULL
+                            OR preflight_last_checked_date != ?))
+                        OR (state = '{visit_lifecycle.ACTIVE}' AND visit_date = ?
+                            AND visit_day_checked = 0))
                 ORDER BY hospital, department_code, visit_date, id""",
-                (today_iso, today_iso, today_iso),
+                (today_iso, today_iso, today_iso, today_iso),
+            )
+        )
+
+    async def mark_visit_day_checked(self, visit_id: str) -> None:
+        """Record that a running visit's visit-day check answered (#484)."""
+        await self._store.execute(
+            Statement(
+                f"""UPDATE visits SET visit_day_checked = 1
+                WHERE id = ? AND state = '{visit_lifecycle.ACTIVE}'""",
+                (visit_id,),
+                OUTSIDE_SEND_RECORD,
             )
         )
 

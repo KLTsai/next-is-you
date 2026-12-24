@@ -186,7 +186,8 @@ class VisitLifecycle:
                 f"""UPDATE visits
                 SET state = '{ACTIVE}', roster_frozen = 1,
                     started_at = COALESCE(started_at, ?), ended_at = NULL,
-                    delete_after = NULL, draft_expires_at = NULL
+                    delete_after = NULL, draft_expires_at = NULL,
+                    visit_day_checked = 0
                 WHERE id = ? AND state IN {sql_states(START_FROM)}
                 AND EXISTS (
                     SELECT 1 FROM visit_recipients AS vr

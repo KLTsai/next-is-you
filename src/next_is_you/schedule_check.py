@@ -67,6 +67,12 @@ class SteppedRecheck(Protocol):
         self, query: MatchQuery, now: datetime
     ) -> ClinicMatch | SourceRefused: ...
 
+    async def recheck_today(
+        self, query: MatchQuery, now: datetime, since: datetime
+    ) -> ClinicMatch | SourceRefused:
+        """The schedule rows' answer for today, from a read fetched since `since`."""
+        ...
+
     async def recheck_roster(
         self, query: RosterQuery, now: datetime
     ) -> ClinicRoster | SourceRefused | None:
@@ -176,6 +182,22 @@ class ScheduleCheck:
 
         result = await self._match(query, now, entry, read)
         assert result is not None  # only a Start can be told to wait for a read
+        return result
+
+    async def match_today(
+        self, query: MatchQuery, now: datetime, since: datetime
+    ) -> ClinicMatch:
+        """Whether a running visit's clinic still runs today, by the schedule rows (#484).
+
+        Answered from a read fetched since `since`; until there is one, it is
+        `no_observation`.
+        """
+
+        def read(reader: SteppedReader) -> Awaitable[ClinicMatch | SourceRefused]:
+            return reader.recheck_today(query, now, since)
+
+        result = await self._match(query, now, ReadEntry.DAILY_RECHECK, read)
+        assert result is not None
         return result
 
     async def recheck_roster(

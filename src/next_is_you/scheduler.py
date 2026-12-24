@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any, Awaitable, Callable, Mapping, Protocol
 
 from next_is_you.attention_reason_writes import still_the_draft_of
@@ -18,7 +18,11 @@ from next_is_you.domain import (
     MatchQuery,
     ReadFailed,
 )
-from next_is_you.hospital_registry import clinic_name, is_after_published_start
+from next_is_you.hospital_registry import (
+    clinic_name,
+    is_after_published_start,
+    published_start_of,
+)
 from next_is_you.line_messaging import LinePushResult
 from next_is_you.paused_service import PausedService, ReadEntry
 from next_is_you.schedule_check import ScheduleCheck
@@ -40,6 +44,9 @@ LINE_RETRY_WINDOW = timedelta(hours=24)
 # including the second.
 RECHECK_FROM = time(6)
 RECHECK_UNTIL = time(22)
+# How long before the session's published start a running visit's clinic is
+# checked on its day (#484).
+VISIT_DAY_CHECK_LEAD = timedelta(hours=2)
 # Reasons that mean a schedule read failed transiently; the sweep leaves such
 # visits untouched and unmarked, so a later tick asks again. The reader decides
 # when the hospital is read again (`schedule_recheck`, #343).
@@ -230,6 +237,12 @@ class OutboxScheduler:
     async def _daily_recheck(self, now: datetime) -> tuple[int, int]:
         """Re-validate every future draft and running visit once per Taipei day.
 
+        A running visit's own day is checked once more, from
+        `VISIT_DAY_CHECK_LEAD` before the session's published start and only
+        until that start (#484). It asks the schedule's rows for today, from a
+        read made since the check's time, and neither the day's earlier mark nor
+        its earlier reads hold it back.
+
         Runs from 06:00 to 22:00 Taipei time (#343). Outside those hours the
         tick looks for no visit and calls no reader. The reader Worker starts no
         new read from 21:50, so a refusal reaches a tick the same evening.
@@ -273,10 +286,19 @@ class OutboxScheduler:
                 )
             except ValueError:
                 continue
+            check_from = None
+            if visit["state"] == ACTIVE and query.visit_date == today:
+                start = published_start_of(_scope(visit))
+                if start is None or not start - VISIT_DAY_CHECK_LEAD <= now < start:
+                    continue
+                check_from = start - VISIT_DAY_CHECK_LEAD
             try:
-                match = await self._schedule.match_clinic(
-                    query, now, ReadEntry.DAILY_RECHECK
-                )
+                if check_from is None:
+                    match = await self._schedule.match_clinic(
+                        query, now, ReadEntry.DAILY_RECHECK
+                    )
+                else:
+                    match = await self._schedule.match_today(query, now, check_from)
             except Exception:
                 # A transport exception leaves the visit untouched and
                 # unmarked; a later tick asks again.
@@ -290,7 +312,7 @@ class OutboxScheduler:
             if match.kind in (MatchKind.NOT_APPLICABLE, MatchKind.NOT_YET_PUBLISHED):
                 # Nothing to check against: reasons stay, and the day is marked
                 # so the visit is not asked again before the next one.
-                await self._visits.mark_preflight_checked(visit_id, today)
+                await self._mark_rechecked(visit_id, today, check_from)
                 continue
             reason = confirmed_mismatch(match)
             if reason is not None:
@@ -308,9 +330,17 @@ class OutboxScheduler:
                 await self._visits.clear_attention_reasons(
                     visit_id, (ReasonClass.CONFIRMED_MISMATCH,)
                 )
-            await self._visits.mark_preflight_checked(visit_id, today)
+            await self._mark_rechecked(visit_id, today, check_from)
             rechecked += 1
         return rechecked, mismatched
+
+    async def _mark_rechecked(
+        self, visit_id: str, today: date, check_from: datetime | None
+    ) -> None:
+        if check_from is None:
+            await self._visits.mark_preflight_checked(visit_id, today)
+        else:
+            await self._visits.mark_visit_day_checked(visit_id)
 
     async def _recheck_to_be_chosen(
         self, draft: Mapping[str, Any], now: datetime

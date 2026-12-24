@@ -269,7 +269,8 @@ class ClinicScheduleReader(_DurableObjectBase):
         A visit-day clinic list is the one call that reads at once
         (`_visit_day_roster`).
 
-        With a complete read of the same Taipei day, answers as `answer_rpc`.
+        With a complete read of the same Taipei day, fetched since the time the
+        request names if it names one (#484), answers as `answer_rpc`.
         Without, starts a read job if none is running and the day's retry
         schedule allows one (`schedule_recheck`), and answers `no_read` at once:
         this call never awaits the hospital. The alarm steps the read
@@ -285,8 +286,13 @@ class ClinicScheduleReader(_DurableObjectBase):
         today = at.astimezone(TAIPEI).date()
         if operation == wire.LIST_CLINICS and query.visit_date == today:
             return await self._visit_day_roster(hospital, query, now, at)
+        since = wire.fetched_since(request_json)
         read = self._complete_read()
-        if read is not None and read.fetched_at.astimezone(TAIPEI).date() == today:
+        if (
+            read is not None
+            and read.fetched_at.astimezone(TAIPEI).date() == today
+            and (since is None or read.fetched_at >= since)
+        ):
             return await self._answer_from(read, hospital, operation, query, now)
         jobs = self._job_table()
         job = jobs.get()
@@ -294,7 +300,7 @@ class ClinicScheduleReader(_DurableObjectBase):
             jobs.clear()
             return _dump(wire.REFUSED)
         if job is None or is_stuck(job, at):
-            if jobs.start(hospital, query.department_code, today, at):
+            if jobs.start(hospital, query.department_code, today, at, since):
                 await self._arm()
         return _dump(wire.NO_READ)
 
@@ -329,14 +335,15 @@ class ClinicScheduleReader(_DurableObjectBase):
         if job is None:
             return
         at = self.clock()
+        since = jobs.check_since(job.today)
         try:
             if job.phase == STORE and jobs.asked():
                 # The object restarted during the request: that read failed.
                 jobs.clear()
-            elif job.phase == STORE and self._read_on(job.today):
+            elif job.phase == STORE and self._read_on(job.today, since):
                 # A page-driven Start finished a read since the job began (#368).
                 jobs.clear()
-            elif job.phase == STORE and (page := self._pending_page()) is not None:
+            elif job.phase == STORE and (page := self._pending_page(since)):
                 # A page-driven Start already stored it: step that one (#368).
                 jobs.stored(job, page, at)
             elif job.phase == STORE:
@@ -370,16 +377,22 @@ class ClinicScheduleReader(_DurableObjectBase):
             jobs.clear()
         await self._arm()
 
-    def _read_on(self, day: date) -> bool:
-        """Whether the object holds a complete read fetched on this Taipei day."""
+    def _read_on(self, day: date, since: datetime | None) -> bool:
+        """Whether the object holds a complete read of this Taipei day, since `since`."""
         fetched_at = self._scanner().complete_fetched_at()
-        return fetched_at is not None and fetched_at.astimezone(TAIPEI).date() == day
+        return (
+            fetched_at is not None
+            and fetched_at.astimezone(TAIPEI).date() == day
+            and (since is None or fetched_at >= since)
+        )
 
-    def _pending_page(self) -> str | None:
-        """The read id of a stored page that still waits for its scan."""
+    def _pending_page(self, since: datetime | None) -> str | None:
+        """The read id of a page stored since `since` that still waits for its scan."""
         self._scanner().expire(self.clock())
         page = self._page_store().stored()
-        return None if page is None else page.read_id
+        if page is None or page.fetched_at is None:
+            return None
+        return page.read_id if since is None or page.fetched_at >= since else None
 
     async def _arm(self) -> None:
         """The one place the object's alarm is set: the job's next step."""

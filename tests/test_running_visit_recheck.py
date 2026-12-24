@@ -9,24 +9,50 @@ none of it is evidence about a real hospital or LINE.
 
 from __future__ import annotations
 
-import json
 from datetime import date, datetime, timedelta
 from typing import Any
 
 import pytest
-
 from local_d1 import LocalD1
+from ntuh_reader_support import FakeSource
+from reader_alarm_support import (
+    TAIPEI,
+    capture_body,
+    capture_match,
+    streamed,
+)
+from reader_recheck_support import RecheckHarness
+from recheck_capture_support import CAPTURED, captured_reader
+from running_visit_support import (
+    CANCELLED,
+    CLINIC,
+    MATCHED,
+    NOW,
+    VISIT_DAY,
+    Gate,
+    a_running_visit,
+    answering,
+    events,
+    row,
+)
+from send_gate_support import (
+    LocalContext,
+    a_paused_service,
+    a_schedule_check,
+)
+from synthetic_hospital import (
+    FULL_SCHEDULE_ID,
+    scripted_schedule_entry,
+)
+from visit_states import add_recipient_account
+
 from next_is_you import hospital_registry
 from next_is_you.attention_reasons import AttentionReason
 from next_is_you.domain import (
     ClinicMatch,
-    ClinicScope,
     ClinicSession,
-    MatchKind,
     MatchQuery,
-    QueueObservation,
 )
-from next_is_you.local_test_runtime import scripted_progress_fields
 from next_is_you.ntuh_reader import FetchedPage
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.reminder_decision import (
@@ -38,37 +64,6 @@ from next_is_you.scheduler import OutboxScheduler
 from next_is_you.send_gate import SystemSendGate
 from next_is_you.storage import iso_utc
 from next_is_you.visit_lifecycle import draft_expiry, visit_cutoff
-from ntuh_reader_support import FakeSource
-from reader_alarm_support import (
-    CAPTURE_NOW,
-    TAIPEI,
-    capture_body,
-    capture_match,
-    streamed,
-)
-from reader_recheck_support import RecheckHarness
-from scripted_reader_support import ScriptedReaderNamespace
-from send_gate_support import (
-    LocalContext,
-    LocalDurableStorage,
-    a_paused_service,
-    a_schedule_check,
-    checked_in,
-)
-from synthetic_hospital import (
-    FULL_SCHEDULE_ID,
-    SyntheticScriptedScheduleReader,
-    scripted_schedule_entry,
-)
-from recheck_capture_support import CAPTURED, captured_reader
-from visit_states import add_recipient_account
-
-# The capture's "now", and a visit two days ahead of it.
-NOW = CAPTURE_NOW
-VISIT_DAY = date(2026, 11, 27)
-CANCELLED = ClinicMatch(MatchKind.CANCELLED)
-MATCHED = ClinicMatch(MatchKind.MATCHED)
-CLINIC = "09/合成醫師甲/角膜"
 
 
 @pytest.fixture(autouse=True)
@@ -78,39 +73,6 @@ def synthetic_hospital_listed(monkeypatch) -> None:
         FULL_SCHEDULE_ID,
         scripted_schedule_entry(MATCHED, lambda scope, now: None),
     )
-
-
-async def a_running_visit(
-    database: LocalD1,
-    *,
-    hospital: str = FULL_SCHEDULE_ID,
-    clinic_code: str = CLINIC,
-    visit_day: date = VISIT_DAY,
-    session: str = "afternoon",
-    patient_number: int = 85,
-    visit_id: str = "v1",
-    now: datetime = NOW,
-) -> VisitRepository:
-    store = CloudflareD1Store(database)
-    repository = VisitRepository(store)
-    await repository.create_draft(
-        visit_id=visit_id,
-        hospital=hospital,
-        visit_day=visit_day,
-        department_code="OPH",
-        clinic_code=clinic_code,
-        clinic_session=session,
-        patient_number=patient_number,
-        now=now,
-    )
-    await add_recipient_account(store, "r1")
-    # The local-test LINE sender takes only an ID shaped like LINE's.
-    database.connection.execute(
-        "UPDATE recipients SET line_subject = ? WHERE id = 'r1'", ("U" + "1" * 32,)
-    )
-    assert await repository.add_recipient(visit_id, "r1", now)
-    assert await repository.lifecycle.start(visit_id, now)
-    return repository
 
 
 async def recheck(repository: VisitRepository, schedule_reader: Any, now=NOW):
@@ -124,28 +86,6 @@ async def recheck(repository: VisitRepository, schedule_reader: Any, now=NOW):
         a_schedule_check(schedule_reader, paused),
     )
     return await scheduler.prepare_tick(now)
-
-
-def answering(match: ClinicMatch) -> SyntheticScriptedScheduleReader:
-    return SyntheticScriptedScheduleReader(match, read=lambda scope, now: None)
-
-
-def row(database: LocalD1, visit_id: str = "v1") -> dict[str, Any]:
-    found = database.connection.execute(
-        "SELECT * FROM visits WHERE id = ?", (visit_id,)
-    ).fetchone()
-    return {key: found[key] for key in found.keys()}
-
-
-def events(database: LocalD1) -> dict[tuple[str, str], tuple[str, Any, Any]]:
-    return {
-        (str(e["recipient_id"]), str(e["event_kind"])): (
-            e["outcome"],
-            e["cancel_cause"],
-            e["cancelled_at"],
-        )
-        for e in database.connection.execute("SELECT * FROM outbound_events")
-    }
 
 
 def states_passed_through(database: LocalD1) -> list[str]:
@@ -261,7 +201,7 @@ async def test_a_visit_whose_day_is_over_is_never_returned_to_draft() -> None:
     repository = await a_running_visit(database)
     reader = answering(CANCELLED)
 
-    # The next day, and the visit day itself (#484's read is not this one).
+    # The next day, and the visit day before the check's time (#484).
     for now in (
         datetime(2026, 11, 28, 10, tzinfo=TAIPEI),
         datetime(2026, 11, 27, 10, tzinfo=TAIPEI),
@@ -314,6 +254,7 @@ NOT_CLINIC_PROGRESS = {
     "draft_expires_at",
     "delete_after",
     "preflight_last_checked_date",
+    "visit_day_checked",
     "version",
 }
 
@@ -374,49 +315,6 @@ async def test_the_corrected_visit_runs_again_with_the_cap_still_counting() -> N
     state = await repository.reminder_state("v1")
     assert state.memory == ReminderMemory()
     assert state.stored.counted("r1") == 3
-
-
-class Gate:
-    """The send gate over a synthetic hospital whose schedule the test scripts."""
-
-    def __init__(self, monkeypatch) -> None:
-        self.database = LocalD1()
-        self.schedule = answering(MATCHED)
-        self.progress_reads: list[ClinicScope] = []
-        entry = scripted_schedule_entry(MATCHED, self._read)
-        monkeypatch.setitem(
-            hospital_registry.HOSPITAL_REGISTRY, FULL_SCHEDULE_ID, entry
-        )
-
-        # The reader object's side of the binding, the only way to the schedule.
-        self.namespace = ScriptedReaderNamespace(self.schedule)
-        self.storage = LocalDurableStorage()
-        self.gate = SystemSendGate(
-            LocalContext(self.storage),
-            {
-                "DB": self.database,
-                "NIY006_LOCAL_TEST_MODE": "1",
-                "NIY_ENVIRONMENT": "local-test",
-                "NTUH_READER_ENABLED": "1",
-                "SCHEDULE_READER": self.namespace,
-            },
-        )
-
-    def _read(self, scope: ClinicScope, now: datetime) -> QueueObservation:
-        self.progress_reads.append(scope)
-        return QueueObservation(
-            scope,
-            now.isoformat(),
-            40,
-            trustworthy_current=True,
-            **scripted_progress_fields(checked_in(12)),
-        )
-
-    async def tick(self, when: datetime) -> dict[str, Any]:
-        return await self.gate.scheduled_tick(when.isoformat())
-
-    async def line_requests(self) -> list[Any]:
-        return json.loads(await self.storage.get("test_line_requests") or "[]")
 
 
 @pytest.mark.asyncio

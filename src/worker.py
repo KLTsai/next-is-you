@@ -751,7 +751,9 @@ def create_app(
         """知道了: clear one informational reason, answering those that remain.
 
         It needs no visit version, since it names one reason, and no send gate:
-        reasons and the version are outside the send record.
+        reasons and the version are outside the send record. The body may carry
+        the `detail` the page showed; when the reason reads otherwise by now,
+        nothing is cleared and the answer holds what to show instead.
         """
         _, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
         if denied:
@@ -764,10 +766,17 @@ def create_app(
         rule = ATTENTION_RULES.get(code)
         if rule is None or not rule.acknowledgeable:
             return api_error(RequestError.VISIT_ACTION_NOT_ALLOWED)
-        await repository.acknowledge_attention_reason(visit_id, code)
-        return JSONResponse(
-            {"attention_reasons": await _current_reasons(repository, visit_id)}
-        )
+        body = await _organizer_body(request) or {}
+        # Read before what is shown: a change in between then clears nothing.
+        stored = (await repository.attention_reasons()).get(visit_id, ())
+        shown = await _current_reasons(repository, visit_id)
+        seen = {"code": code, "detail": body["detail"]} if "detail" in body else None
+        if seen is None or seen in shown:
+            for reason in stored:
+                if reason.code == code:
+                    await repository.acknowledge_attention_reason(visit_id, reason)
+            shown = await _current_reasons(repository, visit_id)
+        return JSONResponse({"attention_reasons": shown})
 
     @app.post("/api/organizer/visits/{visit_id}/stop")
     async def stop_organizer_visit(visit_id: str, request: Request) -> Response:

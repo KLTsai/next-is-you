@@ -7,6 +7,7 @@ local-test LINE sender. It is not evidence about how LINE behaves.
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -15,10 +16,12 @@ from typing import Any
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from line_http_support import FakeBotInfo
 from local_d1 import LocalD1
 from next_is_you.auth import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME, issue_session
 from next_is_you.domain import ReadSkipped
 from next_is_you.identity import IdentityRepository
+from next_is_you.line_messaging import LinePushHttpResponse
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.reminder_decision import ORGANIZER_NOTICE_KINDS
 from next_is_you.send_gate import SystemSendGate
@@ -329,13 +332,11 @@ async def test_acknowledging_needs_the_organizer_s_token_and_a_visit_that_exists
     assert shown == [LIMIT, NAMED]
 
 
-@pytest.mark.asyncio
-async def test_a_removed_recipient_is_no_longer_named() -> None:
-    database, gate = await a_gate("unknown")
+async def a_second_recipient(database: LocalD1, gate: SystemSendGate) -> None:
     database.connection.execute(
         """INSERT INTO recipients (id, line_subject, display_name, consented_at,
         friendship_checked_at, active, created_at) VALUES
-        ('r2', 'synthetic-r2', '媽媽', ?, ?, 1, ?)""",
+        ('r2', 'U00000000000000000000000000000002', '媽媽', ?, ?, 1, ?)""",
         (at(0), at(0), at(0)),
     )
     database.connection.execute(
@@ -344,6 +345,12 @@ async def test_a_removed_recipient_is_no_longer_named() -> None:
         (at(0),),
     )
     await accept_database_edits(gate)
+
+
+@pytest.mark.asyncio
+async def test_a_removed_recipient_is_no_longer_named() -> None:
+    database, gate = await a_gate("unknown")
+    await a_second_recipient(database, gate)
     for minute in range(5):
         await tick(gate, at(minute))
 
@@ -381,3 +388,130 @@ async def test_a_tick_with_no_read_to_judge_still_retries() -> None:
     (event,) = (await gate.test_snapshot())["events"]
     assert (event["outcome"], event["attempt_count"]) == ("failed", 5)
     assert await reasons(database) == [MAY_NOT_HAVE_ARRIVED]
+
+
+@pytest.mark.asyncio
+async def test_acknowledging_clears_no_name_the_page_had_not_shown() -> None:
+    database, gate = await a_gate("unknown")
+    for minute in range(5):
+        await tick(gate, at(minute))
+    acknowledge = ACKNOWLEDGE.format("v1", MAY_NOT_HAVE_ARRIVED)
+
+    async with an_organizer(database, gate) as (http, headers):
+        (seen,) = await shown_reasons(http)
+        assert seen == NAMED
+        # The second recipient's message runs out of tries behind the open page.
+        await a_second_recipient(database, gate)
+        for minute in range(5, 10):
+            await tick(gate, at(minute))
+        before = await version(database)
+
+        stale = await http.post(
+            acknowledge, headers=headers, json={"detail": seen["detail"]}
+        )
+        (both,) = stale.json()["attention_reasons"]
+        kept = await version(database)
+        fresh = await http.post(
+            acknowledge, headers=headers, json={"detail": both["detail"]}
+        )
+
+    assert stale.status_code == 200
+    assert both["detail"] == {"recipient": "Synthetic recipient、媽媽"}
+    assert kept == before
+    assert fresh.json() == {"attention_reasons": []}
+    assert await version(database) == before + 1
+
+
+@pytest.mark.asyncio
+async def test_acknowledging_a_reason_that_has_since_grown_removes_nothing() -> None:
+    database, gate = await a_gate("unknown")
+    for minute in range(5):
+        await tick(gate, at(minute))
+    repository = VisitRepository(CloudflareD1Store(database))
+    (read,) = (await repository.attention_reasons())["v1"]
+    await a_second_recipient(database, gate)
+    for minute in range(5, 10):
+        await tick(gate, at(minute))
+    before = await version(database)
+
+    await repository.acknowledge_attention_reason("v1", read)
+
+    assert await reasons(database) == [MAY_NOT_HAVE_ARRIVED]
+    assert await version(database) == before
+
+
+class LineByRecipient:
+    """LINE's HTTP boundary, answering each recipient with their own status."""
+
+    def __init__(self) -> None:
+        self.status: dict[str, int] = {}
+
+    async def post(self, url: str, *, headers: dict[str, str], body: str):
+        status = self.status[json.loads(body)["to"]]
+        return LinePushHttpResponse(
+            status_code=status,
+            body='{"message":"You have reached your monthly limit."}'
+            if status == 429
+            else "",
+            request_id="fixture",
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_retry_line_had_already_accepted_does_not_clear_the_limit() -> None:
+    database, gate = await a_gate("unknown")
+    await a_second_recipient(database, gate)
+    await tick(gate, at(0))
+    line = LineByRecipient()
+    gate.env.update(
+        NIY006_LOCAL_TEST_MODE="0",
+        NIY_ENVIRONMENT="staging",
+        NIY_LIVE="true",
+        LINE_BOT_BASIC_ID="@111aaaaa",
+        LINE_CHANNEL_ACCESS_TOKEN="fixture-token",
+    )
+    gate.line_transport = line
+    gate.line_bot_info = FakeBotInfo({"fixture-token": "@111aaaaa"})
+    gate.hospital_reader_override = NotDueReader()
+    subjects = dict(
+        database.connection.execute("SELECT id, line_subject FROM recipients")
+    )
+    line.status = {subjects["r1"]: 500, subjects["r2"]: 429}
+    await tick(gate, at(1))
+    assert await reasons(database) == [MONTHLY_LIMIT]
+
+    # LINE's answer to a retry key it accepted before.
+    line.status = {subjects["r1"]: 409}
+    answered = await tick(gate, at(2))
+
+    assert answered["accepted"] == 1
+    outcomes = dict(
+        database.connection.execute("SELECT recipient_id, outcome FROM outbound_events")
+    )
+    assert outcomes == {"r1": "accepted", "r2": "failed"}
+    assert await reasons(database) == [MONTHLY_LIMIT]
+    assert (await gate.scheduler_status(at(2)))["line_monthly_limit"] is True
+
+
+@pytest.mark.asyncio
+async def test_the_status_keeps_the_limit_after_its_visit_is_deleted() -> None:
+    database, gate = await a_gate("monthly_limit", visit_day="2026-09-10")
+    await tick(gate, at(0, day="2026-09-10"))
+    assert await gate.stop_visit("v1", at(1, day="2026-09-10")) == "ended"
+    await gate.scheduled_tick(at(2, day="2026-09-12"))
+    assert await stored_visit(database) is None
+
+    async def limited(when: str) -> bool:
+        return (await gate.scheduler_status(when))["line_monthly_limit"]
+
+    assert await limited(at(3, day="2026-09-12"))
+    # The last minute of September in Taipei, and the first of October.
+    assert await limited("2026-09-30T15:59:00Z")
+    assert not await limited("2026-09-30T16:00:00Z")
+
+    await seed(gate, visit_id="v2", visit_day="2026-09-20", now=at(0, day="2026-09-20"))
+    await gate.set_test_line_mode("accepted")
+    sent = await tick(gate, at(1, day="2026-09-20"))
+
+    assert sent["accepted"] == 1
+    assert not await limited(at(1, day="2026-09-20"))

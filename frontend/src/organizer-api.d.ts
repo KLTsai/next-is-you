@@ -169,7 +169,7 @@ export interface PreLiveRead {
   schedule_department: SupportedDepartment;
   last: PreLiveReadRecord | null;
 }
-export function acknowledgeAttentionReason(visitId: string, code: string, options?: object): Promise<{ attention_reasons: AttentionReason[] }>;
+export function acknowledgeAttentionReason(visitId: string, code: string, detail: AttentionReason["detail"], options?: object): Promise<{ attention_reasons: AttentionReason[] }>;
 export function getSchedulerStatus(options?: object): Promise<{ pre_live_read?: PreLiveRead }>;
 export function startPreLiveRead(choice: PreLiveReadChoice | { page: "schedule" }, options?: object): Promise<PreLiveReadRecord>;
 export function finishPreLiveRead(since: string, figures: PreLiveReadFigures, options?: object): Promise<PreLiveReadRecord>;

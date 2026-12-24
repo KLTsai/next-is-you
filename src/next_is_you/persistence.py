@@ -12,6 +12,7 @@ from next_is_you import visit_lifecycle
 from next_is_you.attention_reason_writes import (
     NOTICE_KINDS,
     Guard,
+    acknowledge_statements,
     bump_version_if_carrying,
     clear_everywhere,
     delete_attention_reasons,
@@ -239,16 +240,16 @@ class VisitRepository:
             )
         )
 
-    async def acknowledge_attention_reason(self, visit_id: str, code: str) -> None:
-        """The organizer's 知道了: remove one informational reason from one visit."""
-        if not ATTENTION_RULES[code].acknowledgeable:
+    async def acknowledge_attention_reason(
+        self, visit_id: str, reason: AttentionReason
+    ) -> None:
+        """The organizer's 知道了: remove one informational reason from one visit.
+
+        Nothing is removed once the stored reason no longer reads as `reason`.
+        """
+        if not ATTENTION_RULES[reason.code].acknowledgeable:
             raise ValueError("this attention reason cannot be acknowledged")
-        await self._store.batch(
-            (
-                bump_version_if_carrying(visit_id, (code,)),
-                delete_attention_reasons(visit_id, (code,)),
-            )
-        )
+        await self._store.batch(acknowledge_statements(visit_id, reason))
 
     async def clear_attention_reasons_of_past_months(self, now: datetime) -> None:
         """Remove the reasons a new Taipei month clears, LINE's allowance being new."""
@@ -258,17 +259,6 @@ class VisitRepository:
         await self._store.batch(
             clear_everywhere(
                 ClearedBy.MONTH_END, "found_at < ?", (iso_utc(month_start),)
-            )
-        )
-
-    async def has_attention_reason(self, code: str) -> bool:
-        """Whether any visit carries `code`."""
-        return bool(
-            await self._store.fetch_all(
-                Statement(
-                    "SELECT 1 FROM visit_attention_reasons WHERE reason = ? LIMIT 1",
-                    (code,),
-                )
             )
         )
 
@@ -767,10 +757,14 @@ class VisitRepository:
         outcome: str,
         now: datetime,
         error_code: str | None = None,
+        *,
+        newly_accepted: bool,
     ) -> bool:
         """Record one request's outcome, with what it means for attention reasons.
 
-        One batch, so a result is never stored without its reason.
+        One batch, so a result is never stored without its reason. A message LINE
+        had already accepted on an earlier try is `accepted` but not
+        `newly_accepted`: it says nothing of the month's allowance now.
         """
         if outcome not in {"accepted", "failed", "unknown"}:
             raise ValueError("invalid settled outcome")
@@ -787,7 +781,7 @@ class VisitRepository:
         )"""
         values = (event_id, attempt_count, outcome, iso_utc(now))
         follow: tuple[Statement, ...] = ()
-        if outcome == "accepted":
+        if newly_accepted:
             follow = clear_everywhere(ClearedBy.SEND_ACCEPTED, stored, values)
         elif error_code == RETRIES_EXHAUSTED:
             follow = may_not_have_delivered(

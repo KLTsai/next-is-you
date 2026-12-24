@@ -84,6 +84,9 @@ class SendResult:
     outcome: str
     started: bool
     settled: bool = True
+    # What LINE's answer says of the month's allowance.
+    newly_accepted: bool = False
+    monthly_limit: bool = False
 
 
 class OutboxScheduler:
@@ -385,6 +388,7 @@ class OutboxScheduler:
         ):
             await self._abort_before_request(event_id, attempt_count, event)
             return SendResult("unknown", False)
+        newly_accepted = monthly_limit = False
         try:
             payload = json.loads(str(event["payload_json"]))
             result = await self._line.push_text(
@@ -393,11 +397,13 @@ class OutboxScheduler:
                 retry_key=str(event["retry_key"]),
             )
             outcome = result.outcome
+            newly_accepted = result.newly_accepted
+            monthly_limit = result.monthly_limit
             error_code = (
                 None
                 if outcome == "accepted"
                 else MONTHLY_LIMIT_REACHED
-                if result.monthly_limit
+                if monthly_limit
                 else f"http_{result.status_code}"
                 if result.status_code is not None
                 else "transport_unknown"
@@ -414,8 +420,9 @@ class OutboxScheduler:
             outcome,
             settled,
             error_code,
+            newly_accepted=newly_accepted,
         )
-        return SendResult(outcome, True, settled_ok)
+        return SendResult(outcome, True, settled_ok, newly_accepted, monthly_limit)
 
     async def _abort_before_request(
         self,

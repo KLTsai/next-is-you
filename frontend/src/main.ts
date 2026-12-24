@@ -593,7 +593,7 @@ function attentionNotice(item: OrganizerVisit): string {
     if (!found || (item.state !== "draft" && !REFUSAL_TEXTS[code].delivery)) return [];
     const pending = pendingAcknowledgements.has(`${item.id}\u0000${code}`);
     const acknowledge = REFUSAL_TEXTS[code].acknowledge
-      ? `<button class="secondary-button acknowledge-button" type="button" data-acknowledge-visit="${escapeHtml(item.id)}" data-acknowledge-reason="${escapeHtml(code)}" ${pending ? "disabled" : ""}>${pending ? "處理中…" : "知道了"}</button>`
+      ? `<button class="secondary-button acknowledge-button" type="button" data-acknowledge-visit="${escapeHtml(item.id)}" data-acknowledge-reason="${escapeHtml(code)}" data-acknowledge-detail="${escapeHtml(JSON.stringify(detail))}" ${pending ? "disabled" : ""}>${pending ? "處理中…" : "知道了"}</button>`
       : "";
     return [`<li><strong>${escapeHtml(found)}</strong><span>${escapeHtml(REFUSAL_TEXTS[code].nextStep ?? "")}</span>${acknowledge}</li>`];
   });
@@ -1397,14 +1397,15 @@ function bindActions(): void {
   document.querySelectorAll<HTMLButtonElement>("[data-acknowledge-visit]").forEach((button) => button.addEventListener("click", async () => {
     const visitId = button.dataset.acknowledgeVisit;
     const code = button.dataset.acknowledgeReason;
-    if (!visitId || !code) return;
+    const detail = button.dataset.acknowledgeDetail;
+    if (!visitId || !code || !detail) return;
     const key = `${visitId}\u0000${code}`;
     if (pendingAcknowledgements.has(key)) return;
     pendingAcknowledgements.add(key);
     clearActionOutcome();
     renderDashboard();
     try {
-      await acknowledgeAttentionReason(visitId, code);
+      await acknowledgeAttentionReason(visitId, code, JSON.parse(detail));
     } catch (error) {
       reportFailure(error);
     } finally {

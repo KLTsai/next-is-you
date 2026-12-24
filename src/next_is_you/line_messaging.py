@@ -48,6 +48,11 @@ class LinePushResult:
     def accepted(self) -> bool:
         return self.outcome == "accepted"
 
+    @property
+    def newly_accepted(self) -> bool:
+        """Whether LINE took the message now, not on an earlier try (its 409)."""
+        return self.accepted and self.status_code != 409
+
 
 @dataclass(frozen=True, slots=True)
 class FriendshipResult:

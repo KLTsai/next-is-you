@@ -702,7 +702,9 @@ console.log(await (await fetch('/api/organizer/scheduler/status')).json());
 
 `line_monthly_limit` is `true` once LINE has answered a message with its
 monthly-limit `429` and no message has gone through since, or until the Taipei
-month ends. The visit that met the limit shows 本月 LINE 訊息額度已用完.
+month ends. It outlives the visit that met the limit, which shows
+本月 LINE 訊息額度已用完 until it is deleted. A retry LINE answers with `409` was
+accepted earlier, so it does not count as a message gone through.
 
 A new send interruption, whatever its cause, sends the captain one LINE alert
 with no patient data; a later cause while it is in force sends nothing. The

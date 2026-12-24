@@ -56,6 +56,33 @@ def delete_attention_reasons(visit_id: str, codes: Sequence[str]) -> Statement:
     )
 
 
+def _stored_detail(reason: AttentionReason) -> str | None:
+    if reason.detail is None:
+        return None
+    return json.dumps(dict(reason.detail), sort_keys=True, separators=(",", ":"))
+
+
+def acknowledge_statements(
+    visit_id: str, reason: AttentionReason
+) -> tuple[Statement, Statement]:
+    """Remove `reason` from one visit, only while its detail is still the same."""
+    picked = "visit_id = ? AND reason = ? AND detail IS ?"
+    values = (visit_id, reason.code, _stored_detail(reason))
+    return (
+        Statement(
+            f"""UPDATE visits SET version = version + 1
+            WHERE id IN (SELECT visit_id FROM visit_attention_reasons WHERE {picked})""",
+            values,
+            OUTSIDE_SEND_RECORD,
+        ),
+        Statement(
+            f"DELETE FROM visit_attention_reasons WHERE {picked}",
+            values,
+            OUTSIDE_SEND_RECORD,
+        ),
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class Guard:
     """What must still be true for an attention reason to be written.
@@ -98,11 +125,7 @@ def raise_statements(
     """The writes of `VisitRepository.raise_attention_reason`, to batch."""
     if reason.code not in ATTENTION_REASONS:
         raise ValueError("invalid attention reason")
-    detail = (
-        None
-        if reason.detail is None
-        else json.dumps(dict(reason.detail), sort_keys=True, separators=(",", ":"))
-    )
+    detail = _stored_detail(reason)
     changed = Statement(
         f"""UPDATE visits SET version = version + 1
         WHERE id = ? AND {guard.sql} AND NOT EXISTS (

@@ -1,5 +1,7 @@
 // The text an organizer-API failure shows, and which failures end the session.
 export function errorText(error: unknown, fallback?: string): string;
+// Whether the failure means the browser holds no live session.
+export function sessionLapsed(error: unknown): boolean;
 // Whether the failure means nothing on the dashboard can work: a lapsed
 // sign-in, or a LINE account that is not an organizer.
 export function endsSession(error: unknown): boolean;

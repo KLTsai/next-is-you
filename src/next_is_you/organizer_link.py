@@ -11,6 +11,8 @@ from urllib.parse import urlsplit
 
 # The organizer page's `panel` parameter, and its one value.
 PANEL_PARAMETER = "panel"
+# Asks the sign-in to let the person choose another LINE account.
+SWITCH_ACCOUNT_PARAMETER = "switch"
 PAUSED_SERVICE_PANEL = "paused-service"
 PAUSED_SERVICE_PAGE = f"/?{PANEL_PARAMETER}={PAUSED_SERVICE_PANEL}"
 

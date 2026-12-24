@@ -10,10 +10,7 @@ import asyncio
 import json
 
 import pytest
-from httpx import ASGITransport, AsyncClient
 
-from local_d1 import LocalD1
-from next_is_you.auth import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME, issue_session
 from next_is_you.domain import ClinicScope, ClinicSession
 from next_is_you.hospital_registry import ReaderDeps, RegistryHospitalReader
 from next_is_you.ntuh_reader import (
@@ -28,102 +25,19 @@ from next_is_you.paused_service import (
     ReadingStop,
     ReadSource,
 )
-from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.send_gate import SystemSendGate
-from ntuh_reader_support import TwoPageSource, taipei
-from pre_live_read_support import UNLINKED_LIST, hospital
+from ntuh_reader_support import taipei
+from pre_live_read_support import (
+    MARKER,
+    NOW,
+    ROUTE,
+    UNLINKED_LIST,
+    Site,
+    hospital,
+)
 from send_gate_support import LocalContext, LocalDurableStorage
-from worker import LineLoginSettings, create_app
-
-SECRET = "fixture-session-signing-secret-at-least-32-bytes"
-ROUTE = "/api/organizer/pre-live-read"
-STATUS = "/api/organizer/scheduler/status"
-NOW = taipei(8, 30)
-MARKER = "niy_pre_live_read"
-
 
 ONE_READ = [selector_page_url().split("?")[0], LIGHT_TABLE_URL, DETAIL_PATH]
-
-
-def _with_env(app, env):
-    """The app as the Worker runs it, with `env` on every request."""
-
-    async def wrapped(scope, receive, send):
-        await app({**scope, "env": env}, receive, send)
-
-    return wrapped
-
-
-class Site:
-    def __init__(
-        self,
-        source: TwoPageSource,
-        *,
-        env=None,
-        captain: str = "captain",
-        now=None,
-        bindings=None,
-    ) -> None:
-        self.now = now or (lambda: NOW)
-        self.source = source
-        self.database = LocalD1()
-        self.storage = LocalDurableStorage()
-        self.gate = SystemSendGate(
-            LocalContext(self.storage), {"DB": self.database, **(env or {})}
-        )
-        self.gate.ntuh_fetcher = source
-        settings = LineLoginSettings(
-            "fixture-id",
-            "fixture-secret",
-            "https://family.example/auth/line/callback",
-            SECRET,
-            frozenset({"organizer", "captain"}),
-            captain,
-        )
-        app = create_app(
-            settings=settings,
-            send_gate=self.gate,
-            visit_repository=VisitRepository(CloudflareD1Store(self.database)),
-            clock=lambda: self.now().timestamp(),
-        )
-        if bindings is not None:
-            app = _with_env(app, bindings)
-        self.client = AsyncClient(
-            transport=ASGITransport(app=app), base_url="https://family.example"
-        )
-        self.headers: dict[str, str] = {}
-        self.sign_in("captain")
-
-    def sign_in(self, subject: str) -> None:
-        session = issue_session(
-            subject, "organizer", SECRET, now=int(self.now().timestamp())
-        )
-        self.client.cookies.set(SESSION_COOKIE_NAME, session.value)
-        self.client.cookies.set(CSRF_COOKIE_NAME, session.csrf_token)
-        self.headers = {"x-csrf-token": session.csrf_token}
-
-    async def read(self, department: str = "MED", session: str = "morning"):
-        return await self.client.post(
-            ROUTE,
-            headers=self.headers,
-            json={"department_code": department, "session": session},
-        )
-
-    async def requested(self) -> None:
-        """Wait until a read has asked the source for its first page."""
-
-        async def first_request() -> None:
-            while not self.source.requests:
-                await asyncio.sleep(0.001)
-
-        await asyncio.wait_for(first_request(), 5)
-
-    @property
-    def urls(self) -> list[str]:
-        return [request.url.split("?")[0] for request in self.source.requests]
-
-    async def shown(self) -> dict:
-        return (await self.client.get(STATUS)).json()["pre_live_read"]
 
 
 def outcome_of(outcome: str, department: str = "MED", session: str = "morning"):

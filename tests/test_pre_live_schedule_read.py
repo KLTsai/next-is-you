@@ -19,6 +19,7 @@ from next_is_you.ntuh_reader import SCHEDULE_PATH, FetchedPage
 from next_is_you.paused_service import PausedService, ReadEntry, ReadSource
 from next_is_you.schedule_reader_client import BINDING, ReaderWorkerSchedule
 from ntuh_reader_support import FakeSource
+from pre_live_read_support import MARKER, ROUTE, Site, hospital
 from reader_alarm_support import (
     CAPTURE_NOW,
     FakeClock,
@@ -27,7 +28,6 @@ from reader_alarm_support import (
     streamed,
 )
 from stepped_start_support import ReaderNamespace
-from test_pre_live_read import MARKER, ROUTE, Site, hospital
 
 STEP = "/api/organizer/schedule-read"
 FINISH = f"{ROUTE}/finish"
@@ -334,9 +334,16 @@ async def test_a_fetch_still_out_when_the_read_ends_stores_nothing():
     release.set()
     await stepping
 
-    worker = site.namespace.worker
-    assert worker._page_store().stored() is None
-    assert worker._page_store().sql.execute("SELECT COUNT(*) FROM page_rows") == [(0,)]
+    # Nothing was stored to carry on from: a next step would have to ask again.
+    asked = []
+
+    async def refuse() -> bool:
+        asked.append(True)
+        return False
+
+    reader = ReaderWorkerSchedule(site.namespace)
+    assert await reader.advance("ntuh-main", "MED", refuse) == "done"
+    assert asked == [True]
     assert await site.holds_no_read()
 
 

@@ -124,16 +124,18 @@ class ReadEntry(StrEnum):
     START_SCHEDULE = "start_schedule"
     DAILY_RECHECK = "daily_recheck"
     PRE_LIVE_DETAIL = "pre_live_detail"
+    PRE_LIVE_SCHEDULE = "pre_live_schedule"
 
 
 # Today's answer (#179 widens it): a reading stop holds back the progress reads
-# only, the pre-live read of a progress page among them. The schedule reads
-# (picker, Start's schedule check, the daily recheck) still go ahead.
+# only, and the captain's pre-live reads of either page. The schedule reads for
+# organizers (picker, Start's schedule check, the daily recheck) still go ahead.
 _HELD_BY_READING_STOP = frozenset(
     (
         ReadEntry.SCHEDULED_PROGRESS,
         ReadEntry.START_PROGRESS,
         ReadEntry.PRE_LIVE_DETAIL,
+        ReadEntry.PRE_LIVE_SCHEDULE,
     )
 )
 

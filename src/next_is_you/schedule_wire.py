@@ -63,6 +63,14 @@ START_FRESHNESS = timedelta(seconds=60)
 PICKER_FRESHNESS = timedelta(hours=4)
 # `for` in a read target and in a step request: whose freshness the read follows.
 FOR_PICKER = "picker"
+# `for` of the captain's pre-live read (#427), which the main Worker alone tells
+# apart; the reader gets `pre_live` in the step request.
+FOR_PRE_LIVE = "pre_live"
+# What a pre-live read came to, as `end_pre_live_rpc` answers it.
+PRE_LIVE_COMPLETE = "complete"
+PRE_LIVE_REFUSED = "refused"
+PRE_LIVE_FAILED = "failed"
+PRE_LIVE_UNFINISHED = "unfinished"
 # Start's waiting page takes over a stored page only this soon after its fetch,
 # so the page's own 30 s can finish it inside Start's 60 s. The picker takes one
 # over within its own window (`picker_oldest`).

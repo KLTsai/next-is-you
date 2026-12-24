@@ -50,6 +50,7 @@ from next_is_you.hospital_registry import (
     capability_of,
     is_readable_clinic_code,
     offers_department,
+    pre_live_schedule_target,
     require_registered,
 )
 from next_is_you.progress_links import progress_link
@@ -58,7 +59,7 @@ from next_is_you.schedule_reader_client import (
     BINDING as SCHEDULE_READER_BINDING,
     ReaderWorkerSchedule,
 )
-from next_is_you.schedule_wire import FOR_PICKER
+from next_is_you.schedule_wire import DONE, FOR_PICKER, FOR_PRE_LIVE
 from next_is_you.visit_lifecycle import RecipientRemoval, can_correct
 from next_is_you.visit_view import organizer_visit_view
 from next_is_you.request_errors import (
@@ -171,6 +172,12 @@ class LineLoginSettings:
     @property
     def organizer_login_ready(self) -> bool:
         return self.ready and bool(self.organizer_subjects)
+
+
+# What the captain's page times of a stepped pre-live read (#427), and the
+# largest value of each that is kept.
+_PRE_LIVE_FIGURES = ("total_ms", "steps", "median_ms", "slowest_ms")
+_PRE_LIVE_FIGURE_MAX = 10_000_000
 
 
 def create_app(
@@ -677,28 +684,38 @@ def create_app(
         lock a running visit's tick needs; the gate is asked, without it, only
         before the step that requests the hospital.
         """
-        _, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
+        actor, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
         if denied:
             return denied
+        assert actor is not None  # `_authorized` refused nothing
         body = await _organizer_body(request) or {}
         hospital = body.get("hospital")
         department = body.get("department_code")
         since = body.get("since", "")
-        # Whose freshness the read follows: Start's, or the picker's (#371).
+        # Whose freshness the read follows: Start's, the picker's (#371), or the
+        # captain's pre-live read's (#427).
         purpose = body.get("for", "")
         # One check per value: pyright does not narrow through `all()`.
         if (
             not isinstance(hospital, str)
             or not isinstance(department, str)
             or not isinstance(since, str)
-            or purpose not in ("", FOR_PICKER)
+            or purpose not in ("", FOR_PICKER, FOR_PRE_LIVE)
         ):
             return api_error(RequestError.INVALID_REQUEST)
         try:
             require_registered(hospital)
         except ValueError:
             return api_error(RequestError.INVALID_REQUEST)
-        if not offers_department(hospital, department):
+        pre_live = purpose == FOR_PRE_LIVE
+        if pre_live:
+            # Its department need not be offered, so only the captain may ask.
+            if (not_captain := _captain_only_denial(request, actor)) is not None:
+                return not_captain
+            measured_hospital, measured = pre_live_schedule_target()
+            if (hospital, department) != (measured_hospital, measured.code):
+                return api_error(RequestError.INVALID_REQUEST)
+        elif not offers_department(hospital, department):
             return api_error(RequestError.INVALID_REQUEST)
         gate = _send_gate(request)
         reader = _binding_value(request.scope.get("env"), SCHEDULE_READER_BINDING)
@@ -708,8 +725,24 @@ def create_app(
         async def may_read_hospital() -> bool:
             return bool(await gate.may_read_hospital())
 
+        if pre_live and not await gate.may_step_pre_live_schedule(
+            since, iso_utc(_now(request))
+        ):
+            # No read the captain started is running: nothing is left to step.
+            return JSONResponse({"read": DONE})
+
+        async def may_read_pre_live() -> bool:
+            return bool(
+                await gate.may_step_pre_live_schedule(since, iso_utc(_now(request)))
+            )
+
         step = await ReaderWorkerSchedule(reader).advance(
-            hospital, department, may_read_hospital, since, purpose == FOR_PICKER
+            hospital,
+            department,
+            may_read_pre_live if pre_live else may_read_hospital,
+            since,
+            purpose == FOR_PICKER,
+            pre_live=pre_live,
         )
         return JSONResponse({"read": step})
 
@@ -797,7 +830,7 @@ def create_app(
         ).captain_unavailable_reason
         return JSONResponse(
             {
-                **await gate.scheduler_status(),
+                **await gate.scheduler_status(iso_utc(_now(request))),
                 "captain_unavailable_reason": reason.value if reason else None,
             }
         )
@@ -847,14 +880,49 @@ def create_app(
         if (not_captain := _captain_only_denial(request, actor)) is not None:
             return not_captain
         body = await _organizer_body(request) or {}
+        page = body.get("page", "detail")
         department = body.get("department_code")
         session = body.get("session")
-        if not isinstance(department, str) or not isinstance(session, str):
+        if page not in ("detail", "schedule") or (
+            page == "detail"
+            and (not isinstance(department, str) or not isinstance(session, str))
+        ):
             return api_error(RequestError.INVALID_REQUEST)
         gate = _send_gate(request)
         if gate is None:
             return api_error(RequestError.SERVICE_UNAVAILABLE)
-        result = await gate.pre_live_read(department, session, iso_utc(_now(request)))
+        result = (
+            await gate.pre_live_schedule_start(iso_utc(_now(request)))
+            if page == "schedule"
+            else await gate.pre_live_read(department, session, iso_utc(_now(request)))
+        )
+        if "error" in result:
+            return api_error(result["error"])
+        return JSONResponse(result)
+
+    @app.post("/api/organizer/pre-live-read/finish")
+    async def finish_pre_live_read(request: Request) -> Response:
+        """The captain's page ends its stepped schedule read, with its timings (#427)."""
+        actor, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
+        if denied:
+            return denied
+        assert actor is not None  # `_authorized` refused nothing
+        if (not_captain := _captain_only_denial(request, actor)) is not None:
+            return not_captain
+        body = await _organizer_body(request) or {}
+        since = body.get("since")
+        figures = {name: body.get(name) for name in _PRE_LIVE_FIGURES}
+        if not isinstance(since, str) or not all(
+            type(value) is int and 0 <= value <= _PRE_LIVE_FIGURE_MAX
+            for value in figures.values()
+        ):
+            return api_error(RequestError.INVALID_REQUEST)
+        gate = _send_gate(request)
+        if gate is None:
+            return api_error(RequestError.SERVICE_UNAVAILABLE)
+        result = await gate.pre_live_schedule_finish(
+            since, json.dumps(figures), iso_utc(_now(request))
+        )
         if "error" in result:
             return api_error(result["error"])
         return JSONResponse(result)

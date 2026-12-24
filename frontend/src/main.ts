@@ -25,6 +25,7 @@ import type {
   OrganizerVisit,
   PreLiveRead,
   PreLiveReadChoice,
+  PreLiveReadRecord,
   Recipient,
   VisitInput,
 } from "./organizer-api.js";
@@ -45,6 +46,7 @@ import { PRE_LIVE_OUTCOME_TEXTS, REFUSAL_TEXTS, SESSION_NAMES as sessionNames, s
 import { endsSession, errorText, pickerFailure, sessionLapsed } from "./organizer-errors.js";
 import { PLAIN_NOTICES, rememberSignIn, signInNotice, SIGNED_OUT_TEXT } from "./sign-in-notice.js";
 import { withScheduleRead } from "./schedule-read.js";
+import { runPreLiveScheduleRead } from "./pre-live-schedule.js";
 
 const app = document.querySelector<HTMLElement>("#app");
 const serviceStatus = document.querySelector<HTMLSpanElement>("#service-status");
@@ -106,6 +108,7 @@ const pendingMemberWithdrawals = new Set<string>();
 let preLive: PreLiveRead | null = null;
 let preLivePending = false;
 const preLiveChoice: PreLiveReadChoice = { department_code: "", session: "morning" };
+let preLivePage: "detail" | "schedule" = "detail";
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] || char);
@@ -665,7 +668,7 @@ function membersPanel(): string {
 // environment is live (#426).
 function preLivePanel(): string {
   if (!preLive?.available) return "";
-  const { departments, sessions, last } = preLive;
+  const { departments, sessions, schedule_department: scheduleDepartment, last } = preLive;
   if (!preLiveChoice.department_code) preLiveChoice.department_code = departments[0]?.code ?? "";
   const option = (value: string, label: string, selected: string) =>
     `<option value="${escapeHtml(value)}" ${value === selected ? "selected" : ""}>${escapeHtml(label)}</option>`;
@@ -678,18 +681,33 @@ function preLivePanel(): string {
   if (preLivePending) {
     result = `<p class="message message-warning" role="status">${PRE_LIVE_OUTCOME_TEXTS.running}</p>`;
   } else if (last) {
-    const department = departments.find((item) => item.code === last.department_code)?.display_name ?? last.department_code;
-    // Green once the page was read, amber while running or when it was not.
-    const tone = last.outcome === "read" ? "" : " message-warning";
-    result = `<p class="message${tone}" role="status">上次試讀：${escapeHtml(department)}・${sessionNames[last.session]}（${escapeHtml(formatCheckedAt(last.started_at))}）<br>${PRE_LIVE_OUTCOME_TEXTS[last.outcome] ?? ""}</p>`;
+    result = preLiveResult(last, departments);
   }
   return `<section class="panel pre-live-panel" aria-labelledby="pre-live-heading">
     <div class="panel-heading"><div><p class="eyebrow">服務負責人</p><h2 id="pre-live-heading">上線前試讀</h2></div></div>
-    <p class="intro">開通前讀一次臺大的一頁看診進度，用來量測系統負擔。不會發 LINE 通知，也不會建立追蹤。</p>
-    <div class="form-grid"><div class="field"><label for="pre-live-department">試讀科別</label><select id="pre-live-department">${departmentOptions}</select></div><div class="field"><label for="pre-live-session">試讀診次</label><select id="pre-live-session">${sessionOptions}</select></div></div>
+    <p class="intro">開通前讀一次臺大的一頁看診進度或一張門診表，用來量測系統負擔。不會發 LINE 通知，也不會建立追蹤。</p>
+    <div class="form-grid"><div class="field"><label for="pre-live-page">試讀頁面</label><select id="pre-live-page">${option("detail", "看診進度詳細頁", preLivePage)}${option("schedule", `${scheduleDepartment.display_name}門診表`, preLivePage)}</select></div>${
+      preLivePage === "detail"
+        ? `<div class="field"><label for="pre-live-department">試讀科別</label><select id="pre-live-department">${departmentOptions}</select></div><div class="field"><label for="pre-live-session">試讀診次</label><select id="pre-live-session">${sessionOptions}</select></div>`
+        : ""
+    }</div>
     <div class="action-row"><button class="primary-button" id="pre-live-start" type="button" ${running ? "disabled" : ""}>${running ? "讀取中…" : "開始試讀"}</button></div>
     ${result}
   </section>`;
+}
+
+function preLiveResult(last: PreLiveReadRecord, departments: PreLiveRead["departments"]): string {
+  const department = departments.find((item) => item.code === last.department_code)?.display_name ?? last.department_code;
+  const read = last.session ? sessionNames[last.session] : "門診表";
+  // Green once the page was read, amber while running or when it was not.
+  const tone = last.outcome === "read" || last.outcome === "schedule_read" ? "" : " message-warning";
+  // A schedule refusal stops the whole page, which has no session.
+  const outcome = last.page === "schedule" && last.outcome === "refused"
+    ? "院方拒絕讀取，今天不再讀這張門診表。"
+    : PRE_LIVE_OUTCOME_TEXTS[last.outcome] ?? "";
+  const { total_ms: total, steps, median_ms: median, slowest_ms: slowest } = last;
+  const figures = total === undefined ? "" : `<br>總時間 ${(total / 1000).toFixed(1)} 秒・${steps} 步<br>單步中位數 ${median} 毫秒・最慢 ${slowest} 毫秒`;
+  return `<p class="message${tone}" role="status">上次試讀：${escapeHtml(department)}・${read}（${escapeHtml(formatCheckedAt(last.started_at))}）<br>${outcome}${figures}</p>`;
 }
 
 async function refreshPreLive(): Promise<void> {
@@ -1065,6 +1083,12 @@ function showDepartedStartFailure(item: OrganizerVisit): void {
 }
 
 function bindActions(): void {
+  const preLivePageChoice = document.querySelector<HTMLSelectElement>("#pre-live-page");
+  preLivePageChoice?.addEventListener("change", () => {
+    preLivePage = preLivePageChoice.value as typeof preLivePage;
+    renderDashboard();
+    document.querySelector<HTMLSelectElement>("#pre-live-page")?.focus({ preventScroll: true });
+  });
   const preLiveDepartment = document.querySelector<HTMLSelectElement>("#pre-live-department");
   preLiveDepartment?.addEventListener("change", () => {
     preLiveChoice.department_code = preLiveDepartment.value;
@@ -1079,7 +1103,9 @@ function bindActions(): void {
     clearActionOutcome();
     renderDashboard();
     try {
-      const last = await startPreLiveRead({ ...preLiveChoice });
+      const last = preLivePage === "schedule"
+        ? await runPreLiveScheduleRead()
+        : await startPreLiveRead({ ...preLiveChoice });
       // Shown even when the status request below gets no answer.
       if (preLive) preLive = { ...preLive, last };
     } catch (error) {

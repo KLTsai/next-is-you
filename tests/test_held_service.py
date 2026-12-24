@@ -80,6 +80,7 @@ async def test_non_test_environment_cannot_send_or_resume_even_with_test_flag(
                 {"code": "MED", "display_name": "內科"},
             ],
             "sessions": ["morning", "afternoon", "evening"],
+            "schedule_department": {"code": "MED", "display_name": "內科"},
             "last": None,
         },
     }

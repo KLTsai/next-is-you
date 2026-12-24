@@ -134,6 +134,8 @@ class PreLiveReadOutcome(StrEnum):
     RUNNING = "running"
     READ = "read"
     NO_DETAIL_LINK = "no_detail_link"
+    # The whole clinic schedule page was read (#427).
+    SCHEDULE_READ = "schedule_read"
     FAILED = "failed"
     REFUSED = "refused"
     TIMED_OUT = "timed_out"

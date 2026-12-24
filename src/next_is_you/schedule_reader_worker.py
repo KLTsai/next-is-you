@@ -119,8 +119,12 @@ class ClinicScheduleReader(_DurableObjectBase):
             since = body.get("since")
             pressed = datetime.fromisoformat(since) if since else None
             picker = body.get("for") == wire.FOR_PICKER
+            pre_live = body.get("pre_live") is True
         except Exception:
             return _dump(wire.UNSUPPORTED)
+        if pre_live and since and self._page_store().pre_live_ended(since):
+            # A step still on its way when the read ended asks nothing more.
+            return _dump({"read": wire.DONE})
         step = await self._advance(department_code, may_fetch, pressed, picker)
         return _dump({"read": step})
 
@@ -183,6 +187,33 @@ class ClinicScheduleReader(_DurableObjectBase):
             return wire.WAITING
         self._note_store_failure(result.status)
         return wire.DONE
+
+    async def end_pre_live_rpc(self, request_json: str) -> str:
+        """End the captain's pre-live read and keep nothing of it (#427).
+
+        Answers what the read came to, then drops every stored page, so no
+        Start, picker or daily recheck answers from it. Its start also calls
+        this, with an empty `since`, to drop what was there before, so what the
+        object holds at the end is this read's.
+        """
+        try:
+            since = str(json.loads(request_json)["since"])
+        except Exception:
+            return _dump(wire.UNSUPPORTED)
+        store = self._page_store()
+        failure = store.failure()
+        if self._scanner().complete_fetched_at() is not None:
+            read = wire.PRE_LIVE_COMPLETE
+        elif failure is None:
+            read = wire.PRE_LIVE_UNFINISHED
+        elif failure.status == "access_denied":
+            read = wire.PRE_LIVE_REFUSED
+        else:
+            read = wire.PRE_LIVE_FAILED
+        store.forget()
+        if since:
+            store.end_pre_live(since)
+        return _dump({"read": read})
 
     def _note_store_failure(self, status: str) -> None:
         reasons = {PAGE_REFUSED: "access_denied", TOO_LARGE: "schema_drift"}

@@ -45,10 +45,26 @@ MARKER = "niy_pre_live_read"
 ONE_READ = [selector_page_url().split("?")[0], LIGHT_TABLE_URL, DETAIL_PATH]
 
 
+def _with_env(app, env):
+    """The app as the Worker runs it, with `env` on every request."""
+
+    async def wrapped(scope, receive, send):
+        await app({**scope, "env": env}, receive, send)
+
+    return wrapped
+
+
 class Site:
     def __init__(
-        self, source: TwoPageSource, *, env=None, captain: str = "captain"
+        self,
+        source: TwoPageSource,
+        *,
+        env=None,
+        captain: str = "captain",
+        now=None,
+        bindings=None,
     ) -> None:
+        self.now = now or (lambda: NOW)
         self.source = source
         self.database = LocalD1()
         self.storage = LocalDurableStorage()
@@ -68,8 +84,10 @@ class Site:
             settings=settings,
             send_gate=self.gate,
             visit_repository=VisitRepository(CloudflareD1Store(self.database)),
-            clock=lambda: NOW.timestamp(),
+            clock=lambda: self.now().timestamp(),
         )
+        if bindings is not None:
+            app = _with_env(app, bindings)
         self.client = AsyncClient(
             transport=ASGITransport(app=app), base_url="https://family.example"
         )
@@ -77,7 +95,9 @@ class Site:
         self.sign_in("captain")
 
     def sign_in(self, subject: str) -> None:
-        session = issue_session(subject, "organizer", SECRET, now=int(NOW.timestamp()))
+        session = issue_session(
+            subject, "organizer", SECRET, now=int(self.now().timestamp())
+        )
         self.client.cookies.set(SESSION_COOKIE_NAME, session.value)
         self.client.cookies.set(CSRF_COOKIE_NAME, session.csrf_token)
         self.headers = {"x-csrf-token": session.csrf_token}
@@ -147,6 +167,7 @@ async def test_one_start_reads_the_three_pages_once_and_opens_nothing_else():
             {"code": "MED", "display_name": "內科"},
         ],
         "sessions": ["morning", "afternoon", "evening"],
+        "schedule_department": {"code": "MED", "display_name": "內科"},
         "last": None,
     }
 

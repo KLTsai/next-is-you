@@ -135,6 +135,7 @@ async def test_not_live_environment_neither_reads_nor_sends_even_with_a_token(
                 {"code": "MED", "display_name": "內科"},
             ],
             "sessions": ["morning", "afternoon", "evening"],
+            "schedule_department": {"code": "MED", "display_name": "內科"},
             "last": None,
         },
     }

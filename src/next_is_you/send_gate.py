@@ -168,6 +168,8 @@ class SystemSendGate(_DurableObjectBase):
 
     async def scheduled_tick(self, now: str | None = None) -> dict[str, Any]:
         tick_time = _datetime(now)
+        # A stepped pre-live read its page left behind is ended here (#427).
+        await self._pre_live_read.expire_schedule(tick_time)
         result = await self._scheduled_tick(tick_time, now is not None)
         # Written only here: a tick that raises has not run to its end.
         await self.ctx.storage.put(_LAST_TICK_KEY, tick_time.isoformat())
@@ -806,7 +808,24 @@ class SystemSendGate(_DurableObjectBase):
             seconds=self.pre_live_read_seconds,
         )
 
-    async def scheduler_status(self) -> dict[str, Any]:
+    async def pre_live_schedule_start(self, now: str | None = None) -> dict[str, Any]:
+        """The captain's stepped read of a clinic schedule page (#427)."""
+        return await self._pre_live_read.start_schedule(now=_datetime(now))
+
+    async def may_step_pre_live_schedule(
+        self, since: str, now: str | None = None
+    ) -> bool:
+        """As `may_read_hospital`, for the steps of a running pre-live read."""
+        return await self._pre_live_read.may_step_schedule(since, _datetime(now))
+
+    async def pre_live_schedule_finish(
+        self, since: str, figures_json: str, now: str | None = None
+    ) -> dict[str, Any]:
+        return await self._pre_live_read.finish_schedule(
+            since, json.loads(figures_json), _datetime(now)
+        )
+
+    async def scheduler_status(self, now: str | None = None) -> dict[str, Any]:
         paused = self._paused()
         interruption = await paused.send_interruption()
         recovery_hold = interruption is not None
@@ -830,7 +849,7 @@ class SystemSendGate(_DurableObjectBase):
             and self._hospital_reader() is not None,
             # Why LINE messages cannot be sent, or None when they can.
             "line_unavailable_reason": unavailable,
-            "pre_live_read": await self._pre_live_read.status(),
+            "pre_live_read": await self._pre_live_read.status(_datetime(now)),
         }
 
     async def _delete_expired_drafts(self, now: datetime) -> LifecycleCounts:

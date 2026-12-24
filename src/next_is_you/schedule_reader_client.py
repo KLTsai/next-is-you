@@ -146,6 +146,7 @@ class ReaderWorkerSchedule:
         may_read_hospital: Callable[[], Awaitable[bool]],
         since: str = "",
         for_picker: bool = False,
+        pre_live: bool = False,
     ) -> str:
         """One step of a department page's read: `reading`, `waiting` or `done`.
 
@@ -166,6 +167,7 @@ class ReaderWorkerSchedule:
                 "may_fetch": may_fetch,
                 "since": since,
                 **({"for": wire.FOR_PICKER} if for_picker else {}),
+                **({"pre_live": True} if pre_live else {}),
             }
             answer = json.loads(str(await stub.advance_rpc(json.dumps(body))))
             return str(answer["read"])
@@ -179,6 +181,20 @@ class ReaderWorkerSchedule:
             return await ask(True)
         except Exception:
             return wire.WAITING
+
+    async def end_pre_live(
+        self, hospital: HospitalId, department_code: str, since: str
+    ) -> str:
+        """End the pre-live read begun at `since`; what it came to (#427).
+
+        A reader that cannot answer counts as a failed read.
+        """
+        try:
+            stub = self._namespace.getByName(reader_name(hospital, department_code))
+            text = str(await stub.end_pre_live_rpc(json.dumps({"since": since})))
+            return str(json.loads(text)["read"])
+        except Exception:
+            return wire.PRE_LIVE_FAILED
 
     async def picker_read(
         self, query: RosterQuery, now: datetime, since: datetime | None

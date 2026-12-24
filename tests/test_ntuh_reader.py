@@ -38,7 +38,10 @@ from next_is_you.ntuh_reader import (
     SCHEDULE_PATH,
     FetchedPage,
     PageRequest,
+    clinic_picker_name,
+    clinic_room_label,
     parse_clinic_key,
+    parse_light_table,
     parse_request_token,
     parse_retry_after,
     schedule_url,
@@ -93,7 +96,7 @@ OTHER_CLINIC = "07診/合成醫師甲/普通門診"
 BLANK_CLINIC = "08診/合成醫師乙/普通門診"
 
 
-def test_clinic_key_requires_room_doctor_and_type() -> None:
+def test_clinic_key_requires_room_and_doctor() -> None:
     assert parse_clinic_key(CLINIC) is not None
     assert parse_clinic_key("11診/合成醫師丙") is None
     assert parse_clinic_key("11診//醫師約診") is None
@@ -1445,3 +1448,71 @@ async def test_a_card_that_does_not_parse_is_the_same_read_in_any_session(
         scope(session=session), taipei(hour, 0)
     )
     assert result == expected
+
+
+# NTUH publishes cards with a blank clinic type, so `room/doctor/` is a code (#465).
+BLANK_TYPE_CLINIC = "11 診/合成醫師丙/"
+BLANK_TYPE_CARD = card("11 診", "合成醫師丙", "", "031", service_id="")
+
+
+@pytest.mark.parametrize("code", ["11診//角膜", "/合成醫師丙/角膜", "11診/合成醫師丙"])
+def test_a_clinic_code_without_room_and_doctor_is_still_unreadable(code) -> None:
+    assert parse_clinic_key(code) is None
+
+
+@pytest.mark.asyncio
+async def test_a_blank_type_card_is_picked_saved_started_and_read() -> None:
+    database, gate = await gate_with_visit(FakeSource(listing(BLANK_TYPE_CARD)))
+    offered = await gate.list_clinics(
+        "ntuh-main", "OPH", DAY.isoformat(), taipei(14, 0).isoformat()
+    )
+    code = next(c["clinic_code"] for c in offered["clinics"])
+    assert code == BLANK_TYPE_CLINIC
+    await seed_ntuh_at(database, gate, "d1", DAY, clinic_code=code)
+
+    started = await gate.start_visit("d1", taipei(15, 0).isoformat())
+    await gate.scheduled_tick(taipei(15, 2).isoformat())
+
+    assert "error" not in started
+    assert counts(database, "d1")[:2] == ("usable", "none")
+    stored = database.connection.execute(
+        "SELECT clinic_code FROM visits WHERE id = 'd1'"
+    ).fetchone()
+    assert tuple(stored) == (BLANK_TYPE_CLINIC,)
+    assert clinic_room_label(BLANK_TYPE_CLINIC) == "11診"
+    assert clinic_picker_name(BLANK_TYPE_CLINIC) == "11 診 · 合成醫師丙"
+
+
+@pytest.mark.parametrize(
+    ("clinic", "number"),
+    [("11診/合成醫師丙/普通門診", 25), ("11診/合成醫師丙/", 31)],
+)
+@pytest.mark.asyncio
+async def test_the_stored_type_picks_between_a_typed_and_a_blank_card(
+    clinic, number
+) -> None:
+    page = listing(
+        card("11 診", "合成醫師丙", "普通門診", "025"),
+        card("11 診", "合成醫師丙", "", "031"),
+    )
+    result = await reader(FakeSource(page)).observe(scope(clinic), taipei(15, 0))
+    assert isinstance(result, QueueObservation)
+    assert result.current_number == number
+
+
+def test_a_captured_list_with_a_blank_clinic_type_card_still_reads() -> None:
+    # A real list with one card's type blanked: the card is read with its empty
+    # type, and it does not make the whole list unreadable (#465).
+    captured = (CAPTURES / "list_med_am_2026-11-25_1015.html").read_text("utf-8")
+    typed = '<div class="clinic-type">普通門診</div>'
+    assert typed in captured
+    status, rows = parse_light_table(
+        captured.replace(typed, '<div class="clinic-type"></div>', 1)
+    )
+    assert status == "ok"
+    assert (rows[0].room, rows[0].doctor, rows[0].clinic_type) == (
+        "01 診",
+        "黃政文",
+        "",
+    )
+    assert len(rows) == len(parse_light_table(captured)[1])

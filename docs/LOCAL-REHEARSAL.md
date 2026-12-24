@@ -141,9 +141,14 @@ curl --fail-with-body -X POST http://127.0.0.1:8787/__niy006_test/observation \
 
 A field it does not know, or a value it cannot hold, is refused with `400` and
 `{"configured":false}`, and the earlier observation stays. `called_in_session`
-`false` rehearses a clinic that has not started, and `check_in_order` `true` one
-that calls by check-in order: both send nothing, keep their progress fields, and
-need no `current_number`. Start the visit before setting either.
+`false` rehearses a clinic that has not started, which sends nothing.
+`check_in_order` `true` rehearses one that calls by check-in order. Until the
+patient number is listed as `checked_in` or `in_consultation`, it sends the
+check-in-order reminder. After that the checked-in reminders follow the people
+ahead, the patient's 報到順序 (the third value of its `numbers` entry) minus
+`check_in_position`, once `called_in_session` is `true`. Both cases keep their
+progress fields and need no `current_number`. Start the visit before setting
+either.
 
 For patient number `85`, list the number as checked in with 12 people ahead and
 run the alarm now:

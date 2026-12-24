@@ -71,6 +71,7 @@ from next_is_you.login_error_page import (
     FRIENDSHIP_MISSING,
     FRIENDSHIP_UNVERIFIABLE,
     INVITATION_INVALID,
+    LoginFailure,
     NOT_MANAGER,
     NOT_VERIFIED,
     ORGANIZER_NOT_FINISHED,
@@ -283,18 +284,23 @@ def create_app(
                 pass
         organizer = transaction is not None and transaction.flow == "organizer"
         panel = transaction.panel if transaction is not None else None
-        if not config.ready:
-            if organizer:
-                return _organizer_login_failed(ORGANIZER_UNAVAILABLE, panel)
-            return login_error_page(UNAVAILABLE)
-        if transaction is None or not code or request.query_params.get("error"):
+
+        def failed(
+            organizer_failure: OrganizerLoginFailure, failure: LoginFailure
+        ) -> Response:
+            """The error page of whichever flow this was, its transaction spent."""
             response = (
-                _organizer_login_failed(ORGANIZER_NOT_FINISHED, panel)
+                _organizer_login_failed(organizer_failure, panel)
                 if organizer
-                else login_error_page(NOT_VERIFIED)
+                else login_error_page(failure)
             )
             _clear_login_cookie(response)
             return response
+
+        if not config.ready:
+            return failed(ORGANIZER_UNAVAILABLE, UNAVAILABLE)
+        if transaction is None or not code or request.query_params.get("error"):
+            return failed(ORGANIZER_NOT_FINISHED, NOT_VERIFIED)
 
         try:
             identity = await request.app.state.line_oauth_client.verify_login(
@@ -305,13 +311,7 @@ def create_app(
                 nonce=transaction.nonce,
             )
         except Exception:
-            response = (
-                _organizer_login_failed(ORGANIZER_NOT_FINISHED, transaction.panel)
-                if organizer
-                else login_error_page(NOT_VERIFIED)
-            )
-            _clear_login_cookie(response)
-            return response
+            return failed(ORGANIZER_NOT_FINISHED, NOT_VERIFIED)
 
         if transaction.flow == "recipient":
             repository = _identity_repository(request)
@@ -372,13 +372,7 @@ def create_app(
         try:
             session = issue_session(subject, role, config.session_secret, now=now)
         except AuthError:
-            response = (
-                _organizer_login_failed(ORGANIZER_UNAVAILABLE, transaction.panel)
-                if organizer
-                else login_error_page(UNAVAILABLE)
-            )
-            _clear_login_cookie(response)
-            return response
+            return failed(ORGANIZER_UNAVAILABLE, UNAVAILABLE)
         response = RedirectResponse(destination, status_code=303)
         response.set_cookie(
             SESSION_COOKIE_NAME,
@@ -395,9 +389,7 @@ def create_app(
 
     @app.post("/auth/logout", status_code=204)
     async def logout(request: Request) -> Response:
-        # Another site's form carries no session cookie (SameSite), so it would
-        # pass as signed out and clear the organizer's cookies.
-        if request.headers.get("sec-fetch-site") == "cross-site" or not may_sign_out(
+        if _from_another_site(request) or not may_sign_out(
             session_secret=_login_settings(request).session_secret,
             session_cookie=request.cookies.get(SESSION_COOKIE_NAME, ""),
             csrf_header=request.headers.get("x-csrf-token"),
@@ -1038,6 +1030,21 @@ async def _serve_named_asset(request: Request, asset_path: str) -> Response:
         content=await asset_response.bytes(),
         status_code=asset_response.status,
         headers=asset_response.headers,
+    )
+
+
+def _from_another_site(request: Request) -> bool:
+    """Whether another site's page sent this request.
+
+    Such a form carries no session cookie (SameSite), so a sign-out from it
+    would pass as signed out and clear the organizer's cookies.
+    """
+    site = request.headers.get("sec-fetch-site")
+    if site is not None:
+        return site == "cross-site"
+    origin = request.headers.get("origin")
+    return (
+        origin is not None and origin != f"{request.url.scheme}://{request.url.netloc}"
     )
 
 

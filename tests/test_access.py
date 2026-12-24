@@ -252,6 +252,8 @@ def assert_clears_session_cookies(response) -> None:
         ({}, NOW + 24 * 60 * 60, 204),
         # Another site's form cannot clear the cookies of a signed-in organizer.
         ({"sec-fetch-site": "cross-site"}, NOW + 24 * 60 * 60, 403),
+        # A browser that sends no Fetch Metadata still names the form's origin.
+        ({"origin": "https://elsewhere.example"}, NOW + 24 * 60 * 60, 403),
     ],
 )
 def test_logout_of_a_lapsed_session(headers, now, status):

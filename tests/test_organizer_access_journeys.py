@@ -189,6 +189,39 @@ def test_a_first_visit_and_a_sign_out_do_not_say_the_sign_in_lapsed(
     run_in_browser(journey, steps, screen, sign_in=False)
 
 
+@pytest.mark.parametrize("answered", [True, False], ids=["answered", "failed"])
+@pytest.mark.parametrize("path", ["visits", "scheduler/status"])
+def test_a_read_that_ends_after_the_sign_out_does_not_undo_it(
+    screen: dict, path: str, answered: bool
+) -> None:
+    journey = Journey()
+    # Only the captain's page reads the scheduler status.
+    journey.settings = {"captain_subject": "niy006-synthetic-organizer"}
+
+    def steps(page: Page) -> None:
+        held = []
+        url = f"**/api/organizer/{path}"
+        page.route(url, lambda route: held.append((route, route.fetch())))
+        with page.expect_request(url):
+            refresh(page)
+        page.get_by_role("button", name="登出", exact=True).click()
+        expect(page.get_by_text(SIGNED_OUT)).to_be_visible()
+        [(route, response)] = held
+        assert response.status == 200
+        if answered:
+            route.fulfill(response=response)
+        else:
+            route.abort()
+        page.wait_for_timeout(300)
+        expect(page.get_by_text(SIGNED_OUT)).to_have_class("message")
+        expect(page.locator("#visit-form")).to_have_count(0)
+        page.unroute(url)
+        page.reload()
+        expect(page.get_by_text(SIGNED_OUT)).to_have_class("message")
+
+    run_in_browser(journey, steps, screen)
+
+
 def test_a_sign_out_after_the_session_lapsed_is_a_sign_out(screen: dict) -> None:
     journey = Journey()
 

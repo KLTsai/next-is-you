@@ -13,18 +13,18 @@ export const SIGNED_OUT_TEXT = "你已登出。";
 export const PLAIN_NOTICES = Object.freeze([FIRST_VISIT_TEXT, SIGNED_OUT_TEXT]);
 
 // A browser that refuses storage reads as a first visit every time.
-export function rememberSignIn(state, storage) {
+export function rememberSignIn(state) {
   try {
-    (storage ?? globalThis.localStorage).setItem(KEY, state);
+    globalThis.localStorage.setItem(KEY, state);
   } catch {
     // Nothing to remember it with.
   }
 }
 
-export function signInNotice(storage) {
+export function signInNotice() {
   let state = null;
   try {
-    state = (storage ?? globalThis.localStorage).getItem(KEY);
+    state = globalThis.localStorage.getItem(KEY);
   } catch {
     // Read as a first visit.
   }

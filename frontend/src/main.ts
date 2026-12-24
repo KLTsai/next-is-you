@@ -95,6 +95,7 @@ let invitationUrl: string | null = null;
 let invitationCreating = false;
 let invitationError = "";
 let signingOut = false;
+let signOuts = 0;
 // What the last failed action says, in the warning style; the next action clears it.
 let actionError = "";
 // The visit that action duplicates, linked after its text.
@@ -881,11 +882,14 @@ function takeVisits(projection: Awaited<ReturnType<typeof listVisits>>): void {
 // organizer's own actions (loadDashboard).
 async function pollVisits(): Promise<{ stopping: boolean; interrupted: boolean } | null> {
   if (!authorized) return null;
+  const signOutsBefore = signOuts;
   try {
     const projection = await listVisits();
+    if (signOuts !== signOutsBefore) return null;
     takeVisits(projection);
     refreshWarning = "";
   } catch (error) {
+    if (signOuts !== signOutsBefore) return null;
     if (endSessionOnAccessError(error)) {
       renderDashboard();
       // Signed out: nothing is left to poll for.
@@ -945,6 +949,7 @@ async function maybeFetchRoster(): Promise<void> {
 async function loadDashboard(preserveSaveConfirmation = false): Promise<void> {
   if (!serviceStatus) return;
   loading = true;
+  const signOutsBefore = signOuts;
   try {
     const health = await fetch("/api/healthz", { headers: { accept: "application/json" } });
     if (!health.ok) throw new Error("service unavailable");
@@ -956,17 +961,18 @@ async function loadDashboard(preserveSaveConfirmation = false): Promise<void> {
       listVisits(),
       listHospitals(),
     ]);
+    if (signOuts !== signOutsBefore) return;
     recipients = recipientRoster.recipients;
     takeVisits(projection);
-    // Only the captain has the section.
-    if (projection.is_captain) await refreshPreLive();
-    else preLive = null;
     hospitals = catalog.hospitals;
     authorized = true;
     rememberSignIn("signed-in");
     refreshWarning = "";
+    // Only the captain has the section.
+    if (projection.is_captain) await refreshPreLive();
+    else preLive = null;
   } catch (error) {
-    if (endSessionOnAccessError(error)) {
+    if (signOuts !== signOutsBefore || endSessionOnAccessError(error)) {
       // The login screen shows the reason.
     } else {
       serviceStatus.textContent = "服務不可用";
@@ -1158,6 +1164,7 @@ function bindActions(): void {
     renderDashboard();
     try {
       await signOut();
+      signOuts += 1;
       rememberSignIn("signed-out");
       showLoginScreen(SIGNED_OUT_TEXT);
       // Signed out: nothing is left to poll for.

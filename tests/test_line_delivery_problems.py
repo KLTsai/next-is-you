@@ -278,6 +278,8 @@ async def test_acknowledging_clears_one_reason_and_answers_the_rest() -> None:
 
     async with an_organizer(database, gate) as (http, headers):
         assert await shown_reasons(http) == [LIMIT, NAMED]
+        status = await http.get("/api/organizer/scheduler/status")
+        assert status.json()["line_monthly_limit"] is True
         answer = await http.post(
             ACKNOWLEDGE.format("v1", MAY_NOT_HAVE_ARRIVED), headers=headers
         )

@@ -94,8 +94,8 @@ def reminder_text(
     the reasons). Every other message starts with the clinic and the patient number.
     已叫最大號 is named only when the read reports one; (a) always names it, so it
     needs one. The checked-in kinds name `ahead`, so they need it. In a
-    check-in-order clinic `check_in_position` (報到順序) is named where 已叫最大號
-    would be.
+    check-in-order clinic `check_in_position` (the clinic's current 報到順序, never
+    the patient's own place) is named where 已叫最大號 would be.
     """
     if kind == CHECK_IN_ORDER:
         return f"{clinic}：此診依報到順序看診，請盡早到診間報到。"
@@ -112,7 +112,7 @@ def reminder_text(
         return f"{head}已經不在候診名單上，可能掛號有異動，請向櫃台確認。"
     called = f"已叫最大號 {highest_called}，" if highest_called is not None else ""
     if kind in CHECKED_IN_KINDS and check_in_position is not None:
-        called = f"報到順序 {check_in_position}，"
+        called = f"診間目前看到報到順序 {check_in_position}，"
     if kind == CHECK_IN_SOON:
         return f"{head}快叫到了（已叫最大號 {highest_called}），請先到診間插卡報到。"
     if kind == PASSED:

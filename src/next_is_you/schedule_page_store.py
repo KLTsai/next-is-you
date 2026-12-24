@@ -70,6 +70,10 @@ _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS read_failure ("
     " id INTEGER PRIMARY KEY CHECK (id = 1), status TEXT NOT NULL,"
     " failed_at TEXT NOT NULL)",
+    # The start of the last pre-live read that ended here, and what it came to (#427).
+    "CREATE TABLE IF NOT EXISTS pre_live_ended ("
+    " id INTEGER PRIMARY KEY CHECK (id = 1), since TEXT NOT NULL,"
+    " read TEXT NOT NULL)",
 )
 
 
@@ -153,8 +157,12 @@ class PageStore:
         """Make this read's page the stored one and drop every older page.
 
         A scan still under way on an older page goes with it; a complete read
-        stays until a newer one completes.
+        stays until a newer one completes. A read forgotten while its page was
+        streaming stores nothing.
         """
+        if not self._sql.execute("SELECT 1 FROM page_reads WHERE id = ?", read_id):
+            self._sql.execute("DELETE FROM page_rows WHERE read_id = ?", read_id)
+            return
         self._sql.execute(
             "DELETE FROM scan_cards WHERE read_id IN"
             " (SELECT read_id FROM page_scans WHERE outcome = 'scanning')"
@@ -181,6 +189,37 @@ class PageStore:
         """Drop a read that did not finish, with the rows it wrote."""
         self._sql.execute("DELETE FROM page_rows WHERE read_id = ?", read_id)
         self._sql.execute("DELETE FROM page_reads WHERE id = ?", read_id)
+
+    def forget(self) -> None:
+        """Drop every page, scan and failure, a read still in flight included."""
+        for table in (
+            "page_rows",
+            "page_reads",
+            "scan_cards",
+            "page_scans",
+            "read_failure",
+        ):
+            self._sql.execute(f"DELETE FROM {table}")
+
+    def end_pre_live(self, since: str, read: str) -> None:
+        self._sql.execute(
+            "INSERT OR REPLACE INTO pre_live_ended (id, since, read) VALUES (1, ?, ?)",
+            since,
+            read,
+        )
+
+    def pre_live_result(self, since: str) -> str | None:
+        """What the pre-live read that started at `since` ended as, if it has."""
+        rows = self._sql.execute(
+            "SELECT read FROM pre_live_ended WHERE since = ?", since
+        )
+        return str(rows[0][0]) if rows else None
+
+    def pre_live_ended(self, since: str) -> bool:
+        """Whether the pre-live read that started at `since` has ended."""
+        return bool(
+            self._sql.execute("SELECT 1 FROM pre_live_ended WHERE since >= ?", since)
+        )
 
     def stored(self) -> PageRead | None:
         rows = self._sql.execute(

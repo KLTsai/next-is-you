@@ -110,6 +110,10 @@ export function startPreLiveRead(choice, options = {}) {
   return request("/api/organizer/pre-live-read", { ...options, method: "POST", body: choice });
 }
 
+export function finishPreLiveRead(since, figures, options = {}) {
+  return request("/api/organizer/pre-live-read/finish", { ...options, method: "POST", body: { since, ...figures } });
+}
+
 export function stopVisit(id, options = {}) {
   return request(`/api/organizer/visits/${encodeURIComponent(id)}/stop`, { ...options, method: "POST" });
 }

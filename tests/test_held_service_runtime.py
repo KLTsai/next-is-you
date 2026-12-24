@@ -150,6 +150,7 @@ def test_held_native_configuration_and_recovery_hold_persist_across_restart(
                     {"code": "MED", "display_name": "內科"},
                 ],
                 "sessions": ["morning", "afternoon", "evening"],
+                "schedule_department": {"code": "MED", "display_name": "內科"},
                 "last": None,
             },
         }

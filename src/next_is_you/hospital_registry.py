@@ -247,6 +247,12 @@ def offers_department(hospital: HospitalId, department_code: str) -> bool:
     )
 
 
+def pre_live_schedule_target() -> tuple[HospitalId, SupportedDepartment]:
+    """The clinic schedule page the pre-live read measures: the heaviest (#427)."""
+    hospital, departments = pre_live_read_target()
+    return hospital, next(d for d in departments if d.code == "MED")
+
+
 def pre_live_read_target() -> tuple[HospitalId, tuple[SupportedDepartment, ...]]:
     """The hospital the pre-live read measures, and the departments it may read."""
     hospital, entry = next(

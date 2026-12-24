@@ -252,6 +252,7 @@ export const END_REASON_TEXTS = Object.freeze({
 export const PRE_LIVE_OUTCOME_TEXTS = Object.freeze({
   running: "讀取中，最多 60 秒。",
   read: "已讀到詳細頁。",
+  schedule_read: "已讀完整張門診表。",
   no_detail_link: "今天所選診次的名單沒有可讀的詳細頁。",
   failed: "讀取失敗。",
   refused: "院方拒絕讀取，今天不再讀同一科別與診次。",

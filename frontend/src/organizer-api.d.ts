@@ -146,13 +146,29 @@ export function withdrawMember(recipientId: string, options?: object): Promise<n
 export function signOut(options?: object): Promise<null>;
 
 export interface PreLiveReadChoice { department_code: string; session: "morning" | "afternoon" | "evening" }
-export interface PreLiveReadRecord extends PreLiveReadChoice { outcome: string; started_at: string }
+// What the captain's page timed of a stepped schedule read (#427).
+export interface PreLiveReadFigures { total_ms: number; steps: number; median_ms: number; slowest_ms: number }
+export interface PreLiveReadRecord extends Partial<PreLiveReadFigures> {
+  // Absent on a detail page read.
+  page?: "schedule";
+  department_code: string;
+  // Null for a schedule page, which covers every session.
+  session: PreLiveReadChoice["session"] | null;
+  outcome: string;
+  started_at: string;
+  // Only while a run its page finished waits for the reader object to end it.
+  finished_at?: string;
+  // Only on the answer to a start that has steps to drive.
+  schedule_read?: ScheduleReadTarget;
+}
 export interface PreLiveRead {
   // False once the environment is live, or where no real hospital may be read.
   available: boolean;
   departments: SupportedDepartment[];
   sessions: PreLiveReadChoice["session"][];
+  schedule_department: SupportedDepartment;
   last: PreLiveReadRecord | null;
 }
 export function getSchedulerStatus(options?: object): Promise<{ pre_live_read?: PreLiveRead }>;
-export function startPreLiveRead(choice: PreLiveReadChoice, options?: object): Promise<PreLiveReadRecord>;
+export function startPreLiveRead(choice: PreLiveReadChoice | { page: "schedule" }, options?: object): Promise<PreLiveReadRecord>;
+export function finishPreLiveRead(since: string, figures: PreLiveReadFigures, options?: object): Promise<PreLiveReadRecord>;

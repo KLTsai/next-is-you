@@ -1197,7 +1197,7 @@ def test_a_number_read_as_the_highest_called_has_appeared(scope):
 
 def test_no_line_message_holds_markup_and_a_line_break_is_a_newline():
     kinds = (
-        *(kind for kind in REMINDER_KINDS),
+        *REMINDER_KINDS,
         "being_seen",
         "may_have_been_called",
         "unavailable",
@@ -1219,6 +1219,14 @@ def test_no_line_message_holds_markup_and_a_line_break_is_a_newline():
     ]
 
     assert not [text for text in texts if "<" in text or "\\n" in text]
+    # A 報到順序 with a number is always said to be the clinic's. (f) names no
+    # number: it says how the clinic calls.
+    numbered = [text for text in texts if "報到順序 " in text]
+    assert numbered
+    assert all(
+        text.count("報到順序 ") == text.count("診間目前看到報到順序 ")
+        for text in numbered
+    )
     assert all(
         "\n" in alert_text(reason, "https://example.test/paused")
         for reason in SendInterruptionReason

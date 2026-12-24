@@ -815,6 +815,18 @@ class SystemSendGate(_DurableObjectBase):
         # not an interruption.
         return await self._paused().send_interruption() is not None
 
+    async def send_interruption_rpc(self) -> str:
+        """The interruption the organizer page shows, as JSON, or "" for none."""
+        interruption = await self._paused().send_interruption()
+        if interruption is None:
+            return ""
+        return json.dumps(
+            {
+                "reason_text": reason_text(interruption.reason),
+                "started_at": interruption.started_at,
+            }
+        )
+
     async def pre_live_read(
         self, department_code: str, session: str, now: str | None = None
     ) -> dict[str, Any]:

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { canRequestStart, endReasonText, formatSourceRead, formatSourceStatus, formatVisitState, sendInterruptionNotice, visitStatusKey } from "../src/visit-state.js";
+import { canRequestStart, endReasonText, formatSourceRead, formatSourceStatus, formatVisitState, visitStatusKey } from "../src/visit-state.js";
 
 const visit = {
   id: "synthetic-visit",
@@ -32,15 +32,6 @@ test("source availability and lifecycle state remain distinct in the UI", () => 
   assert.equal(visitStatusKey({ ...visit, state: "ended", end_reason: "day_over" }), "terminal");
   assert.deepEqual(["draft", "active", "stopping", "ended"].map(formatVisitState), ["草稿", "追蹤中", "停止中", "已結束"]);
   assert.deepEqual(["usable", "unavailable", "stale", "untrusted", "scope_mismatch", "invalid"].map(formatSourceStatus), ["資料已核對", "來源暫不可用", "資料已過期", "來源尚未驗證", "診次資料不相符", "資料格式無效"]);
-});
-
-test("a running visit says reminders are paused only while sending is interrupted", () => {
-  const running = { ...visit, state: "active" };
-  assert.equal(sendInterruptionNotice(running, true), "LINE 通知暫停發送");
-  assert.equal(sendInterruptionNotice(running, false), null);
-  for (const state of ["draft", "stopping", "ended"]) {
-    assert.equal(sendInterruptionNotice({ ...visit, state }, true), null, state);
-  }
 });
 
 test("an ended visit says why it ended, in the organizer's words", () => {

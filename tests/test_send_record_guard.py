@@ -78,6 +78,7 @@ NOT_GUARDED = {
     "resume_after_reconciliation",
     "recovery_held",
     "sending_interrupted",
+    "send_interruption_rpc",
     "pre_live_read",
     "pre_live_schedule_start",
     "may_step_pre_live_schedule",

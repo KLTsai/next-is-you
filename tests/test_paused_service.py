@@ -264,7 +264,7 @@ async def test_the_routes_report_and_end_an_interruption_entered_through_the_mod
         client.cookies.set(SESSION_COOKIE_NAME, session.value)
         headers = {"x-csrf-token": session.csrf_token}
         listed = await client.get("/api/organizer/visits")
-        assert json.loads(listed.content)["sending_interrupted"] is True
+        assert json.loads(listed.content)["paused_services"]
         resumed = await client.post(
             "/api/organizer/scheduler/resume",
             json={"reconciled": True},
@@ -272,13 +272,13 @@ async def test_the_routes_report_and_end_an_interruption_entered_through_the_mod
         )
         assert resumed.status_code == 204
         listed = await client.get("/api/organizer/visits")
-        assert json.loads(listed.content)["sending_interrupted"] is False
+        assert json.loads(listed.content)["paused_services"] == []
         held = await client.post(
             "/api/organizer/scheduler/recovery-hold", headers=headers
         )
         assert held.status_code == 204
         listed = await client.get("/api/organizer/visits")
-        assert json.loads(listed.content)["sending_interrupted"] is True
+        assert json.loads(listed.content)["paused_services"]
 
 
 def test_only_the_paused_service_names_the_interruption_storage_keys():

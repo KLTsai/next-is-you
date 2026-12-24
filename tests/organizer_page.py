@@ -115,6 +115,8 @@ class FakeBackend:
         self.source_readable = True
         self.stop_settles = True
         self.sending_interrupted = False
+        self.captain = False
+        self.mode = "deployed"
         self.day_over_before_stop: str | None = None
         self.signed_in = True
 
@@ -150,15 +152,17 @@ class FakeBackend:
 
     def _answer_api(self, method: str, path: str, body) -> tuple[int, dict]:
         if (method, path) == ("GET", "/api/healthz"):
-            return 200, {"status": "ok", "mode": "deployed"}
+            return 200, {"status": "ok", "mode": self.mode}
         if not self.signed_in:
             return 401, {"error": {"code": "session_expired"}}
         if (method, path) == ("GET", "/api/organizer/visits"):
             return 200, {
                 "visits": self.visits,
-                "sending_interrupted": self.sending_interrupted,
-                "paused_services": [],
+                "is_captain": self.captain,
+                "paused_services": self._paused_services(),
             }
+        if (method, path) == ("POST", "/api/organizer/scheduler/resume"):
+            return 409, {"error": {"code": "send_resume_refused"}}
         if (method, path) == ("POST", "/api/organizer/visits"):
             visit_id = next_id()
             self._add(visit_id, "draft", **body)
@@ -224,6 +228,17 @@ class FakeBackend:
                 visit["end_reason"] = "organizer_stopped"
             return 200, {"state": visit["state"]}
         raise NotImplementedError(f"{method} {path}")
+
+    def _paused_services(self) -> list[dict]:
+        if not self.sending_interrupted:
+            return []
+        captain_only = {
+            "reason_text": "手動暫停了發送。",
+            "started_at": "2026-09-27T06:03:00+00:00",
+        }
+        return [
+            {"notice": "send_interrupted", **(captain_only if self.captain else {})}
+        ]
 
     def _find(self, visit_id: str) -> dict | None:
         return next((item for item in self.visits if item["id"] == visit_id), None)
@@ -389,7 +404,13 @@ class RehearsalBackend:
     def _stop(self, visit_id: str) -> str:
         return self.control("stop", visit_id=visit_id, now=now())["state"]
 
-    def _add_draft(self, day: str, department: str | None = None) -> str:
+    def add_numbered_draft(self, patient_number: int) -> str:
+        """A draft that duplicates no other draft with a number of its own."""
+        return self._add_draft(visit_day(), patient_number=patient_number)
+
+    def _add_draft(
+        self, day: str, department: str | None = None, patient_number: int = 85
+    ) -> str:
         hospital = self._call("GET", "/api/organizer/hospitals")["hospitals"][0]
         return self._call(
             "POST",
@@ -400,7 +421,7 @@ class RehearsalBackend:
                 "department_code": department or hospital["departments"][0]["code"],
                 "clinic_code": CLINIC,
                 "session": "afternoon",
-                "patient_number": 85,
+                "patient_number": patient_number,
                 "recipient_ids": [RECIPIENT_ID],
             },
         )["id"]

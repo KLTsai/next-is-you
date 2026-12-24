@@ -11,6 +11,7 @@ import {
   listRecipients,
   listVisits,
   removeVisitRecipient,
+  resumeSending,
   signOut,
   startPreLiveRead,
   startVisit,
@@ -24,13 +25,14 @@ import type {
   Hospital,
   HospitalCatalogEntry,
   OrganizerVisit,
+  PausedService,
   PreLiveRead,
   PreLiveReadChoice,
   PreLiveReadRecord,
   Recipient,
   VisitInput,
 } from "./organizer-api.js";
-import { canRequestStart, endReasonSentence, endReasonText, formatSourceRead, formatVisitState, sendInterruptionNotice, visitStatusKey } from "./visit-state.js";
+import { canRequestStart, endReasonSentence, endReasonText, formatSourceRead, formatVisitState, visitStatusKey } from "./visit-state.js";
 import { sourceLinkMarkup } from "./source-link.js";
 import { taipeiDay } from "./taipei-day.js";
 import { clinicChoice, clinicCodePreview, hasUnsavedChanges, NO_CLINIC_LISTED, SETUP_FIELDS, setupFormErrors, type ClinicChoice } from "./setup-form.js";
@@ -43,11 +45,12 @@ import {
   unpublishedDayNotice,
   scheduleReadLabel,
 } from "./schedule-window.js";
-import { PRE_LIVE_OUTCOME_TEXTS, REFUSAL_TEXTS, SESSION_NAMES as sessionNames, startRefusalMessage as scheduleStartRefusalMessage, visitErrorMessage } from "./refusal-texts.js";
+import { END_REASON_TEXTS, NOTICE_TEXTS, PRE_LIVE_OUTCOME_TEXTS, REFUSAL_TEXTS, SESSION_NAMES as sessionNames, startRefusalMessage as scheduleStartRefusalMessage, visitErrorMessage } from "./refusal-texts.js";
 import { endsSession, errorText, pickerFailure, sessionLapsed } from "./organizer-errors.js";
 import { PLAIN_NOTICES, rememberSignIn, signInNotice, SIGNED_OUT_TEXT } from "./sign-in-notice.js";
 import { withScheduleRead } from "./schedule-read.js";
 import { runPreLiveScheduleRead } from "./pre-live-schedule.js";
+import { createPausedPanel } from "./paused-panel.js";
 
 const app = document.querySelector<HTMLElement>("#app");
 const serviceStatus = document.querySelector<HTMLSpanElement>("#service-status");
@@ -55,9 +58,15 @@ const canRemoveRecipientsOf = (item: OrganizerVisit) => ["active", "ended"].incl
 
 let recipients: Recipient[] = [];
 let visits: OrganizerVisit[] = [];
-let sendingInterrupted = false;
-// Services the server has paused; empty until #160 and #179 fill it.
-let pausedServices: string[] = [];
+// Services the server has paused, as the visits list says.
+let pausedServices: PausedService[] = [];
+let isCaptain = false;
+// Whether the latest health check answered; null before the first one.
+let serviceHealthy: boolean | null = null;
+let resumePending = false;
+let resumeError = "";
+// An alert link asks for the panel open (#425); asked once per page load.
+let panelAsked = new URLSearchParams(window.location.search).get("panel") === "paused-service";
 let hospitals: HospitalCatalogEntry[] = [];
 let roster: ClinicRoster | null = null;
 let rosterLoading = false;
@@ -231,6 +240,9 @@ function showLoginScreen(reason: string): void {
   actionErrorDuplicate = "";
   recipients = [];
   visits = [];
+  pausedServices = [];
+  isCaptain = false;
+  resumeError = "";
   preLive = null;
 }
 
@@ -615,7 +627,15 @@ function visitCard(item: OrganizerVisit): string {
   const pendingStop = pendingStops.has(item.id);
   const displayStateKey = pendingStop ? "stopping" : stateKey;
   const pendingStart = pendingStarts.has(item.id);
-  const interruptionNotice = sendInterruptionNotice(item, sendingInterrupted);
+  // During a send interruption a card's state sentence gives way to the notice.
+  const paused = sendingInterrupted() ? NOTICE_TEXTS.send_interrupted : null;
+  const stopSentence = pendingStop ? "停止請求處理中…" : paused?.active_card.text ?? "追蹤中。停止確認後，系統會停止後續檢查與通知。";
+  const stopNote = (!pendingStop && paused?.active_card.note) || "停止完成前，狀態仍以服務回覆為準。";
+  const draftSentence = item.state !== "draft" ? ""
+    : editing?.visit.id === item.id ? "清單仍顯示已儲存的草稿。先儲存或取消修正，再重新檢查並開始。"
+    : !canRequestStart(item) ? "開始前請填妥醫院、日期、科別、診間、診次，並選擇至少一位通知對象。"
+    : !paused ? "服務會重新檢查來源資料。只有取得新鮮、可信且完全符合診次的觀察後，服務才會回覆啟動成功；失敗時維持草稿。"
+    : pendingStart ? "" : paused.draft_card.text;
   const canRemoveRecipients = canRemoveRecipientsOf(item);
   const cannotRemoveLastRecipient = canRemoveRecipients && item.recipients.length === 1;
   const recipientsSummary = item.recipients.length
@@ -644,16 +664,15 @@ function visitCard(item: OrganizerVisit): string {
       <div><dt>來源狀態</dt><dd>${escapeHtml(formatSourceRead(sourceStatus, item.source_read?.reason))}</dd></div>
       <div><dt>訊息傳送結果</dt><dd>共 ${notification.count} 則；已接受 ${notification.accepted} 則；需留意 ${notification.issues} 則</dd></div>
     </dl>
-    ${active ? `<div class="stop-row"><div><p>${pendingStop ? "停止請求處理中…" : "追蹤中。停止確認後，系統會停止後續檢查與通知。"}</p><small>停止完成前，狀態仍以服務回覆為準。</small></div><div class="stop-action"><button class="stop-button" type="button" data-stop="${escapeHtml(item.id)}" aria-describedby="stop-hint-${escapeHtml(item.id)}" ${pendingStop ? "disabled" : ""}>${pendingStop ? "停止中" : "停止追蹤"}</button><small id="stop-hint-${escapeHtml(item.id)}">看完診或不需要時按，停止後無法恢復。</small></div></div>` : ""}
-    ${interruptionNotice ? `<p class="inline-state send-interruption" role="status">${escapeHtml(interruptionNotice)}</p>` : ""}
-    ${item.state === "stopping" ? `<p class="inline-state" role="status">停止已送出，正在等候關閉確認。</p>` : ""}
+    ${active ? `<div class="stop-row"><div><p>${stopSentence}</p><small>${stopNote}</small></div><div class="stop-action"><button class="stop-button" type="button" data-stop="${escapeHtml(item.id)}" aria-describedby="stop-hint-${escapeHtml(item.id)}" ${pendingStop ? "disabled" : ""}>${pendingStop ? "停止中" : "停止追蹤"}</button><small id="stop-hint-${escapeHtml(item.id)}">看完診或不需要時按，停止後無法恢復。</small></div></div>` : ""}
+    ${item.state === "stopping" ? `<p class="inline-state" role="status">${END_REASON_TEXTS.organizer_stopped}</p>` : ""}
     ${item.state === "ended" ? `<p class="inline-state" role="status">${escapeHtml(endReasonText(item) ?? "")}</p>` : ""}
     ${pendingStart ? `<p class="inline-state" role="status">${readingClinicSchedules.has(item.id) ? "正在確認門診表…" : "正在檢查可信院方觀察…"}</p>` : ""}
     ${startFailures.has(item.id) && !pendingStart && item.state === "draft" ? `<p class="inline-state inline-error" role="alert">${escapeHtml(startFailures.get(item.id)?.text ?? "")}${runningVisitLink(item)}${existingVisitLink(startFailures.get(item.id)?.duplicateId ?? "")}</p>` : ""}
     <div class="visit-actions">
       ${item.state === "draft" ? `<button class="secondary-button" type="button" data-edit="${escapeHtml(item.id)}" ${formSaving ? "disabled" : ""}>修正草稿</button><button class="primary-button" type="button" data-start="${escapeHtml(item.id)}" ${canRequestStart(item) && !pendingStart && !formSaving && editing?.visit.id !== item.id ? "" : "disabled"}>${pendingStart ? "重新檢查中…" : "重新檢查並開始"}</button>` : ""}
     </div>
-    ${item.state === "draft" && editing?.visit.id === item.id ? `<p class="gate-note">清單仍顯示已儲存的草稿。先儲存或取消修正，再重新檢查並開始。</p>` : item.state === "draft" && !canRequestStart(item) ? `<p class="gate-note">開始前請填妥醫院、日期、科別、診間、診次，並選擇至少一位通知對象。</p>` : item.state === "draft" ? `<p class="gate-note">服務會重新檢查來源資料。只有取得新鮮、可信且完全符合診次的觀察後，服務才會回覆啟動成功；失敗時維持草稿。</p>` : ""}
+    ${draftSentence ? `<p class="gate-note">${draftSentence}</p>` : ""}
   </article>`;
 }
 
@@ -799,11 +818,72 @@ document.addEventListener("compositionend", endComposition);
 // does not come.
 document.addEventListener("focusout", endComposition);
 
+function sendingInterrupted(): boolean {
+  return pausedServices.some((service) => service.notice === "send_interrupted");
+}
+
+// The header's status and class. An unreachable service says so before anything
+// it said was paused.
+function paintServiceStatus(): void {
+  if (!serviceStatus || serviceHealthy === null) return;
+  const [label, style] = !serviceHealthy ? ["服務不可用", "status-pending"]
+    : sendingInterrupted() ? [NOTICE_TEXTS.send_interrupted.header.text, "status-paused"]
+    : ["服務正常", "status-ok"];
+  // It is a live region: written only when it changes.
+  if (serviceStatus.textContent !== label) serviceStatus.textContent = label;
+  serviceStatus.className = `status ${style}`;
+}
+
+// The one line naming what is paused; it opens the panel.
+function pausedSummaryMarkup(): string {
+  if (!sendingInterrupted()) return "";
+  return `<button class="paused-summary" id="paused-summary" type="button" aria-haspopup="dialog">${NOTICE_TEXTS.send_interrupted.summary.text}</button>`;
+}
+
+function focusPausedSummary(): void {
+  document.querySelector<HTMLButtonElement>("#paused-summary")?.focus({ preventScroll: true });
+}
+
+const pausedPanel = createPausedPanel({
+  onResume: () => void resume(),
+  onClose: () => {
+    resumeError = "";
+    focusPausedSummary();
+  },
+});
+
+function paintPausedPanel(): void {
+  pausedPanel.update({
+    services: pausedServices,
+    isCaptain,
+    canResume: localTestMode,
+    resuming: resumePending,
+    resumeError,
+    formatTime: formatCheckedAt,
+    escapeHtml,
+  });
+}
+
+async function resume(): Promise<void> {
+  if (resumePending) return;
+  resumePending = true;
+  resumeError = "";
+  paintPausedPanel();
+  try {
+    await resumeSending();
+  } catch (error) {
+    if (!endSessionOnAccessError(error)) resumeError = errorText(error);
+  } finally {
+    resumePending = false;
+    await loadDashboard();
+  }
+}
+
 // Everything a refresh can change on the page.
 function serverState(): string {
   return JSON.stringify([
     authorized, loading, localTestMode, message, refreshWarning,
-    recipients, visits, sendingInterrupted, pausedServices, hospitals, preLive,
+    recipients, visits, pausedServices, isCaptain, hospitals, preLive,
   ]);
 }
 
@@ -859,19 +939,23 @@ function renderDashboard(preserveCurrentForm = true): void {
   paintedServerState = serverState();
   if (preserveCurrentForm && !discardFormOnNextRender) rememberFormValues();
   discardFormOnNextRender = false;
+  paintServiceStatus();
   if (!authorized) {
+    pausedPanel.close();
     app.innerHTML = renderLogin();
     document.querySelector<HTMLButtonElement>("#synthetic-login")?.addEventListener("click", voidSyntheticLogin);
     return;
   }
   const { drafts, reminders, reminderCount } = projectDashboardVisits(visits);
   const fieldFocus = captureFieldFocus();
+  const summaryFocused = document.activeElement?.id === "paused-summary";
   // One box for both, so that neither covers the other where they stick.
   const outcomes = [
     actionError ? `<p class="message message-warning" role="alert">${escapeHtml(actionError)}${existingVisitLink(actionErrorDuplicate)}</p>` : "",
     message ? `<p class="message" role="status">${escapeHtml(message)}</p>` : "",
   ].join("");
   app.innerHTML = `<div class="dashboard-top"><h1>叫號追蹤</h1><div class="dashboard-actions"><button class="secondary-button refresh-button" id="refresh" type="button" ${loading ? "disabled" : ""}>重新整理</button><button class="secondary-button sign-out-button" id="sign-out" type="button" ${signingOut ? "disabled" : ""}>${signingOut ? "登出中…" : "登出"}</button></div></div>
+    ${pausedSummaryMarkup()}
     ${outcomes ? `<div class="outcomes">${outcomes}</div>` : ""}
     ${refreshWarning ? `<p class="message message-warning" role="status">${escapeHtml(refreshWarning)}</p>` : ""}
     ${membersPanel()}
@@ -881,6 +965,12 @@ function renderDashboard(preserveCurrentForm = true): void {
     ${preLivePanel()}`;
   bindActions();
   restoreFieldFocus(fieldFocus);
+  if (summaryFocused) focusPausedSummary();
+  paintPausedPanel();
+  if (panelAsked) {
+    panelAsked = false;
+    pausedPanel.open();
+  }
   followRunningPreLiveRead();
 }
 
@@ -888,7 +978,7 @@ function renderDashboard(preserveCurrentForm = true): void {
 function pollAnswer(): { stopping: boolean; interrupted: boolean } {
   return {
     stopping: authorized && visits.some((visit) => visit.state === "stopping"),
-    interrupted: sendingInterrupted,
+    interrupted: sendingInterrupted(),
   };
 }
 
@@ -896,8 +986,8 @@ const OUT_OF_DATE_NOTICE = "畫面可能不是最新狀態，將自動重試。"
 
 function takeVisits(projection: Awaited<ReturnType<typeof listVisits>>): void {
   visits = projection.visits;
-  sendingInterrupted = projection.sending_interrupted === true;
   pausedServices = projection.paused_services ?? [];
+  isCaptain = projection.is_captain === true;
   if (message !== WAITING_FOR_STOP) return;
   const awaited = visits.find((visit) => visit.id === awaitedStopId);
   message = awaited ? endReasonText(awaited) ?? message : "";
@@ -973,15 +1063,13 @@ async function maybeFetchRoster(): Promise<void> {
 }
 
 async function loadDashboard(preserveSaveConfirmation = false): Promise<void> {
-  if (!serviceStatus) return;
   loading = true;
   const signOutsBefore = signOuts;
   try {
     const health = await fetch("/api/healthz", { headers: { accept: "application/json" } });
     if (!health.ok) throw new Error("service unavailable");
     localTestMode = (await health.json()).mode === "local-test";
-    serviceStatus.textContent = "服務正常";
-    serviceStatus.className = "status status-ok";
+    serviceHealthy = true;
     const [recipientRoster, projection, catalog] = await Promise.all([
       listRecipients(),
       listVisits(),
@@ -1001,8 +1089,7 @@ async function loadDashboard(preserveSaveConfirmation = false): Promise<void> {
     if (signOuts !== signOutsBefore || endSessionOnAccessError(error)) {
       // The login screen shows the reason.
     } else {
-      serviceStatus.textContent = "服務不可用";
-      serviceStatus.className = "status status-pending";
+      serviceHealthy = false;
       if (preserveSaveConfirmation && authorized) {
         refreshWarning = "草稿已儲存，但清單更新失敗。請重新整理確認狀態。";
       } else if (authorized) {
@@ -1213,6 +1300,7 @@ function bindActions(): void {
       renderDashboard();
     }
   });
+  document.querySelector<HTMLButtonElement>("#paused-summary")?.addEventListener("click", () => pausedPanel.open());
   document.querySelector<HTMLButtonElement>("#refresh")?.addEventListener("click", () => {
     clearActionOutcome();
     refreshWarning = "";

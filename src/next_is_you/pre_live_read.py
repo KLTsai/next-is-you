@@ -47,6 +47,11 @@ _LOG_MARKER = "niy_pre_live_read"
 _SCHEDULE_PAGE = "schedule"
 # The whole time box of a stepped schedule read.
 SCHEDULE_SECONDS = 60
+# How long past it the captain's page has to bring its timings before a tick or
+# a status request ends the run without them.
+_FINISH_GRACE_SECONDS = 10
+# How long ending a run is tried again while the reader object does not answer.
+_END_RETRY_SECONDS = 300
 _SCHEDULE_OUTCOMES = {
     wire.PRE_LIVE_COMPLETE: PreLiveReadOutcome.SCHEDULE_READ,
     wire.PRE_LIVE_REFUSED: PreLiveReadOutcome.REFUSED,
@@ -86,10 +91,13 @@ class PreLiveRead:
             s.value for s in ClinicSession
         }:
             return {"error": RequestError.INVALID_REQUEST.value}
-        if self._reading or await self._running_schedule(now) is not None:
-            return {"error": RequestError.PRE_LIVE_READ_RUNNING.value}
-        # Before the first await, so a second start cannot pass the check above.
-        self._reading = True
+        # So that a schedule run left behind is ended before its record goes.
+        await self.expire_schedule(now)
+        # Under the lock, so the two starts cannot both pass.
+        async with self._schedule_lock:
+            if self._reading or _running_schedule(await self._last()):
+                return {"error": RequestError.PRE_LIVE_READ_RUNNING.value}
+            self._reading = True
         try:
             return await self._read(
                 department_code, ClinicSession(session), now, fetch, seconds
@@ -109,8 +117,9 @@ class PreLiveRead:
         reader = self._schedule_reader()
         if reader is None:
             return {"error": RequestError.SERVICE_UNAVAILABLE.value}
+        await self.expire_schedule(now)
         async with self._schedule_lock:
-            if self._reading or await self._running_schedule(now) is not None:
+            if self._reading or _running_schedule(await self._last()):
                 return {"error": RequestError.PRE_LIVE_READ_RUNNING.value}
             since = now.isoformat()
             record = {
@@ -129,8 +138,10 @@ class PreLiveRead:
                 record["outcome"] = PreLiveReadOutcome.REFUSED.value
                 await self._storage.put(_LAST_KEY, json.dumps(record))
                 return record
-            # Nothing an earlier read left may answer for this one.
-            await reader.end_pre_live(hospital, department.code, "")
+            # Nothing an earlier read left may answer for this one. A reader
+            # that cannot forget is not asked to read.
+            if await reader.end_pre_live(hospital, department.code, "") is None:
+                return {"error": RequestError.SERVICE_UNAVAILABLE.value}
             _log(record, "pre_live_read_started")
             await self._storage.put(_LAST_KEY, json.dumps(record))
         return {
@@ -145,8 +156,13 @@ class PreLiveRead:
 
     async def may_step_schedule(self, since: str, now: datetime) -> bool:
         """Whether a step of the read begun at `since` may ask the hospital now."""
-        record = await self._running_schedule(now)
-        if record is None or since != record["started_at"]:
+        record = await self._last()
+        if (
+            record is None
+            or not _running_schedule(record)
+            or since != record["started_at"]
+            or _older_than(record, now, SCHEDULE_SECONDS)
+        ):
             return False
         if not self._paused.may_pre_live_read:
             return False
@@ -155,8 +171,6 @@ class PreLiveRead:
             _schedule_source(),
             now.astimezone(TAIPEI).date(),
         )
-        if stopped is None:
-            _log(record, "pre_live_read_step")
         return stopped is None
 
     async def finish_schedule(
@@ -170,8 +184,7 @@ class PreLiveRead:
             record = await self._last()
             if (
                 record is not None
-                and record.get("page") == _SCHEDULE_PAGE
-                and record["outcome"] == PreLiveReadOutcome.RUNNING
+                and _running_schedule(record)
                 and since == record["started_at"]
             ):
                 return await self._end_schedule(record | figures, now)
@@ -183,9 +196,8 @@ class PreLiveRead:
             record = await self._last()
             if (
                 record is not None
-                and record.get("page") == _SCHEDULE_PAGE
-                and record["outcome"] == PreLiveReadOutcome.RUNNING
-                and _overdue(record, now)
+                and _running_schedule(record)
+                and _older_than(record, now, SCHEDULE_SECONDS + _FINISH_GRACE_SECONDS)
             ):
                 await self._end_schedule(record, now)
 
@@ -221,11 +233,18 @@ class PreLiveRead:
     ) -> dict[str, Any]:
         hospital, department = pre_live_schedule_target()
         reader = self._schedule_reader()
-        read = wire.PRE_LIVE_FAILED
+        read = None
         if reader is not None:
             read = await reader.end_pre_live(
                 hospital, department.code, record["started_at"]
             )
+        if read is None:
+            # Still running: a later tick or status request tries again, so a
+            # refusal is not lost and what was read does not stay.
+            if not _older_than(record, now, _END_RETRY_SECONDS):
+                await self._storage.put(_LAST_KEY, json.dumps(record))
+                return record
+            read = wire.PRE_LIVE_FAILED
         outcome = _SCHEDULE_OUTCOMES.get(read, PreLiveReadOutcome.FAILED)
         if outcome is PreLiveReadOutcome.REFUSED:
             await self._paused.stop_reading(
@@ -233,22 +252,11 @@ class PreLiveRead:
                 now.astimezone(TAIPEI).date(),
                 ReadingStopReason.ACCESS_DENIED,
             )
-        elif _overdue(record, now):
+        elif _older_than(record, now, SCHEDULE_SECONDS):
             outcome = PreLiveReadOutcome.TIMED_OUT
         record["outcome"] = outcome.value
         await self._storage.put(_LAST_KEY, json.dumps(record))
         _log(record, "pre_live_read_ended", outcome=outcome.value)
-        return record
-
-    async def _running_schedule(self, now: datetime) -> dict[str, Any] | None:
-        record = await self._last()
-        if (
-            record is None
-            or record.get("page") != _SCHEDULE_PAGE
-            or record["outcome"] != PreLiveReadOutcome.RUNNING
-            or _overdue(record, now)
-        ):
-            return None
         return record
 
     async def _last(self) -> dict[str, Any] | None:
@@ -312,11 +320,24 @@ def _log(record: dict[str, Any], event: str, **fields: str) -> None:
     print(json.dumps({"marker": _LOG_MARKER, "event": event, **clinic, **fields}))
 
 
+def log_step(department_code: str) -> None:
+    """Mark a step request of a pre-live read in the Worker log (#427)."""
+    _log({"department_code": department_code, "session": None}, "pre_live_read_step")
+
+
+def _running_schedule(record: dict[str, Any] | None) -> bool:
+    return (
+        record is not None
+        and record.get("page") == _SCHEDULE_PAGE
+        and record["outcome"] == PreLiveReadOutcome.RUNNING
+    )
+
+
 def _schedule_source() -> ReadSource:
     hospital, department = pre_live_schedule_target()
     return ReadSource(hospital, department.code, None)
 
 
-def _overdue(record: dict[str, Any], now: datetime) -> bool:
+def _older_than(record: dict[str, Any], now: datetime, seconds: int) -> bool:
     started = datetime.fromisoformat(record["started_at"])
-    return now - started >= timedelta(seconds=SCHEDULE_SECONDS)
+    return now - started >= timedelta(seconds=seconds)

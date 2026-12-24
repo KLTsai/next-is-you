@@ -15,7 +15,7 @@ import pytest
 from playwright.sync_api import Page, expect
 
 from browser_journey_support import Journey, run_in_browser
-from ntuh_reader_support import FakeSource
+from ntuh_reader_support import FakeSource, FetchedPage
 from pre_live_read_support import hospital
 from reader_alarm_support import FakeClock, capture_body, streamed
 from stepped_start_support import ReaderNamespace
@@ -117,3 +117,22 @@ def test_the_captain_reads_the_clinic_schedule_in_steps_and_sees_its_figures(scr
     run_in_browser(site, steps, screen)
     assert len(schedule.requests) == 1
     assert site.gate.ntuh_fetcher.requests == []
+
+
+def test_a_refused_clinic_schedule_read_says_reading_stopped_for_that_page(screen):
+    site = journey(captain="niy006-synthetic-organizer")
+    clock = FakeClock(datetime.now(UTC))
+    schedule = FakeSource(schedule=FetchedPage(403, ""))
+    site.bind_schedule_reader(ReaderNamespace(schedule, clock))
+
+    def steps(page: Page) -> None:
+        section = page.get_by_role("region", name=HEADING)
+        section.get_by_label("試讀頁面").select_option(label="內科門診表")
+        section.get_by_role("button", name="開始試讀").click()
+        result = section.get_by_role("status")
+        expect(result).to_contain_text(
+            "院方拒絕讀取，今天不再讀這張門診表。", timeout=20_000
+        )
+        expect(result).to_contain_text(re.compile(r"總時間 \d+\.\d 秒・\d+ 步"))
+
+    run_in_browser(site, steps, screen)

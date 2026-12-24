@@ -54,12 +54,13 @@ from next_is_you.hospital_registry import (
     require_registered,
 )
 from next_is_you.progress_links import progress_link
+from next_is_you.pre_live_read import log_step
 from next_is_you.refusal_catalog import RefusalCode
 from next_is_you.schedule_reader_client import (
     BINDING as SCHEDULE_READER_BINDING,
     ReaderWorkerSchedule,
 )
-from next_is_you.schedule_wire import DONE, FOR_PICKER, FOR_PRE_LIVE
+from next_is_you.schedule_wire import FOR_PICKER, FOR_PRE_LIVE
 from next_is_you.visit_lifecycle import RecipientRemoval, can_correct
 from next_is_you.visit_view import organizer_visit_view
 from next_is_you.request_errors import (
@@ -725,11 +726,8 @@ def create_app(
         async def may_read_hospital() -> bool:
             return bool(await gate.may_read_hospital())
 
-        if pre_live and not await gate.may_step_pre_live_schedule(
-            since, iso_utc(_now(request))
-        ):
-            # No read the captain started is running: nothing is left to step.
-            return JSONResponse({"read": DONE})
+        if pre_live:
+            log_step(department)
 
         async def may_read_pre_live() -> bool:
             return bool(

@@ -244,7 +244,8 @@ async def test_a_read_nobody_finishes_times_out_after_60_seconds(ended_by):
     site = ScheduleSite()
     since = (await site.start()).json()["schedule_read"]["since"]
     await site.drive(since)
-    site.clock.now += timedelta(seconds=59)
+    # The page has a moment past the 60 s to bring its timings.
+    site.clock.now += timedelta(seconds=69)
     assert (await site.shown())["last"] == shown("running")
 
     site.clock.now += timedelta(seconds=1)
@@ -255,6 +256,62 @@ async def test_a_read_nobody_finishes_times_out_after_60_seconds(ended_by):
     assert await site.holds_no_read()
     # A finish that arrives late changes nothing.
     assert (await site.finish(since)).json() == shown("timed_out")
+
+
+@pytest.mark.asyncio
+async def test_no_step_reads_past_the_60_seconds():
+    site = ScheduleSite()
+    since = (await site.start()).json()["schedule_read"]["since"]
+    site.clock.now += timedelta(seconds=60)
+
+    assert (await site.step(since)).json() == {"read": "done"}
+    assert site.schedule_requests == 0
+
+
+@pytest.mark.asyncio
+async def test_the_detail_start_ends_an_abandoned_schedule_read_first():
+    site = ScheduleSite()
+    since = (await site.start()).json()["schedule_read"]["since"]
+    await site.drive(since)
+    site.clock.now += timedelta(seconds=80)
+
+    assert (await site.read()).status_code == 200
+    assert await site.holds_no_read()
+
+
+@pytest.mark.asyncio
+async def test_a_reader_that_cannot_end_the_read_is_asked_again():
+    site = ScheduleSite(page=FetchedPage(403, ""))
+    since = (await site.start()).json()["schedule_read"]["since"]
+    await site.drive(since)
+    working = site.namespace.worker.end_pre_live_rpc
+
+    async def unreachable(request_json):
+        raise ConnectionError
+
+    site.namespace.worker.end_pre_live_rpc = unreachable
+    assert (await site.finish(since)).json() == shown("running", **FIGURES)
+    # Nothing starts over a run that has not ended.
+    assert (await site.start()).status_code == 409
+
+    site.namespace.worker.end_pre_live_rpc = working
+    site.clock.now += timedelta(seconds=70)
+    assert (await site.shown())["last"] == shown("refused", **FIGURES)
+    assert await site.holds_no_read()
+
+
+@pytest.mark.asyncio
+async def test_a_reader_from_before_this_call_is_not_asked_to_read():
+    site = ScheduleSite()
+
+    async def missing(request_json):
+        raise AttributeError("end_pre_live_rpc")
+
+    site.namespace.worker.end_pre_live_rpc = missing
+
+    assert (await site.start()).status_code == 503
+    assert (await site.shown())["last"] is None
+    assert site.schedule_requests == 0
 
 
 @pytest.mark.asyncio

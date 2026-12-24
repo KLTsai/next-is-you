@@ -184,17 +184,18 @@ class ReaderWorkerSchedule:
 
     async def end_pre_live(
         self, hospital: HospitalId, department_code: str, since: str
-    ) -> str:
+    ) -> str | None:
         """End the pre-live read begun at `since`; what it came to (#427).
 
-        A reader that cannot answer counts as a failed read.
+        None where the reader could not do it, one deployed before this call
+        among them.
         """
         try:
             stub = self._namespace.getByName(reader_name(hospital, department_code))
             text = str(await stub.end_pre_live_rpc(json.dumps({"since": since})))
             return str(json.loads(text)["read"])
         except Exception:
-            return wire.PRE_LIVE_FAILED
+            return None
 
     async def picker_read(
         self, query: RosterQuery, now: datetime, since: datetime | None

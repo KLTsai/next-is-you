@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
+from next_is_you.captain_alert import alert_text
 from next_is_you.domain import (
     ClinicScope,
     ClinicSession,
@@ -13,14 +14,17 @@ from next_is_you.domain import (
     ReadFailed,
     ReadSkipped,
 )
+from next_is_you.paused_service import SendInterruptionReason
 from next_is_you.read_verdict import judged_read
 from next_is_you.reminder_decision import (
+    REMINDER_KINDS,
     ReminderMemory,
     ReminderState,
     StoredReminders,
     after_page_understood,
     after_start_read,
     decide_reminders,
+    reminder_text,
 )
 
 
@@ -902,7 +906,7 @@ def test_people_ahead_are_the_patients_check_in_minus_the_clinics_position(scope
 
     assert owed(decision) == (("family-a", "checked_in"),)
     assert decision.reminders[0].text == (
-        "台大內科 07診：85 號已報到，報到順序 20，前面約 12 人。"
+        "台大內科 07診：85 號已報到，診間目前看到報到順序 20，前面約 12 人。"
         "叫號順序可能變動，系統會盡量在快輪到時通知你，但可能來不及，離開診間附近前請留意。"
     )
 
@@ -922,9 +926,17 @@ def test_getting_close_and_almost_turn_follow_the_people_ahead(scope, check_in, 
     assert tuple(item.skipped for item in decision.reminders) == (
         (True,) * (len(kinds) - 1) + (False,)
     )
-    assert decision.reminders[-1].text.startswith("台大內科 07診：85 號")
-    assert "報到順序 20，" in decision.reminders[-1].text
-    assert "已叫最大號" not in decision.reminders[-1].text
+    assert (
+        decision.reminders[-1].text
+        == {
+            "getting_close": (
+                "台大內科 07診：85 號前面約剩 8 人，診間目前看到報到順序 20，可以開始往診間走了。"
+            ),
+            "almost_turn": (
+                "台大內科 07診：85 號快輪到了，診間目前看到報到順序 20，請回到診間門口等候。"
+            ),
+        }[kinds[-1]]
+    )
 
 
 def test_a_number_in_the_expected_calls_is_almost_turn_whatever_is_ahead(scope):
@@ -944,7 +956,7 @@ def test_a_senior_read_counts_from_the_last_known_check_in_position(scope):
         "getting_close",
         "almost_turn",
     )
-    assert "報到順序 20，" in decision.reminders[-1].text
+    assert "診間目前看到報到順序 20，" in decision.reminders[-1].text
 
 
 def test_a_senior_read_with_no_known_check_in_position_owes_nothing(scope):
@@ -1181,3 +1193,41 @@ def test_a_number_read_as_the_highest_called_has_appeared(scope):
     remembered_visit = ReminderState(labelled.memory, StoredReminders.from_rows(()))
 
     assert decide35(scope, absent(scope, 36), current=remembered_visit).reminders == ()
+
+
+def test_no_line_message_holds_markup_and_a_line_break_is_a_newline():
+    kinds = (
+        *REMINDER_KINDS,
+        "being_seen",
+        "may_have_been_called",
+        "unavailable",
+    )
+    texts = [
+        reminder_text(
+            kind,
+            clinic="台大內科 07診",
+            patient_number=30,
+            ahead=13,
+            highest_called=27,
+            check_in_position=position,
+        )
+        for kind in kinds
+        for position in (None, 27)
+    ] + [
+        alert_text(reason, "https://example.test/paused")
+        for reason in SendInterruptionReason
+    ]
+
+    assert not [text for text in texts if "<" in text or "\\n" in text]
+    # A 報到順序 with a number is always said to be the clinic's. (f) names no
+    # number: it says how the clinic calls.
+    numbered = [text for text in texts if "報到順序 " in text]
+    assert numbered
+    assert all(
+        text.count("報到順序 ") == text.count("診間目前看到報到順序 ")
+        for text in numbered
+    )
+    assert all(
+        "\n" in alert_text(reason, "https://example.test/paused")
+        for reason in SendInterruptionReason
+    )

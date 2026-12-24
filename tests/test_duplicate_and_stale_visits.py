@@ -15,6 +15,7 @@ from httpx import ASGITransport, AsyncClient
 
 from browser_journey_support import Journey
 from next_is_you import hospital_registry
+from next_is_you.attention_reason_writes import still_the_draft_of
 from next_is_you.refusal_catalog import ReasonClass
 from next_is_you.attention_reasons import AttentionReason
 from next_is_you.auth import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME, issue_session
@@ -24,7 +25,7 @@ from next_is_you.domain import (
     MatchKind,
     MatchQuery,
 )
-from next_is_you.persistence import VisitRepository, still_the_draft_of
+from next_is_you.persistence import VisitRepository
 from local_acceptance_support import SECRET
 from start_refusal_cases import NOW, TODAY, TOMORROW, full_schedule_registration
 from synthetic_hospital import FULL_SCHEDULE_ID

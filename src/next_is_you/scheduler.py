@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from typing import Any, Awaitable, Callable, Mapping, Protocol
 
+from next_is_you.attention_reason_writes import still_the_draft_of
 from next_is_you.attention_reasons import AttentionReason, confirmed_mismatch
 from next_is_you.domain import (
     ClinicSlot,
@@ -26,7 +27,6 @@ from next_is_you.persistence import (
     MONTHLY_LIMIT_REACHED,
     RETRIES_EXHAUSTED,
     VisitRepository,
-    still_the_draft_of,
 )
 from next_is_you.read_verdict import judged_read
 from next_is_you.refusal_catalog import CLINIC_TO_BE_CHOSEN, ReasonClass
@@ -198,11 +198,12 @@ class OutboxScheduler:
                 cap_reached.extend(
                     (visit_id, recipient) for recipient in decision.cap_blocked
                 )
-                # A reminder already queued is still owed its retry.
-                event_ids.extend(
-                    str(event["id"])
-                    for event in await self._visits.retryable_events(visit_id)
-                )
+            # A message already queued is still owed its retry, whether or not
+            # this read decided anything: most ticks fetch no page.
+            event_ids.extend(
+                str(event["id"])
+                for event in await self._visits.retryable_events(visit_id)
+            )
             if judged.skip_reason is None:
                 evaluated += 1
 

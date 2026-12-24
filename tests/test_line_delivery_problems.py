@@ -7,7 +7,7 @@ local-test LINE sender. It is not evidence about how LINE behaves.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any
@@ -17,6 +17,7 @@ from httpx import ASGITransport, AsyncClient
 
 from local_d1 import LocalD1
 from next_is_you.auth import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME, issue_session
+from next_is_you.domain import ReadSkipped
 from next_is_you.identity import IdentityRepository
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.reminder_decision import ORGANIZER_NOTICE_KINDS
@@ -53,10 +54,14 @@ async def reasons(database: LocalD1, visit_id: str = "v1") -> list[str]:
     return [reason.code for reason in found.get(visit_id, ())]
 
 
-def version(database: LocalD1) -> int:
-    return database.connection.execute(
-        "SELECT version FROM visits WHERE id = 'v1'"
-    ).fetchone()["version"]
+async def stored_visit(database: LocalD1) -> Mapping[str, Any] | None:
+    return await VisitRepository(CloudflareD1Store(database)).get_visit("v1")
+
+
+async def version(database: LocalD1) -> int:
+    visit = await stored_visit(database)
+    assert visit is not None
+    return int(visit["version"])
 
 
 @pytest.mark.asyncio
@@ -68,7 +73,7 @@ async def test_an_unknown_outcome_fails_after_five_tries_with_one_key() -> None:
     (event,) = (await gate.test_snapshot())["events"]
     assert (event["outcome"], event["attempt_count"]) == ("unknown", 4)
     assert await reasons(database) == []
-    before = version(database)
+    before = await version(database)
 
     fifth = await tick(gate, at(4))
     await tick(gate, at(5))
@@ -80,7 +85,7 @@ async def test_an_unknown_outcome_fails_after_five_tries_with_one_key() -> None:
     assert len(snapshot["line_requests"]) == 5
     assert len({sent["retry_key"] for sent in snapshot["line_requests"]}) == 1
     assert await reasons(database) == [MAY_NOT_HAVE_ARRIVED]
-    assert version(database) == before + 1
+    assert await version(database) == before + 1
     assert not snapshot["held"]
 
 
@@ -121,7 +126,7 @@ async def test_the_monthly_limit_fails_the_message_at_once() -> None:
 async def test_a_later_send_that_succeeds_clears_the_monthly_limit() -> None:
     database, gate = await a_gate("monthly_limit")
     await tick(gate, at(0))
-    before = version(database)
+    before = await version(database)
     await gate.set_test_line_mode("accepted")
     # 8 ahead: the next reminder is due.
     await set_checked_in(gate, 8)
@@ -129,7 +134,7 @@ async def test_a_later_send_that_succeeds_clears_the_monthly_limit() -> None:
     await tick(gate, at(1))
 
     assert await reasons(database) == []
-    assert version(database) == before + 1
+    assert await version(database) == before + 1
     assert (await gate.scheduler_status(at(1)))["line_monthly_limit"] is False
 
 
@@ -206,10 +211,7 @@ async def test_a_final_message_out_of_tries_keeps_its_reason_on_the_ended_visit(
     assert await reasons(database) == [MAY_NOT_HAVE_ARRIVED]
     # A failed final message no longer holds back the visit's deletion.
     await gate.scheduled_tick("2026-09-29T17:00:00Z")
-    assert (
-        database.connection.execute("SELECT COUNT(*) AS n FROM visits").fetchone()["n"]
-        == 0
-    )
+    assert await stored_visit(database) is None
 
 
 ACKNOWLEDGE = "/api/organizer/visits/{}/attention-reasons/{}/acknowledge"
@@ -272,7 +274,7 @@ LIMIT = {"code": MONTHLY_LIMIT, "detail": None}
 @pytest.mark.asyncio
 async def test_acknowledging_clears_one_reason_and_answers_the_rest() -> None:
     database, gate = await a_visit_with_both_reasons()
-    before = version(database)
+    before = await version(database)
 
     async with an_organizer(database, gate) as (http, headers):
         assert await shown_reasons(http) == [LIMIT, NAMED]
@@ -288,14 +290,14 @@ async def test_acknowledging_clears_one_reason_and_answers_the_rest() -> None:
     assert answer.json() == {"attention_reasons": [LIMIT]}
     assert again.json() == {"attention_reasons": [LIMIT]}
     assert shown == [LIMIT]
-    assert version(database) == before + 1
+    assert await version(database) == before + 1
 
 
 @pytest.mark.parametrize("code", [MONTHLY_LIMIT, "clinic_cancelled", "no_such_reason"])
 @pytest.mark.asyncio
 async def test_a_reason_that_cannot_be_acknowledged_is_refused(code: str) -> None:
     database, gate = await a_visit_with_both_reasons()
-    before = version(database)
+    before = await version(database)
 
     async with an_organizer(database, gate) as (http, headers):
         refused = await http.post(ACKNOWLEDGE.format("v1", code), headers=headers)
@@ -304,7 +306,7 @@ async def test_a_reason_that_cannot_be_acknowledged_is_refused(code: str) -> Non
     assert refused.status_code == 409
     assert refused.json() == {"error": {"code": "visit_action_not_allowed"}}
     assert shown == [LIMIT, NAMED]
-    assert version(database) == before
+    assert await version(database) == before
 
 
 @pytest.mark.asyncio
@@ -353,3 +355,27 @@ async def test_a_removed_recipient_is_no_longer_named() -> None:
         "媽媽",
     ]
     assert one == NAMED
+
+
+class NotDueReader:
+    """The hospital's reader between two reads: no page, nothing to decide."""
+
+    async def observe(self, scope, now):
+        return ReadSkipped("not_due")
+
+    async def observe_for_start(self, scope, now):
+        return ReadSkipped("not_due")
+
+
+@pytest.mark.asyncio
+async def test_a_tick_with_no_read_to_judge_still_retries() -> None:
+    database, gate = await a_gate("unknown")
+    await tick(gate, at(0))
+    gate.hospital_reader_override = NotDueReader()
+
+    for minute in range(1, 5):
+        await tick(gate, at(minute))
+
+    (event,) = (await gate.test_snapshot())["events"]
+    assert (event["outcome"], event["attempt_count"]) == ("failed", 5)
+    assert await reasons(database) == [MAY_NOT_HAVE_ARRIVED]

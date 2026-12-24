@@ -13,10 +13,11 @@ from datetime import date, datetime, timezone
 import pytest
 
 from local_d1 import LocalStore
+from next_is_you.attention_reason_writes import still_the_draft_of
 from next_is_you.refusal_catalog import ReasonClass
 from next_is_you.attention_reasons import AttentionReason
 from next_is_you.domain import ClinicSession, MatchQuery
-from next_is_you.persistence import VisitRepository, still_the_draft_of
+from next_is_you.persistence import VisitRepository
 
 NOW = datetime(2026, 11, 25, 2, 0, tzinfo=timezone.utc)
 

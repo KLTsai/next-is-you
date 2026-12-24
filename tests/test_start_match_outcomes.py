@@ -12,7 +12,7 @@ from datetime import timedelta
 
 import pytest
 
-from next_is_you.persistence import still_the_draft_of
+from next_is_you.attention_reason_writes import still_the_draft_of
 from next_is_you.attention_reasons import AttentionReason
 from next_is_you.domain import ClinicSession, MatchQuery
 from ntuh_reads import ScheduleRead, schedule

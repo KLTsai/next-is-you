@@ -11,12 +11,12 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from local_d1 import LocalD1
+from next_is_you.attention_reason_writes import still_the_draft_of
 from next_is_you.attention_reasons import AttentionReason
 from next_is_you.domain import ClinicMatch, ClinicSession, MatchKind, MatchQuery
 from next_is_you.persistence import (
     CloudflareD1Store,
     VisitRepository,
-    still_the_draft_of,
 )
 from next_is_you.scheduler import OutboxScheduler
 from next_is_you.visit_view import organizer_visit_view

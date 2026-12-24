@@ -22,7 +22,7 @@ from next_is_you.persistence import (
     DuplicateVisit,
     VisitRepository,
 )
-from next_is_you.storage import TAIPEI, Statement
+from next_is_you.storage import OUTSIDE_SEND_RECORD, SEND_RESULT, TAIPEI, Statement
 from next_is_you.visit_lifecycle import (
     ACTIVE,
     ENDED,
@@ -89,7 +89,6 @@ from next_is_you.schedule_reader_client import (
     ReaderWorkerReaders,
 )
 from next_is_you.scheduler import LifecycleCounts, OutboxScheduler, TickPlan
-from next_is_you.persistence import OUTSIDE_SEND_RECORD, SEND_RESULT
 
 try:
     # The local stand-in below is not the Workers class's subtype.

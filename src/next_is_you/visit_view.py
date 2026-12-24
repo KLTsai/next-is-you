@@ -7,7 +7,7 @@ from typing import Any
 
 from next_is_you.attention_reasons import AttentionReason
 from next_is_you.hospital_registry import picker_clinic_name
-from next_is_you.persistence import ORGANIZER_ROLE
+from next_is_you.attention_reason_writes import ORGANIZER_ROLE
 from next_is_you.progress_links import progress_link
 from next_is_you.refusal_catalog import LINE_MAY_NOT_HAVE_DELIVERED
 

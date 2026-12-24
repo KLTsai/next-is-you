@@ -16,9 +16,10 @@ from playwright.sync_api import Page, expect
 
 from browser_journey_support import Journey, run_in_browser
 from next_is_you import hospital_registry
+from next_is_you.attention_reason_writes import still_the_draft_of
 from next_is_you.attention_reasons import AttentionReason
 from next_is_you.domain import ClinicSession, MatchQuery
-from next_is_you.persistence import VisitRepository, still_the_draft_of
+from next_is_you.persistence import VisitRepository
 from start_refusal_cases import (
     CLINIC_CODE,
     DRAFT_ID,

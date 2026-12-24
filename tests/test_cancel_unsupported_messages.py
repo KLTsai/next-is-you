@@ -267,7 +267,7 @@ async def test_a_cancellation_or_new_figures_do_not_interrupt_sending():
     results = [await tick(gate, at(minute)) for minute in (5, 6)]
 
     assert [result["held"] for result in results] == [False, False]
-    assert await gate.sending_interrupted() is False
+    assert await gate.send_interruption_rpc() == ""
     assert [row["outcome"] for row in await events(gate)] == [
         "cancelled",
         "cancelled",
@@ -297,7 +297,7 @@ async def test_a_queued_message_goes_out_with_the_latest_figures():
 
     (text,) = await requested_texts(gate)
     assert "前面約 10 人" in text
-    assert await gate.sending_interrupted() is False
+    assert await gate.send_interruption_rpc() == ""
 
 
 def test_the_migration_keeps_every_reminder_and_frees_only_unrequested_ones():

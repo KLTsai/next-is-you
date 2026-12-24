@@ -36,6 +36,18 @@ export const SOURCE_READ_TEXTS: Readonly<Record<string, string>>;
 
 export const END_REASON_TEXTS: Readonly<Record<string, string>>;
 
+export const NOTICE_TEXTS: Readonly<
+  Record<
+    string,
+    Readonly<
+      Record<
+        "header" | "summary" | "panel_row" | "active_card" | "draft_card",
+        { text: string; note?: string }
+      >
+    >
+  >
+>;
+
 export const PRE_LIVE_OUTCOME_TEXTS: Readonly<Record<string, string>>;
 
 export function visitErrorMessage(code: string, facts?: RefusalFacts): string;

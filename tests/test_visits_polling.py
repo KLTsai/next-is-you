@@ -140,6 +140,32 @@ def test_during_a_send_interruption_every_wait_is_60_seconds(organizer):
         expect_next_poll_after(organizer, 60_000)
 
 
+def test_the_paused_state_arrives_with_the_visits_list_and_costs_no_request(
+    organizer,
+):
+    """Fixture/mock: #160's `paused_services` rides on the one poll (#192)."""
+    open_page(organizer, "stopping")
+    header = organizer.page.locator("#service-status")
+    expect(header).to_have_text("服務正常")
+    before = len(organizer.sent)
+
+    organizer.backend.sending_interrupted = True
+    jump(organizer, 2000)
+
+    expect(header).to_have_text("LINE 通知暫停發送")
+    expect(organizer.page.locator("#paused-summary")).to_be_visible()
+    organizer.press(organizer.page.locator("#paused-summary"))
+    expect(organizer.page.get_by_role("dialog")).to_be_visible()
+    assert organizer.sent[before:] == [VISITS]
+
+    organizer.backend.sending_interrupted = False
+    jump(organizer, 60_000)
+
+    expect(header).to_have_text("服務正常")
+    expect(organizer.page.locator("#paused-summary")).to_have_count(0)
+    assert organizer.sent[before:] == [VISITS, VISITS]
+
+
 def test_a_hidden_page_sends_nothing_and_polls_at_once_when_shown_again(organizer):
     [visit] = open_page(organizer, "stopping")
     hide_the_page(organizer, True)

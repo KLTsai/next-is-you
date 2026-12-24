@@ -143,3 +143,27 @@ def test_the_captain_unavailable_reason_names_each_missing_part():
     assert reason("", {"a"}) is CaptainUnavailableReason.NOT_SET
     assert reason("c", {"a"}) is CaptainUnavailableReason.NOT_ORGANIZER
     assert reason("c", {"a", "c"}) is None
+
+
+@pytest.mark.asyncio
+async def test_the_visits_response_gives_the_reason_and_start_time_to_the_captain_only():
+    client, gate = await start("captain")
+    await PausedService(gate.ctx.storage, gate.env).interrupt_send(
+        SendInterruptionReason.LEDGER_MISMATCH, NOW
+    )
+    async with client:
+        sign_in(client, "organizer")
+        answered = (await client.get("/api/organizer/visits")).json()
+        assert answered["paused_services"] == [{"notice": "send_interrupted"}]
+        assert "sending_interrupted" not in answered
+
+        sign_in(client, "captain")
+        assert (await client.get("/api/organizer/visits")).json()[
+            "paused_services"
+        ] == [
+            {
+                "notice": "send_interrupted",
+                "reason_text": "發送紀錄有變動，系統無法確認原因。",
+                "started_at": NOW.isoformat(),
+            }
+        ]

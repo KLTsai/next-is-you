@@ -184,6 +184,10 @@ _Avoid_: Source stop, hospital block, refusal (alone)
 A send interruption or a reading stop, as the organizer page lists them together. Shown to users as 暫停中的服務.
 _Avoid_: Notice, outage
 
+**Catalog notice**:
+The catalog kind for a state of the environment that the organizer page shows while it lasts, such as a send interruption: one code, one text per place on the page. It is not a start refusal or a needs-attention reason, has no action, is not stored on a visit and sends no LINE message. In code, `notice`. Not named to users.
+_Avoid_: Notice (alone), organizer notice (the LINE message), paused service (what is paused, not the texts about it)
+
 ### Delivery
 
 **Captain**:

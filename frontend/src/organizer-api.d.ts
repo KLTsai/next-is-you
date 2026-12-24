@@ -127,7 +127,15 @@ export class OrganizerApiError extends Error {
 }
 
 export function listRecipients(options?: object): Promise<{ recipients: Recipient[] }>;
-export function listVisits(options?: object): Promise<{ visits: OrganizerVisit[]; sending_interrupted: boolean; is_captain?: boolean; paused_services?: string[] }>;
+// One paused service; the reason and start time are sent to the captain only.
+export interface PausedService {
+  notice: "send_interrupted";
+  reason_text?: string;
+  started_at?: string | null;
+}
+
+export function listVisits(options?: object): Promise<{ visits: OrganizerVisit[]; is_captain?: boolean; paused_services?: PausedService[] }>;
+export function resumeSending(options?: object): Promise<null>;
 export function listHospitals(options?: object): Promise<{ hospitals: HospitalCatalogEntry[] }>;
 // Without a stored read of the day the answer is only `schedule_read`: the page to step (#371).
 export function listClinics(hospital: string, department: string, date: string, options?: object): Promise<ClinicRoster & { schedule_read?: ScheduleReadTarget }>;

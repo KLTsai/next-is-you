@@ -63,6 +63,11 @@ export function listVisits(options) {
   return request("/api/organizer/visits", options);
 }
 
+// The captain ends a send interruption (#238).
+export function resumeSending(options = {}) {
+  return request("/api/organizer/scheduler/resume", { ...options, method: "POST", body: { reconciled: true } });
+}
+
 export function listHospitals(options) {
   return request("/api/organizer/hospitals", options);
 }

@@ -27,8 +27,15 @@ class Gate:
         self.visits = visits
         self.interrupted = False
 
-    async def sending_interrupted(self) -> bool:
-        return self.interrupted
+    async def send_interruption_rpc(self) -> str:
+        if not self.interrupted:
+            return ""
+        return json.dumps(
+            {
+                "reason_text": "手動暫停了發送。",
+                "started_at": "2026-09-27T02:00:00+00:00",
+            }
+        )
 
     async def update_draft(self, visit_id: str, **values: Any):
         saved = await self.visits.update_draft(visit_id=visit_id, **values)
@@ -683,18 +690,17 @@ def test_visit_listing_reports_a_send_interruption_while_it_holds_and_not_after_
             authorize(http)
             assert (await http.get("/api/organizer/visits")).json() == {
                 "visits": [],
-                "sending_interrupted": False,
                 "is_captain": False,
-                # Empty until #160 and #179 fill it.
                 "paused_services": [],
             }
             http.gate.interrupted = True
             held = await http.get("/api/organizer/visits")
             assert held.status_code == 200
-            assert held.json()["sending_interrupted"] is True
+            # An organizer who is not the captain gets no reason or start time.
+            assert held.json()["paused_services"] == [{"notice": "send_interrupted"}]
             http.gate.interrupted = False
             resumed = await http.get("/api/organizer/visits")
-            assert resumed.json()["sending_interrupted"] is False
+            assert resumed.json()["paused_services"] == []
         finally:
             await http.aclose()
             store.connection.close()

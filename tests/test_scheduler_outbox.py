@@ -1028,7 +1028,7 @@ async def test_a_ledger_mismatch_is_reported_as_a_send_interruption() -> None:
     gate = make_gate(database)
     await seed(gate)
     await observe_tick(gate, 12, "2026-09-27T13:00:00Z")
-    assert await gate.sending_interrupted() is False
+    assert await gate.send_interruption_rpc() == ""
 
     # Something outside the system's control changed what it has sent.
     database.connection.execute(
@@ -1037,7 +1037,7 @@ async def test_a_ledger_mismatch_is_reported_as_a_send_interruption() -> None:
     held = await tick(gate, "2026-09-27T13:01:00Z")
 
     assert held["held"] is True
-    assert await gate.sending_interrupted() is True
+    assert await gate.send_interruption_rpc() != ""
 
 
 @pytest.mark.asyncio
@@ -1047,7 +1047,7 @@ async def test_a_changed_own_status_is_a_ledger_mismatch() -> None:
     gate = make_gate(database)
     await seed(gate)
     await observe_tick(gate, 12, "2026-09-27T13:00:00Z")
-    assert await gate.sending_interrupted() is False
+    assert await gate.send_interruption_rpc() == ""
 
     database.connection.execute(
         "UPDATE visits SET previous_own_status = 'not_checked_in' WHERE id = 'v1'"
@@ -1240,7 +1240,7 @@ async def test_a_change_to_a_finished_visits_history_still_holds_sending() -> No
     result = await tick(gate, "2026-09-27T13:02:00Z")
 
     assert result["held"] is True
-    assert await gate.sending_interrupted() is True
+    assert await gate.send_interruption_rpc() != ""
 
 
 @pytest.mark.asyncio
@@ -1255,7 +1255,7 @@ async def test_a_finished_visit_restored_to_active_still_holds_sending() -> None
     result = await tick(gate, "2026-09-27T13:02:00Z")
 
     assert result["held"] is True
-    assert await gate.sending_interrupted() is True
+    assert await gate.send_interruption_rpc() != ""
 
 
 class FailingRunningVisitCheckD1(LocalD1):

@@ -106,7 +106,7 @@ async def test_an_alert_line_refuses_or_cannot_be_reached_shows_why(answer, fail
     await gate.hold_for_reconciliation()
 
     assert (await gate.scheduler_status())["captain_alert_failure"] == failure
-    assert await gate.sending_interrupted() is True
+    assert await gate.send_interruption_rpc() != ""
     await tick(gate)
     assert len(line.requests) == 1
 
@@ -131,7 +131,7 @@ async def test_an_alert_that_cannot_be_sent_shows_why(env, failure):
 
     assert line.requests == []
     assert (await gate.scheduler_status())["captain_alert_failure"] == failure
-    assert await gate.sending_interrupted() is True
+    assert await gate.send_interruption_rpc() != ""
 
 
 @pytest.mark.asyncio
@@ -150,7 +150,7 @@ async def test_a_sender_that_raises_leaves_the_interruption_and_an_unconfirmed_a
     assert (await gate.scheduler_status())["captain_alert_failure"] == (
         "line_unconfirmed"
     )
-    assert await gate.sending_interrupted() is True
+    assert await gate.send_interruption_rpc() != ""
     assert line.requests == []
 
 

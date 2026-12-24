@@ -140,7 +140,6 @@ export const REFUSAL_TEXTS = Object.freeze({
     text: "通知對象已無法接收 LINE 通知，請重新選擇。",
     action: "pick_recipients",
   },
-  scheduler_held: { text: "排程暫停中，維持草稿。", action: "retry_later" },
   observation_unavailable: {
     text: "目前沒有可用的可信院方觀察，維持草稿。",
     action: "retry_later",
@@ -259,6 +258,25 @@ export const END_REASON_TEXTS = Object.freeze({
   organizer_stopped: "已停止追蹤，不會再發新的 LINE 通知。",
   day_over: "看診日期已過",
   number_left_list: "看診號碼已不在候診名單上。",
+});
+
+// Environment state the organizer's page shows while it lasts (#160), one text
+// per place and no action. `tests/test_refusal_catalog.py` fails when a code or
+// place in the backend's NOTICE_PLACES and this map drift apart. `note` is the
+// small print under a card's sentence.
+export const NOTICE_TEXTS = Object.freeze({
+  send_interrupted: Object.freeze({
+    header: { text: "LINE 通知暫停發送" },
+    summary: { text: "LINE 通知暫停發送" },
+    panel_row: {
+      text: "家人暫時收不到 LINE 通知。恢復後，系統會重新讀取院方進度，再接著發 LINE 通知。",
+    },
+    active_card: {
+      text: "LINE 通知暫停發送中，這筆追蹤暫時不會發通知。恢復後會先重新讀取院方進度。",
+      note: "仍可按停止追蹤。",
+    },
+    draft_card: { text: "現在可以開始，但要等恢復發送後才會發 LINE 通知。" },
+  }),
 });
 
 // How the captain's pre-live read went, keyed by the backend's

@@ -746,11 +746,19 @@ Whether the environment is live comes from its committed config (`NIY_LIVE`,
 [pre-live checklist](PRE-LIVE-CHECKLIST.md#how-an-environment-is-made-live)), and a send interruption is
 stored separately in the named DO, so it survives Worker restarts. Set one
 before any restore, code rollback or later live experiment and verify the
-status API. While it is active, the organizer visits response reports
-`sending_interrupted: true`; the organizer page shows **LINE 通知暫停發送** on
-active visits only. Drafts do not show this notice, and it disappears after
-authorized resume. If auth is broken, keep the held version deployed and fix only
-its private settings.
+status API. While it is active, the organizer visits response lists it in
+`paused_services` as `{"notice": "send_interrupted"}`, with `reason_text` and
+`started_at` added for the captain only. The whole organizer page then says
+**LINE 通知暫停發送**: the header status, and a summary line that opens the
+paused-service panel, also with no running visit. The panel's sending row tells
+every organizer that family members receive nothing for now; the captain also
+sees the reason and start time (in local test mode, the resume button too; #241
+makes it work on deployed environments). Running and draft cards replace their
+state sentence with one about the interruption; a stopping card says what an
+organizer-stopped one says, interrupted or not. The alert link
+(`?panel=paused-service`) opens the panel. All of it disappears after authorized
+resume. If auth is broken, keep the held version deployed and fix only its
+private settings.
 
 To take the HTTP service offline, set `workers_dev: false`, keep
 `preview_urls: false`, then deploy the same held code and config after owner

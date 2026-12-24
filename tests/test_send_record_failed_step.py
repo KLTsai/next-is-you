@@ -198,7 +198,7 @@ async def assert_not_interrupted(gate: SystemSendGate, when: str = AFTER) -> dic
     result = await gate.scheduled_tick(when)
     assert result.get("reason") != "d1_ledger_mismatch", result
     assert result["held"] is False, result
-    assert await gate.sending_interrupted() is False
+    assert await gate.send_interruption_rpc() == ""
     return result
 
 
@@ -431,7 +431,7 @@ async def test_a_digest_read_that_keeps_failing_leaves_the_digest_unsaved() -> N
     result = await gate.scheduled_tick(LATER)
 
     assert result["reason"] == "d1_ledger_mismatch"
-    assert await gate.sending_interrupted() is True
+    assert await gate.send_interruption_rpc() != ""
 
 
 # Organizer actions, through the API routes.
@@ -711,7 +711,7 @@ async def test_outside_change_before_a_tick_interrupts() -> None:
     result = await gate.scheduled_tick(NOW)
 
     assert result["reason"] == "d1_ledger_mismatch"
-    assert await gate.sending_interrupted() is True
+    assert await gate.send_interruption_rpc() != ""
     assert await sent(gate) == []
 
 
@@ -733,7 +733,7 @@ async def test_outside_change_before_a_send_interrupts() -> None:
     await gate.scheduled_tick(NOW)
     storage.on_get = lambda key: None
 
-    assert await gate.sending_interrupted() is True
+    assert await gate.send_interruption_rpc() != ""
     assert len(await sent(gate)) == 1
 
 
@@ -745,11 +745,11 @@ async def test_outside_change_before_an_organizer_action_interrupts() -> None:
     async with organizer(database, gate) as http:
         await http.post("/api/organizer/visits/v1/stop")
 
-    assert await gate.sending_interrupted() is True
+    assert await gate.send_interruption_rpc() != ""
 
 
 @pytest.mark.asyncio
-async def test_outside_change_before_a_start_refuses_it_and_interrupts() -> None:
+async def test_outside_change_before_a_start_lets_it_run_and_interrupts() -> None:
     database, gate = await running()
     assert await gate.stop_visit("v1", NOW) == "ended"
     async with organizer(database, gate) as http:
@@ -759,8 +759,8 @@ async def test_outside_change_before_a_start_refuses_it_and_interrupts() -> None
             f"/api/organizer/visits/{visit_id}/start", json={"version": 1}
         )
 
-    assert response.status_code == 503
-    assert await gate.sending_interrupted() is True
+    assert response.status_code == 200
+    assert await gate.send_interruption_rpc() != ""
 
 
 @pytest.mark.asyncio
@@ -783,7 +783,7 @@ async def test_outside_change_that_fails_a_step_still_interrupts(
     result = await gate.scheduled_tick(when)
 
     assert result["reason"] == "d1_ledger_mismatch"
-    assert await gate.sending_interrupted() is True
+    assert await gate.send_interruption_rpc() != ""
 
 
 # The send path keeps its outcomes.
@@ -806,7 +806,7 @@ async def test_an_unrecorded_send_result_interrupts() -> None:
     result = await task
 
     assert result["reason"] == "outbox_settlement_missing"
-    assert await gate.sending_interrupted() is True
+    assert await gate.send_interruption_rpc() != ""
 
 
 @pytest.mark.asyncio
@@ -819,7 +819,7 @@ async def test_a_send_record_changed_during_a_request_interrupts() -> None:
     result = await task
 
     assert result["reason"] == "d1_ledger_changed_during_send"
-    assert await gate.sending_interrupted() is True
+    assert await gate.send_interruption_rpc() != ""
 
 
 @pytest.mark.asyncio
@@ -836,7 +836,7 @@ async def test_a_change_during_a_request_whose_check_fails_interrupts() -> None:
     result = await gate.scheduled_tick(LATER)
 
     assert result["reason"] == "d1_ledger_mismatch"
-    assert await gate.sending_interrupted() is True
+    assert await gate.send_interruption_rpc() != ""
 
 
 @pytest.mark.asyncio

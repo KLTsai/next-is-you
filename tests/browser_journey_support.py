@@ -136,10 +136,6 @@ class Journey:
             "UPDATE recipients SET active = 0 WHERE id = 'selected-family'"
         )
 
-    def diverge_send_record(self) -> None:
-        """The gate's send record no longer matches the database."""
-        self.gate.ctx.storage.values["scheduler_ledger_digest"] = "another dataset"
-
     def hide_visits_from_gate(self) -> None:
         """The gate reads a database without the visits the page lists."""
         self.gate.env["DB"] = LocalD1()

@@ -131,7 +131,7 @@ class Household:
     async def assert_still_sending(self) -> None:
         result = await self.tick(30)
         assert result["held"] is False, result
-        assert await self.gate.sending_interrupted() is False
+        assert await self.gate.send_interruption_rpc() == ""
 
 
 async def household(recipients: int, current: int | None = 82) -> Household:

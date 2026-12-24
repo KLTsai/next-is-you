@@ -183,16 +183,16 @@ async def test_sending_is_interrupted_only_by_a_recovery_hold_not_by_a_not_live_
     storage = LocalDurableStorage()
     live_not_yet = SystemSendGate(LocalContext(storage), {"DB": database})
     # Not live holds sending, but it is not a send interruption.
-    assert await live_not_yet.sending_interrupted() is False
+    assert await live_not_yet.send_interruption_rpc() == ""
     env = {
         "DB": database,
         "NIY006_LOCAL_TEST_MODE": "1",
         "NIY_ENVIRONMENT": "local-test",
     }
     gate = SystemSendGate(LocalContext(storage), env)
-    assert await gate.sending_interrupted() is False
+    assert await gate.send_interruption_rpc() == ""
     await gate.hold_for_reconciliation()
-    assert await gate.sending_interrupted() is True
-    assert await live_not_yet.sending_interrupted() is True
+    assert await gate.send_interruption_rpc() != ""
+    assert await live_not_yet.send_interruption_rpc() != ""
     assert await gate.resume_after_reconciliation(True)
-    assert await gate.sending_interrupted() is False
+    assert await gate.send_interruption_rpc() == ""

@@ -27,6 +27,7 @@ from next_is_you.refusal_catalog import (
     reasons_of,
     CONFIRMED_MISMATCHES,
     END_REASONS,
+    NOTICE_PLACES,
     PreLiveReadOutcome,
     START_REFUSAL_CODES,
     SOURCE_READ_REASONS,
@@ -326,6 +327,7 @@ def catalog_kinds() -> dict[str, set[str]]:
         "attention reason": set(ATTENTION_REASONS),
         "source-read reason": set(SOURCE_READ_REASONS),
         "end reason": set(END_REASONS),
+        "notice": {str(code) for code in NOTICE_PLACES},
     }
 
 
@@ -398,3 +400,84 @@ def test_every_pre_live_read_outcome_has_a_frontend_text_and_no_text_is_extra():
         check=True,
     )
     assert set(json.loads(result.stdout)) == {o.value for o in PreLiveReadOutcome}
+
+
+def frontend_notice_texts() -> dict[str, dict[str, dict[str, str]]]:
+    node = shutil.which("node")
+    assert node, "node is required to read the frontend text map"
+    script = (
+        "import { NOTICE_TEXTS } from './frontend/src/refusal-texts.js';"
+        "console.log(JSON.stringify(NOTICE_TEXTS));"
+    )
+    result = subprocess.run(
+        [node, "--input-type=module", "-e", script],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(result.stdout)
+
+
+def notice_problems(texts: dict[str, dict[str, dict[str, str]]]) -> list[str]:
+    """Where the notice catalog and the frontend notice texts differ, one line each."""
+    catalog = {
+        f"{code}.{place}" for code, places in NOTICE_PLACES.items() for place in places
+    }
+    worded = {
+        f"{code}.{place}"
+        for code, places in texts.items()
+        for place, entry in places.items()
+        if entry.get("text")
+    }
+    named = {f"{code}.{place}" for code, places in texts.items() for place in places}
+    problems = []
+    if catalog - worded:
+        problems.append(f"notices without a frontend text: {sorted(catalog - worded)}")
+    if named - catalog:
+        problems.append(
+            f"frontend notice texts without a code: {sorted(named - catalog)}"
+        )
+    return problems
+
+
+def test_every_notice_code_and_place_has_a_frontend_text_and_no_text_is_extra():
+    assert notice_problems(frontend_notice_texts()) == []
+
+
+def test_the_notice_check_fails_when_a_code_has_no_frontend_text():
+    (problem,) = notice_problems({})
+    assert problem.startswith("notices without a frontend text:")
+    assert "send_interrupted.header" in problem
+
+
+def test_the_notice_check_fails_when_a_place_has_no_frontend_text():
+    texts = frontend_notice_texts()
+    del texts["send_interrupted"]["draft_card"]
+    assert notice_problems(texts) == [
+        "notices without a frontend text: ['send_interrupted.draft_card']"
+    ]
+
+
+def test_the_notice_check_fails_when_a_frontend_notice_text_has_no_code():
+    texts = frontend_notice_texts()
+    texts["brand_new_notice"] = {"header": {"text": "x"}}
+    assert notice_problems(texts) == [
+        "frontend notice texts without a code: ['brand_new_notice.header']"
+    ]
+
+
+def test_the_send_interruption_notice_has_the_decided_texts():
+    """The table in #160."""
+    assert frontend_notice_texts()["send_interrupted"] == {
+        "header": {"text": "LINE 通知暫停發送"},
+        "summary": {"text": "LINE 通知暫停發送"},
+        "panel_row": {
+            "text": "家人暫時收不到 LINE 通知。恢復後，系統會重新讀取院方進度，再接著發 LINE 通知。"
+        },
+        "active_card": {
+            "text": "LINE 通知暫停發送中，這筆追蹤暫時不會發通知。恢復後會先重新讀取院方進度。",
+            "note": "仍可按停止追蹤。",
+        },
+        "draft_card": {"text": "現在可以開始，但要等恢復發送後才會發 LINE 通知。"},
+    }

@@ -40,7 +40,7 @@ async def _gate_with_organizer_recipient(state: str):
     assert await gate.hold_for_reconciliation()
     assert await gate.resume_after_reconciliation(True)
     await tick(gate)
-    assert await gate.sending_interrupted() is False
+    assert await gate.send_interruption_rpc() == ""
     return database, gate
 
 
@@ -66,7 +66,7 @@ async def test_signing_in_again_does_not_interrupt_sending(state: str) -> None:
         )
         await tick(gate, (NOW + timedelta(minutes=step, seconds=30)).isoformat())
 
-        assert await gate.sending_interrupted() is False
+        assert await gate.send_interruption_rpc() == ""
         assert (_checked_at(database) is not None) is (result is True)
 
 
@@ -130,4 +130,4 @@ async def test_the_login_callback_records_the_sign_in_through_the_real_gate() ->
 
     assert callback.status_code == 303
     assert _checked_at(database) is not None
-    assert await gate.sending_interrupted() is False
+    assert await gate.send_interruption_rpc() == ""

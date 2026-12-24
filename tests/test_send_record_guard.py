@@ -77,7 +77,7 @@ NOT_GUARDED = {
     "may_read_hospital",
     "resume_after_reconciliation",
     "recovery_held",
-    "sending_interrupted",
+    "send_interruption_rpc",
     "pre_live_read",
     "pre_live_schedule_start",
     "may_step_pre_live_schedule",
@@ -190,13 +190,15 @@ async def test_an_action_goes_ahead_on_a_send_record_that_no_longer_matches(
         {row["id"] for row in await visits.eligible_recipients()},
         organizer is not None,
     ) == OUTCOMES[action]
-    assert await gate.sending_interrupted() is True
+    assert await gate.send_interruption_rpc() != ""
     status = await gate.scheduler_status()
     assert status["interruption_reason"] == "d1_ledger_mismatch"
 
 
 @pytest.mark.asyncio
-async def test_a_refused_stop_does_not_accept_a_send_record_changed_outside() -> None:
+async def test_a_refused_stop_still_interrupts_on_a_send_record_changed_outside() -> (
+    None
+):
     database = LocalD1()
     gate = make_gate(database)
     await seed(gate)
@@ -219,4 +221,5 @@ async def test_a_refused_stop_does_not_accept_a_send_record_changed_outside() ->
     assert await gate.stop_visit("unknown", NOW) is None
     assert await gate.stop_visit("v2", NOW) == "visit_action_not_allowed"
 
-    assert await gate.start_visit("v2", NOW) == {"error": "scheduler_held"}
+    status = await gate.scheduler_status()
+    assert status["interruption_reason"] == "d1_ledger_mismatch"

@@ -94,7 +94,7 @@ class Organizer:
             return
         if path == "/api/organizer/visits":
             self.polls += 1
-            self._json(route, {"visits": self.visits, "sending_interrupted": False})
+            self._json(route, {"visits": self.visits, "paused_services": []})
             return
         self._json(
             route,
@@ -290,11 +290,13 @@ def test_visit_that_finishes_stopping_is_shown_without_a_reload(dist, screen):
     with organizer(dist, screen) as app:
         app.add_stopping_visit()
         app.open()
-        expect(app.page.get_by_text("已停止")).to_have_count(0)
+        # Exact: a stopping card's sentence starts with the same three words.
+        stopped = app.page.get_by_text("已停止", exact=True)
+        expect(stopped).to_have_count(0)
         app.visits[0]["state"] = "ended"
         app.visits[0]["end_reason"] = "organizer_stopped"
         app.wait_for_polls(1)
-        expect(app.page.get_by_text("已停止").first).to_be_visible()
+        expect(stopped).to_be_visible()
 
 
 def test_dropdown_stays_open_while_a_visit_is_stopping(dist, screen):

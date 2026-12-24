@@ -488,8 +488,8 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
                 )
 
                 # A send interruption pauses running visits without stopping
-                # them: the notice shows on the running visit, not on a draft,
-                # and is gone once sending resumes.
+                # them: the whole page says so (test_send_interruption_page.py
+                # reads each place), and it is gone once sending resumes.
                 interruption_text = "LINE 通知暫停發送"
                 running_card = page.locator(
                     "section.visits:not(.saved-drafts) article.visit-card"
@@ -545,7 +545,7 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
                 page.get_by_role("button", name="重新整理").click()
                 expect(running_card.get_by_text(interruption_text)).to_have_count(1)
                 assert running_card.locator(".state").inner_text() == "追蹤中"
-                assert page.get_by_text(interruption_text).count() == 1
+                expect(page.locator("#service-status")).to_have_text(interruption_text)
                 resumed_status = page.evaluate(
                     """async (csrf) => (await fetch('/api/organizer/scheduler/resume', {
                         method: 'POST',

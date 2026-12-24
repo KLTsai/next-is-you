@@ -55,7 +55,7 @@ from next_is_you.hospital_registry import (
 )
 from next_is_you.progress_links import progress_link
 from next_is_you.pre_live_read import log_step
-from next_is_you.refusal_catalog import ATTENTION_RULES, RefusalCode
+from next_is_you.refusal_catalog import ATTENTION_RULES, NoticeCode, RefusalCode
 from next_is_you.schedule_reader_client import (
     BINDING as SCHEDULE_READER_BINDING,
     ReaderWorkerSchedule,
@@ -480,17 +480,15 @@ def create_app(
         if repository is None:
             return api_error(RequestError.SERVICE_UNAVAILABLE)
         gate = _send_gate(request)
-        sending_interrupted = gate is not None and await gate.sending_interrupted()
+        interruption = "" if gate is None else await gate.send_interruption_rpc()
         rows = await repository.organizer_visits()
         attention = await repository.attention_reasons()
         return JSONResponse(
             {
                 "visits": organizer_visit_view(rows, attention),
-                "sending_interrupted": sending_interrupted,
                 "is_captain": actor.is_captain,
-                # Empty until #160 and #179 fill it with the send interruption
-                # and hospital reading stops.
-                "paused_services": [],
+                # Hospital reading stops join the send interruption with #179.
+                "paused_services": _paused_services(interruption, actor),
             }
         )
 
@@ -1341,8 +1339,6 @@ def _stop_answer(state: str | None) -> JSONResponse:
         return api_error(RequestError.VISIT_NOT_FOUND)
     if state == RequestError.VISIT_ACTION_NOT_ALLOWED:
         return api_error(RequestError.VISIT_ACTION_NOT_ALLOWED)
-    if state == RefusalCode.SCHEDULER_HELD:
-        return api_error(RefusalCode.SCHEDULER_HELD)
     return JSONResponse({"state": state})
 
 
@@ -1399,6 +1395,17 @@ def _visit_repository(request: Request) -> VisitRepository | None:
         return configured
     store = _store(request)
     return VisitRepository(store) if store is not None else None
+
+
+def _paused_services(interruption: str, actor: Actor) -> list[dict[str, Any]]:
+    """What the organizer page says is paused, from `send_interruption_rpc`.
+
+    The reason and start time go to the captain only.
+    """
+    if not interruption:
+        return []
+    captain_only = json.loads(interruption) if actor.is_captain else {}
+    return [{"notice": NoticeCode.SEND_INTERRUPTED.value, **captain_only}]
 
 
 def _send_gate(request: Request) -> Any | None:

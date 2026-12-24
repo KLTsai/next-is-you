@@ -19,9 +19,15 @@ export function errorText(error, fallback = NOT_FINISHED) {
   return fallback;
 }
 
+// The browser holds no live session: which text that is depends on how it got here.
+export function sessionLapsed(error) {
+  if (!(error instanceof OrganizerApiError)) return false;
+  return error.status === 401 || error.code === "session_expired";
+}
+
 export function endsSession(error) {
   if (!(error instanceof OrganizerApiError)) return false;
-  return error.status === 401 || error.code === "session_expired" || error.code === "not_an_organizer";
+  return sessionLapsed(error) || error.code === "not_an_organizer";
 }
 
 // Only a request that got no response says the service is unreachable. The

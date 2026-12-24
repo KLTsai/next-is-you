@@ -348,9 +348,9 @@ environment without copying production data:
      --var "LINE_LOGIN_REDIRECT_URI:https://next-is-you-staging.<owner-subdomain>.workers.dev/auth/line/callback"
    ```
 
-   Organizer login returns `503 Organizer LINE Login is not configured` until
-   this var and the three secrets below are all in place, because
-   `organizer_login_ready` in `src/worker.py` requires every one of them.
+   Organizer login returns a `503` page until this var and the three secrets
+   below are all in place, because `organizer_login_ready` in `src/worker.py`
+   requires every one of them.
 
 4. Using masked local prompts, set the three Worker secrets on staging. Never
    place their values in GitHub Actions, repository files, logs, or issue

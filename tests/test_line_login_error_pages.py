@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
+from html import unescape
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -136,19 +138,6 @@ def test_callback_without_a_matching_sign_in_shows_plain_page():
     run(scenario())
 
 
-def test_callback_when_line_rejects_the_code_shows_plain_page():
-    async def scenario():
-        async with client_for(make_app(LocalStore(), oauth=FailingOAuth())) as http:
-            start = await http.get("/auth/line")
-            response = await http.get(
-                "/auth/line/callback",
-                params={"code": "c", "state": state_of(start)},
-            )
-        assert_plain_page(response, 401, "無法確認你的 LINE 登入", "重新開啟")
-
-    run(scenario())
-
-
 def test_callback_without_friendship_client_shows_plain_page():
     async def scenario():
         store = LocalStore()
@@ -211,19 +200,6 @@ def test_callback_for_an_invitation_used_in_the_meantime_shows_plain_page():
     run(scenario())
 
 
-def test_callback_for_an_account_that_is_not_an_organizer_shows_plain_page():
-    async def scenario():
-        async with client_for(make_app(LocalStore())) as http:
-            start = await http.get("/auth/line")
-            response = await http.get(
-                "/auth/line/callback",
-                params={"code": "c", "state": state_of(start)},
-            )
-        assert_plain_page(response, 403, "不是設定者", "邀請連結")
-
-    run(scenario())
-
-
 def test_failure_pages_clear_the_login_transaction_cookie():
     async def scenario():
         async with client_for(make_app(LocalStore(), oauth=FailingOAuth())) as http:
@@ -245,5 +221,116 @@ def test_api_routes_keep_their_json_error_bodies():
         assert response.status_code == 400
         assert response.headers["content-type"].startswith("application/json")
         assert response.json() == {"error": {"code": "invalid_request"}}
+
+    run(scenario())
+
+
+NOT_FINISHED = "登入沒有完成，請再試一次。"
+LINE_UNAVAILABLE = "LINE 登入目前無法使用，請稍後再試。"
+WRONG_ACCOUNT = "這個 LINE 帳號不是設定者。請換一個帳號登入，或聯絡服務負責人。"
+
+
+def retry_link_of(response) -> str:
+    link = re.search(r'<a [^>]*href="([^"]+)"[^>]*>重新登入</a>', response.text)
+    assert link, "no 重新登入 link"
+    return unescape(link[1])
+
+
+@pytest.mark.parametrize(
+    ("app_options", "callback", "status", "text", "retry"),
+    [
+        pytest.param(
+            {},
+            {"error": "access_denied"},
+            401,
+            NOT_FINISHED,
+            "/auth/line",
+            id="cancelled",
+        ),
+        pytest.param(
+            {"oauth": FailingOAuth()},
+            {"code": "c"},
+            401,
+            NOT_FINISHED,
+            "/auth/line",
+            id="not-verified",
+        ),
+        pytest.param(
+            {"oauth": FakeOAuth("line-someone-else")},
+            {"code": "c"},
+            403,
+            WRONG_ACCOUNT,
+            "/auth/line?switch=1",
+            id="another-account",
+        ),
+    ],
+)
+@pytest.mark.parametrize("panel", [False, True])
+def test_a_failed_organizer_sign_in_says_what_happened_and_offers_a_retry(
+    app_options, callback, status, text, retry, panel
+):
+    async def scenario():
+        async with client_for(make_app(LocalStore(), **app_options)) as http:
+            params = {"panel": "paused-service"} if panel else {}
+            start = await http.get("/auth/line", params=params)
+            response = await http.get(
+                "/auth/line/callback", params={**callback, "state": state_of(start)}
+            )
+        assert response.status_code == status
+        assert text in response.text
+        assert "邀請連結" not in response.text
+        kept = "panel=paused-service"
+        expected = retry
+        if panel:
+            expected += ("&" if "?" in retry else "?") + kept
+        assert retry_link_of(response) == expected
+
+    run(scenario())
+
+
+@pytest.mark.parametrize("path", ["/auth/line", "/auth/line/callback"])
+def test_an_organizer_sign_in_that_is_unavailable_offers_a_retry(path):
+    async def scenario():
+        async with client_for(make_app(LocalStore())) as http:
+            start = await http.get("/auth/line")
+        settings = {**READY_SETTINGS, "line_login_channel_secret": ""}
+        async with client_for(make_app(LocalStore(), settings=settings)) as broken:
+            broken.cookies.update(http.cookies)
+            response = await broken.get(
+                path, params={"code": "c", "state": state_of(start)}
+            )
+        assert response.status_code == 503
+        assert LINE_UNAVAILABLE in response.text
+        assert retry_link_of(response) == "/auth/line"
+
+    run(scenario())
+
+
+def test_the_retry_after_another_account_asks_line_to_show_its_sign_in_screen():
+    async def scenario():
+        async with client_for(make_app(LocalStore())) as http:
+            plain = await http.get("/auth/line")
+            switch = await http.get("/auth/line", params={"switch": "1"})
+        assert "prompt" not in parse_qs(urlparse(plain.headers["location"]).query)
+        query = parse_qs(urlparse(switch.headers["location"]).query)
+        assert query["prompt"] == ["login"]
+
+    run(scenario())
+
+
+@pytest.mark.parametrize(
+    "callback", [{"error": "access_denied"}, {"code": "c"}], ids=["cancel", "reject"]
+)
+def test_a_failed_invitation_sign_in_still_points_back_to_the_invitation(callback):
+    async def scenario():
+        store = LocalStore()
+        token = await new_invitation(store)
+        async with client_for(make_app(store, oauth=FailingOAuth())) as http:
+            start = await http.get("/auth/line", params={"invite": token})
+            response = await http.get(
+                "/auth/line/callback", params={**callback, "state": state_of(start)}
+            )
+        assert_plain_page(response, 401, "無法確認你的 LINE 登入", "重新開啟邀請連結")
+        assert "重新登入" not in response.text
 
     run(scenario())

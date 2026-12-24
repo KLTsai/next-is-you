@@ -21,7 +21,7 @@ from next_is_you.access import (
     Action,
     Actor,
     ActorKind,
-    authenticate_session,
+    may_sign_out,
     authorize,
     may_sign_in_as_organizer,
     organizer_subjects,
@@ -71,10 +71,15 @@ from next_is_you.login_error_page import (
     FRIENDSHIP_MISSING,
     FRIENDSHIP_UNVERIFIABLE,
     INVITATION_INVALID,
+    LoginFailure,
     NOT_MANAGER,
     NOT_VERIFIED,
+    ORGANIZER_NOT_FINISHED,
+    ORGANIZER_UNAVAILABLE,
     UNAVAILABLE,
+    OrganizerLoginFailure,
     login_error_page,
+    organizer_login_error_page,
 )
 from next_is_you.organizer_recipient import record_organizer_sign_in
 from next_is_you.line_login import (
@@ -96,6 +101,7 @@ from next_is_you.organizer_link import (
     PANEL_PARAMETER,
     PAUSED_SERVICE_PAGE,
     PAUSED_SERVICE_PANEL,
+    SWITCH_ACCOUNT_PARAMETER,
     callback_origin,
 )
 from next_is_you.paused_service import local_test_mode, may_change_send_interruption
@@ -220,14 +226,14 @@ def create_app(
                 invitation_hash=hash_invitation(invitation),
             )
         else:
-            if not config.organizer_login_ready:
-                return login_error_page(UNAVAILABLE)
             # Only the known panel is kept; anything else asked for is dropped.
             panel = (
                 PAUSED_SERVICE_PANEL
                 if request.query_params.get(PANEL_PARAMETER) == PAUSED_SERVICE_PANEL
                 else None
             )
+            if not config.organizer_login_ready:
+                return _organizer_login_failed(ORGANIZER_UNAVAILABLE, panel)
             transaction = issue_login_transaction(
                 config.session_secret, now=now, panel=panel
             )
@@ -244,6 +250,10 @@ def create_app(
             # Offers to add the environment's official account as a friend. The
             # organizer is a recipient too (#257), but never refused for it.
             parameters["bot_prompt"] = "normal"
+            if request.query_params.get(SWITCH_ACCOUNT_PARAMETER):
+                # LINE shows its sign-in screen even to a signed-in browser, so
+                # another account can be chosen. This also turns auto login off.
+                parameters["prompt"] = "login"
         query = urlencode(parameters)
         response = RedirectResponse(f"{LINE_AUTHORIZE_URL}?{query}", status_code=302)
         response.set_cookie(
@@ -256,25 +266,41 @@ def create_app(
     @app.get("/auth/line/callback", name="line_login_callback")
     async def line_login_callback(request: Request) -> Response:
         config = _login_settings(request)
-        if not config.ready:
-            return login_error_page(UNAVAILABLE)
         state_cookie = request.cookies.get(LOGIN_TRANSACTION_COOKIE_NAME)
         returned_state = request.query_params.get("state", "")
         code = request.query_params.get("code", "")
         now = int(request.app.state.clock())
-        try:
-            if not state_cookie or not code or request.query_params.get("error"):
-                raise AuthError("login response is incomplete")
-            transaction = verify_login_transaction(
-                state_cookie,
-                config.session_secret,
-                returned_state=returned_state,
-                now=now,
+        # Read first: it says whose sign-in failed, also when LINE sent an error.
+        transaction = None
+        if state_cookie:
+            try:
+                transaction = verify_login_transaction(
+                    state_cookie,
+                    config.session_secret,
+                    returned_state=returned_state,
+                    now=now,
+                )
+            except AuthError:
+                pass
+        organizer = transaction is not None and transaction.flow == "organizer"
+        panel = transaction.panel if transaction is not None else None
+
+        def failed(
+            organizer_failure: OrganizerLoginFailure, failure: LoginFailure
+        ) -> Response:
+            """The error page of whichever flow this was, its transaction spent."""
+            response = (
+                _organizer_login_failed(organizer_failure, panel)
+                if organizer
+                else login_error_page(failure)
             )
-        except AuthError:
-            response = login_error_page(NOT_VERIFIED)
             _clear_login_cookie(response)
             return response
+
+        if not config.ready:
+            return failed(ORGANIZER_UNAVAILABLE, UNAVAILABLE)
+        if transaction is None or not code or request.query_params.get("error"):
+            return failed(ORGANIZER_NOT_FINISHED, NOT_VERIFIED)
 
         try:
             identity = await request.app.state.line_oauth_client.verify_login(
@@ -285,9 +311,7 @@ def create_app(
                 nonce=transaction.nonce,
             )
         except Exception:
-            response = login_error_page(NOT_VERIFIED)
-            _clear_login_cookie(response)
-            return response
+            return failed(ORGANIZER_NOT_FINISHED, NOT_VERIFIED)
 
         if transaction.flow == "recipient":
             repository = _identity_repository(request)
@@ -329,7 +353,9 @@ def create_app(
             if not may_sign_in_as_organizer(
                 identity.subject, _access_config(request, config)
             ):
-                response = login_error_page(NOT_MANAGER)
+                response = _organizer_login_failed(
+                    NOT_MANAGER, transaction.panel, switch_account=True
+                )
                 _clear_login_cookie(response)
                 return response
             await record_organizer_sign_in(
@@ -346,9 +372,7 @@ def create_app(
         try:
             session = issue_session(subject, role, config.session_secret, now=now)
         except AuthError:
-            response = login_error_page(UNAVAILABLE)
-            _clear_login_cookie(response)
-            return response
+            return failed(ORGANIZER_UNAVAILABLE, UNAVAILABLE)
         response = RedirectResponse(destination, status_code=303)
         response.set_cookie(
             SESSION_COOKIE_NAME,
@@ -365,13 +389,12 @@ def create_app(
 
     @app.post("/auth/logout", status_code=204)
     async def logout(request: Request) -> Response:
-        claims = authenticate_session(
+        if _from_another_site(request) or not may_sign_out(
             session_secret=_login_settings(request).session_secret,
             session_cookie=request.cookies.get(SESSION_COOKIE_NAME, ""),
             csrf_header=request.headers.get("x-csrf-token"),
             now=int(request.app.state.clock()),
-        )
-        if claims is None:
+        ):
             return api_error(RequestError.PAGE_EXPIRED)
         response = Response(status_code=204)
         _clear_session_cookies(response)
@@ -1008,6 +1031,35 @@ async def _serve_named_asset(request: Request, asset_path: str) -> Response:
         status_code=asset_response.status,
         headers=asset_response.headers,
     )
+
+
+def _from_another_site(request: Request) -> bool:
+    """Whether another site's page sent this request.
+
+    Such a form carries no session cookie (SameSite), so a sign-out from it
+    would pass as signed out and clear the organizer's cookies.
+    """
+    site = request.headers.get("sec-fetch-site")
+    if site is not None:
+        return site == "cross-site"
+    origin = request.headers.get("origin")
+    return (
+        origin is not None and origin != f"{request.url.scheme}://{request.url.netloc}"
+    )
+
+
+def _organizer_login_failed(
+    failure: OrganizerLoginFailure,
+    panel: str | None,
+    *,
+    switch_account: bool = False,
+) -> Response:
+    """The organizer's failed sign-in page, its retry keeping the asked panel."""
+    query = {SWITCH_ACCOUNT_PARAMETER: "1"} if switch_account else {}
+    if panel:
+        query[PANEL_PARAMETER] = panel
+    retry = f"/auth/line?{urlencode(query)}" if query else "/auth/line"
+    return organizer_login_error_page(failure, retry)
 
 
 def _login_settings(request: Request) -> LineLoginSettings:

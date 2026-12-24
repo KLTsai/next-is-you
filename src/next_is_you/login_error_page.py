@@ -1,4 +1,8 @@
-"""One shared Traditional Chinese page for LINE sign-in and invitation failures."""
+"""One shared Traditional Chinese page for LINE sign-in and invitation failures.
+
+A failed organizer sign-in says what happened and offers a retry. Invited family,
+and a failure whose flow cannot be told, are sent back to the invitation link.
+"""
 
 from __future__ import annotations
 
@@ -36,10 +40,20 @@ FRIENDSHIP_MISSING = LoginFailure(
     "你還沒有加入官方帳號為好友。",
     "請加入官方帳號為好友後，再開啟一次邀請連結。",
 )
-NOT_MANAGER = LoginFailure(
-    403,
-    "這個 LINE 帳號不是設定者。",
-    "如果你是受邀的家人，請使用設定者給你的邀請連結。",
+
+
+@dataclass(frozen=True)
+class OrganizerLoginFailure:
+    status: int
+    text: str
+
+
+ORGANIZER_NOT_FINISHED = OrganizerLoginFailure(401, "登入沒有完成，請再試一次。")
+ORGANIZER_UNAVAILABLE = OrganizerLoginFailure(
+    503, "LINE 登入目前無法使用，請稍後再試。"
+)
+NOT_MANAGER = OrganizerLoginFailure(
+    403, "這個 LINE 帳號不是設定者。請換一個帳號登入，或聯絡服務負責人。"
 )
 
 
@@ -53,16 +67,36 @@ a:focus-visible{outline:3px solid #87b9a2;outline-offset:3px}
 .brand-mark{display:grid;width:44px;height:44px;place-items:center;border-radius:14px;color:#fff;background:var(--green);font-size:1.15rem;font-weight:800}
 .brand strong{display:block;font-size:1.04rem;letter-spacing:.01em}
 .eyebrow{display:block;margin:0 0 6px;color:#74857c;font-size:.7rem;font-weight:750;letter-spacing:.11em}
+.brand .eyebrow{margin:0}
 .panel{max-width:570px;margin:8vh auto 0;border:1px solid var(--line);border-radius:18px;padding:clamp(20px,5vw,34px);background:#fff;box-shadow:0 12px 36px rgb(35 58 46 / 5%)}
 h1{margin:0 0 18px;font-size:clamp(1.5rem,4vw,2rem);color:#26362f}
 .cause{margin:0 0 18px;color:#66766e;line-height:1.7}
 .next-step{margin:0;border-radius:9px;padding:11px 13px;color:#6b4b18;background:#fff3d8;font-size:.88rem;line-height:1.5}
+.retry{display:inline-flex;min-height:44px;align-items:center;margin-top:18px;border-radius:9px;padding:0 18px;color:#fff;background:var(--green);font-weight:750;text-decoration:none}
 footer{padding:17px 3px 0;color:#738077;font-size:.8rem;line-height:1.55}
 footer p{margin:0}
 """
 
 
 def login_error_page(failure: LoginFailure) -> HTMLResponse:
+    return _page(
+        failure.status,
+        f"""<p class="cause">{escape(failure.cause)}</p>
+<p class="next-step" role="alert">{escape(failure.next_step)}</p>""",
+    )
+
+
+def organizer_login_error_page(
+    failure: OrganizerLoginFailure, retry_path: str
+) -> HTMLResponse:
+    return _page(
+        failure.status,
+        f"""<p class="next-step" role="alert">{escape(failure.text)}</p>
+<a class="retry" href="{escape(retry_path)}">重新登入</a>""",
+    )
+
+
+def _page(status: int, content: str) -> HTMLResponse:
     body = f"""<!doctype html>
 <html lang="zh-Hant">
 <head>
@@ -79,14 +113,11 @@ def login_error_page(failure: LoginFailure) -> HTMLResponse:
 <section class="panel" aria-labelledby="login-error-heading">
 <span class="eyebrow">登入</span>
 <h1 id="login-error-heading">無法完成登入</h1>
-<p class="cause">{escape(failure.cause)}</p>
-<p class="next-step" role="alert">{escape(failure.next_step)}</p>
+{content}
 </section>
 <footer><p>院方網頁與診間現場資訊為準。提醒不代表叫號確認，也不預測候診時間。本服務非醫院官方服務。</p></footer>
 </main>
 </body>
 </html>
 """
-    return HTMLResponse(
-        body, status_code=failure.status, headers={"cache-control": "no-store"}
-    )
+    return HTMLResponse(body, status_code=status, headers={"cache-control": "no-store"})

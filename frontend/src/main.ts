@@ -42,7 +42,8 @@ import {
   scheduleReadLabel,
 } from "./schedule-window.js";
 import { PRE_LIVE_OUTCOME_TEXTS, REFUSAL_TEXTS, SESSION_NAMES as sessionNames, startRefusalMessage as scheduleStartRefusalMessage, visitErrorMessage } from "./refusal-texts.js";
-import { endsSession, errorText, pickerFailure } from "./organizer-errors.js";
+import { endsSession, errorText, pickerFailure, sessionLapsed } from "./organizer-errors.js";
+import { PLAIN_NOTICES, rememberSignIn, signInNotice, SIGNED_OUT_TEXT } from "./sign-in-notice.js";
 import { withScheduleRead } from "./schedule-read.js";
 
 const app = document.querySelector<HTMLElement>("#app");
@@ -94,6 +95,7 @@ let invitationUrl: string | null = null;
 let invitationCreating = false;
 let invitationError = "";
 let signingOut = false;
+let signOuts = 0;
 // What the last failed action says, in the warning style; the next action clears it.
 let actionError = "";
 // The visit that action duplicates, linked after its text.
@@ -162,13 +164,13 @@ function formatCheckedAt(value: string | null | undefined): string {
   }).format(checkedAt);
 }
 
-// A lapsed sign-in, or a LINE account that is not an organizer: nothing on the
+// No sign-in, or a LINE account that is not an organizer: nothing on the
 // dashboard can work, so the page goes back to the login screen with the reason
 // beside the LINE login button. What was typed and not saved is dropped; saved
 // drafts live on the server and are listed again after the next sign-in.
 function endSessionOnAccessError(error: unknown): boolean {
   if (!endsSession(error)) return false;
-  showLoginScreen(errorText(error));
+  showLoginScreen(sessionLapsed(error) ? signInNotice() : errorText(error));
   return true;
 }
 
@@ -209,8 +211,7 @@ function existingVisitLink(id: string): string {
 }
 
 // Back to the login screen, dropping what only a signed-in page holds. `reason`
-// is the text beside the LINE login button; a sign-out the organizer asked for
-// needs none.
+// is the text beside the LINE login button.
 function showLoginScreen(reason: string): void {
   authorized = false;
   message = reason;
@@ -259,7 +260,7 @@ function renderLogin(): string {
   return `<section class="panel login-panel" aria-labelledby="login-heading">
     <p class="eyebrow">設定者登入</p><h1 id="login-heading">登入以管理家人提醒</h1>
     <p class="intro">只有已授權的設定者能查看或修改叫號追蹤。請使用已設定的 LINE Login。</p>
-    ${message ? `<p class="message message-warning" role="status">${escapeHtml(message)}</p>` : ""}
+    ${message ? `<p class="message${PLAIN_NOTICES.includes(message) ? "" : " message-warning"}" role="status">${escapeHtml(message)}</p>` : ""}
     <div class="login-actions"><a class="primary-button link-button" href="${loginPath()}">使用 LINE Login</a>${localTestMode ? '<button class="secondary-button" id="synthetic-login" type="button">本機合成測試登入</button>' : ""}</div>
     ${localTestMode ? '<p class="gate-note">本機合成測試登入不會呼叫 LINE。</p>' : ""}
   </section>`;
@@ -881,11 +882,14 @@ function takeVisits(projection: Awaited<ReturnType<typeof listVisits>>): void {
 // organizer's own actions (loadDashboard).
 async function pollVisits(): Promise<{ stopping: boolean; interrupted: boolean } | null> {
   if (!authorized) return null;
+  const signOutsBefore = signOuts;
   try {
     const projection = await listVisits();
+    if (signOuts !== signOutsBefore) return null;
     takeVisits(projection);
     refreshWarning = "";
   } catch (error) {
+    if (signOuts !== signOutsBefore) return null;
     if (endSessionOnAccessError(error)) {
       renderDashboard();
       // Signed out: nothing is left to poll for.
@@ -945,6 +949,7 @@ async function maybeFetchRoster(): Promise<void> {
 async function loadDashboard(preserveSaveConfirmation = false): Promise<void> {
   if (!serviceStatus) return;
   loading = true;
+  const signOutsBefore = signOuts;
   try {
     const health = await fetch("/api/healthz", { headers: { accept: "application/json" } });
     if (!health.ok) throw new Error("service unavailable");
@@ -956,16 +961,18 @@ async function loadDashboard(preserveSaveConfirmation = false): Promise<void> {
       listVisits(),
       listHospitals(),
     ]);
+    if (signOuts !== signOutsBefore) return;
     recipients = recipientRoster.recipients;
     takeVisits(projection);
+    hospitals = catalog.hospitals;
+    authorized = true;
+    rememberSignIn("signed-in");
+    refreshWarning = "";
     // Only the captain has the section.
     if (projection.is_captain) await refreshPreLive();
     else preLive = null;
-    hospitals = catalog.hospitals;
-    authorized = true;
-    refreshWarning = "";
   } catch (error) {
-    if (endSessionOnAccessError(error)) {
+    if (signOuts !== signOutsBefore || endSessionOnAccessError(error)) {
       // The login screen shows the reason.
     } else {
       serviceStatus.textContent = "服務不可用";
@@ -1157,12 +1164,16 @@ function bindActions(): void {
     renderDashboard();
     try {
       await signOut();
-      showLoginScreen("");
+      signOuts += 1;
+      rememberSignIn("signed-out");
+      showLoginScreen(SIGNED_OUT_TEXT);
       // Signed out: nothing is left to poll for.
       visitsPoller.answered({ stopping: false, interrupted: false });
     } catch (error) {
-      // Still signed in, so the page stays as it was and says what went wrong.
-      reportFailure(error, SIGN_OUT_NOT_FINISHED);
+      // Still signed in, so the page stays as it was and says what to do, also
+      // when the request got no answer at all.
+      if (error instanceof OrganizerApiError) reportFailure(error, SIGN_OUT_NOT_FINISHED);
+      else actionError = SIGN_OUT_NOT_FINISHED;
     } finally {
       signingOut = false;
       renderDashboard();

@@ -179,7 +179,7 @@ def test_a_route_answers_the_captain_as_it_answers_an_organizer(captain):
     assert asyncio.run(post(None)).status_code == 401
 
 
-def _logout_app(captain: str = ""):
+def _logout_app(captain: str = "", now: int = NOW):
     return create_app(
         settings={
             "line_login_channel_id": "local-channel",
@@ -190,21 +190,28 @@ def _logout_app(captain: str = ""):
             "captain_subject": captain,
         },
         identity_repository=IdentityRepository(LocalStore(LocalD1())),
-        clock=lambda: NOW,
+        clock=lambda: now,
     )
 
 
-def _logout(subject: str | None, role: str = "organizer", *, good_csrf: bool = True):
+def _logout(
+    subject: str | None,
+    role: str = "organizer",
+    *,
+    good_csrf: bool = True,
+    headers: dict[str, str] | None = None,
+    now: int = NOW,
+):
     async def run():
         async with AsyncClient(
-            transport=ASGITransport(app=_logout_app(CAPTAIN)),
+            transport=ASGITransport(app=_logout_app(CAPTAIN, now)),
             base_url="https://family.example",
         ) as browser:
-            headers = {}
+            sent = dict(headers or {})
             if subject:
                 set_session(browser, subject, role, now=NOW)
-                headers = csrf(browser) if good_csrf else {"x-csrf-token": "wrong"}
-            return await browser.post("/auth/logout", headers=headers)
+                sent |= csrf(browser) if good_csrf else {"x-csrf-token": "wrong"}
+            return await browser.post("/auth/logout", headers=sent)
 
     return asyncio.run(run())
 
@@ -212,7 +219,7 @@ def _logout(subject: str | None, role: str = "organizer", *, good_csrf: bool = T
 @pytest.mark.parametrize(
     ("subject", "role", "good_csrf", "status"),
     [
-        (None, "organizer", True, 403),
+        (None, "organizer", True, 204),
         (ORGANIZER, "organizer", False, 403),
         (ORGANIZER, "organizer", True, 204),
         (CAPTAIN, "organizer", True, 204),
@@ -220,10 +227,37 @@ def _logout(subject: str | None, role: str = "organizer", *, good_csrf: bool = T
         ("line-r", "recipient", True, 204),
     ],
 )
-def test_logout_ends_any_signed_session_and_refuses_the_rest_with_403(
+def test_logout_ends_every_session_but_a_live_one_that_fails_csrf(
     subject, role, good_csrf, status
 ):
     response = _logout(subject, role, good_csrf=good_csrf)
     assert response.status_code == status
     if status == 204:
-        assert "max-age=0" in response.headers["set-cookie"].lower()
+        assert_clears_session_cookies(response)
+
+
+def assert_clears_session_cookies(response) -> None:
+    cleared = {
+        header.split("=", 1)[0]
+        for header in response.headers.get_list("set-cookie")
+        if "max-age=0" in header.lower()
+    }
+    assert cleared == {"__Host-ny_session", "__Host-ny_csrf"}
+
+
+@pytest.mark.parametrize(
+    ("headers", "now", "status"),
+    [
+        # The session lapsed: nothing is left to protect, so the sign-out is done.
+        ({}, NOW + 24 * 60 * 60, 204),
+        # Another site's form cannot clear the cookies of a signed-in organizer.
+        ({"sec-fetch-site": "cross-site"}, NOW + 24 * 60 * 60, 403),
+        # A browser that sends no Fetch Metadata still names the form's origin.
+        ({"origin": "https://elsewhere.example"}, NOW + 24 * 60 * 60, 403),
+    ],
+)
+def test_logout_of_a_lapsed_session(headers, now, status):
+    response = _logout("line-r", "recipient", headers=headers, now=now)
+    assert response.status_code == status
+    if status == 204:
+        assert_clears_session_cookies(response)

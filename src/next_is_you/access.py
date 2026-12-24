@@ -188,21 +188,25 @@ async def authorize(
     return Decision(actor, None)
 
 
-def authenticate_session(
+def may_sign_out(
     *,
     session_secret: str,
     session_cookie: str,
     csrf_header: str | None,
     now: int,
-) -> SessionClaims | None:
-    """Claims of any validly signed session whose CSRF token matches, else None.
+) -> bool:
+    """False only for a live session whose CSRF token does not match.
 
-    Ending a session is open to everyone holding one, whatever their role or
-    whether they are still on the organizer list, so this resolves no actor.
+    With no session, or a lapsed one, there is nothing left to protect. Ending a
+    session is open to everyone holding one, whatever their role or whether they
+    are still on the organizer list, so this resolves no actor.
     """
     try:
         claims = verify_session(session_cookie, session_secret, now=now)
+    except AuthError:
+        return True
+    try:
         require_csrf(claims, csrf_header)
     except AuthError:
-        return None
-    return claims
+        return False
+    return True

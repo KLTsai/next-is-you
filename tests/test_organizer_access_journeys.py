@@ -28,6 +28,9 @@ from next_is_you.persistence import VisitRepository
 pytestmark = pytest.mark.usefixtures("built_ui")
 
 SESSION_EXPIRED = "登入已過期，請重新登入。"
+FIRST_VISIT = "請用 LINE 登入。"
+SIGNED_OUT = "你已登出。"
+SIGN_OUT_NOT_FINISHED = "登出未完成，請再按一次登出。"
 NOT_AN_ORGANIZER = "這個 LINE 帳號不是設定者，請聯絡服務負責人。"
 PAGE_EXPIRED = "頁面已過期，請重新載入。"
 LINE_AUTHORIZE = "https://access.line.me/oauth2/v2.1/authorize"
@@ -88,6 +91,11 @@ def test_a_lapsed_sign_in_returns_to_the_login_screen_and_keeps_saved_drafts(
         expect(page.get_by_text(SESSION_EXPIRED)).to_be_visible()
         expect(page.get_by_role("link", name="使用 LINE Login")).to_be_visible()
         expect(page.locator("#visit-form")).to_have_count(0)
+        # A reload is still a lapsed sign-in, not a first visit.
+        page.reload()
+        expect(page.get_by_text(SESSION_EXPIRED)).to_have_class(
+            "message message-warning"
+        )
         # Signing in again: what was typed is gone, the saved draft is not.
         page.get_by_role("button", name="本機合成測試登入").click()
         expect(page.locator("#visit-form")).to_be_visible()
@@ -161,6 +169,89 @@ def test_signing_out_ends_the_session_and_a_reload_does_not_bring_it_back(
     run_in_browser(journey, steps, screen)
 
 
+def test_a_first_visit_and_a_sign_out_do_not_say_the_sign_in_lapsed(
+    screen: dict,
+) -> None:
+    journey = Journey()
+
+    def steps(page: Page) -> None:
+        def expect_notice(text: str) -> None:
+            expect(page.get_by_text(text)).to_have_class("message")
+            expect(page.get_by_text(SESSION_EXPIRED)).to_have_count(0)
+
+        expect_notice(FIRST_VISIT)
+        page.get_by_role("button", name="本機合成測試登入").click()
+        page.get_by_role("button", name="登出", exact=True).click()
+        expect_notice(SIGNED_OUT)
+        page.reload()
+        expect_notice(SIGNED_OUT)
+
+    run_in_browser(journey, steps, screen, sign_in=False)
+
+
+@pytest.mark.parametrize("answered", [True, False], ids=["answered", "failed"])
+@pytest.mark.parametrize("path", ["visits", "scheduler/status"])
+def test_a_read_that_ends_after_the_sign_out_does_not_undo_it(
+    screen: dict, path: str, answered: bool
+) -> None:
+    journey = Journey()
+    # Only the captain's page reads the scheduler status.
+    journey.settings = {"captain_subject": "niy006-synthetic-organizer"}
+
+    def steps(page: Page) -> None:
+        held = []
+        url = f"**/api/organizer/{path}"
+        page.route(url, lambda route: held.append((route, route.fetch())))
+        with page.expect_request(url):
+            refresh(page)
+        page.get_by_role("button", name="登出", exact=True).click()
+        expect(page.get_by_text(SIGNED_OUT)).to_be_visible()
+        [(route, response)] = held
+        assert response.status == 200
+        if answered:
+            route.fulfill(response=response)
+        else:
+            route.abort()
+        page.wait_for_timeout(300)
+        expect(page.get_by_text(SIGNED_OUT)).to_have_class("message")
+        expect(page.locator("#visit-form")).to_have_count(0)
+        page.unroute(url)
+        page.reload()
+        expect(page.get_by_text(SIGNED_OUT)).to_have_class("message")
+
+    run_in_browser(journey, steps, screen)
+
+
+def test_a_sign_out_after_the_session_lapsed_is_a_sign_out(screen: dict) -> None:
+    journey = Journey()
+
+    def steps(page: Page) -> None:
+        expect(page.locator("#visit-form")).to_be_visible()
+        page.context.clear_cookies()
+        page.get_by_role("button", name="登出", exact=True).click()
+        expect(page.get_by_text(SIGNED_OUT)).to_be_visible()
+        expect(page.get_by_text(PAGE_EXPIRED)).to_have_count(0)
+
+    run_in_browser(journey, steps, screen)
+
+
+def test_a_sign_out_that_gets_no_answer_stays_signed_in_and_says_to_press_again(
+    screen: dict,
+) -> None:
+    journey = Journey()
+
+    def steps(page: Page) -> None:
+        page.route("**/auth/logout", lambda route: route.abort())
+        page.get_by_role("button", name="登出", exact=True).click()
+        expect(page.get_by_role("alert")).to_have_text(SIGN_OUT_NOT_FINISHED)
+        expect(page.locator("#visit-form")).to_be_visible()
+        page.unroute("**/auth/logout")
+        page.get_by_role("button", name="登出", exact=True).click()
+        expect(page.get_by_text(SIGNED_OUT)).to_be_visible()
+
+    run_in_browser(journey, steps, screen)
+
+
 def test_a_sign_out_refused_for_a_failed_csrf_check_says_the_page_expired_and_stays_signed_in(
     screen: dict,
 ) -> None:
@@ -221,8 +312,8 @@ def test_the_login_error_page_for_a_sign_in_that_is_not_configured(
         with page.expect_response("**/auth/line") as sent:
             page.get_by_role("link", name="使用 LINE Login").click()
         assert sent.value.status == 503
-        expect(page.get_by_text("LINE 登入目前無法使用。")).to_be_visible()
-        expect(page.get_by_text("請稍後再試，或聯絡設定者。")).to_be_visible()
+        expect(page.get_by_text("LINE 登入目前無法使用，請稍後再試。")).to_be_visible()
+        expect(page.get_by_role("link", name="重新登入")).to_be_visible()
 
     run_in_browser(journey, steps, screen, sign_in=False)
 
@@ -239,8 +330,8 @@ def test_the_login_error_page_for_a_sign_in_that_cannot_be_verified(
         with page.expect_response("**/auth/line/callback**") as sent:
             open_line_sign_in(page, origin, "error=access_denied&state={state}")
         assert sent.value.status == 401
-        expect(page.get_by_text("無法確認你的 LINE 登入。")).to_be_visible()
-        expect(page.get_by_text("請重新開啟邀請連結再試一次")).to_be_visible()
+        expect(page.get_by_text("登入沒有完成，請再試一次。")).to_be_visible()
+        expect(page.get_by_role("link", name="重新登入")).to_be_visible()
 
     run_in_browser(journey, steps, screen, sign_in=False)
 
@@ -258,7 +349,9 @@ def test_the_login_error_page_for_a_line_account_that_is_not_an_organizer(
             open_line_sign_in(page, origin, "code=c&state={state}")
         assert sent.value.status == 403
         expect(page.get_by_text("這個 LINE 帳號不是設定者。")).to_be_visible()
-        expect(page.get_by_text("如果你是受邀的家人")).to_be_visible()
+        expect(page.get_by_role("link", name="重新登入")).to_have_attribute(
+            "href", "/auth/line?switch=1"
+        )
 
     run_in_browser(journey, steps, screen, sign_in=False)
 

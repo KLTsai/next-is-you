@@ -810,13 +810,12 @@ class SystemSendGate(_DurableObjectBase):
     async def recovery_held(self) -> bool:
         return not await self._paused().may_send()
 
-    async def sending_interrupted(self) -> bool:
-        # An environment that is not live yet sends nothing either, but that is
-        # not an interruption.
-        return await self._paused().send_interruption() is not None
-
     async def send_interruption_rpc(self) -> str:
-        """The interruption the organizer page shows, as JSON, or "" for none."""
+        """The interruption the organizer page shows, as JSON, or "" for none.
+
+        An environment that is not live yet sends nothing either, but that is not
+        an interruption.
+        """
         interruption = await self._paused().send_interruption()
         if interruption is None:
             return ""

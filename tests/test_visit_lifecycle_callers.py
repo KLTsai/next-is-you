@@ -401,7 +401,7 @@ async def assert_send_record_is_saved(
     )
     result = await gate.scheduled_tick(next_tick)
     assert result["held"] is False
-    assert await gate.sending_interrupted() is False
+    assert await gate.send_interruption_rpc() == ""
 
 
 @pytest.mark.asyncio

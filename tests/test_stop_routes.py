@@ -111,7 +111,9 @@ async def test_a_stop_during_a_send_on_a_changed_send_record_answers_stopping(
     sent = (await gate.test_snapshot())["line_requests"]
     assert await gate.resume_after_reconciliation(True)
     await gate.scheduled_tick("2026-09-27T13:01:00Z")
-    assert state(database) == "ended"
+    async with organizer(database, gate) as http:
+        (listed,) = (await http.get("/api/organizer/visits")).json()["visits"]
+    assert (listed["state"], listed["end_reason"]) == ("ended", "organizer_stopped")
     assert (await gate.test_snapshot())["line_requests"] == sent
 
 

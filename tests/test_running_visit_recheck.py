@@ -378,7 +378,7 @@ async def test_the_return_to_draft_does_not_trip_the_send_record_check(
 
     assert row(system.database)["state"] == "draft"
     assert later["held"] is False
-    assert not await system.gate.sending_interrupted()
+    assert await system.gate.send_interruption_rpc() == ""
 
 
 @pytest.mark.asyncio

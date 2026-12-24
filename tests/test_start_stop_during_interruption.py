@@ -10,7 +10,8 @@ import asyncio
 
 import pytest
 
-from local_d1 import LocalD1
+from local_d1 import LocalD1, LocalStore
+from next_is_you.persistence import VisitRepository
 from next_is_you.send_gate import SystemSendGate
 from send_gate_support import (
     accept_database_edits,
@@ -51,12 +52,10 @@ async def interruption_reason(gate: SystemSendGate) -> str | None:
     return (await gate.scheduler_status())["interruption_reason"]
 
 
-def visit(database: LocalD1) -> tuple[str, str | None]:
-    return tuple(
-        database.connection.execute(
-            "SELECT state, end_reason FROM visits WHERE id = 'v1'"
-        ).fetchone()
-    )
+async def visit(database: LocalD1) -> tuple[str, str | None]:
+    row = await VisitRepository(LocalStore(database)).get_visit("v1")
+    assert row is not None
+    return row["state"], row["end_reason"]
 
 
 async def draft() -> tuple[LocalD1, SystemSendGate]:
@@ -118,7 +117,7 @@ async def test_stop_under_an_interruption_ends_the_visit_for_good(interrupt) -> 
 
     assert await gate.stop_visit("v1", NOW) == "ended"
 
-    assert visit(database) == ("ended", "organizer_stopped")
+    assert await visit(database) == ("ended", "organizer_stopped")
     assert await gate.resume_after_reconciliation(True)
     await tick(gate, LATER)
     assert await line_requests(gate) == []
@@ -145,8 +144,8 @@ async def test_stop_with_a_message_left_in_flight_ends_the_visit_after_resume() 
 
     assert await gate.stop_visit("v1", NOW) == "stopping"
 
-    assert visit(database) == ("stopping", None)
+    assert await visit(database) == ("stopping", None)
     assert await gate.resume_after_reconciliation(True)
     await tick(gate, LATER)
-    assert visit(database) == ("ended", "organizer_stopped")
+    assert await visit(database) == ("ended", "organizer_stopped")
     assert await line_requests(gate) == sent

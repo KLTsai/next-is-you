@@ -106,6 +106,15 @@ def sign_in(organizer: OrganizerPage, *, captain: bool) -> None:
     )
 
 
+def resume_as_captain(organizer: OrganizerPage) -> None:
+    """Resume from the panel, which stays open and says nothing is paused."""
+    sign_in(organizer, captain=True)
+    refresh(organizer)
+    organizer.press(summary(organizer))
+    organizer.press(panel(organizer).get_by_role("button", name=RESUME))
+    expect(panel(organizer)).to_contain_text(NOTHING_PAUSED)
+
+
 def refresh(organizer: OrganizerPage) -> None:
     with organizer.page.expect_response("**/api/organizer/visits"):
         organizer.press(organizer.button("重新整理"))
@@ -206,12 +215,8 @@ def add_running_visit(organizer: OrganizerPage, *, patient_number: int) -> str:
     return visit_id
 
 
-def add_stuck_stopping_visit(organizer: OrganizerPage) -> str:
-    """A visit stopped while its LINE request has no recorded result, so it stays
-    `stopping` until a tick runs with sending not interrupted."""
-    visit_id = organizer.backend.add_visit("active")
-    organizer.backend.control("line-mode", mode="crash_once")
-    # Twelve numbers ahead of patient 85: the tick has a reminder to send.
+def show_page_with_twelve_ahead(organizer: OrganizerPage) -> None:
+    """Twelve numbers ahead of patient 85: the reminder is due."""
     organizer.backend.control(
         "observation",
         current_number=70,
@@ -221,9 +226,22 @@ def add_stuck_stopping_visit(organizer: OrganizerPage) -> str:
             "numbers": [[number, "checked_in", None] for number in range(73, 86)],
         },
     )
+
+
+def add_visit_with_unsettled_send(organizer: OrganizerPage) -> str:
+    """A running visit whose LINE request has no recorded result, so a Stop leaves
+    it `stopping` until a tick runs with sending not interrupted."""
+    visit_id = organizer.backend.add_visit("active")
+    organizer.backend.control("line-mode", mode="crash_once")
+    show_page_with_twelve_ahead(organizer)
     organizer.page.evaluate(
         "async () => { await fetch('/__niy006_test/alarm', { method: 'POST', headers: { 'x-test-setup': '1' } }); }"
     )
+    return visit_id
+
+
+def add_stuck_stopping_visit(organizer: OrganizerPage) -> str:
+    visit_id = add_visit_with_unsettled_send(organizer)
     assert organizer.backend.control("stop", visit_id=visit_id, now=now()) == {
         "state": "stopping"
     }
@@ -258,11 +276,7 @@ def test_during_an_interruption_each_card_keeps_exactly_one_sentence(
     expect(organizer.start_button(draft)).to_be_enabled()
     assert organizer.overflow() == {"scroll": 0, "clipped": []}
 
-    sign_in(organizer, captain=True)
-    refresh(organizer)
-    organizer.press(summary(organizer))
-    organizer.press(panel(organizer).get_by_role("button", name=RESUME))
-    expect(panel(organizer)).to_contain_text(NOTHING_PAUSED)
+    resume_as_captain(organizer)
     organizer.press(panel(organizer).get_by_role("button", name="關閉"))
 
     expect(header(organizer)).to_have_text(HEALTHY)
@@ -299,11 +313,7 @@ def test_a_start_during_an_interruption_sends_one_message_after_resume(
     see_twelve_ahead(organizer)
     assert len(line_requests(organizer)) == before
 
-    sign_in(organizer, captain=True)
-    refresh(organizer)
-    organizer.press(summary(organizer))
-    organizer.press(panel(organizer).get_by_role("button", name=RESUME))
-    expect(panel(organizer)).to_contain_text(NOTHING_PAUSED)
+    resume_as_captain(organizer)
     # Twelve numbers ahead of patient 85: the reminder is due, and only once.
     see_twelve_ahead(organizer)
     see_twelve_ahead(organizer)
@@ -311,17 +321,53 @@ def test_a_start_during_an_interruption_sends_one_message_after_resume(
     assert len(line_requests(organizer)) == before + 1
 
 
+def test_a_stop_during_an_interruption_says_it_has_stopped_not_that_it_waits(
+    open_organizer,
+):
+    organizer = open_organizer("phone")
+    running = add_visit_with_unsettled_send(organizer)
+    organizer.press(organizer.stop_button(running))
+    expect(organizer.state(running)).to_have_text("停止中")
+    organizer.backend.control("hold")
+    # The page's own poll brings the interruption; a press would clear the outcome.
+    organizer.wait_for_polls(1)
+
+    expect(header(organizer)).to_have_text(HEADER)
+    expect(organizer.state(running)).to_have_text("停止中")
+    expect(organizer.page.locator("#app > .outcomes > .message")).to_have_text(
+        STOPPED_SENTENCE
+    )
+    expect_one_sentence(organizer.card(running), STOPPED_SENTENCE)
+    expect(organizer.page.locator("#app")).not_to_contain_text("等候關閉確認")
+    assert organizer.overflow() == {"scroll": 0, "clipped": []}
+    # The Worker is shared: finish this Stop before the next test.
+    resume_as_captain(organizer)
+    organizer.backend.control("tick", now=now())
+
+
+def test_a_draft_whose_start_failed_during_an_interruption_says_only_why(
+    open_organizer,
+):
+    organizer = open_organizer("phone")
+    draft = organizer.backend.add_numbered_draft(next(DRAFT_NUMBERS))
+    organizer.backend.control("hold")
+    organizer.backend.set_source_readable(False)
+    refresh(organizer)
+    show_drafts(organizer)
+    expect_one_sentence(organizer.card(draft), DRAFT_SENTENCE)
+
+    organizer.press(organizer.start_button(draft))
+
+    expect(organizer.card(draft).get_by_role("alert")).to_contain_text("維持草稿")
+    expect(organizer.card(draft)).not_to_contain_text(DRAFT_SENTENCE)
+    expect(
+        organizer.card(draft).locator(".inline-state, :scope > .gate-note")
+    ).to_have_count(1)
+
+
 def see_twelve_ahead(organizer: OrganizerPage) -> None:
     """A tick on the visit day reads a page where patient 85's reminder is due."""
-    organizer.backend.control(
-        "observation",
-        current_number=70,
-        trustworthy=True,
-        progress={
-            "called_in_session": True,
-            "numbers": [[number, "checked_in", None] for number in range(73, 86)],
-        },
-    )
+    show_page_with_twelve_ahead(organizer)
     noon = datetime.fromisoformat(visit_day()).replace(hour=4, tzinfo=timezone.utc)
     organizer.backend.control("tick", now=noon.isoformat())
 

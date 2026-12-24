@@ -77,7 +77,6 @@ NOT_GUARDED = {
     "may_read_hospital",
     "resume_after_reconciliation",
     "recovery_held",
-    "sending_interrupted",
     "send_interruption_rpc",
     "pre_live_read",
     "pre_live_schedule_start",
@@ -191,7 +190,7 @@ async def test_an_action_goes_ahead_on_a_send_record_that_no_longer_matches(
         {row["id"] for row in await visits.eligible_recipients()},
         organizer is not None,
     ) == OUTCOMES[action]
-    assert await gate.sending_interrupted() is True
+    assert await gate.send_interruption_rpc() != ""
     status = await gate.scheduler_status()
     assert status["interruption_reason"] == "d1_ledger_mismatch"
 

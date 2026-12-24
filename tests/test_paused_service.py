@@ -227,10 +227,10 @@ async def test_with_an_interruption_entered_the_tick_sends_nothing_until_it_is_r
 
     assert (await tick(gate))["held"] is True
     assert (await gate.test_snapshot())["line_requests"] == []
-    assert await gate.sending_interrupted() is True
+    assert await gate.send_interruption_rpc() != ""
 
     assert await paused.resume_send(NOW) is True
-    assert await gate.sending_interrupted() is False
+    assert await gate.send_interruption_rpc() == ""
     assert (await tick(gate, "2026-09-27T13:01:00Z"))["held"] is False
     assert len((await gate.test_snapshot())["line_requests"]) == 1
 

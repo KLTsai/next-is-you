@@ -50,7 +50,7 @@ import { endsSession, errorText, pickerFailure, sessionLapsed } from "./organize
 import { PLAIN_NOTICES, rememberSignIn, signInNotice, SIGNED_OUT_TEXT } from "./sign-in-notice.js";
 import { withScheduleRead } from "./schedule-read.js";
 import { runPreLiveScheduleRead } from "./pre-live-schedule.js";
-import { createPausedPanel } from "./paused-panel.js";
+import { createPausedPanel, focusPausedSummary, paintServiceStatus, pausedSummaryMarkup, sendingInterrupted } from "./paused-panel.js";
 
 const app = document.querySelector<HTMLElement>("#app");
 const serviceStatus = document.querySelector<HTMLSpanElement>("#service-status");
@@ -63,8 +63,6 @@ let pausedServices: PausedService[] = [];
 let isCaptain = false;
 // Whether the latest health check answered; null before the first one.
 let serviceHealthy: boolean | null = null;
-let resumePending = false;
-let resumeError = "";
 // An alert link asks for the panel open (#425); asked once per page load.
 let panelAsked = new URLSearchParams(window.location.search).get("panel") === "paused-service";
 let hospitals: HospitalCatalogEntry[] = [];
@@ -90,8 +88,6 @@ const pendingStarts = new Set<string>();
 // Pending Starts that are waiting for the clinic schedule read (#368).
 const readingClinicSchedules = new Set<string>();
 const REMOVING_RECIPIENT = "正在移除通知對象…";
-const WAITING_FOR_STOP = "停止請求已送出，正在等候關閉確認。";
-let awaitedStopId = "";
 const STARTED_MESSAGE = "服務已回覆啟動成功。";
 const startFailures = new Map<string, { text: string; code: string; duplicateId: string }>();
 // A refused Start whose draft card left the list with the reload (the visit was
@@ -242,7 +238,6 @@ function showLoginScreen(reason: string): void {
   visits = [];
   pausedServices = [];
   isCaptain = false;
-  resumeError = "";
   preLive = null;
 }
 
@@ -628,14 +623,14 @@ function visitCard(item: OrganizerVisit): string {
   const displayStateKey = pendingStop ? "stopping" : stateKey;
   const pendingStart = pendingStarts.has(item.id);
   // During a send interruption a card's state sentence gives way to the notice.
-  const paused = sendingInterrupted() ? NOTICE_TEXTS.send_interrupted : null;
+  const paused = sendingInterrupted(pausedServices) ? NOTICE_TEXTS.send_interrupted : null;
   const stopSentence = pendingStop ? "停止請求處理中…" : paused?.active_card.text ?? "追蹤中。停止確認後，系統會停止後續檢查與通知。";
   const stopNote = (!pendingStop && paused?.active_card.note) || "停止完成前，狀態仍以服務回覆為準。";
   const draftSentence = item.state !== "draft" ? ""
     : editing?.visit.id === item.id ? "清單仍顯示已儲存的草稿。先儲存或取消修正，再重新檢查並開始。"
     : !canRequestStart(item) ? "開始前請填妥醫院、日期、科別、診間、診次，並選擇至少一位通知對象。"
     : !paused ? "服務會重新檢查來源資料。只有取得新鮮、可信且完全符合診次的觀察後，服務才會回覆啟動成功；失敗時維持草稿。"
-    : pendingStart ? "" : paused.draft_card.text;
+    : pendingStart || startFailures.has(item.id) ? "" : paused.draft_card.text;
   const canRemoveRecipients = canRemoveRecipientsOf(item);
   const cannotRemoveLastRecipient = canRemoveRecipients && item.recipients.length === 1;
   const recipientsSummary = item.recipients.length
@@ -818,65 +813,22 @@ document.addEventListener("compositionend", endComposition);
 // does not come.
 document.addEventListener("focusout", endComposition);
 
-function sendingInterrupted(): boolean {
-  return pausedServices.some((service) => service.notice === "send_interrupted");
-}
-
-// The header's status and class. An unreachable service says so before anything
-// it said was paused.
-function paintServiceStatus(): void {
-  if (!serviceStatus || serviceHealthy === null) return;
-  const [label, style] = !serviceHealthy ? ["服務不可用", "status-pending"]
-    : sendingInterrupted() ? [NOTICE_TEXTS.send_interrupted.header.text, "status-paused"]
-    : ["服務正常", "status-ok"];
-  // It is a live region: written only when it changes.
-  if (serviceStatus.textContent !== label) serviceStatus.textContent = label;
-  serviceStatus.className = `status ${style}`;
-}
-
-// The one line naming what is paused; it opens the panel.
-function pausedSummaryMarkup(): string {
-  if (!sendingInterrupted()) return "";
-  return `<button class="paused-summary" id="paused-summary" type="button" aria-haspopup="dialog">${NOTICE_TEXTS.send_interrupted.summary.text}</button>`;
-}
-
-function focusPausedSummary(): void {
-  document.querySelector<HTMLButtonElement>("#paused-summary")?.focus({ preventScroll: true });
-}
-
 const pausedPanel = createPausedPanel({
-  onResume: () => void resume(),
-  onClose: () => {
-    resumeError = "";
-    focusPausedSummary();
+  resume: async () => {
+    try {
+      await resumeSending();
+      return "";
+    } catch (error) {
+      return endSessionOnAccessError(error) ? "" : errorText(error);
+    }
   },
+  afterResume: () => loadDashboard(),
+  formatTime: formatCheckedAt,
+  escapeHtml,
 });
 
 function paintPausedPanel(): void {
-  pausedPanel.update({
-    services: pausedServices,
-    isCaptain,
-    canResume: localTestMode,
-    resuming: resumePending,
-    resumeError,
-    formatTime: formatCheckedAt,
-    escapeHtml,
-  });
-}
-
-async function resume(): Promise<void> {
-  if (resumePending) return;
-  resumePending = true;
-  resumeError = "";
-  paintPausedPanel();
-  try {
-    await resumeSending();
-  } catch (error) {
-    if (!endSessionOnAccessError(error)) resumeError = errorText(error);
-  } finally {
-    resumePending = false;
-    await loadDashboard();
-  }
+  pausedPanel.update({ services: pausedServices, isCaptain, canResume: localTestMode });
 }
 
 // Everything a refresh can change on the page.
@@ -939,7 +891,7 @@ function renderDashboard(preserveCurrentForm = true): void {
   paintedServerState = serverState();
   if (preserveCurrentForm && !discardFormOnNextRender) rememberFormValues();
   discardFormOnNextRender = false;
-  paintServiceStatus();
+  paintServiceStatus(serviceStatus, serviceHealthy, pausedServices);
   if (!authorized) {
     pausedPanel.close();
     app.innerHTML = renderLogin();
@@ -955,7 +907,7 @@ function renderDashboard(preserveCurrentForm = true): void {
     message ? `<p class="message" role="status">${escapeHtml(message)}</p>` : "",
   ].join("");
   app.innerHTML = `<div class="dashboard-top"><h1>叫號追蹤</h1><div class="dashboard-actions"><button class="secondary-button refresh-button" id="refresh" type="button" ${loading ? "disabled" : ""}>重新整理</button><button class="secondary-button sign-out-button" id="sign-out" type="button" ${signingOut ? "disabled" : ""}>${signingOut ? "登出中…" : "登出"}</button></div></div>
-    ${pausedSummaryMarkup()}
+    ${pausedSummaryMarkup(pausedServices)}
     ${outcomes ? `<div class="outcomes">${outcomes}</div>` : ""}
     ${refreshWarning ? `<p class="message message-warning" role="status">${escapeHtml(refreshWarning)}</p>` : ""}
     ${membersPanel()}
@@ -978,7 +930,7 @@ function renderDashboard(preserveCurrentForm = true): void {
 function pollAnswer(): { stopping: boolean; interrupted: boolean } {
   return {
     stopping: authorized && visits.some((visit) => visit.state === "stopping"),
-    interrupted: sendingInterrupted(),
+    interrupted: sendingInterrupted(pausedServices),
   };
 }
 
@@ -988,9 +940,6 @@ function takeVisits(projection: Awaited<ReturnType<typeof listVisits>>): void {
   visits = projection.visits;
   pausedServices = projection.paused_services ?? [];
   isCaptain = projection.is_captain === true;
-  if (message !== WAITING_FOR_STOP) return;
-  const awaited = visits.find((visit) => visit.id === awaitedStopId);
-  message = awaited ? endReasonText(awaited) ?? message : "";
 }
 
 // One poll is one request: the visits list. The recipient list, the hospital
@@ -1514,10 +1463,8 @@ function bindActions(): void {
         ? { ...visit, state: result.state }
         : visit);
       ended = result.state === "ended";
-      if (!ended) {
-        awaitedStopId = id;
-        message = WAITING_FOR_STOP;
-      }
+      // Stopping and stopped by the organizer read the same (#160).
+      if (!ended) message = END_REASON_TEXTS.organizer_stopped;
     } catch (error) {
       reportFailure(error);
     } finally {

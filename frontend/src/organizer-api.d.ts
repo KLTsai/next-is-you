@@ -156,6 +156,8 @@ export interface PreLiveReadRecord extends Partial<PreLiveReadFigures> {
   session: PreLiveReadChoice["session"] | null;
   outcome: string;
   started_at: string;
+  // Only while a run its page finished waits for the reader object to end it.
+  finished_at?: string;
   // Only on the answer to a start that has steps to drive.
   schedule_read?: ScheduleReadTarget;
 }

@@ -178,7 +178,9 @@ class PreLiveRead:
     ) -> dict[str, Any]:
         """The page's end of the read begun at `since`, with what it timed.
 
-        A read that already ended answers as it ended.
+        A read that already ended answers as it ended. `finished_at` stays on
+        the record until the reader object has ended the read, so an end that is
+        tried again later is still judged by when the page finished.
         """
         async with self._schedule_lock:
             record = await self._last()
@@ -187,7 +189,8 @@ class PreLiveRead:
                 and _running_schedule(record)
                 and since == record["started_at"]
             ):
-                return await self._end_schedule(record | figures, now)
+                finished = {"finished_at": now.isoformat()} | record | figures
+                return await self._end_schedule(finished, now)
         return record or {"error": RequestError.INVALID_REQUEST.value}
 
     async def expire_schedule(self, now: datetime) -> None:
@@ -245,6 +248,7 @@ class PreLiveRead:
                 await self._storage.put(_LAST_KEY, json.dumps(record))
                 return record
             read = wire.PRE_LIVE_FAILED
+        ended = datetime.fromisoformat(record.pop("finished_at", now.isoformat()))
         outcome = _SCHEDULE_OUTCOMES.get(read, PreLiveReadOutcome.FAILED)
         if outcome is PreLiveReadOutcome.REFUSED:
             await self._paused.stop_reading(
@@ -252,7 +256,7 @@ class PreLiveRead:
                 now.astimezone(TAIPEI).date(),
                 ReadingStopReason.ACCESS_DENIED,
             )
-        elif _older_than(record, now, SCHEDULE_SECONDS):
+        elif _older_than(record, ended, SCHEDULE_SECONDS):
             outcome = PreLiveReadOutcome.TIMED_OUT
         record["outcome"] = outcome.value
         await self._storage.put(_LAST_KEY, json.dumps(record))

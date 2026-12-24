@@ -70,9 +70,10 @@ _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS read_failure ("
     " id INTEGER PRIMARY KEY CHECK (id = 1), status TEXT NOT NULL,"
     " failed_at TEXT NOT NULL)",
-    # The start of the last pre-live read that ended here (#427).
+    # The start of the last pre-live read that ended here, and what it came to (#427).
     "CREATE TABLE IF NOT EXISTS pre_live_ended ("
-    " id INTEGER PRIMARY KEY CHECK (id = 1), since TEXT NOT NULL)",
+    " id INTEGER PRIMARY KEY CHECK (id = 1), since TEXT NOT NULL,"
+    " read TEXT NOT NULL)",
 )
 
 
@@ -200,10 +201,19 @@ class PageStore:
         ):
             self._sql.execute(f"DELETE FROM {table}")
 
-    def end_pre_live(self, since: str) -> None:
+    def end_pre_live(self, since: str, read: str) -> None:
         self._sql.execute(
-            "INSERT OR REPLACE INTO pre_live_ended (id, since) VALUES (1, ?)", since
+            "INSERT OR REPLACE INTO pre_live_ended (id, since, read) VALUES (1, ?, ?)",
+            since,
+            read,
         )
+
+    def pre_live_result(self, since: str) -> str | None:
+        """What the pre-live read that started at `since` ended as, if it has."""
+        rows = self._sql.execute(
+            "SELECT read FROM pre_live_ended WHERE since = ?", since
+        )
+        return str(rows[0][0]) if rows else None
 
     def pre_live_ended(self, since: str) -> bool:
         """Whether the pre-live read that started at `since` has ended."""

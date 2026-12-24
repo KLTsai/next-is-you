@@ -280,8 +280,65 @@ async def test_the_detail_start_ends_an_abandoned_schedule_read_first():
 
 
 @pytest.mark.asyncio
-async def test_a_reader_that_cannot_end_the_read_is_asked_again():
-    site = ScheduleSite(page=FetchedPage(403, ""))
+async def test_a_read_slower_than_starts_limit_is_still_one_read():
+    site = ScheduleSite()
+    since = (await site.start()).json()["schedule_read"]["since"]
+    # The page is stored, and its scan has begun.
+    for _ in range(2):
+        assert (await site.step(since)).json() == {"read": "reading"}
+    for _ in range(2):
+        site.clock.now += timedelta(seconds=20)
+        assert (await site.step(since)).json() == {"read": "reading"}
+
+    await site.drive(since)
+
+    assert (await site.finish(since)).json() == shown("schedule_read", **FIGURES)
+    assert site.schedule_requests == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("page", "outcome"),
+    [
+        (None, "schedule_read"),
+        (FetchedPage(500, ""), "failed"),
+        (FetchedPage(403, ""), "refused"),
+    ],
+)
+@pytest.mark.parametrize("answer_lost", [False, True])
+async def test_a_reader_that_cannot_end_the_read_is_asked_again(
+    page, outcome, answer_lost
+):
+    site = ScheduleSite(page=page)
+    since = (await site.start()).json()["schedule_read"]["since"]
+    await site.drive(since)
+    working = site.namespace.worker.end_pre_live_rpc
+
+    async def unreachable(request_json):
+        if answer_lost:
+            await working(request_json)
+        raise ConnectionError
+
+    site.namespace.worker.end_pre_live_rpc = unreachable
+    site.clock.now += timedelta(seconds=15)
+    assert (await site.finish(since)).json() == shown(
+        "running", finished_at="2026-11-25T02:15:15+00:00", **FIGURES
+    )
+    # Nothing starts over a run that has not ended.
+    assert (await site.start()).status_code == 409
+
+    site.namespace.worker.end_pre_live_rpc = working
+    site.clock.now += timedelta(seconds=55)
+    assert (await site.shown())["last"] == shown(outcome, **FIGURES)
+    assert await site.holds_no_read()
+    # A refusal holds the next start back for the day, and nothing else does.
+    again = (await site.start()).json()
+    assert again["outcome"] == ("refused" if outcome == "refused" else "running")
+
+
+@pytest.mark.asyncio
+async def test_a_page_that_finished_late_is_timed_out_when_the_reader_is_asked_again():
+    site = ScheduleSite()
     since = (await site.start()).json()["schedule_read"]["since"]
     await site.drive(since)
     working = site.namespace.worker.end_pre_live_rpc
@@ -290,14 +347,12 @@ async def test_a_reader_that_cannot_end_the_read_is_asked_again():
         raise ConnectionError
 
     site.namespace.worker.end_pre_live_rpc = unreachable
-    assert (await site.finish(since)).json() == shown("running", **FIGURES)
-    # Nothing starts over a run that has not ended.
-    assert (await site.start()).status_code == 409
+    site.clock.now += timedelta(seconds=61)
+    await site.finish(since)
 
     site.namespace.worker.end_pre_live_rpc = working
-    site.clock.now += timedelta(seconds=70)
-    assert (await site.shown())["last"] == shown("refused", **FIGURES)
-    assert await site.holds_no_read()
+    site.clock.now += timedelta(seconds=9)
+    assert (await site.shown())["last"] == shown("timed_out", **FIGURES)
 
 
 @pytest.mark.asyncio

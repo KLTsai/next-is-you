@@ -22,7 +22,7 @@ from next_is_you.persistence import (
     DuplicateVisit,
     VisitRepository,
 )
-from next_is_you.storage import TAIPEI, Statement
+from next_is_you.storage import OUTSIDE_SEND_RECORD, SEND_RESULT, TAIPEI, Statement
 from next_is_you.visit_lifecycle import (
     ACTIVE,
     ENDED,
@@ -72,6 +72,7 @@ from next_is_you.paused_service import (
     SendInterruptionReason,
 )
 from next_is_you.refusal_catalog import (
+    ReasonClass,
     RefusalCode,
     SourceReadReason,
     SourceReadStatus,
@@ -86,8 +87,12 @@ from next_is_you.schedule_reader_client import (
     BINDING as SCHEDULE_READER_BINDING,
     ReaderWorkerReaders,
 )
-from next_is_you.scheduler import LifecycleCounts, OutboxScheduler, TickPlan
-from next_is_you.persistence import OUTSIDE_SEND_RECORD, SEND_RESULT
+from next_is_you.scheduler import (
+    LifecycleCounts,
+    OutboxScheduler,
+    SendResult,
+    TickPlan,
+)
 
 try:
     # The local stand-in below is not the Workers class's subtype.
@@ -110,6 +115,10 @@ IDLE_ALARM_DELAY = timedelta(minutes=5)
 
 # The last tick that ran to its end (#422, #455), for the status endpoint.
 _LAST_TICK_KEY = "last_tick_at"
+# The Taipei month ("2026-09") in which LINE last answered a message with its
+# monthly limit, "" once a later one went through (#137). Kept here because the
+# visit that met the limit may be deleted before the month ends.
+_LINE_LIMIT_MONTH_KEY = "line_limit_month"
 # ADR 0007, #272: reads of the digest after a gate write, the first one included.
 _OWN_WRITE_DIGEST_READS = 3
 
@@ -221,6 +230,7 @@ class SystemSendGate(_DurableObjectBase):
                 if outcome.started:
                     result["requests_started"] += 1
                     result[outcome.outcome] += 1
+                    await self._note_line_limit(outcome, clock())
                 if not outcome.settled:
                     await self._paused().interrupt_send(
                         SendInterruptionReason.OUTBOX_SETTLEMENT_MISSING,
@@ -242,6 +252,12 @@ class SystemSendGate(_DurableObjectBase):
                 if await self._repository().lifecycle.finalize_stops(clock()):
                     await self._save_ledger()
         return result
+
+    async def _note_line_limit(self, sent: SendResult, now: datetime) -> None:
+        if sent.monthly_limit:
+            await self.ctx.storage.put(_LINE_LIMIT_MONTH_KEY, _taipei_month(now))
+        elif sent.newly_accepted and await self.ctx.storage.get(_LINE_LIMIT_MONTH_KEY):
+            await self.ctx.storage.put(_LINE_LIMIT_MONTH_KEY, "")
 
     async def _forget_other_days(self, tick_time: datetime) -> None:
         """Drop reader state whose day is over, whatever holds the rest of the tick.
@@ -719,7 +735,9 @@ class SystemSendGate(_DurableObjectBase):
             except DuplicateVisit as duplicate:
                 return _duplicate(duplicate)
             clinic_code = match.clinic_code
-        await repository.clear_confirmed_mismatch(visit_id)
+        await repository.clear_attention_reasons(
+            visit_id, (ReasonClass.CONFIRMED_MISMATCH,)
+        )
         return {
             "clinic_code": clinic_code,
             "substitute_doctor": match.substitute_doctor,
@@ -845,6 +863,10 @@ class SystemSendGate(_DurableObjectBase):
             if interruption
             else None,
             "last_tick_at": await self.ctx.storage.get(_LAST_TICK_KEY) or None,
+            # Whether a LINE message met the monthly limit this month and none
+            # has gone through since (#137).
+            "line_monthly_limit": await self.ctx.storage.get(_LINE_LIMIT_MONTH_KEY)
+            == _taipei_month(_datetime(now)),
             "hospital_reader_available": line is not None
             and self._hospital_reader() is not None,
             # Why LINE messages cannot be sent, or None when they can.
@@ -1247,7 +1269,14 @@ class SystemSendGate(_DurableObjectBase):
 
     async def set_test_line_mode(self, mode: str) -> bool:
         self._require_test_mode()
-        if mode not in {"accepted", "failed", "unknown", "wait", "crash_once"}:
+        if mode not in {
+            "accepted",
+            "failed",
+            "unknown",
+            "wait",
+            "crash_once",
+            "monthly_limit",
+        }:
             raise ValueError("unknown test LINE mode")
         self._test_request_started.clear()
         self._test_request_release.clear()
@@ -1355,6 +1384,10 @@ class SystemSendGate(_DurableObjectBase):
             raise RuntimeError("local scheduler test controls are disabled")
 
 
+def _taipei_month(now: datetime) -> str:
+    return now.astimezone(TAIPEI).strftime("%Y-%m")
+
+
 class _GateStepStore(CloudflareD1Store):
     """Saves the send record after each write a gate step makes (ADR 0007).
 
@@ -1376,7 +1409,11 @@ class _GateStepStore(CloudflareD1Store):
     async def batch(self, statements: Sequence[Statement]) -> list[int]:
         changes = await super().batch(statements)
         # A batch that changes nothing the record covers costs no digest read.
-        if any(item.operation != OUTSIDE_SEND_RECORD for item in statements):
+        # A send result waits for the gate's check of it, batched or not.
+        if any(
+            count and item.operation not in (OUTSIDE_SEND_RECORD, SEND_RESULT)
+            for item, count in zip(statements, changes, strict=True)
+        ):
             await self._save()
         return changes
 

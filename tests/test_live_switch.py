@@ -128,6 +128,7 @@ async def test_not_live_environment_neither_reads_nor_sends_even_with_a_token(
         "last_tick_at": "2026-10-22T07:02:00+00:00",
         "hospital_reader_available": False,
         "line_unavailable_reason": "not_live",
+        "line_monthly_limit": False,
         "pre_live_read": {
             "available": True,
             "departments": [

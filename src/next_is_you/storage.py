@@ -11,6 +11,13 @@ TAIPEI = ZoneInfo("Asia/Taipei")
 UTC = timezone.utc
 
 
+# `Statement.operation` of the writes the send gate does not save straight to its
+# send record (ADR 0007). One changes nothing the record's digest covers. A send
+# result is saved only after the gate has checked what changed during the request.
+OUTSIDE_SEND_RECORD = "outside_send_record"
+SEND_RESULT = "send_result"
+
+
 @dataclass(frozen=True, slots=True)
 class Statement:
     sql: str

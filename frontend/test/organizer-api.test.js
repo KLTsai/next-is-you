@@ -8,6 +8,7 @@ import {
   listClinics,
   listRecipients,
   listVisits,
+  acknowledgeAttentionReason,
   removeVisitRecipient,
   signOut,
   startVisit,
@@ -102,6 +103,21 @@ test("recipient removal uses the existing ordered route with CSRF", async () => 
   assert.equal(call[0], "/api/organizer/visits/visit%2Fone/recipients/recipient%20one");
   assert.equal(call[1].method, "DELETE");
   assert.equal(call[1].headers["x-csrf-token"], "csrf-local");
+});
+
+test("acknowledging sends the detail the page showed with CSRF", async () => {
+  let call;
+  await acknowledgeAttentionReason("visit/one", "line_may_not_have_delivered", { recipient: "媽媽" }, {
+    fetcher: async (path, options) => {
+      call = [path, options];
+      return response({ attention_reasons: [] }, 200);
+    },
+    csrfToken: "csrf-local",
+  });
+  assert.equal(call[0], "/api/organizer/visits/visit%2Fone/attention-reasons/line_may_not_have_delivered/acknowledge");
+  assert.equal(call[1].method, "POST");
+  assert.equal(call[1].headers["x-csrf-token"], "csrf-local");
+  assert.deepEqual(JSON.parse(call[1].body), { detail: { recipient: "媽媽" } });
 });
 
 test("draft create, edit, Start, and Stop use approved routes and CSRF", async () => {

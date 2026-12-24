@@ -13,6 +13,7 @@ frontend keeps one text map keyed by the same codes, and `tests/test_refusal_cat
 when the two drift apart.
 """
 
+from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
 
@@ -158,13 +159,82 @@ CONFIRMED_MISMATCHES: frozenset[str] = frozenset(m.value for m in ConfirmedMisma
 # (#150). Picking the clinic clears it.
 CLINIC_TO_BE_CHOSEN = "clinic_to_be_chosen"
 
-# The attention reasons a visit can carry, in the order they are shown (#130).
-# The one place that order lives.
-ATTENTION_REASON_PRIORITY: tuple[str, ...] = (
-    ConfirmedMismatch.NOT_SCHEDULED,
-    ConfirmedMismatch.CANCELLED,
-    ConfirmedMismatch.MOVED,
-    CLINIC_TO_BE_CHOSEN,
+# LINE's monthly allowance is used up, so messages are not sent (#137).
+LINE_MONTHLY_LIMIT = "line_monthly_limit"
+# A message still had no known outcome after its last try (#137). Its stored
+# detail lists who it was for.
+LINE_MAY_NOT_HAVE_DELIVERED = "line_may_not_have_delivered"
+
+
+class ReasonClass(StrEnum):
+    """The class of an attention reason (#144)."""
+
+    CONFIRMED_MISMATCH = "confirmed_mismatch"
+    DRAFT_ONLY = "draft_only"
+    # Page only, never sent as an organizer notice.
+    DELIVERY_PROBLEM = "delivery_problem"
+
+
+# A visit holds at most one reason of these classes: a new one replaces it.
+EXCLUSIVE_CLASSES: frozenset[ReasonClass] = frozenset((ReasonClass.CONFIRMED_MISMATCH,))
+
+
+class ClearedBy(StrEnum):
+    """What removes an attention reason from a visit, besides its deletion."""
+
+    SETUP_CHANGE = "setup_change"
+    RECHECK_MATCH = "recheck_match"
+    # Not on the final message's reason, which is raised after the end.
+    VISIT_END = "visit_end"
+    # A later LINE send, of any visit, is accepted.
+    SEND_ACCEPTED = "send_accepted"
+    # The Taipei month it was found in is over.
+    MONTH_END = "month_end"
+
+
+@dataclass(frozen=True, slots=True)
+class AttentionRule:
+    reason_class: ReasonClass
+    cleared_by: frozenset[ClearedBy]
+    # Whether the organizer's 知道了 may clear it.
+    acknowledgeable: bool = False
+
+
+_MISMATCH = AttentionRule(
+    ReasonClass.CONFIRMED_MISMATCH,
+    frozenset((ClearedBy.SETUP_CHANGE, ClearedBy.RECHECK_MATCH)),
 )
 
-ATTENTION_REASONS: frozenset[str] = frozenset(ATTENTION_REASON_PRIORITY)
+# The attention reasons a visit can carry, in the order they are shown (#130).
+# The one place that order and each reason's rule live.
+ATTENTION_RULES: MappingProxyType[str, AttentionRule] = MappingProxyType(
+    {
+        ConfirmedMismatch.NOT_SCHEDULED: _MISMATCH,
+        ConfirmedMismatch.CANCELLED: _MISMATCH,
+        ConfirmedMismatch.MOVED: _MISMATCH,
+        LINE_MONTHLY_LIMIT: AttentionRule(
+            ReasonClass.DELIVERY_PROBLEM,
+            frozenset((ClearedBy.SEND_ACCEPTED, ClearedBy.MONTH_END)),
+        ),
+        LINE_MAY_NOT_HAVE_DELIVERED: AttentionRule(
+            ReasonClass.DELIVERY_PROBLEM,
+            frozenset((ClearedBy.VISIT_END,)),
+            acknowledgeable=True,
+        ),
+        CLINIC_TO_BE_CHOSEN: AttentionRule(
+            ReasonClass.DRAFT_ONLY, frozenset((ClearedBy.SETUP_CHANGE,))
+        ),
+    }
+)
+ATTENTION_REASON_PRIORITY: tuple[str, ...] = tuple(ATTENTION_RULES)
+ATTENTION_REASONS: frozenset[str] = frozenset(ATTENTION_RULES)
+
+
+def reasons_of(*classes: ReasonClass) -> tuple[str, ...]:
+    return tuple(
+        sorted(c for c, r in ATTENTION_RULES.items() if r.reason_class in classes)
+    )
+
+
+def reasons_cleared_by(event: ClearedBy) -> tuple[str, ...]:
+    return tuple(sorted(c for c, r in ATTENTION_RULES.items() if event in r.cleared_by))

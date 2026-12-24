@@ -73,6 +73,7 @@ async def test_non_test_environment_cannot_send_or_resume_even_with_test_flag(
         "last_tick_at": "2026-09-27T13:00:00+00:00",
         "hospital_reader_available": False,
         "line_unavailable_reason": "not_live",
+        "line_monthly_limit": False,
         "pre_live_read": {
             "available": True,
             "departments": [

@@ -11,9 +11,13 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from local_d1 import LocalD1
+from next_is_you.attention_reason_writes import still_the_draft_of
 from next_is_you.attention_reasons import AttentionReason
 from next_is_you.domain import ClinicMatch, ClinicSession, MatchKind, MatchQuery
-from next_is_you.persistence import CloudflareD1Store, VisitRepository
+from next_is_you.persistence import (
+    CloudflareD1Store,
+    VisitRepository,
+)
 from next_is_you.scheduler import OutboxScheduler
 from next_is_you.visit_view import organizer_visit_view
 from stepped_start_support import completed_read, schedule_source
@@ -198,7 +202,10 @@ async def test_the_captured_clinic_still_listed_clears_a_cancelled_reason() -> N
     database, repository = await a_draft("02/薛琴/普通門診")
     a_reason_of_another_class(database)
     await repository.raise_attention_reason(
-        "v1", CANCELLED, clinic=the_draft("02/薛琴/普通門診"), now=CAPTURE_NOW
+        "v1",
+        CANCELLED,
+        guard=still_the_draft_of("v1", the_draft("02/薛琴/普通門診")),
+        now=CAPTURE_NOW,
     )
     before = await source_read(repository)
 
@@ -224,7 +231,10 @@ async def test_an_answer_that_says_nothing_of_the_clinic_keeps_the_reason(
 ) -> None:
     _, repository = await a_draft("02/薛琴/普通門診")
     await repository.raise_attention_reason(
-        "v1", CANCELLED, clinic=the_draft("02/薛琴/普通門診"), now=CAPTURE_NOW
+        "v1",
+        CANCELLED,
+        guard=still_the_draft_of("v1", the_draft("02/薛琴/普通門診")),
+        now=CAPTURE_NOW,
     )
 
     await recheck(repository, answering(answer))

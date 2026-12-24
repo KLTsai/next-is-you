@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from typing import Any, Awaitable, Callable, Mapping, Protocol
 
+from next_is_you.attention_reason_writes import still_the_draft_of
 from next_is_you.attention_reasons import AttentionReason, confirmed_mismatch
 from next_is_you.domain import (
     ClinicSlot,
@@ -21,13 +22,19 @@ from next_is_you.hospital_registry import clinic_name, is_after_published_start
 from next_is_you.line_messaging import LinePushResult
 from next_is_you.paused_service import PausedService, ReadEntry
 from next_is_you.schedule_check import ScheduleCheck
-from next_is_you.persistence import VisitRepository
+from next_is_you.persistence import (
+    MAX_LINE_ATTEMPTS,
+    MONTHLY_LIMIT_REACHED,
+    RETRIES_EXHAUSTED,
+    VisitRepository,
+)
 from next_is_you.read_verdict import judged_read
-from next_is_you.refusal_catalog import CLINIC_TO_BE_CHOSEN
+from next_is_you.refusal_catalog import CLINIC_TO_BE_CHOSEN, ReasonClass
 from next_is_you.reminder_decision import decide_reminders
 from next_is_you.storage import TAIPEI
 from next_is_you.visit_lifecycle import visit_cutoff
 
+# LINE forgets a retry key after a day; a later request could send a second copy.
 LINE_RETRY_WINDOW = timedelta(hours=24)
 # The Taipei hours in which drafts are rechecked: from the first, up to but not
 # including the second.
@@ -77,6 +84,9 @@ class SendResult:
     outcome: str
     started: bool
     settled: bool = True
+    # What LINE's answer says of the month's allowance.
+    newly_accepted: bool = False
+    monthly_limit: bool = False
 
 
 class OutboxScheduler:
@@ -108,6 +118,7 @@ class OutboxScheduler:
         if now.tzinfo is None:
             raise ValueError("scheduler time must be timezone-aware")
         await self._visits.recover_in_flight_events(now)
+        await self._visits.clear_attention_reasons_of_past_months(now)
         return LifecycleCounts(
             stops_finalized=await self._visits.lifecycle.finalize_stops(now),
             visits_expired=await self._visits.lifecycle.end_day_over_visits(now),
@@ -190,11 +201,12 @@ class OutboxScheduler:
                 cap_reached.extend(
                     (visit_id, recipient) for recipient in decision.cap_blocked
                 )
-                # A reminder already queued is still owed its retry.
-                event_ids.extend(
-                    str(event["id"])
-                    for event in await self._visits.retryable_events(visit_id)
-                )
+            # A message already queued is still owed its retry, whether or not
+            # this read decided anything: most ticks fetch no page.
+            event_ids.extend(
+                str(event["id"])
+                for event in await self._visits.retryable_events(visit_id)
+            )
             if judged.skip_reason is None:
                 evaluated += 1
 
@@ -282,11 +294,13 @@ class OutboxScheduler:
             reason = confirmed_mismatch(match)
             if reason is not None:
                 await self._visits.raise_attention_reason(
-                    draft_id, reason, clinic=query, now=now
+                    draft_id, reason, guard=still_the_draft_of(draft_id, query), now=now
                 )
                 mismatched += 1
             elif match.kind is MatchKind.MATCHED:
-                await self._visits.clear_confirmed_mismatch(draft_id)
+                await self._visits.clear_attention_reasons(
+                    draft_id, (ReasonClass.CONFIRMED_MISMATCH,)
+                )
             await self._visits.mark_preflight_checked(draft_id, today)
             rechecked += 1
         return rechecked, mismatched
@@ -325,7 +339,7 @@ class OutboxScheduler:
             await self._visits.raise_attention_reason(
                 draft_id,
                 AttentionReason(CLINIC_TO_BE_CHOSEN),
-                clinic=clinic,
+                guard=still_the_draft_of(draft_id, clinic),
                 now=now,
             )
         await self._visits.mark_preflight_checked(draft_id, today)
@@ -374,6 +388,7 @@ class OutboxScheduler:
         ):
             await self._abort_before_request(event_id, attempt_count, event)
             return SendResult("unknown", False)
+        newly_accepted = monthly_limit = False
         try:
             payload = json.loads(str(event["payload_json"]))
             result = await self._line.push_text(
@@ -382,9 +397,13 @@ class OutboxScheduler:
                 retry_key=str(event["retry_key"]),
             )
             outcome = result.outcome
+            newly_accepted = result.newly_accepted
+            monthly_limit = result.monthly_limit
             error_code = (
                 None
                 if outcome == "accepted"
+                else MONTHLY_LIMIT_REACHED
+                if monthly_limit
                 else f"http_{result.status_code}"
                 if result.status_code is not None
                 else "transport_unknown"
@@ -392,6 +411,8 @@ class OutboxScheduler:
         except Exception:
             outcome = "unknown"
             error_code = "transport_exception"
+        if outcome == "unknown" and attempt_count >= MAX_LINE_ATTEMPTS:
+            outcome, error_code = "failed", RETRIES_EXHAUSTED
         settled = self._clock()
         settled_ok = await self._visits.settle_event_attempt(
             event_id,
@@ -399,8 +420,9 @@ class OutboxScheduler:
             outcome,
             settled,
             error_code,
+            newly_accepted=newly_accepted,
         )
-        return SendResult(outcome, True, settled_ok)
+        return SendResult(outcome, True, settled_ok, newly_accepted, monthly_limit)
 
     async def _abort_before_request(
         self,

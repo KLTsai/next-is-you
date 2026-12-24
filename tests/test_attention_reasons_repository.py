@@ -13,6 +13,8 @@ from datetime import date, datetime, timezone
 import pytest
 
 from local_d1 import LocalStore
+from next_is_you.attention_reason_writes import still_the_draft_of
+from next_is_you.refusal_catalog import ReasonClass
 from next_is_you.attention_reasons import AttentionReason
 from next_is_you.domain import ClinicSession, MatchQuery
 from next_is_you.persistence import VisitRepository
@@ -155,9 +157,14 @@ async def test_a_second_confirmed_mismatch_replaces_the_first() -> None:
     a_stored_reason(store, "line_monthly_limit")
 
     await repository.raise_attention_reason(
-        "v1", AttentionReason("clinic_cancelled"), clinic=READ, now=NOW
+        "v1",
+        AttentionReason("clinic_cancelled"),
+        guard=still_the_draft_of("v1", READ),
+        now=NOW,
     )
-    await repository.raise_attention_reason("v1", moved("09"), clinic=READ, now=LATER)
+    await repository.raise_attention_reason(
+        "v1", moved("09"), guard=still_the_draft_of("v1", READ), now=LATER
+    )
 
     assert await repository.attention_reasons() == {
         "v1": (moved("09"), AttentionReason("line_monthly_limit"))
@@ -168,8 +175,12 @@ async def test_a_second_confirmed_mismatch_replaces_the_first() -> None:
 async def test_the_same_answer_again_keeps_when_it_was_found() -> None:
     store, repository = await a_repository()
 
-    await repository.raise_attention_reason("v1", moved("09"), clinic=READ, now=NOW)
-    await repository.raise_attention_reason("v1", moved("09"), clinic=READ, now=LATER)
+    await repository.raise_attention_reason(
+        "v1", moved("09"), guard=still_the_draft_of("v1", READ), now=NOW
+    )
+    await repository.raise_attention_reason(
+        "v1", moved("09"), guard=still_the_draft_of("v1", READ), now=LATER
+    )
 
     assert found_at(store) == ["2026-11-25T02:00:00Z"]
 
@@ -178,8 +189,12 @@ async def test_the_same_answer_again_keeps_when_it_was_found() -> None:
 async def test_a_new_detail_replaces_the_reason_and_is_found_anew() -> None:
     store, repository = await a_repository()
 
-    await repository.raise_attention_reason("v1", moved("09"), clinic=READ, now=NOW)
-    await repository.raise_attention_reason("v1", moved("11"), clinic=READ, now=LATER)
+    await repository.raise_attention_reason(
+        "v1", moved("09"), guard=still_the_draft_of("v1", READ), now=NOW
+    )
+    await repository.raise_attention_reason(
+        "v1", moved("11"), guard=still_the_draft_of("v1", READ), now=LATER
+    )
 
     assert await repository.attention_reasons() == {"v1": (moved("11"),)}
     assert found_at(store) == ["2026-11-26T02:00:00Z"]
@@ -212,7 +227,10 @@ async def test_a_code_outside_the_catalog_cannot_be_raised() -> None:
 
     with pytest.raises(ValueError):
         await repository.raise_attention_reason(
-            "v1", AttentionReason("card_not_found"), clinic=READ, now=NOW
+            "v1",
+            AttentionReason("card_not_found"),
+            guard=still_the_draft_of("v1", READ),
+            now=NOW,
         )
 
     assert await repository.attention_reasons() == {}
@@ -226,7 +244,7 @@ async def test_clearing_the_confirmed_mismatch_keeps_other_classes() -> None:
     a_stored_reason(store, "line_monthly_limit")
     a_stored_reason(store, "clinic_cancelled", visit_id="v2")
 
-    await repository.clear_confirmed_mismatch("v1")
+    await repository.clear_attention_reasons("v1", (ReasonClass.CONFIRMED_MISMATCH,))
 
     assert await repository.attention_reasons() == {
         "v1": (AttentionReason("line_monthly_limit"),),
@@ -280,7 +298,7 @@ async def test_saving_the_same_clinic_keeps_the_reasons(change, recipient_ids) -
 
 
 @pytest.mark.asyncio
-async def test_a_setup_change_clears_every_reason_of_that_visit() -> None:
+async def test_a_setup_change_clears_that_visit_s_reasons_about_its_clinic() -> None:
     store, repository = await a_repository()
     await a_draft(repository, "v2")
     a_stored_reason(store, "clinic_cancelled")
@@ -289,8 +307,10 @@ async def test_a_setup_change_clears_every_reason_of_that_visit() -> None:
 
     assert await edit(repository) is True
 
+    # LINE's limit says nothing of the clinic, so it stays (#137).
     assert await repository.attention_reasons() == {
-        "v2": (AttentionReason("clinic_cancelled"),)
+        "v1": (AttentionReason("line_monthly_limit"),),
+        "v2": (AttentionReason("clinic_cancelled"),),
     }
 
 
@@ -328,11 +348,16 @@ async def test_the_setup_change_and_the_clear_are_one_write() -> None:
 async def test_an_answer_about_a_clinic_the_draft_no_longer_holds_is_dropped() -> None:
     """The organizer changed the clinic while the recheck was reading the old one."""
     _, repository = await a_repository()
-    await repository.raise_attention_reason("v1", moved("09"), clinic=READ, now=NOW)
+    await repository.raise_attention_reason(
+        "v1", moved("09"), guard=still_the_draft_of("v1", READ), now=NOW
+    )
     assert await edit(repository) is True
 
     await repository.raise_attention_reason(
-        "v1", AttentionReason("clinic_cancelled"), clinic=READ, now=LATER
+        "v1",
+        AttentionReason("clinic_cancelled"),
+        guard=still_the_draft_of("v1", READ),
+        now=LATER,
     )
 
     assert await repository.attention_reasons() == {}
@@ -345,7 +370,10 @@ async def test_an_answer_about_a_visit_that_left_draft_is_dropped() -> None:
     store.connection.execute("UPDATE visits SET state = 'active' WHERE id = 'v1'")
 
     await repository.raise_attention_reason(
-        "v1", AttentionReason("clinic_cancelled"), clinic=READ, now=LATER
+        "v1",
+        AttentionReason("clinic_cancelled"),
+        guard=still_the_draft_of("v1", READ),
+        now=LATER,
     )
 
     assert await repository.attention_reasons() == {"v1": (moved("09"),)}

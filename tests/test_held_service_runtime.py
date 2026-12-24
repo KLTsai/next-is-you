@@ -142,6 +142,7 @@ def test_held_native_configuration_and_recovery_hold_persist_across_restart(
             "captain_alert_failure": None,
             "hospital_reader_available": False,
             "line_unavailable_reason": "not_live",
+            "line_monthly_limit": False,
             "captain_unavailable_reason": None,
             "pre_live_read": {
                 "available": True,

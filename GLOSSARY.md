@@ -110,6 +110,10 @@ _Avoid_: Position, wait time, queue length
 A mark on a visit telling the organizers that the visit has a problem only an organizer can resolve, with the reason and what to do next. A visit can carry several reasons at once. Shown to users as 需要處理.
 _Avoid_: Organizer attention, warning, alert
 
+**Delivery problem**:
+LINE may not have delivered a message, because it still had no known outcome after its last try, or the month's LINE allowance is used up. The visit needs attention so the organizer can tell the family directly; it is shown on the organizer's page only and never sent as an organizer notice. Shown to users as LINE 通知可能沒有送到 and 本月 LINE 訊息額度已用完.
+_Avoid_: Send failure, quota error
+
 **Confirmed mismatch**:
 A problem the hospital's own pages state outright: the clinic is not scheduled or is cancelled that day, or the doctor is unambiguously in another room or session. The system returns the visit to draft for the organizer to correct; the visit has not ended, and reminders not yet confirmed as sent are cancelled. Anything less than certain is an unconfirmed problem instead. Shown to users as 院方確認不符.
 _Avoid_: Setup problem, hard failure, invalid visit

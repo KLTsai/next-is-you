@@ -697,7 +697,15 @@ console.log(await (await fetch('/api/organizer/scheduler/status')).json());
 // captain_unavailable_reason: null,
 // captain_alert_failure: null, (or why the alert did not go out)
 // last_tick_at: "2026-10-27T03:05:00+00:00" (the last tick that ran to its end)
+// line_monthly_limit: false
 ```
+
+`line_monthly_limit` is `true` once LINE has answered a message with its
+monthly-limit `429`, until a later message goes through or the Taipei month
+ends. The visit that met the limit shows 本月 LINE 訊息額度已用完 for as long,
+but the field stays `true` even if that visit is deleted first. A retry LINE
+answers with `409` was accepted earlier, so it does not count as a message gone
+through.
 
 A new send interruption, whatever its cause, sends the captain one LINE alert
 with no patient data; a later cause while it is in force sends nothing. The

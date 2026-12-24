@@ -57,3 +57,10 @@ ATTENTION_REASON_CASES: tuple[AttentionReasonCase, ...] = (
         clinic_code=None,
     ),
 )
+
+# The reasons sending raises, not the recheck: `test_line_delivery_journeys.py`
+# shows them on a running visit's card (#137).
+DELIVERY_REASON_CODES: tuple[str, ...] = (
+    "line_monthly_limit",
+    "line_may_not_have_delivered",
+)

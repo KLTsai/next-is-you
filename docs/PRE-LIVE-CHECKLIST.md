@@ -132,8 +132,8 @@ the switch itself and the checks right after it (split from #129, 2026-12-08).
   bring the choice to the captain. Staging reads no hospital until it is live, so
   the captain allows this one read before Staging is live: run by the captain,
   time-boxed, one page, no LINE message (2026-11-22, #142).
-- [ ] #137: at most 5 retries of an unknown LINE outcome, and the monthly-limit
-  `429` handled.
+- [ ] #137: at most 5 tries of a message with an unknown LINE outcome, and the
+  monthly-limit `429` handled.
 - [ ] #138: a visit ends when its clinic ends.
 - [ ] #130, organizer side: the real reason a Start or daily recheck fails
   (built through #144 and its slices). The family per-reason wording is a gate

@@ -8,6 +8,8 @@ export interface RefusalFacts {
   doctor?: string | null;
   room?: string | null;
   session?: string | null;
+  // Who reason `line_may_not_have_delivered` names.
+  recipient?: string | null;
 }
 
 export interface RefusalText {
@@ -15,6 +17,10 @@ export interface RefusalText {
   action: string;
   // Only attention reasons have one.
   nextStep?: string;
+  // A delivery problem: shown on a visit in any state, not only on a draft.
+  delivery?: boolean;
+  // The organizer may clear it with 知道了.
+  acknowledge?: boolean;
 }
 
 export const REFUSAL_TEXTS: Readonly<Record<string, RefusalText>>;

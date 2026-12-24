@@ -12,7 +12,7 @@ We decided on 2026-11-25, in the #142 grilling, to keep the send interruption wi
 2. **The send record changed from outside.** After each of its own writes the gate stores a digest of the send record. Before each tick and each send it computes the digest again. A difference means something else wrote to it.
 3. **A send result could not be recorded**, or the send record changed while a LINE request was in flight. LINE accepted the message, or may have, and the system cannot say so in its record.
 
-A LINE request whose outcome is only unknown (a timeout, a 5xx) is retried with the same retry key and does not interrupt. Only the captain resumes sending. Resume never brings back an ended visit, and every running visit is judged again from a fresh read.
+A LINE request whose outcome is only unknown (a timeout, a 5xx) is retried with the same retry key and does not interrupt. After its fifth try the message has failed and the visit needs attention, still with no interruption (#137). Only the captain resumes sending. Resume never brings back an ended visit, and every running visit is judged again from a fresh read.
 
 ## One send, step by step
 
@@ -53,7 +53,7 @@ sequenceDiagram
             Gate->>Gate: enter send interruption (changed during send)
             Gate-->>Captain: LINE alert
         else recorded, unknown outcome
-            Note over Gate,D1: retried on a later tick with the same retry key
+            Note over Gate,D1: retried on a later tick with the same retry key, at most 5 tries (#137)
         end
         Gate->>Gate: store digest
     end

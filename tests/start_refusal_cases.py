@@ -195,11 +195,6 @@ START_REFUSAL_CASES: tuple[StartRefusalCase, ...] = (
         arrange=lambda journey, case: journey.deactivate_recipient(),
     ),
     StartRefusalCase(
-        code="scheduler_held",
-        text="排程暫停中，維持草稿。",
-        arrange=lambda journey, case: journey.diverge_send_record(),
-    ),
-    StartRefusalCase(
         code="visit_date_past",
         text="看診日期已過，請選擇今天或之後的日期。",
         visit_day=YESTERDAY,

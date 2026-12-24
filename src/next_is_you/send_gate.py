@@ -297,7 +297,7 @@ class SystemSendGate(_DurableObjectBase):
                     str(event_id), visit_id
                 ):
                     async with self._send_record_write(
-                        timestamp, during_send=True, refuse_on_mismatch=True
+                        timestamp, during_send=True
                     ) as repository:
                         await self.ctx.storage.put("inflight_stop_visit_id", visit_id)
                         if await repository.lifecycle.request_stop_during_send(
@@ -450,8 +450,9 @@ class SystemSendGate(_DurableObjectBase):
                 return {"error": RequestError.VISIT_ACTION_NOT_ALLOWED}
             if visit["clinic_code"] is None:
                 return {"error": RefusalCode.CLINIC_NOT_CHOSEN}
-            if not await self._check_ledger():
-                return {"error": RefusalCode.SCHEDULER_HELD}
+            # A send interruption does not refuse Start (#160). The check stays
+            # so that a send record changed from outside starts one.
+            await self._check_ledger()
             if schedule_read == "unfinished":
                 return await self._schedule_read_unfinished(repository, visit_id)
             reader = await self._reader()
@@ -897,7 +898,6 @@ class SystemSendGate(_DurableObjectBase):
         timestamp: datetime | None = None,
         *,
         during_send: bool = False,
-        refuse_on_mismatch: bool = False,
         then_interrupt: SendInterruptionReason | None = None,
     ) -> AsyncIterator[VisitRepository]:
         """The one guard around a send-record write a person asks for (ADR 0007).
@@ -908,8 +908,7 @@ class SystemSendGate(_DurableObjectBase):
         Under the gate lock it checks the send record, which starts an
         interruption on a mismatch, recovers in-flight sends, yields the
         repository to write through and saves the send record. A body that raises
-        skips that save. The write goes ahead on a mismatch unless
-        `refuse_on_mismatch` refuses with `scheduler_held`. `then_interrupt`
+        skips that save. The write goes ahead on a mismatch. `then_interrupt`
         interrupts sending before the lock is released. Without a `timestamp`
         the time is taken once the lock is held.
 
@@ -919,8 +918,7 @@ class SystemSendGate(_DurableObjectBase):
         saves it.
         """
         async with nullcontext() if during_send else self._lock:
-            if not await self._check_ledger() and refuse_on_mismatch:
-                raise _Refused(RefusalCode.SCHEDULER_HELD)
+            await self._check_ledger()
             timestamp = timestamp or datetime.now(timezone.utc)
             repository = self._step_repository()
             if not during_send:

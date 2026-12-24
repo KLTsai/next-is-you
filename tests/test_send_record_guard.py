@@ -196,7 +196,9 @@ async def test_an_action_goes_ahead_on_a_send_record_that_no_longer_matches(
 
 
 @pytest.mark.asyncio
-async def test_a_refused_stop_does_not_accept_a_send_record_changed_outside() -> None:
+async def test_a_refused_stop_still_interrupts_on_a_send_record_changed_outside() -> (
+    None
+):
     database = LocalD1()
     gate = make_gate(database)
     await seed(gate)
@@ -219,4 +221,5 @@ async def test_a_refused_stop_does_not_accept_a_send_record_changed_outside() ->
     assert await gate.stop_visit("unknown", NOW) is None
     assert await gate.stop_visit("v2", NOW) == "visit_action_not_allowed"
 
-    assert await gate.start_visit("v2", NOW) == {"error": "scheduler_held"}
+    status = await gate.scheduler_status()
+    assert status["interruption_reason"] == "d1_ledger_mismatch"

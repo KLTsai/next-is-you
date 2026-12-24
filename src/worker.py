@@ -1341,8 +1341,6 @@ def _stop_answer(state: str | None) -> JSONResponse:
         return api_error(RequestError.VISIT_NOT_FOUND)
     if state == RequestError.VISIT_ACTION_NOT_ALLOWED:
         return api_error(RequestError.VISIT_ACTION_NOT_ALLOWED)
-    if state == RefusalCode.SCHEDULER_HELD:
-        return api_error(RefusalCode.SCHEDULER_HELD)
     return JSONResponse({"state": state})
 
 

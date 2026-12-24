@@ -8,7 +8,9 @@ reasons are a fourth: why an ended visit ended, each with its own organizer
 sentence and no action (#363). Pre-live read outcomes are a fifth: how the
 captain's one read went (#426). Request errors, a sixth kind, are the codes any
 organizer API call can return; they live in `request_errors.py` (#428), and
-Start looks codes up in both. No code name appears in two kinds. The
+Start looks codes up in both. Notices are a seventh: environment state the page
+says in its own places, not stored on a visit and with no action (#160). No code
+name appears in two kinds. The
 frontend keeps one text map keyed by the same codes, and `tests/test_refusal_catalog.py` fails
 when the two drift apart.
 """
@@ -19,7 +21,7 @@ from types import MappingProxyType
 
 
 class RefusalCode(StrEnum):
-    """Every code only Start refuses with, and Stop for `scheduler_held`."""
+    """Every code only Start refuses with."""
 
     ANOTHER_VISIT_RUNNING = "another_visit_running"
     OBSERVATION_UNAVAILABLE = "observation_unavailable"
@@ -29,7 +31,6 @@ class RefusalCode(StrEnum):
     OBSERVATION_INVALID = "observation_invalid"
     CLINIC_AMBIGUOUS = "clinic_ambiguous"
     INELIGIBLE_RECIPIENTS = "ineligible_recipients"
-    SCHEDULER_HELD = "scheduler_held"
     VISIT_DATE_PAST = "visit_date_past"
     # The draft was saved without a clinic (#150).
     CLINIC_NOT_CHOSEN = "clinic_not_chosen"
@@ -57,7 +58,6 @@ START_REFUSAL_CODES = MappingProxyType(
         RefusalCode.OBSERVATION_INVALID: 409,
         RefusalCode.CLINIC_AMBIGUOUS: 409,
         RefusalCode.INELIGIBLE_RECIPIENTS: 409,
-        RefusalCode.SCHEDULER_HELD: 503,
         RefusalCode.VISIT_DATE_PAST: 409,
         RefusalCode.CLINIC_NOT_CHOSEN: 409,
         RefusalCode.DOCTOR_NOT_SCHEDULED: 409,
@@ -127,6 +127,28 @@ class EndReason(StrEnum):
 
 
 END_REASONS: frozenset[str] = frozenset(m.value for m in EndReason)
+
+
+class NoticeCode(StrEnum):
+    """Environment state the organizer's page shows while it lasts (#160)."""
+
+    # A send interruption is in force.
+    SEND_INTERRUPTED = "send_interrupted"
+
+
+class NoticePlace(StrEnum):
+    """Where the page words a notice; each has its own text in the frontend map."""
+
+    HEADER = "header"
+    SUMMARY = "summary"
+    PANEL_ROW = "panel_row"
+    ACTIVE_CARD = "active_card"
+    DRAFT_CARD = "draft_card"
+
+
+NOTICE_PLACES: MappingProxyType[NoticeCode, frozenset[NoticePlace]] = MappingProxyType(
+    {NoticeCode.SEND_INTERRUPTED: frozenset(NoticePlace)}
+)
 
 
 class PreLiveReadOutcome(StrEnum):

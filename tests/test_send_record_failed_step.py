@@ -749,7 +749,7 @@ async def test_outside_change_before_an_organizer_action_interrupts() -> None:
 
 
 @pytest.mark.asyncio
-async def test_outside_change_before_a_start_refuses_it_and_interrupts() -> None:
+async def test_outside_change_before_a_start_lets_it_run_and_interrupts() -> None:
     database, gate = await running()
     assert await gate.stop_visit("v1", NOW) == "ended"
     async with organizer(database, gate) as http:
@@ -759,7 +759,7 @@ async def test_outside_change_before_a_start_refuses_it_and_interrupts() -> None
             f"/api/organizer/visits/{visit_id}/start", json={"version": 1}
         )
 
-    assert response.status_code == 503
+    assert response.status_code == 200
     assert await gate.sending_interrupted() is True
 
 

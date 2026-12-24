@@ -94,7 +94,9 @@ async def stop(database: LocalD1, gate: SystemSendGate, route: str, visit_id="v1
 
 
 @pytest.mark.asyncio
-async def test_a_stop_refused_as_held_answers_503(route: str) -> None:
+async def test_a_stop_during_a_send_on_a_changed_send_record_answers_stopping(
+    route: str,
+) -> None:
     database, gate = await running()
     async with message_in_flight(gate):
         # Changed outside the gate, so the send record no longer matches.
@@ -102,11 +104,15 @@ async def test_a_stop_refused_as_held_answers_503(route: str) -> None:
             "UPDATE visits SET near_last_current_number = 70 WHERE id = 'v1'"
         )
 
-        answer = await stop(database, gate, route)
+        assert await stop(database, gate, route) == (200, {"state": "stopping"})
 
-        assert answer == (503, {"error": {"code": "scheduler_held"}})
-        assert state(database) == "active"
-    assert await gate.sending_interrupted() is True
+    status = await gate.scheduler_status()
+    assert status["interruption_reason"] == "d1_ledger_mismatch"
+    sent = (await gate.test_snapshot())["line_requests"]
+    assert await gate.resume_after_reconciliation(True)
+    await gate.scheduled_tick("2026-09-27T13:01:00Z")
+    assert state(database) == "ended"
+    assert (await gate.test_snapshot())["line_requests"] == sent
 
 
 @pytest.mark.asyncio

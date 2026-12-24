@@ -1001,7 +1001,8 @@ async def test_a_reminder_with_an_unknown_outcome_is_retried_after_the_page_blan
     await gate.set_test_line_mode("unknown")
     await tick_at(gate, 14, 2)
     await gate.set_test_line_mode("accepted")
-    source.detail = progress(highest=26)
+    # Blank after the calls, still listing the queue: the reminder stays true.
+    source.detail = progress(highest=26, numbers=QUEUE_28)
     await tick_at(gate, 14, 4)
     (event,) = (await gate.test_snapshot())["events"]
     assert (event["outcome"], event["attempt_count"]) == ("accepted", 2)

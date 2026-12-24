@@ -59,7 +59,9 @@ ERASE_WITHDRAWN = "DELETE FROM recipients WHERE active = 0 AND consented_at IS N
 ERASE_PENDING = "DELETE FROM recipients WHERE active = 0 AND consented_at IS NULL"
 DELETE_ENDED = "DELETE FROM visits WHERE state = 'ended'"
 ACTIVE_ROWS = "SELECT v.*, r.id AS recipient_id"
-EVENT_KINDS = "SELECT recipient_id, event_kind, outcome FROM outbound_events"
+EVENT_KINDS = (
+    "SELECT recipient_id, event_kind, outcome, attempt_count, id FROM outbound_events"
+)
 RETRYABLE_FOR_VISIT = "SELECT e.*, r.line_subject FROM outbound_events"
 RETRYABLE_ONE = "SELECT e.*, r.line_subject, v.visit_date"
 CONFIRM_BATCH = "SELECT id FROM outbound_events WHERE id IN"

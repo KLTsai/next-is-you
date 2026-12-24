@@ -13,6 +13,7 @@ from next_is_you.domain import (
     QueueObservation,
     ReadFailed,
     ReadSkipped,
+    SourceRefused,
 )
 from next_is_you.paused_service import SendInterruptionReason
 from next_is_you.read_verdict import judged_read
@@ -20,6 +21,7 @@ from next_is_you.reminder_decision import (
     REMINDER_KINDS,
     ReminderMemory,
     ReminderState,
+    StoredReminder,
     StoredReminders,
     after_page_understood,
     after_start_read,
@@ -75,9 +77,12 @@ def state(
     stored: tuple[tuple[str, str, str], ...] = (),
     own: NumberState | None = None,
 ) -> ReminderState:
-    return ReminderState(
-        remembered(unusable, own, called=False), StoredReminders.from_rows(stored)
+    # Each was requested from LINE once, so a cancelled one still counts.
+    rows = tuple(
+        StoredReminder(recipient, kind, outcome, attempt_count=1, event_id="")
+        for recipient, kind, outcome in stored
     )
+    return ReminderState(remembered(unusable, own, called=False), StoredReminders(rows))
 
 
 def remembered(
@@ -585,9 +590,7 @@ def test_a_check_in_order_clinic_gets_neither(scope):
 
 def test_a_number_the_page_does_not_list_gets_neither(scope):
     read = replace(not_checked_in(scope, 40), numbers=queue(2, patient=20))
-    seen = ReminderState(
-        ReminderMemory(number_seen=True), StoredReminders.from_rows(())
-    )
+    seen = ReminderState(ReminderMemory(number_seen=True), StoredReminders(()))
 
     assert decide35(scope, read, current=seen).reminders == ()
 
@@ -1083,7 +1086,7 @@ def test_a_clinic_already_calling_opens_the_gate_before_the_published_start(scop
         scope,
         None,
         current=ReminderState(
-            replace(called.memory, unusable_reads=2), StoredReminders.from_rows(())
+            replace(called.memory, unusable_reads=2), StoredReminders(())
         ),
         started=False,
     )
@@ -1126,7 +1129,7 @@ def test_a_number_called_past_that_never_appeared_warns_once(scope):
 
 def test_a_number_listed_once_is_never_reported_as_never_seen(scope):
     listed = decide35(scope, not_checked_in(scope, 20, own="checked_in"))
-    remembered_visit = ReminderState(listed.memory, StoredReminders.from_rows(()))
+    remembered_visit = ReminderState(listed.memory, StoredReminders(()))
 
     decision = decide35(scope, absent(scope, 36), current=remembered_visit)
 
@@ -1190,7 +1193,7 @@ def test_the_warning_takes_one_of_the_8_messages(scope):
 
 def test_a_number_read_as_the_highest_called_has_appeared(scope):
     labelled = decide35(scope, absent(scope, 35))
-    remembered_visit = ReminderState(labelled.memory, StoredReminders.from_rows(()))
+    remembered_visit = ReminderState(labelled.memory, StoredReminders(()))
 
     assert decide35(scope, absent(scope, 36), current=remembered_visit).reminders == ()
 
@@ -1231,3 +1234,229 @@ def test_no_line_message_holds_markup_and_a_line_break_is_a_newline():
         "\n" in alert_text(reason, "https://example.test/paused")
         for reason in SendInterruptionReason
     )
+
+
+# A queued message is sent only while the latest read supports it (#294).
+
+
+def queued(
+    kind: str,
+    attempts: int = 0,
+    *,
+    outcome: str | None = None,
+    recipient: str = "family-a",
+    event_id: str | None = None,
+):
+    """One stored reminder still to be sent: never requested, or owed a retry."""
+    return (
+        recipient,
+        kind,
+        outcome or ("unknown" if attempts else "pending"),
+        attempts,
+        event_id or kind,
+    )
+
+
+def holding(*rows, own: NumberState | None = "checked_in") -> ReminderState:
+    stored = StoredReminders(tuple(StoredReminder(*row) for row in rows))
+    return replace(state(own=own), stored=stored)
+
+
+def reworded(decision) -> dict[str, str]:
+    return dict(decision.reworded)
+
+
+def test_a_queued_message_the_next_read_contradicts_is_cancelled(scope):
+    decision = decide35(
+        scope,
+        not_checked_in(scope, 38),
+        current=holding(queued("check_in_soon"), own="not_checked_in"),
+    )
+
+    assert decision.cancelled == ("check_in_soon",)
+    assert owed(decision) == (("family-a", "passed"),)
+
+
+def test_a_queued_message_gives_way_to_a_more_urgent_one(scope):
+    decision = decide(
+        scope,
+        observation(scope, numbers=queue(4)),
+        current=holding(queued("checked_in")),
+    )
+
+    assert decision.cancelled == ("checked_in",)
+    assert owed(decision) == (("family-a", "almost_turn"),)
+
+
+def test_a_superseded_message_is_not_queued_again_by_the_next_read(scope):
+    decision = decide(
+        scope,
+        observation(scope, numbers=queue(4)),
+        current=holding(
+            ("family-a", "checked_in", "cancelled", 0, "old"),
+            queued("almost_turn"),
+        ),
+    )
+
+    assert (decision.reminders, decision.cancelled) == ((), ())
+
+
+def test_a_message_never_requested_takes_the_latest_figures(scope):
+    decision = decide(
+        scope,
+        observation(scope, numbers=queue(3)),
+        current=holding(queued("almost_turn")),
+    )
+
+    assert decision.cancelled == ()
+    assert reworded(decision) == {
+        "almost_turn": "台大內科 07診：85 號快輪到了，請回到診間門口等候。"
+    }
+
+
+def test_a_queued_checked_in_message_names_the_people_ahead_now(scope):
+    decision = decide(
+        scope,
+        observation(scope, numbers=queue(10)),
+        current=holding(queued("checked_in")),
+    )
+
+    assert reworded(decision) == {
+        "checked_in": CHECKED_IN_12_AHEAD.replace("12 人", "10 人")
+    }
+
+
+def test_a_message_already_requested_keeps_its_text(scope):
+    decision = decide(
+        scope,
+        observation(scope, numbers=queue(10)),
+        current=holding(queued("checked_in", 1)),
+    )
+
+    assert (decision.cancelled, decision.reworded) == ((), ())
+
+
+@pytest.mark.parametrize(
+    ("read", "words"),
+    [
+        (lambda scope: not_checked_in(scope, 38), "已經叫過了"),
+        (lambda scope: labelled(scope), "可能已經叫過"),
+        (
+            lambda scope: not_checked_in(scope, 35, own="in_consultation"),
+            "診間正在叫 35 號",
+        ),
+    ],
+)
+@pytest.mark.parametrize("previous", ["not_checked_in", "in_consultation"])
+def test_a_queued_passed_message_takes_the_text_the_page_supports(
+    scope, read, words, previous
+):
+    page = read(scope)
+    patient = 35
+    decision = decide35(scope, page, current=holding(queued("passed"), own=previous))
+
+    assert decision.cancelled == ()
+    assert words in reworded(decision)["passed"]
+    assert f"{patient} 號" in reworded(decision)["passed"]
+
+
+def test_a_queued_passed_message_is_cancelled_once_the_patient_checks_in(scope):
+    decision = decide35(
+        scope,
+        not_checked_in(scope, 38, own="checked_in"),
+        current=holding(queued("passed"), own="not_checked_in"),
+    )
+
+    assert decision.cancelled == ("passed",)
+
+
+def test_each_recipient_keeps_only_what_the_page_supports(scope):
+    decision = decide35(
+        scope,
+        not_checked_in(scope, 38),
+        recipients=("family-a", "family-b"),
+        current=holding(
+            queued("check_in_soon", event_id="a"),
+            queued("passed", recipient="family-b", event_id="b"),
+            own="not_checked_in",
+        ),
+    )
+
+    assert decision.cancelled == ("a",)
+    assert owed(decision) == (("family-a", "passed"),)
+
+
+def test_a_blank_page_after_the_calls_cancels_check_in_soon_once_passed(scope):
+    page = not_checked_in(scope, 38)
+    skip = ReadSkipped("blank_after_call", progress=replace(page, current_number=None))
+    decision = decide35(
+        scope, skip, current=holding(queued("check_in_soon"), own="not_checked_in")
+    )
+
+    assert decision.cancelled == ("check_in_soon",)
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        None,
+        ReadFailed("unavailable", "timeout"),
+        SourceRefused(),
+        ReadSkipped("not_due"),
+    ],
+)
+def test_a_failed_refused_or_missing_read_cancels_nothing(scope, read):
+    decision = decide(scope, read, current=holding(queued("almost_turn")))
+
+    assert decision is None or decision.cancelled == ()
+
+
+def test_a_page_of_another_clinic_cancels_nothing(scope):
+    other = observation(replace(scope, clinic_code="MED-102"), numbers=queue(12))
+    decision = decide(scope, other, current=holding(queued("almost_turn")))
+
+    assert decision.cancelled == ()
+
+
+def test_an_old_page_still_cancels(scope):
+    old = replace(not_checked_in(scope, 38), observed_at="2026-09-27T12:00:00+08:00")
+    decision = decide35(
+        scope, old, current=holding(queued("check_in_soon"), own="not_checked_in")
+    )
+
+    assert decision.cancelled == ("check_in_soon",)
+
+
+def test_a_queued_check_in_order_message_is_cancelled_at_being_seen(scope):
+    page = check_in_order_page(scope, own="in_consultation")
+    decision = decide(
+        scope, waiting(scope, page), current=holding(queued("almost_turn"))
+    )
+
+    assert decision.cancelled == ("almost_turn",)
+
+
+def test_a_queued_check_in_order_message_takes_the_latest_figures(scope):
+    page = check_in_order_page(scope, 12, position=10)
+    decision = decide(
+        scope, waiting(scope, page), current=holding(queued("almost_turn"))
+    )
+
+    assert decision.cancelled == ()
+    assert reworded(decision) == {
+        "almost_turn": (
+            "台大內科 07診：85 號快輪到了，診間目前看到報到順序 10，請回到診間門口等候。"
+        )
+    }
+
+
+def test_a_page_that_lists_no_numbers_cancels_only_what_it_answers(scope):
+    """A list card, read when the detail page fails, says nothing of the patient."""
+    decision = decide(
+        scope,
+        observation(scope),
+        current=holding(queued("almost_turn"), queued("unavailable")),
+    )
+
+    assert decision.cancelled == ("unavailable",)
+    assert decision.reworded == ()

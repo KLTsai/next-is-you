@@ -149,7 +149,7 @@ A LINE message telling one recipient, from what the hospital's page shows, where
 _Avoid_: Alert, notification, near reminder, 提醒, 叫號通知
 
 **Reminder cap**:
-At most eight reminders and unavailable messages together, per recipient and visit. Skipped reminders, retries of the same message and organizer notices do not count. It is a safety limit: a visit's normal course stays below it. Not shown to users.
+At most eight reminders and unavailable messages together, per recipient and visit. Skipped reminders, retries of the same message, cancelled reminders that were never requested from LINE and organizer notices do not count. A cancelled reminder requested at least once counts, because it may have arrived. It is a safety limit: a visit's normal course stays below it. Not shown to users.
 _Avoid_: Message limit, quota (LINE's monthly allowance is a different limit)
 
 **Organizer notice**:

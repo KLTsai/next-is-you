@@ -10,7 +10,13 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from next_is_you.domain import NumberState, NumberStatus, QueueObservation, ReadSkipped
+from next_is_you.domain import (
+    NumberState,
+    NumberStatus,
+    QueueObservation,
+    ReadSkipped,
+    ReadFailed,
+)
 from send_gate_support import accept_database_edits, epoch_ms
 from tick_read_support import START, ScriptedReader, minute, running_visit
 
@@ -203,22 +209,36 @@ async def test_the_visit_and_its_data_are_deleted_48_hours_after_it_ended() -> N
 async def test_ending_cancels_every_other_unsettled_reminder_with_the_end_reason() -> (
     None
 ):
+    def failed(scope, now):
+        return ReadFailed("unavailable", "timeout")
+
     gate, repository = await running_visit(
-        ScriptedReader(read("checked_in", ahead=2), read(None), read(None))
+        ScriptedReader(
+            read("checked_in", ahead=2),
+            read(None),
+            failed,
+            failed,
+            failed,
+            read(None),
+        )
     )
     await gate.set_test_line_mode("unknown")
 
-    await ticks(gate, 3)
+    await ticks(gate, 6)
     await gate.set_test_line_mode("accepted")
-    await ticks(gate, 1, first=4)
+    await ticks(gate, 1, first=7)
 
     assert await ending(repository) == ENDED
     # (e) may never have arrived, so (g) is owed; (e) itself is never sent again.
     assert await messages(gate) == [
         ("r1", "almost_turn", "cancelled"),
+        ("r1", "unavailable", "cancelled"),
         ("r1", "left_list", "accepted"),
     ]
-    assert await cancel_cause(gate, "almost_turn") == "number_left_list"
+    # The first page without the number no longer supports (e) (#294); the
+    # unavailable message, queued after it, is still unsettled at the end.
+    assert await cancel_cause(gate, "almost_turn") == "read_no_longer_supports"
+    assert await cancel_cause(gate, "unavailable") == "number_left_list"
 
 
 async def test_the_final_message_is_retried_with_its_key_after_the_visit_ended() -> (

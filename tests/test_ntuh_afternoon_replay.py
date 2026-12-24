@@ -711,7 +711,7 @@ async def test_a_visit_for_the_number_being_seen_in_a_check_in_order_clinic_is_t
             patient_number=patient,
             read=judged_read(moved, clinic, at),
             recipients=("family-a",),
-            state=ReminderState(ReminderMemory(), StoredReminders.from_rows(())),
+            state=ReminderState(ReminderMemory(), StoredReminders(())),
             after_published_start=True,
         )
 

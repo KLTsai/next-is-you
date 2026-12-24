@@ -197,12 +197,16 @@ async def test_a_tick_sends_every_unavailable_message_within_the_limit(
 
 @pytest.mark.asyncio
 async def test_a_tick_retries_one_recipient_within_the_limit() -> None:
-    """LINE answers 5xx: the unavailable retry and a new checked-in reminder both go."""
-    home = await household(1, current=None)
+    """LINE answers 5xx: the checked-in retry and a new unavailable message both go.
+
+    Failed reads, so neither is cancelled for what a page shows (#294).
+    """
+    home = await household(1)
     home.line.status = 500
-    for minute in range(3):
+    await home.tick(0)
+    home.reader.current = None
+    for minute in range(1, 3):
         await home.tick(minute)
-    home.reader.current = 82
 
     result = await home.tick(3)
 

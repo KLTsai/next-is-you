@@ -156,7 +156,8 @@ async def with_a_reminder_of_each_outcome(
     )
     for kind, outcome in (("getting_close", "unknown"), ("almost_turn", "accepted")):
         database.connection.execute(
-            "UPDATE outbound_events SET outcome = ? WHERE event_kind = ?",
+            "UPDATE outbound_events SET outcome = ?, attempt_count = 1 "
+            "WHERE event_kind = ?",
             (outcome, kind),
         )
 
@@ -314,7 +315,8 @@ async def test_the_corrected_visit_runs_again_with_the_cap_still_counting() -> N
     assert (visit["id"], visit["state"], visit["roster_frozen"]) == ("v1", "active", 1)
     state = await repository.reminder_state("v1")
     assert state.memory == ReminderMemory()
-    assert state.stored.counted("r1") == 3
+    # The one cancelled before any request holds no place (#294).
+    assert state.stored.counted("r1") == 2
 
 
 @pytest.mark.asyncio

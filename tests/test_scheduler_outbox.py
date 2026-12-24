@@ -330,7 +330,7 @@ async def outcomes_by_recipient(database: LocalD1, recipient_id: str):
 
 
 @pytest.mark.asyncio
-async def test_nothing_is_ever_superseded_when_an_earlier_reminder_is_unsent() -> None:
+async def test_an_unsent_earlier_reminder_is_cancelled_for_a_more_urgent_one() -> None:
     database = LocalD1()
     gate = make_gate(database)
     await seed(gate, patient_number=85)
@@ -340,10 +340,11 @@ async def test_nothing_is_ever_superseded_when_an_earlier_reminder_is_unsent() -
     assert (await observe_tick(gate, 12, "2026-09-27T13:00:00Z"))["events_created"] == 1
     assert await outcomes_of(database, "checked_in") == ("unknown",)
 
-    # A later reminder does not supersede it: the earlier one is retried and sent.
+    # A more urgent one takes its place (#294): the earlier one is cancelled,
+    # not retried, and nothing writes the legacy `superseded`.
     await gate.set_test_line_mode("accepted")
     assert (await observe_tick(gate, 8, "2026-09-27T13:01:00Z"))["events_created"] == 1
-    assert await outcomes_of(database, "checked_in") == ("accepted",)
+    assert await outcomes_of(database, "checked_in") == ("cancelled",)
     assert await outcomes_of(database, "getting_close") == ("accepted",)
     assert not database.connection.execute(
         "SELECT 1 FROM outbound_events WHERE outcome = 'superseded'"

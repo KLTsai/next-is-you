@@ -40,6 +40,7 @@ from next_is_you.reminder_decision import (
     ReminderDecision,
     ReminderMemory,
     ReminderState,
+    StoredReminder,
     StoredReminders,
 )
 from next_is_you.storage import (
@@ -51,12 +52,13 @@ from next_is_you.storage import (
     iso_utc,
 )
 
-# What counts toward the cap: every reminder but the skipped, and no organizer
-# notice.
+# What counts toward the cap: every reminder but the skipped and the cancelled
+# that were never requested from LINE (#294), and no organizer notice.
 _REMINDER_COUNT = f"""SELECT COUNT(*) FROM outbound_events
                     WHERE visit_id = ? AND recipient_id = ?
                         AND event_kind NOT IN ({NOTICE_KINDS})
-                        AND outcome != 'skipped'"""
+                        AND outcome != 'skipped'
+                        AND NOT (outcome = 'cancelled' AND attempt_count = 0)"""
 
 # A LINE request whose outcome stays unknown is made this often, one a tick,
 # then the message has failed (#137).
@@ -116,6 +118,11 @@ class CloudflareD1Store:
         if hasattr(results, "to_py"):
             results = results.to_py()
         return list(results)
+
+
+def _payload(text: str) -> str:
+    """A reminder's `payload_json`."""
+    return json.dumps({"text": text}, ensure_ascii=False, separators=(",", ":"))
 
 
 def _property(value: Any, key: str, default: Any = None) -> Any:
@@ -186,13 +193,21 @@ class VisitRepository:
         return bool(rows)
 
     async def organizer_visits(self) -> list[Mapping[str, Any]]:
+        # A reminder a read cancelled before any request never reaches the card,
+        # which shows nothing of a cancellation (#294). The cap leaves out every
+        # never-requested cancelled one, but the card's total still includes
+        # those a visit's end or a confirmed mismatch cancelled, as before; hence
+        # the extra condition on `cancel_cause` here.
         return await self._store.fetch_all(
             Statement(
-                """SELECT v.id, v.hospital, v.visit_date, v.department_code, v.clinic_code,
+                f"""SELECT v.id, v.hospital, v.visit_date, v.department_code, v.clinic_code,
                 v.clinic_session, v.patient_number, v.state, v.version, v.end_reason, v.near_last_current_number, v.latest_observed_at,
                 v.latest_source_read_status, v.latest_source_read_reason,
                 vr.recipient_id, r.display_name, r.is_organizer,
-                SUM(CASE WHEN e.outcome NOT IN ('superseded', 'skipped') THEN 1 ELSE 0 END) AS notification_count,
+                SUM(CASE WHEN e.outcome NOT IN ('superseded', 'skipped')
+                    AND NOT (e.outcome = 'cancelled' AND e.attempt_count = 0
+                        AND e.cancel_cause IS '{visit_lifecycle.READ_NO_LONGER_SUPPORTS}')
+                    THEN 1 ELSE 0 END) AS notification_count,
                 SUM(CASE WHEN e.outcome = 'accepted' THEN 1 ELSE 0 END) AS accepted_count,
                 SUM(CASE WHEN e.outcome IN ('failed', 'unknown') THEN 1 ELSE 0 END) AS issue_count
                 FROM visits AS v
@@ -546,7 +561,7 @@ class VisitRepository:
                     (visit_id,),
                 ),
                 Statement(
-                    """SELECT recipient_id, event_kind, outcome
+                    """SELECT recipient_id, event_kind, outcome, attempt_count, id
                     FROM outbound_events WHERE visit_id = ?
                     ORDER BY created_at, rowid""",
                     (visit_id,),
@@ -564,9 +579,17 @@ class VisitRepository:
                 bool(memory_rows[0]["clinic_called"]),
                 memory_rows[0]["listed_absent_reads"],
             ),
-            StoredReminders.from_rows(
-                (str(row["recipient_id"]), str(row["event_kind"]), str(row["outcome"]))
-                for row in reminder_rows
+            StoredReminders(
+                tuple(
+                    StoredReminder(
+                        str(row["recipient_id"]),
+                        str(row["event_kind"]),
+                        str(row["outcome"]),
+                        int(row["attempt_count"]),
+                        str(row["id"]),
+                    )
+                    for row in reminder_rows
+                )
             ),
             memory_rows[0]["latest_observed_at"],
         )
@@ -629,22 +652,43 @@ class VisitRepository:
     ) -> int:
         """Store one reminder decision in one atomic batch, and say how many stuck.
 
-        The reminders, the skipped ones, the cap check and the reminder memory go
-        together, so a crash can neither advance the memory without its reminder
-        (which would lose one) nor leave a reminder without the memory (which would
-        repeat it). A decision that ends the visit ends it in the same batch, so
-        the final message and the end go together too. A reminder this refuses (a removed recipient, the cap of 8, a
-        kind already stored) is an answer, not an error: it is not stored and the
-        rest of the decision still is. Nothing writes `superseded` any more; the
-        value stays in the `outcome` CHECK and `notification_count` until #247's
-        migration settles it.
+        The cancelled and reworded reminders (#294), the new and skipped ones, the
+        cap check and the reminder memory go together, so a crash can neither
+        advance the memory without its reminder (which would lose one) nor leave a
+        reminder without the memory (which would repeat it). A decision that ends
+        the visit ends it in the same batch, so the final message and the end go
+        together too. A reminder this refuses (a removed recipient, the cap of 8,
+        a kind already stored) is an answer, not an error: it is not stored and
+        the rest of the decision still is. Nothing writes `superseded` any more;
+        the value stays in the `outcome` CHECK and `notification_count` until
+        #247's migration settles it.
         The highest called the read showed (`decision.highest_called`) is stored with it;
         a read with none leaves the stored one. Its column keeps the legacy name
         `near_last_current_number` (#391).
         Returns the number of reminders stored.
         """
-        statements: list[Statement] = []
         created_at = iso_utc(now)
+        # First, so a reminder never requested frees its place for the new ones.
+        statements = [
+            Statement(
+                f"""UPDATE outbound_events SET outcome = 'cancelled',
+                    cancel_cause = '{visit_lifecycle.READ_NO_LONGER_SUPPORTS}',
+                    cancelled_at = ?
+                WHERE id = ? AND visit_id = ? AND outcome IN ('pending', 'unknown')""",
+                (created_at, event_id, visit_id),
+            )
+            for event_id in decision.cancelled
+        ]
+        statements.extend(
+            Statement(
+                # Unchanged, it counts as no write, so the send record is left be.
+                """UPDATE outbound_events SET payload_json = ?
+                WHERE id = ? AND visit_id = ? AND outcome = 'pending'
+                    AND attempt_count = 0 AND payload_json != ?""",
+                (_payload(text), event_id, visit_id, _payload(text)),
+            )
+            for event_id, text in decision.reworded
+        )
         event_ids: list[str] = []
         for reminder in decision.reminders:
             event_id = str(uuid.uuid4())
@@ -669,11 +713,7 @@ class VisitRepository:
                         reminder.recipient_id,
                         reminder.kind,
                         str(uuid.uuid4()),
-                        json.dumps(
-                            {"text": reminder.text},
-                            ensure_ascii=False,
-                            separators=(",", ":"),
-                        ),
+                        _payload(reminder.text),
                         "skipped" if reminder.skipped else "pending",
                         created_at,
                         visit_id,

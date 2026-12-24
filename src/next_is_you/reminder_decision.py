@@ -1,7 +1,8 @@
 """Which reminders a read owes each recipient, and what the visit remembers.
 
 One module owns the rule: the reminder kinds, their thresholds and texts, sending each
-kind at most once, the reminder cap and the unavailable message's trigger. It is pure.
+kind at most once, the reminder cap, the unavailable message's trigger and which queued
+reminders a read cancels or rewords. It is pure.
 The caller loads the visit's `ReminderState` from storage, passes the read in, and
 commits the returned `ReminderDecision` in one atomic write
 (`VisitRepository.commit_reminders`). Whether a kind was already sent, or skipped,
@@ -15,7 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Callable, Iterable, Mapping, Sequence
+from typing import Callable, Iterable, Sequence
 
 from next_is_you.domain import ClinicScope, NumberState, QueueObservation
 from next_is_you.read_verdict import JudgedRead, reads_current_number
@@ -42,8 +43,8 @@ REMINDER_KINDS = (
 # never count toward the cap (#152 writes them).
 ORGANIZER_NOTICE_KINDS = ("first_notice", "final_notice", "recovery_notice")
 # Reminders of these kinds and the unavailable message together, per recipient and
-# visit. It counts reminders, never LINE retries, and not the skipped ones. The
-# database enforces it too.
+# visit. It counts reminders, never LINE retries, and not the skipped ones or the
+# cancelled ones never requested from LINE. The database enforces it too.
 REMINDER_CAP = 8
 UNAVAILABLE_FAILURE_THRESHOLD = 3
 # Reads in a row without a listed patient number before it has left the list, which
@@ -67,11 +68,21 @@ BEING_SEEN = "being_seen"
 # called: a call may have fallen between two reads (#487). Stored as `passed` too.
 MAY_HAVE_BEEN_CALLED = "may_have_been_called"
 _STORED_KIND = {BEING_SEEN: PASSED, MAY_HAVE_BEEN_CALLED: PASSED}
+
+
+def _stored_kind(message: str) -> str:
+    """The kind a message is stored as."""
+    return _STORED_KIND.get(message, message)
+
+
 NOT_CHECKED_IN_STATES = ("not_checked_in", "first_visit")
 BEING_SEEN_STATE = "in_consultation"
 # The reminder of a check-in-order clinic that is not checked in (#136 f). Such a
 # clinic has no highest called, so (a) and (b) never apply to it.
 CHECK_IN_ORDER = "check_in_order"
+# The kinds a page that lists no numbers can still contradict: it shows the clinic
+# is readable again, and the memory says whether the number has checked in.
+_JUDGED_WITHOUT_NUMBERS = frozenset((UNAVAILABLE, CHECK_IN_ORDER))
 # Findings that warn on the first read, without waiting for a run of failures.
 _WARN_AT_ONCE = frozenset(
     (SourceReadReason.CARD_NOT_FOUND, SourceReadReason.AMBIGUOUS_MATCH)
@@ -163,40 +174,78 @@ class ReminderMemory:
 
 
 @dataclass(frozen=True, slots=True)
+class StoredReminder:
+    recipient_id: str
+    kind: str
+    outcome: str
+    # LINE requests made for it. 0: it was never requested, so it cannot have
+    # arrived.
+    attempt_count: int
+    event_id: str
+
+    @property
+    def holds_nothing(self) -> bool:
+        """Cancelled before any request: it keeps no kind and does not count."""
+        return self.outcome == "cancelled" and self.attempt_count == 0
+
+    @property
+    def unsent(self) -> bool:
+        """Waiting for its first request, or for a retry."""
+        return self.outcome in ("pending", "unknown")
+
+
+@dataclass(frozen=True, slots=True)
 class StoredReminders:
-    """The reminders already stored for one visit, whatever became of them."""
+    """The reminders already stored for one visit, whatever became of them.
 
-    _outcomes: Mapping[str, Mapping[str, tuple[str, ...]]]
+    A cancelled one holds its kind and counts toward the cap only if it was
+    requested from LINE, since only then may it have arrived (#294).
+    """
 
-    @classmethod
-    def from_rows(cls, rows: Iterable[tuple[str, str, str]]) -> StoredReminders:
-        """Build from `(recipient id, kind, outcome)` triples."""
-        grouped: dict[str, dict[str, list[str]]] = {}
-        for recipient_id, kind, outcome in rows:
-            grouped.setdefault(recipient_id, {}).setdefault(kind, []).append(outcome)
-        return cls(
-            {
-                recipient: {kind: tuple(outcomes) for kind, outcomes in kinds.items()}
-                for recipient, kinds in grouped.items()
-            }
-        )
+    rows: tuple[StoredReminder, ...]
 
     def has(self, recipient_id: str, kind: str) -> bool:
-        return kind in self._outcomes.get(recipient_id, {})
+        return any(
+            row.kind == kind and not row.holds_nothing for row in self._of(recipient_id)
+        )
 
     def outcomes(self, recipient_id: str) -> dict[str, tuple[str, ...]]:
         """Each stored kind of one recipient, with the outcome of each reminder."""
-        return dict(self._outcomes.get(recipient_id, {}))
+        grouped: dict[str, tuple[str, ...]] = {}
+        for row in self._of(recipient_id):
+            grouped[row.kind] = (*grouped.get(row.kind, ()), row.outcome)
+        return grouped
 
     def counted(self, recipient_id: str) -> int:
         """Reminders that count toward the cap of 8."""
         return sum(
             1
-            for kind, outcomes in self._outcomes.get(recipient_id, {}).items()
-            if kind not in ORGANIZER_NOTICE_KINDS
-            for outcome in outcomes
-            if outcome != "skipped"
+            for row in self._of(recipient_id)
+            if row.kind not in ORGANIZER_NOTICE_KINDS
+            and row.outcome != "skipped"
+            and not row.holds_nothing
         )
+
+    def unsent(self, recipient_id: str) -> tuple[StoredReminder, ...]:
+        """The recipient's reminders, not organizer notices, still to be sent."""
+        return tuple(
+            row
+            for row in self._of(recipient_id)
+            if row.unsent and row.kind not in ORGANIZER_NOTICE_KINDS
+        )
+
+    def cancelling(self, event_ids: Iterable[str]) -> StoredReminders:
+        """As stored once the reminders `event_ids` are cancelled."""
+        cancelled = frozenset(event_ids)
+        return StoredReminders(
+            tuple(
+                replace(row, outcome="cancelled") if row.event_id in cancelled else row
+                for row in self.rows
+            )
+        )
+
+    def _of(self, recipient_id: str) -> tuple[StoredReminder, ...]:
+        return tuple(row for row in self.rows if row.recipient_id == recipient_id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -230,6 +279,11 @@ class ReminderDecision:
     cap_blocked: tuple[str, ...] = ()
     # The number left the list: the visit ends in the write that stores this.
     ends_visit: bool = False
+    # The ids of unsent reminders the read no longer supports (#294).
+    cancelled: tuple[str, ...] = ()
+    # `(id, text)` of each unsent reminder never requested that the read leaves
+    # queued, worded from its page.
+    reworded: tuple[tuple[str, str], ...] = ()
 
 
 CHECKED_IN_STATES = ("checked_in", BEING_SEEN_STATE)
@@ -368,7 +422,20 @@ def decide_reminders(
     state: ReminderState,
     after_published_start: bool,
 ) -> ReminderDecision | None:
-    """Decide the reminders one scheduled read owes each of `recipients`.
+    """Decide what one scheduled read means for the reminders of `recipients`.
+
+    A read that understood a page of the visit's clinic cancels each recipient's
+    unsent reminder the page no longer supports (`cancelled`), whatever
+    `judge_read` calls it and however old the page is. A page that lists no
+    numbers cancels only the unavailable message and (f). A failed or refused
+    read, or one with no page of this clinic, cancels nothing; neither does the
+    read that ends the visit, whose end cancels the others. Organizer notices are
+    not touched here.
+
+    A queued reminder also gives way once the recipient holds, or is queued, a
+    more urgent one the page supports. One never requested that stays queued
+    takes the page's facts (`reworded`); one requested keeps its text, which its
+    retry key belongs to.
 
     `read` is the judged read. A skipped read describes where the clinic is in its
     own day and never a failed read: it ends a run of unusable reads when it
@@ -417,12 +484,180 @@ def decide_reminders(
     recipient told (e) is told nothing more; any other is owed (g), or (h) when
     no read showed the number checked in.
     """
-    # A page of another clinic says nothing of this patient's status.
-    own_page = (
-        read.page
-        if read.page is not None and read.page.scope == expected_scope
+    page = _page_of(read, expected_scope)
+    supported = (
+        _supported(page, patient_number, state.memory)
+        if page is not None and _understood(read, page, expected_scope)
         else None
     )
+    unsent = [
+        row for recipient_id in recipients for row in state.stored.unsent(recipient_id)
+    ]
+    if supported is not None and page is not None and page.numbers is None:
+        # A page that lists no numbers, such as a list card read while the detail
+        # page fails, says nothing of the patient: it answers only the messages
+        # that do not depend on the list.
+        unsent = [row for row in unsent if row.kind in _JUDGED_WITHOUT_NUMBERS]
+    # The page's own word first, so the cap below sees the places it frees.
+    contradicted = (
+        []
+        if supported is None
+        else [row.event_id for row in unsent if row.kind not in supported.kinds]
+    )
+    stored = state.stored.cancelling(contradicted)
+    decision = _owed(
+        expected_scope=expected_scope,
+        clinic=clinic,
+        patient_number=patient_number,
+        read=read,
+        recipients=recipients,
+        state=replace(state, stored=stored),
+        after_published_start=after_published_start,
+    )
+    if page is None or supported is None or decision is None or decision.ends_visit:
+        return decision
+    superseded = [
+        row.event_id
+        for row in unsent
+        if row.event_id not in contradicted
+        and _outdone(row, supported.kinds, stored, decision.reminders)
+    ]
+    cancelled = (*contradicted, *superseded)
+    return replace(
+        decision,
+        cancelled=cancelled,
+        reworded=tuple(
+            (row.event_id, supported.text(row.kind, clinic, patient_number))
+            for row in unsent
+            if row.attempt_count == 0 and row.event_id not in cancelled
+        ),
+    )
+
+
+def _outdone(
+    row: StoredReminder,
+    supported: Sequence[str],
+    stored: StoredReminders,
+    queued: Sequence[Reminder],
+) -> bool:
+    """Whether the recipient holds, or is now queued, a more urgent supported one.
+
+    `supported` runs from least to most urgent and holds `row.kind`.
+    """
+    more_urgent = [
+        kind for kind in supported[supported.index(row.kind) + 1 :] if kind != row.kind
+    ]
+    return any(
+        stored.has(row.recipient_id, kind)
+        or any(
+            item.recipient_id == row.recipient_id and item.kind == kind
+            for item in queued
+        )
+        for kind in more_urgent
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _Supported:
+    """What an understood page supports, and the facts its messages name."""
+
+    page: QueueObservation
+    # The messages whose condition holds on the page, least to most urgent.
+    messages: tuple[str, ...]
+    ahead: int | None
+    check_in_position: int | None = None
+
+    @property
+    def kinds(self) -> tuple[str, ...]:
+        """The stored kinds of `messages`, in the same order."""
+        return tuple(_stored_kind(message) for message in self.messages)
+
+    def text(self, kind: str, clinic: str, patient_number: int) -> str:
+        """The page's message of the stored `kind`, the most urgent one of it."""
+        message = next(
+            message
+            for message in reversed(self.messages)
+            if _stored_kind(message) == kind
+        )
+        return reminder_text(
+            message,
+            clinic=clinic,
+            patient_number=patient_number,
+            ahead=self.ahead,
+            # (a) names the proven highest called, the others the page's own.
+            highest_called=(
+                session_highest_called(self.page)
+                if message == CHECK_IN_SOON
+                else None
+                if self.page.check_in_order
+                else self.page.highest_called_number
+            ),
+            check_in_position=self.check_in_position,
+        )
+
+
+def _page_of(read: JudgedRead, expected_scope: ClinicScope) -> QueueObservation | None:
+    """The page of the visit's clinic the read carried, if any.
+
+    A page of another clinic says nothing of this patient's status.
+    """
+    if read.page is None or read.page.scope != expected_scope:
+        return None
+    return read.page
+
+
+def _understood(
+    read: JudgedRead, page: QueueObservation, expected_scope: ClinicScope
+) -> bool:
+    """Whether the read understood `page`, so it can send or cancel by it."""
+    if read.skip_reason is None:
+        return reads_current_number(page, expected_scope)
+    return read.skip_reason != "unobserved_situation"
+
+
+def _supported(
+    page: QueueObservation, patient_number: int, memory: ReminderMemory
+) -> _Supported:
+    """What `page` still supports.
+
+    It asks what holds on the page, not what this read would send: a page blank
+    after its calls sends little and still shows who waits.
+    """
+    remembered = next_memory_after(memory, page, patient_number)
+    if page.check_in_order:
+        return _check_in_order_due(page, patient_number, remembered)
+    if _never_seen(page, patient_number, remembered):
+        return _Supported(page, (UNAVAILABLE,), None)
+    ahead = _people_ahead(page, patient_number)
+    due = _due(
+        page,
+        patient_number,
+        ahead,
+        memory.own_status,
+        session_highest_called(page),
+    )
+    # The being-seen message is owed on the first such read only, and holds as
+    # long as the number is still being seen.
+    if (
+        own_status_after(page, patient_number, None) == BEING_SEEN_STATE
+        and memory.own_status == BEING_SEEN_STATE
+    ):
+        due.append(BEING_SEEN)
+    return _Supported(page, tuple(due), ahead)
+
+
+def _owed(
+    *,
+    expected_scope: ClinicScope,
+    clinic: str,
+    patient_number: int,
+    read: JudgedRead,
+    recipients: Sequence[str],
+    state: ReminderState,
+    after_published_start: bool,
+) -> ReminderDecision | None:
+    """What `decide_reminders` owes, `state` having the cancelled ones cancelled."""
+    own_page = _page_of(read, expected_scope)
     next_memory = next_memory_after(state.memory, own_page, patient_number)
     # A fetch the reader hands out again is the same read, not a second one.
     if (
@@ -614,10 +849,12 @@ def _send_most_urgent(
     highest_shown: int | None,
     text: Callable[[str], str],
 ) -> ReminderDecision:
-    """Send each recipient the most urgent of `due` they were not told, within the cap.
+    """Send each recipient the most urgent of `due`, unless told it, within the cap.
 
     `due` runs from least to most urgent. The others the recipient is owed are
-    stored as skipped, so they are never sent later.
+    stored as skipped, so they are never sent later. A recipient already told the
+    most urgent is sent none: a less urgent one, such as one cancelled for it,
+    would come too late (#294).
     """
     if not due:
         return ReminderDecision((), next_memory, highest_shown)
@@ -627,9 +864,9 @@ def _send_most_urgent(
         pending = [
             message
             for message in due
-            if not stored.has(recipient_id, _STORED_KIND.get(message, message))
+            if not stored.has(recipient_id, _stored_kind(message))
         ]
-        if not pending:
+        if not pending or pending[-1] != due[-1]:
             continue
         if stored.counted(recipient_id) >= REMINDER_CAP:
             blocked.append(recipient_id)
@@ -638,7 +875,7 @@ def _send_most_urgent(
         owed.extend(
             Reminder(
                 recipient_id,
-                _STORED_KIND.get(message, message),
+                _stored_kind(message),
                 text(message),
                 skipped=message != urgent,
             )
@@ -668,25 +905,11 @@ def _check_in_order_reminders(
     being seen is owed none of them, and nothing is owed to a page read before the
     published start. The decision keeps the memory `understood` already worked out.
     """
-    if page.before_published_start:
-        return understood
-    own = own_status_after(page, patient_number, None)
-    if own not in CHECKED_IN_STATES:
-        if understood.memory.checked_in_shown:
-            return understood
-        due, ahead, position = [CHECK_IN_ORDER], None, None
-    elif page.called_in_session is True:
-        position = (
-            page.check_in_position
-            if page.check_in_position is not None
-            else page.last_check_in_position
-        )
-        ahead = _check_in_order_ahead(page, patient_number, position)
-        due = [] if ahead is None else _checked_in_due(page, patient_number, ahead)
-    else:
+    due = _check_in_order_due(page, patient_number, understood.memory)
+    if not due.messages:
         return understood
     return _send_most_urgent(
-        due,
+        due.messages,
         recipients=recipients,
         stored=state.stored,
         next_memory=understood.memory,
@@ -695,10 +918,36 @@ def _check_in_order_reminders(
             message,
             clinic=clinic,
             patient_number=patient_number,
-            ahead=ahead,
-            check_in_position=position,
+            ahead=due.ahead,
+            check_in_position=due.check_in_position,
         ),
     )
+
+
+def _check_in_order_due(
+    page: QueueObservation, patient_number: int, memory: ReminderMemory
+) -> _Supported:
+    """The messages a check-in-order page makes due, and the figures they name.
+
+    `memory` is what the visit remembers after this page.
+    """
+    nothing = _Supported(page, (), None)
+    if page.before_published_start:
+        return nothing
+    if own_status_after(page, patient_number, None) not in CHECKED_IN_STATES:
+        if memory.checked_in_shown:
+            return nothing
+        return _Supported(page, (CHECK_IN_ORDER,), None)
+    if page.called_in_session is not True:
+        return nothing
+    position = (
+        page.check_in_position
+        if page.check_in_position is not None
+        else page.last_check_in_position
+    )
+    ahead = _check_in_order_ahead(page, patient_number, position)
+    due = [] if ahead is None else _checked_in_due(page, patient_number, ahead)
+    return _Supported(page, tuple(due), ahead, position)
 
 
 def _check_in_order_ahead(

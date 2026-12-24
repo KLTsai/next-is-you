@@ -34,7 +34,7 @@ DAY_OVER = EndReason.DAY_OVER.value
 NUMBER_LEFT_LIST = EndReason.NUMBER_LEFT_LIST.value
 
 # The final messages of an ended visit, (g) and (h): the end does not cancel them,
-# and they are retried until the visit day's cutoff (#169).
+# and they are retried until their last try (#137) or the visit day's cutoff (#169).
 FINAL_MESSAGE_KINDS = (LEFT_LIST, LEFT_LIST_NOT_CHECKED_IN)
 _FINAL_KINDS = "(" + ", ".join(f"'{kind}'" for kind in FINAL_MESSAGE_KINDS) + ")"
 

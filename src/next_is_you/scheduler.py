@@ -21,13 +21,20 @@ from next_is_you.hospital_registry import clinic_name, is_after_published_start
 from next_is_you.line_messaging import LinePushResult
 from next_is_you.paused_service import PausedService, ReadEntry
 from next_is_you.schedule_check import ScheduleCheck
-from next_is_you.persistence import VisitRepository, still_the_draft_of
+from next_is_you.persistence import (
+    MAX_LINE_ATTEMPTS,
+    MONTHLY_LIMIT_REACHED,
+    RETRIES_EXHAUSTED,
+    VisitRepository,
+    still_the_draft_of,
+)
 from next_is_you.read_verdict import judged_read
 from next_is_you.refusal_catalog import CLINIC_TO_BE_CHOSEN, ReasonClass
 from next_is_you.reminder_decision import decide_reminders
 from next_is_you.storage import TAIPEI
 from next_is_you.visit_lifecycle import visit_cutoff
 
+# LINE forgets a retry key after a day; a later request could send a second copy.
 LINE_RETRY_WINDOW = timedelta(hours=24)
 # The Taipei hours in which drafts are rechecked: from the first, up to but not
 # including the second.
@@ -108,6 +115,7 @@ class OutboxScheduler:
         if now.tzinfo is None:
             raise ValueError("scheduler time must be timezone-aware")
         await self._visits.recover_in_flight_events(now)
+        await self._visits.clear_attention_reasons_of_past_months(now)
         return LifecycleCounts(
             stops_finalized=await self._visits.lifecycle.finalize_stops(now),
             visits_expired=await self._visits.lifecycle.end_day_over_visits(now),
@@ -387,6 +395,8 @@ class OutboxScheduler:
             error_code = (
                 None
                 if outcome == "accepted"
+                else MONTHLY_LIMIT_REACHED
+                if result.monthly_limit
                 else f"http_{result.status_code}"
                 if result.status_code is not None
                 else "transport_unknown"
@@ -394,6 +404,8 @@ class OutboxScheduler:
         except Exception:
             outcome = "unknown"
             error_code = "transport_exception"
+        if outcome == "unknown" and attempt_count >= MAX_LINE_ATTEMPTS:
+            outcome, error_code = "failed", RETRIES_EXHAUSTED
         settled = self._clock()
         settled_ok = await self._visits.settle_event_attempt(
             event_id,

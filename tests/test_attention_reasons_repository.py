@@ -297,7 +297,7 @@ async def test_saving_the_same_clinic_keeps_the_reasons(change, recipient_ids) -
 
 
 @pytest.mark.asyncio
-async def test_a_setup_change_clears_every_reason_of_that_visit() -> None:
+async def test_a_setup_change_clears_that_visit_s_reasons_about_its_clinic() -> None:
     store, repository = await a_repository()
     await a_draft(repository, "v2")
     a_stored_reason(store, "clinic_cancelled")
@@ -306,8 +306,10 @@ async def test_a_setup_change_clears_every_reason_of_that_visit() -> None:
 
     assert await edit(repository) is True
 
+    # LINE's limit says nothing of the clinic, so it stays (#137).
     assert await repository.attention_reasons() == {
-        "v2": (AttentionReason("clinic_cancelled"),)
+        "v1": (AttentionReason("line_monthly_limit"),),
+        "v2": (AttentionReason("clinic_cancelled"),),
     }
 
 

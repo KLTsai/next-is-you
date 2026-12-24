@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from next_is_you.domain import ClinicMatch, MatchKind
 from next_is_you.refusal_catalog import ConfirmedMismatch
@@ -14,7 +15,7 @@ class AttentionReason:
     """One reason, with what its text names beyond the visit itself."""
 
     code: str
-    detail: Mapping[str, str] | None = None
+    detail: Mapping[str, Any] | None = None
 
 
 def confirmed_mismatch(match: ClinicMatch) -> AttentionReason | None:

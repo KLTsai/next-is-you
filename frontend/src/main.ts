@@ -1,6 +1,7 @@
 import "./style.css";
 import {
   OrganizerApiError,
+  acknowledgeAttentionReason,
   createInvitation,
   createVisit,
   getSchedulerStatus,
@@ -89,6 +90,7 @@ const startFailures = new Map<string, { text: string; code: string; duplicateId:
 // until the organizer's next action.
 let departedStartFailure: { visit: string; text: string } | null = null;
 const pendingRecipientRemovals = new Set<string>();
+const pendingAcknowledgements = new Set<string>();
 let backgroundRepaintTimer: number | null = null;
 let paintedServerState = "";
 let lastDateKeyAt = Number.NEGATIVE_INFINITY;
@@ -582,12 +584,18 @@ function clinicName(item: OrganizerVisit): string {
   return item.clinic_picker_name ?? item.clinic_code ?? "待選門診";
 }
 
-// What was found wrong with a draft, each reason with its next step.
+// What was found wrong with a visit, each reason with its next step. A draft
+// shows every reason; a visit past draft shows only the delivery problems, since
+// the others speak of a setup it can no longer correct.
 function attentionNotice(item: OrganizerVisit): string {
-  if (item.state !== "draft") return "";
   const reasons = (item.attention_reasons ?? []).flatMap(({ code, detail }) => {
     const found = visitErrorMessage(code, detail ?? {});
-    return found ? [`<li><strong>${escapeHtml(found)}</strong><span>${escapeHtml(REFUSAL_TEXTS[code].nextStep ?? "")}</span></li>`] : [];
+    if (!found || (item.state !== "draft" && !REFUSAL_TEXTS[code].delivery)) return [];
+    const pending = pendingAcknowledgements.has(`${item.id}\u0000${code}`);
+    const acknowledge = REFUSAL_TEXTS[code].acknowledge
+      ? `<button class="secondary-button acknowledge-button" type="button" data-acknowledge-visit="${escapeHtml(item.id)}" data-acknowledge-reason="${escapeHtml(code)}" ${pending ? "disabled" : ""}>${pending ? "處理中…" : "知道了"}</button>`
+      : "";
+    return [`<li><strong>${escapeHtml(found)}</strong><span>${escapeHtml(REFUSAL_TEXTS[code].nextStep ?? "")}</span>${acknowledge}</li>`];
   });
   if (reasons.length === 0) return "";
   return `<div class="attention" role="group" aria-label="需要處理"><p>需要處理</p><ul>${reasons.join("")}</ul></div>`;
@@ -1384,6 +1392,24 @@ function bindActions(): void {
         renderDashboard();
       }
       showDepartedStartFailure(item);
+    }
+  }));
+  document.querySelectorAll<HTMLButtonElement>("[data-acknowledge-visit]").forEach((button) => button.addEventListener("click", async () => {
+    const visitId = button.dataset.acknowledgeVisit;
+    const code = button.dataset.acknowledgeReason;
+    if (!visitId || !code) return;
+    const key = `${visitId}\u0000${code}`;
+    if (pendingAcknowledgements.has(key)) return;
+    pendingAcknowledgements.add(key);
+    clearActionOutcome();
+    renderDashboard();
+    try {
+      await acknowledgeAttentionReason(visitId, code);
+    } catch (error) {
+      reportFailure(error);
+    } finally {
+      pendingAcknowledgements.delete(key);
+      await loadDashboard();
     }
   }));
   document.querySelectorAll<HTMLButtonElement>("[data-stop]").forEach((button) => button.addEventListener("click", async () => {

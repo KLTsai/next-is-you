@@ -72,6 +72,7 @@ from next_is_you.paused_service import (
     SendInterruptionReason,
 )
 from next_is_you.refusal_catalog import (
+    LINE_MONTHLY_LIMIT,
     ReasonClass,
     RefusalCode,
     SourceReadReason,
@@ -848,6 +849,11 @@ class SystemSendGate(_DurableObjectBase):
             if interruption
             else None,
             "last_tick_at": await self.ctx.storage.get(_LAST_TICK_KEY) or None,
+            # Whether a LINE message met the monthly limit and none has gone
+            # through since (#137).
+            "line_monthly_limit": await self._repository().has_attention_reason(
+                LINE_MONTHLY_LIMIT
+            ),
             "hospital_reader_available": line is not None
             and self._hospital_reader() is not None,
             # Why LINE messages cannot be sent, or None when they can.
@@ -1250,7 +1256,14 @@ class SystemSendGate(_DurableObjectBase):
 
     async def set_test_line_mode(self, mode: str) -> bool:
         self._require_test_mode()
-        if mode not in {"accepted", "failed", "unknown", "wait", "crash_once"}:
+        if mode not in {
+            "accepted",
+            "failed",
+            "unknown",
+            "wait",
+            "crash_once",
+            "monthly_limit",
+        }:
             raise ValueError("unknown test LINE mode")
         self._test_request_started.clear()
         self._test_request_release.clear()
@@ -1379,7 +1392,11 @@ class _GateStepStore(CloudflareD1Store):
     async def batch(self, statements: Sequence[Statement]) -> list[int]:
         changes = await super().batch(statements)
         # A batch that changes nothing the record covers costs no digest read.
-        if any(item.operation != OUTSIDE_SEND_RECORD for item in statements):
+        # A send result waits for the gate's check of it, batched or not.
+        if any(
+            count and item.operation not in (OUTSIDE_SEND_RECORD, SEND_RESULT)
+            for item, count in zip(statements, changes, strict=True)
+        ):
             await self._save()
         return changes
 

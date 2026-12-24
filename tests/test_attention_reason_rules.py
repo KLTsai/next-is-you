@@ -18,6 +18,20 @@ RULES = (
     ("clinic_not_scheduled", "confirmed_mismatch", False, True, SETUP_OR_MATCH),
     ("clinic_cancelled", "confirmed_mismatch", False, True, SETUP_OR_MATCH),
     ("doctor_moved", "confirmed_mismatch", False, True, SETUP_OR_MATCH),
+    (
+        "line_monthly_limit",
+        "delivery_problem",
+        False,
+        False,
+        {ClearedBy.SEND_ACCEPTED, ClearedBy.MONTH_END},
+    ),
+    (
+        "line_may_not_have_delivered",
+        "delivery_problem",
+        True,
+        False,
+        {ClearedBy.VISIT_END},
+    ),
     ("clinic_to_be_chosen", "draft_only", False, False, {ClearedBy.SETUP_CHANGE}),
 )
 

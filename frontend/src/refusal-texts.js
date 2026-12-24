@@ -201,6 +201,20 @@ export const REFUSAL_TEXTS = Object.freeze({
     action: "pick_again",
     nextStep: "按「修正草稿」選擇醫師後儲存。",
   },
+  // Delivery problems (#137): shown on a visit in any state.
+  line_monthly_limit: {
+    text: "本月 LINE 訊息額度已用完",
+    action: "tell_recipients",
+    nextStep: "下個月 1 日前可能收不到 LINE 通知，請直接告訴家人叫號進度。",
+    delivery: true,
+  },
+  line_may_not_have_delivered: {
+    text: ({ recipient } = {}) => (recipient ? `LINE 通知可能沒有送到 ${recipient}` : ""),
+    action: "acknowledge",
+    nextStep: "請直接向對方確認，再按「知道了」。",
+    delivery: true,
+    acknowledge: true,
+  },
   clinic_not_scheduled: {
     text: "院方門診表上，這天沒有這位醫師的此診",
     action: "pick_again",

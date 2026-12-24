@@ -159,12 +159,20 @@ CONFIRMED_MISMATCHES: frozenset[str] = frozenset(m.value for m in ConfirmedMisma
 # (#150). Picking the clinic clears it.
 CLINIC_TO_BE_CHOSEN = "clinic_to_be_chosen"
 
+# LINE's monthly allowance is used up, so messages are not sent (#137).
+LINE_MONTHLY_LIMIT = "line_monthly_limit"
+# A message still had no known outcome after its last try (#137). Its stored
+# detail lists who it was for.
+LINE_MAY_NOT_HAVE_DELIVERED = "line_may_not_have_delivered"
+
 
 class ReasonClass(StrEnum):
     """The class of an attention reason (#144)."""
 
     CONFIRMED_MISMATCH = "confirmed_mismatch"
     DRAFT_ONLY = "draft_only"
+    # Page only, never sent as an organizer notice.
+    DELIVERY_PROBLEM = "delivery_problem"
 
 
 # A visit holds at most one reason of these classes: a new one replaces it.
@@ -176,6 +184,12 @@ class ClearedBy(StrEnum):
 
     SETUP_CHANGE = "setup_change"
     RECHECK_MATCH = "recheck_match"
+    # Not on the final message's reason, which is raised after the end.
+    VISIT_END = "visit_end"
+    # A later LINE send, of any visit, is accepted.
+    SEND_ACCEPTED = "send_accepted"
+    # The Taipei month it was found in is over.
+    MONTH_END = "month_end"
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,6 +212,15 @@ ATTENTION_RULES: MappingProxyType[str, AttentionRule] = MappingProxyType(
         ConfirmedMismatch.NOT_SCHEDULED: _MISMATCH,
         ConfirmedMismatch.CANCELLED: _MISMATCH,
         ConfirmedMismatch.MOVED: _MISMATCH,
+        LINE_MONTHLY_LIMIT: AttentionRule(
+            ReasonClass.DELIVERY_PROBLEM,
+            frozenset((ClearedBy.SEND_ACCEPTED, ClearedBy.MONTH_END)),
+        ),
+        LINE_MAY_NOT_HAVE_DELIVERED: AttentionRule(
+            ReasonClass.DELIVERY_PROBLEM,
+            frozenset((ClearedBy.VISIT_END,)),
+            acknowledgeable=True,
+        ),
         CLINIC_TO_BE_CHOSEN: AttentionRule(
             ReasonClass.DRAFT_ONLY, frozenset((ClearedBy.SETUP_CHANGE,))
         ),

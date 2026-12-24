@@ -18,7 +18,11 @@ from next_is_you.refusal_catalog import (
     ATTENTION_REASONS,
     ATTENTION_RULES,
     EXCLUSIVE_CLASSES,
+    LINE_MAY_NOT_HAVE_DELIVERED,
+    LINE_MONTHLY_LIMIT,
+    ClearedBy,
     ReasonClass,
+    reasons_cleared_by,
     reasons_of,
     SOURCE_READ_REASONS,
     SOURCE_READ_STATUSES,
@@ -31,7 +35,7 @@ from next_is_you.reminder_decision import (
     ReminderState,
     StoredReminders,
 )
-from next_is_you.storage import SqlStore, Statement, iso_utc
+from next_is_you.storage import TAIPEI, SqlStore, Statement, iso_utc
 
 # What counts toward the cap: every reminder but the skipped, and no organizer
 # notice.
@@ -40,6 +44,15 @@ _REMINDER_COUNT = f"""SELECT COUNT(*) FROM outbound_events
                     WHERE visit_id = ? AND recipient_id = ?
                         AND event_kind NOT IN ({_NOTICE_KINDS})
                         AND outcome != 'skipped'"""
+
+# A LINE request whose outcome stays unknown is made this often, one a tick,
+# then the message has failed (#137).
+MAX_LINE_ATTEMPTS = 5
+# `error_code` of the two failures that raise an attention reason.
+RETRIES_EXHAUSTED = "retries_exhausted"
+MONTHLY_LIMIT_REACHED = "monthly_limit"
+# Who an organizer notice was for, in the reason's detail: the role, not a name.
+ORGANIZER_ROLE = "organizer"
 
 
 class CloudflareD1Store:
@@ -140,7 +153,7 @@ class Guard:
     """
 
     sql: str
-    values: tuple[str | None, ...]
+    values: tuple[str | int | None, ...]
 
 
 def still_the_draft_of(visit_id: str, clinic: MatchQuery | ClinicSlot) -> Guard:
@@ -158,6 +171,121 @@ def still_the_draft_of(visit_id: str, clinic: MatchQuery | ClinicSlot) -> Guard:
             clinic.department_code,
             clinic.clinic_code if isinstance(clinic, MatchQuery) else None,
             clinic.session.value,
+        ),
+    )
+
+
+def visit_exists(visit_id: str) -> Guard:
+    """For a reason found on a running or ended visit."""
+    return Guard("EXISTS (SELECT 1 FROM visits WHERE id = ?)", (visit_id,))
+
+
+def _raise_statements(
+    visit_id: str, reason: AttentionReason, guard: Guard, now: datetime
+) -> tuple[Statement, ...]:
+    """The writes of `VisitRepository.raise_attention_reason`, to batch."""
+    if reason.code not in ATTENTION_REASONS:
+        raise ValueError("invalid attention reason")
+    detail = (
+        None
+        if reason.detail is None
+        else json.dumps(dict(reason.detail), sort_keys=True, separators=(",", ":"))
+    )
+    changed = Statement(
+        f"""UPDATE visits SET version = version + 1
+        WHERE id = ? AND {guard.sql} AND NOT EXISTS (
+            SELECT 1 FROM visit_attention_reasons
+            WHERE visit_id = ? AND reason = ? AND detail IS ?
+        )""",
+        (visit_id, *guard.values, visit_id, reason.code, detail),
+        OUTSIDE_SEND_RECORD,
+    )
+    upsert = Statement(
+        f"""INSERT INTO visit_attention_reasons (visit_id, reason, detail, found_at)
+        SELECT ?, ?, ?, ? WHERE {guard.sql}
+        ON CONFLICT (visit_id, reason) DO UPDATE SET
+            detail = excluded.detail, found_at = excluded.found_at
+        WHERE visit_attention_reasons.detail IS NOT excluded.detail""",
+        (visit_id, reason.code, detail, iso_utc(now), *guard.values),
+        OUTSIDE_SEND_RECORD,
+    )
+    # The version moves first, while the reason it compares with is still stored.
+    reason_class = ATTENTION_RULES[reason.code].reason_class
+    others = (
+        tuple(code for code in reasons_of(reason_class) if code != reason.code)
+        if reason_class in EXCLUSIVE_CLASSES
+        else ()
+    )
+    if not others:
+        return changed, upsert
+    delete_others = _delete_attention_reasons(visit_id, others)
+    guarded_delete = Statement(
+        f"{delete_others.sql} AND {guard.sql}",
+        (*delete_others.values, *guard.values),
+        OUTSIDE_SEND_RECORD,
+    )
+    return changed, guarded_delete, upsert
+
+
+def _may_not_have_delivered(
+    condition: str, values: tuple[str | int, ...], now: datetime
+) -> tuple[Statement, Statement]:
+    """Raise reason 13 for the messages `condition` picks, adding who each was for.
+
+    `condition` reads the message as `e` and its visit as `v`. A visit that may
+    no longer send the message gets no reason: ending it would have cleared it.
+    """
+    who = f"""CASE WHEN e.event_kind IN ({_NOTICE_KINDS})
+        THEN '{ORGANIZER_ROLE}' ELSE e.recipient_id END"""
+    picked = f"""FROM outbound_events AS e
+        JOIN visits AS v ON v.id = e.visit_id
+        WHERE {condition} AND {visit_lifecycle.may_still_send("e", "v")}
+            AND NOT EXISTS (
+                SELECT 1 FROM visit_attention_reasons AS a,
+                    json_each(a.detail, '$.recipient_ids') AS told
+                WHERE a.visit_id = e.visit_id AND a.reason = ?
+                    AND told.value = {who}
+            )"""
+    code = LINE_MAY_NOT_HAVE_DELIVERED
+    return (
+        Statement(
+            f"""UPDATE visits SET version = version + 1
+            WHERE id IN (SELECT e.visit_id {picked})""",
+            (*values, code),
+            OUTSIDE_SEND_RECORD,
+        ),
+        Statement(
+            f"""INSERT INTO visit_attention_reasons (visit_id, reason, detail, found_at)
+            SELECT e.visit_id, ?, json_object('recipient_ids', json_array({who})), ?
+            {picked}
+            ON CONFLICT (visit_id, reason) DO UPDATE SET detail = json_insert(
+                visit_attention_reasons.detail, '$.recipient_ids[#]',
+                json_extract(excluded.detail, '$.recipient_ids[0]')
+            )""",
+            (code, iso_utc(now), *values, code),
+            OUTSIDE_SEND_RECORD,
+        ),
+    )
+
+
+def _clear_everywhere(
+    event: ClearedBy, condition: str, values: tuple[str | int, ...]
+) -> tuple[Statement, Statement]:
+    """Remove every visit's reasons that `event` clears, while `condition` holds."""
+    codes = reasons_cleared_by(event)
+    placeholders = ",".join("?" for _ in codes)
+    picked = f"reason IN ({placeholders}) AND {condition}"
+    return (
+        Statement(
+            f"""UPDATE visits SET version = version + 1
+            WHERE id IN (SELECT visit_id FROM visit_attention_reasons WHERE {picked})""",
+            (*codes, *values),
+            OUTSIDE_SEND_RECORD,
+        ),
+        Statement(
+            f"DELETE FROM visit_attention_reasons WHERE {picked}",
+            (*codes, *values),
+            OUTSIDE_SEND_RECORD,
         ),
     )
 
@@ -266,48 +394,7 @@ class VisitRepository:
         of other classes stay. The same code with the same detail keeps its row
         and when it was found.
         """
-        if reason.code not in ATTENTION_REASONS:
-            raise ValueError("invalid attention reason")
-        detail = (
-            None
-            if reason.detail is None
-            else json.dumps(dict(reason.detail), sort_keys=True, separators=(",", ":"))
-        )
-        changed = Statement(
-            f"""UPDATE visits SET version = version + 1
-            WHERE id = ? AND {guard.sql} AND NOT EXISTS (
-                SELECT 1 FROM visit_attention_reasons
-                WHERE visit_id = ? AND reason = ? AND detail IS ?
-            )""",
-            (visit_id, *guard.values, visit_id, reason.code, detail),
-            OUTSIDE_SEND_RECORD,
-        )
-        upsert = Statement(
-            f"""INSERT INTO visit_attention_reasons (visit_id, reason, detail, found_at)
-            SELECT ?, ?, ?, ? WHERE {guard.sql}
-            ON CONFLICT (visit_id, reason) DO UPDATE SET
-                detail = excluded.detail, found_at = excluded.found_at
-            WHERE visit_attention_reasons.detail IS NOT excluded.detail""",
-            (visit_id, reason.code, detail, iso_utc(now), *guard.values),
-            OUTSIDE_SEND_RECORD,
-        )
-        # The version moves first, while the reason it compares with is still stored.
-        reason_class = ATTENTION_RULES[reason.code].reason_class
-        others = (
-            tuple(c for c in reasons_of(reason_class) if c != reason.code)
-            if reason_class in EXCLUSIVE_CLASSES
-            else ()
-        )
-        if not others:
-            await self._store.batch((changed, upsert))
-            return
-        delete_others = _delete_attention_reasons(visit_id, others)
-        guarded_delete = Statement(
-            f"{delete_others.sql} AND {guard.sql}",
-            (*delete_others.values, *guard.values),
-            OUTSIDE_SEND_RECORD,
-        )
-        await self._store.batch((changed, guarded_delete, upsert))
+        await self._store.batch(_raise_statements(visit_id, reason, guard, now))
 
     async def clear_attention_reasons(
         self, visit_id: str, classes: Collection[ReasonClass]
@@ -318,6 +405,39 @@ class VisitRepository:
             (
                 _bump_version_if_carrying(visit_id, codes),
                 _delete_attention_reasons(visit_id, codes),
+            )
+        )
+
+    async def acknowledge_attention_reason(self, visit_id: str, code: str) -> None:
+        """The organizer's 知道了: remove one informational reason from one visit."""
+        if not ATTENTION_RULES[code].acknowledgeable:
+            raise ValueError("this attention reason cannot be acknowledged")
+        await self._store.batch(
+            (
+                _bump_version_if_carrying(visit_id, (code,)),
+                _delete_attention_reasons(visit_id, (code,)),
+            )
+        )
+
+    async def clear_attention_reasons_of_past_months(self, now: datetime) -> None:
+        """Remove the reasons a new Taipei month clears, LINE's allowance being new."""
+        month_start = now.astimezone(TAIPEI).replace(
+            day=1, hour=0, minute=0, second=0, microsecond=0
+        )
+        await self._store.batch(
+            _clear_everywhere(
+                ClearedBy.MONTH_END, "found_at < ?", (iso_utc(month_start),)
+            )
+        )
+
+    async def has_attention_reason(self, code: str) -> bool:
+        """Whether any visit carries `code`."""
+        return bool(
+            await self._store.fetch_all(
+                Statement(
+                    "SELECT 1 FROM visit_attention_reasons WHERE reason = ? LIMIT 1",
+                    (code,),
+                )
             )
         )
 
@@ -755,15 +875,30 @@ class VisitRepository:
         return len(persisted)
 
     async def recover_in_flight_events(self, now: datetime) -> int:
-        """After an invocation restart, fence old senders as unknown before reopening."""
-        return await self._store.execute(
-            Statement(
-                """UPDATE outbound_events SET outcome = 'unknown', settled_at = ?,
-                    error_code = 'invocation_restarted'
-                WHERE outcome = 'in_flight'""",
-                (iso_utc(now),),
+        """After an invocation restart, fence old senders as unknown before reopening.
+
+        A message cut short on its last try has failed instead, and raises its
+        reason like any other that ran out of tries.
+        """
+        changes = await self._store.batch(
+            (
+                Statement(
+                    f"""UPDATE outbound_events SET settled_at = ?,
+                        outcome = CASE WHEN attempt_count >= ?
+                            THEN 'failed' ELSE 'unknown' END,
+                        error_code = CASE WHEN attempt_count >= ?
+                            THEN '{RETRIES_EXHAUSTED}' ELSE 'invocation_restarted' END
+                    WHERE outcome = 'in_flight'""",
+                    (iso_utc(now), MAX_LINE_ATTEMPTS, MAX_LINE_ATTEMPTS),
+                ),
+                *_may_not_have_delivered(
+                    "e.outcome = 'failed' AND e.error_code = ? AND e.settled_at = ?",
+                    (RETRIES_EXHAUSTED, iso_utc(now)),
+                    now,
+                ),
             )
         )
+        return changes[0]
 
     async def begin_event_attempt(self, event_id: str, now: datetime) -> int | None:
         changes = await self._store.execute(
@@ -772,6 +907,7 @@ class VisitRepository:
                     request_started_at = ?, first_request_at = COALESCE(first_request_at, ?),
                     attempt_count = attempt_count + 1, settled_at = NULL, error_code = NULL
                 WHERE id = ? AND outcome IN ('pending', 'unknown')
+                    AND attempt_count < ?
                     AND EXISTS (
                         SELECT 1 FROM visits AS v
                         JOIN visit_recipients AS vr ON vr.visit_id = v.id
@@ -781,7 +917,7 @@ class VisitRepository:
                             AND vr.recipient_id = outbound_events.recipient_id
                             AND {may_receive("r")}
                     )""",
-                (iso_utc(now), iso_utc(now), event_id),
+                (iso_utc(now), iso_utc(now), event_id, MAX_LINE_ATTEMPTS),
             )
         )
         if changes != 1:
@@ -801,19 +937,50 @@ class VisitRepository:
         now: datetime,
         error_code: str | None = None,
     ) -> bool:
+        """Record one request's outcome, with what it means for attention reasons.
+
+        One batch, so a result is never stored without its reason.
+        """
         if outcome not in {"accepted", "failed", "unknown"}:
             raise ValueError("invalid settled outcome")
-        return (
-            await self._store.execute(
+        result = Statement(
+            """UPDATE outbound_events SET outcome = ?, settled_at = ?, error_code = ?
+            WHERE id = ? AND attempt_count = ? AND outcome = 'in_flight'""",
+            (outcome, iso_utc(now), error_code, event_id, attempt_count),
+            SEND_RESULT,
+        )
+        # The reason writes below apply only if the result above was stored.
+        stored = """EXISTS (
+            SELECT 1 FROM outbound_events
+            WHERE id = ? AND attempt_count = ? AND outcome = ? AND settled_at = ?
+        )"""
+        values = (event_id, attempt_count, outcome, iso_utc(now))
+        follow: tuple[Statement, ...] = ()
+        if outcome == "accepted":
+            follow = _clear_everywhere(ClearedBy.SEND_ACCEPTED, stored, values)
+        elif error_code == RETRIES_EXHAUSTED:
+            follow = _may_not_have_delivered(
+                "e.id = ? AND e.outcome = 'failed' AND e.error_code = ?",
+                (event_id, RETRIES_EXHAUSTED),
+                now,
+            )
+        elif error_code == MONTHLY_LIMIT_REACHED:
+            rows = await self._store.fetch_all(
                 Statement(
-                    """UPDATE outbound_events SET outcome = ?, settled_at = ?, error_code = ?
-                    WHERE id = ? AND attempt_count = ? AND outcome = 'in_flight'""",
-                    (outcome, iso_utc(now), error_code, event_id, attempt_count),
-                    SEND_RESULT,
+                    "SELECT visit_id FROM outbound_events WHERE id = ?", (event_id,)
                 )
             )
-            == 1
-        )
+            if rows:
+                follow = _raise_statements(
+                    str(rows[0]["visit_id"]),
+                    AttentionReason(LINE_MONTHLY_LIMIT),
+                    Guard(stored, values),
+                    now,
+                )
+        if not follow:
+            return await self._store.execute(result) == 1
+        changes = await self._store.batch((result, *follow))
+        return changes[0] == 1
 
     async def abort_event_attempt(
         self,
@@ -1010,17 +1177,20 @@ class VisitRepository:
             clinic_code,
             clinic_session,
         )
+        stale = reasons_cleared_by(ClearedBy.SETUP_CHANGE)
+        placeholders = ",".join("?" for _ in stale)
         statements = (
             # First, while the row still holds the clinic the reasons are about.
             Statement(
-                """DELETE FROM visit_attention_reasons WHERE visit_id = ?
+                f"""DELETE FROM visit_attention_reasons
+                    WHERE visit_id = ? AND reason IN ({placeholders})
                     AND EXISTS (
                         SELECT 1 FROM visits WHERE id = ? AND state = 'draft'
                         AND NOT (hospital IS ? AND visit_date IS ?
                             AND department_code IS ? AND clinic_code IS ?
                             AND clinic_session IS ?)
                     )""",
-                (visit_id, visit_id, *clinic),
+                (visit_id, *stale, visit_id, *clinic),
             ),
             Statement(
                 """UPDATE visits SET hospital = ?, visit_date = ?, department_code = ?,

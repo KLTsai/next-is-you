@@ -118,6 +118,8 @@ const KNOWN_ACTIONS = new Set([
   "contact_captain",
   "sign_in_again",
   "check_input",
+  "acknowledge",
+  "tell_recipients",
 ]);
 
 test("every refusal text names a known action and is a string or a function of facts", () => {

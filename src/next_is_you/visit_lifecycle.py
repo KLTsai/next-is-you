@@ -17,7 +17,7 @@ from datetime import date, datetime, time, timedelta
 from enum import StrEnum
 
 from next_is_you.recipient_lifecycle import may_receive
-from next_is_you.refusal_catalog import EndReason
+from next_is_you.refusal_catalog import ClearedBy, EndReason, reasons_cleared_by
 from next_is_you.reminder_decision import LEFT_LIST, LEFT_LIST_NOT_CHECKED_IN
 from next_is_you.storage import TAIPEI, SqlStore, Statement, iso_utc
 
@@ -237,9 +237,7 @@ class VisitLifecycle:
             finalized += await self._finish(_FINALIZED_STOP, str(row["id"]), now)
         return finalized
 
-    def number_left_list(
-        self, visit_id: str, now: datetime
-    ) -> tuple[Statement, Statement]:
+    def number_left_list(self, visit_id: str, now: datetime) -> tuple[Statement, ...]:
         """The end step of a number that left the list (#169).
 
         Returned, not run: it commits in one batch with the final message.
@@ -358,7 +356,7 @@ class VisitLifecycle:
 
     async def _finish(self, ending: _Ending, visit_id: str, ended_at: datetime) -> int:
         """Run one visit's end step. Answers 1 if it ended the visit, else 0."""
-        end_changes, _ = await self._store.batch(
+        end_changes, *_ = await self._store.batch(
             self._end(ending, visit_id, ended_at, cancelled_at=ended_at)
         )
         return end_changes
@@ -369,14 +367,15 @@ class VisitLifecycle:
         visit_id: str,
         ended_at: datetime,
         cancelled_at: datetime,
-    ) -> tuple[Statement, Statement]:
+    ) -> tuple[Statement, ...]:
         """The end step: the only statements that end a visit, run as one batch.
 
         The first sets the state, the end reason, the ended clock and the 48-hour
         deletion time. The second cancels every reminder of the visit that is
         still `pending` or `unknown`, with the end reason as its cause and the time
         it was cancelled, so nothing reaches the family after the visit ended but
-        its final message, which this step leaves alone. A
+        its final message, which this step leaves alone. The attention reasons
+        an end clears go too, and move the version. A
         day-over visit is dated with its cutoff, which is earlier than that time.
         It cancels only once the visit is `ended`, so a stop still waiting for a
         send cancels nothing. What every end must also do belongs here.
@@ -401,4 +400,24 @@ class VisitLifecycle:
             )""",
             (visit_id, iso_utc(cancelled_at), visit_id, visit_id),
         )
-        return end, cancel
+        codes = reasons_cleared_by(ClearedBy.VISIT_END)
+        placeholders = ",".join("?" for _ in codes)
+        # Only the step that ended it: an ended visit's later reasons stay.
+        ended_here = f"""EXISTS (
+            SELECT 1 FROM visits WHERE id = ? AND state = '{ENDED}' AND ended_at = ?
+        )"""
+        this_end = (visit_id, iso_utc(ended_at))
+        moved = Statement(
+            f"""UPDATE visits SET version = version + 1
+            WHERE id = ? AND {ended_here} AND EXISTS (
+                SELECT 1 FROM visit_attention_reasons
+                WHERE visit_id = ? AND reason IN ({placeholders})
+            )""",
+            (visit_id, *this_end, visit_id, *codes),
+        )
+        clear = Statement(
+            f"""DELETE FROM visit_attention_reasons
+            WHERE visit_id = ? AND reason IN ({placeholders}) AND {ended_here}""",
+            (visit_id, *codes, *this_end),
+        )
+        return end, cancel, moved, clear

@@ -118,6 +118,11 @@ export function stopVisit(id, options = {}) {
   return request(`/api/organizer/visits/${encodeURIComponent(id)}/stop`, { ...options, method: "POST" });
 }
 
+// 知道了 on one informational attention reason; answers those that remain.
+export function acknowledgeAttentionReason(visitId, code, options = {}) {
+  return request(`/api/organizer/visits/${encodeURIComponent(visitId)}/attention-reasons/${encodeURIComponent(code)}/acknowledge`, { ...options, method: "POST" });
+}
+
 export function removeVisitRecipient(visitId, recipientId, options = {}) {
   return request(`/api/organizer/visits/${encodeURIComponent(visitId)}/recipients/${encodeURIComponent(recipientId)}`, {
     ...options,

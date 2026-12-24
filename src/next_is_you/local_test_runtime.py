@@ -185,6 +185,12 @@ class LocalTestLineTransport:
         elif mode == "crash_once":
             await self._storage.put("test_line_mode", "accepted")
             raise asyncio.CancelledError
+        elif mode == "monthly_limit":
+            return LinePushHttpResponse(
+                status_code=429,
+                body='{"message":"You have reached your monthly limit."}',
+                request_id="local-test-request",
+            )
         status = {
             "accepted": 200,
             "failed": 400,

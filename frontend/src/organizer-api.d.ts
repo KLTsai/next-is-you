@@ -71,8 +71,8 @@ export interface Recipient {
 
 export interface AttentionReason {
   code: string;
-  // What the reason's text names; only `doctor_moved` carries one.
-  detail: { room?: string; session?: string } | null;
+  // What the reason's text names, for a reason whose text names anything.
+  detail: { room?: string; session?: string; recipient?: string } | null;
 }
 
 export interface OrganizerVisit {
@@ -169,6 +169,7 @@ export interface PreLiveRead {
   schedule_department: SupportedDepartment;
   last: PreLiveReadRecord | null;
 }
+export function acknowledgeAttentionReason(visitId: string, code: string, options?: object): Promise<{ attention_reasons: AttentionReason[] }>;
 export function getSchedulerStatus(options?: object): Promise<{ pre_live_read?: PreLiveRead }>;
 export function startPreLiveRead(choice: PreLiveReadChoice | { page: "schedule" }, options?: object): Promise<PreLiveReadRecord>;
 export function finishPreLiveRead(since: string, figures: PreLiveReadFigures, options?: object): Promise<PreLiveReadRecord>;

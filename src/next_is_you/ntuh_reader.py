@@ -372,7 +372,8 @@ def parse_light_table(html: str) -> tuple[str, list[ListRow]]:
     for card in collector.cards:
         if any(field not in card for field in _REQUIRED_ROW_FIELDS):
             return "schema", []
-        if not all(card[field] for field in ("room", "doctor", "clinic_type")):
+        # A card's type may be blank; refusing it would lose the whole list (#465).
+        if not all(card[field] for field in ("room", "doctor")):
             return "schema", []
         rows.append(
             ListRow(

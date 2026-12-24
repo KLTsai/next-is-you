@@ -41,6 +41,7 @@ from next_is_you.ntuh_reader import (
     clinic_picker_name,
     clinic_room_label,
     parse_clinic_key,
+    parse_light_table,
     parse_request_token,
     parse_retry_after,
     schedule_url,
@@ -1497,3 +1498,21 @@ async def test_the_stored_type_picks_between_a_typed_and_a_blank_card(
     result = await reader(FakeSource(page)).observe(scope(clinic), taipei(15, 0))
     assert isinstance(result, QueueObservation)
     assert result.current_number == number
+
+
+def test_a_captured_list_with_a_blank_clinic_type_card_still_reads() -> None:
+    # A real list with one card's type blanked: the card is read with its empty
+    # type, and it does not make the whole list unreadable (#465).
+    captured = (CAPTURES / "list_med_am_2026-11-25_1015.html").read_text("utf-8")
+    typed = '<div class="clinic-type">普通門診</div>'
+    assert typed in captured
+    status, rows = parse_light_table(
+        captured.replace(typed, '<div class="clinic-type"></div>', 1)
+    )
+    assert status == "ok"
+    assert (rows[0].room, rows[0].doctor, rows[0].clinic_type) == (
+        "01 診",
+        "黃政文",
+        "",
+    )
+    assert len(rows) == len(parse_light_table(captured)[1])

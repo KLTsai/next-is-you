@@ -154,6 +154,7 @@ def encode_request(
     *,
     after_read: bool = False,
     fetched_since: datetime | None = None,
+    started_at: datetime | None = None,
 ) -> str:
     body: dict[str, Any] = {
         "operation": operation,
@@ -169,6 +170,8 @@ def encode_request(
         body["after_read"] = True
     if fetched_since is not None:
         body["fetched_since"] = fetched_since.isoformat()
+    if started_at is not None:
+        body["started_at"] = started_at.isoformat()
     return json.dumps(body, separators=(",", ":"))
 
 
@@ -204,6 +207,11 @@ def is_after_read(text: str) -> bool:
 def fetched_since(text: str) -> datetime | None:
     """The oldest fetch the caller accepts; an older read is no read to it."""
     return _datetime(json.loads(text).get("fetched_since"))
+
+
+def started_at(text: str) -> datetime | None:
+    """When the visit asking was last started (#484)."""
+    return _datetime(json.loads(text).get("started_at"))
 
 
 def encode_answer(

@@ -97,6 +97,22 @@ def events(database: LocalD1) -> dict[tuple[str, str], tuple[str, Any, Any]]:
     }
 
 
+def a_send_gate(
+    database: LocalD1, namespace: Any, storage: LocalDurableStorage | None = None
+) -> SystemSendGate:
+    """A local-test send gate over `database` and a `SCHEDULE_READER` binding."""
+    return SystemSendGate(
+        LocalContext(storage) if storage else LocalContext(),
+        {
+            "DB": database,
+            "NIY006_LOCAL_TEST_MODE": "1",
+            "NIY_ENVIRONMENT": "local-test",
+            "NTUH_READER_ENABLED": "1",
+            "SCHEDULE_READER": namespace,
+        },
+    )
+
+
 class Gate:
     """The send gate over a synthetic hospital whose schedule the test scripts."""
 
@@ -112,16 +128,7 @@ class Gate:
         # The reader object's side of the binding, the only way to the schedule.
         self.namespace = ScriptedReaderNamespace(self.schedule)
         self.storage = LocalDurableStorage()
-        self.gate = SystemSendGate(
-            LocalContext(self.storage),
-            {
-                "DB": self.database,
-                "NIY006_LOCAL_TEST_MODE": "1",
-                "NIY_ENVIRONMENT": "local-test",
-                "NTUH_READER_ENABLED": "1",
-                "SCHEDULE_READER": self.namespace,
-            },
-        )
+        self.gate = a_send_gate(self.database, self.namespace, self.storage)
 
     def _read(self, scope: ClinicScope, now: datetime) -> QueueObservation:
         self.progress_reads.append(scope)

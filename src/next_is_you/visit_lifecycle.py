@@ -187,7 +187,7 @@ class VisitLifecycle:
                 SET state = '{ACTIVE}', roster_frozen = 1,
                     started_at = COALESCE(started_at, ?), ended_at = NULL,
                     delete_after = NULL, draft_expires_at = NULL,
-                    visit_day_checked = 0
+                    visit_day_checked = 0, last_started_at = ?
                 WHERE id = ? AND state IN {sql_states(START_FROM)}
                 AND EXISTS (
                     SELECT 1 FROM visit_recipients AS vr
@@ -199,7 +199,7 @@ class VisitLifecycle:
                     JOIN recipients AS r ON r.id = vr.recipient_id
                     WHERE vr.visit_id = visits.id AND NOT ({may_receive("r")})
                 )""",
-                (iso_utc(now), visit_id),
+                (iso_utc(now), iso_utc(now), visit_id),
             )
         )
         return changes == 1

@@ -31,12 +31,12 @@ from running_visit_support import (
     VISIT_DAY,
     Gate,
     a_running_visit,
+    a_send_gate,
     answering,
     events,
     row,
 )
 from send_gate_support import (
-    LocalContext,
     a_paused_service,
     a_schedule_check,
 )
@@ -61,7 +61,6 @@ from next_is_you.reminder_decision import (
     ReminderMemory,
 )
 from next_is_you.scheduler import OutboxScheduler
-from next_is_you.send_gate import SystemSendGate
 from next_is_you.storage import iso_utc
 from next_is_you.visit_lifecycle import draft_expiry, visit_cutoff
 
@@ -255,6 +254,7 @@ NOT_CLINIC_PROGRESS = {
     "delete_after",
     "preflight_last_checked_date",
     "visit_day_checked",
+    "last_started_at",
     "version",
 }
 
@@ -514,16 +514,7 @@ async def test_the_send_gate_reads_no_clinic_schedule_for_a_running_visit() -> N
     await on_the_capture(database)
     harness = RecheckHarness(_eye_capture())
     in_the_gate = FakeSource()
-    gate = SystemSendGate(
-        LocalContext(),
-        {
-            "DB": database,
-            "NIY006_LOCAL_TEST_MODE": "1",
-            "NIY_ENVIRONMENT": "local-test",
-            "NTUH_READER_ENABLED": "1",
-            "SCHEDULE_READER": harness.namespace,
-        },
-    )
+    gate = a_send_gate(database, harness.namespace)
     gate.ntuh_fetcher = in_the_gate
 
     await gate.scheduled_tick(NOW.isoformat())

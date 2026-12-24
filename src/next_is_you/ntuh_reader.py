@@ -433,7 +433,7 @@ def _matches(row: ListRow, key: ClinicKey) -> bool:
 _SUBSTITUTE_MARKS = ("(代)", "（代）")
 
 
-def _is_substitute(row: ListRow | ScheduleRow) -> bool:
+def _is_substitute(row: ListRow | ScheduleRow | ClinicKey) -> bool:
     doctor = "".join(row.doctor.split())
     return any(mark in doctor for mark in _SUBSTITUTE_MARKS)
 
@@ -637,7 +637,9 @@ class NtuhProgressReader:
 
         The light table never says a clinic was cancelled or moved. As on the
         light table, a substitute card in the visit's room stands in for the
-        visit, unless the visit's own clinic is marked cancelled.
+        visit, unless the visit's own clinic is marked cancelled. A visit that
+        itself names a substitute card, picked from the live cards, is matched by
+        its room: the rows may name the booked doctor instead.
         """
         return await self._match_schedule(query, now, today_from_rows=True)
 
@@ -737,11 +739,15 @@ class NtuhProgressReader:
             if r.status in _SCHEDULE_CANCELLED_STATUSES
         ):
             return ClinicMatch(MatchKind.CANCELLED)
+
+        def in_room(r: ScheduleRow) -> bool:
+            return r.session == query.session and _room_norm(r.room) == _room_norm(
+                key.room
+            )
+
+        names_substitute = days_ahead == 0 and _is_substitute(key)
         if days_ahead == 0 and any(
-            r.session == query.session
-            and _room_norm(r.room) == _room_norm(key.room)
-            and _is_substitute(r)
-            for r in live
+            in_room(r) and (names_substitute or _is_substitute(r)) for r in live
         ):
             return ClinicMatch(
                 MatchKind.MATCHED, query.clinic_code, substitute_doctor=True
@@ -749,6 +755,9 @@ class NtuhProgressReader:
         if (query.visit_date, query.session) in schedule.unreadable:
             # The clinic may be on a card of that session that did not read.
             return ClinicMatch(MatchKind.UNAVAILABLE, reason="schema_drift")
+        if names_substitute and any(in_room(r) for r in day_rows):
+            # Nothing runs in the room: every card there is marked cancelled.
+            return ClinicMatch(MatchKind.CANCELLED)
         if not live:
             return ClinicMatch(MatchKind.UNAVAILABLE, reason="no_observation")
         # Moved is said only when certain: a card of the day that did not read

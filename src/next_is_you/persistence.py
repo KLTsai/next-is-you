@@ -136,6 +136,10 @@ class DuplicateVisit(Exception):
         self.visit_id = visit_id
 
 
+# The states of the visits the daily recheck covers.
+_RECHECKED_STATES = (visit_lifecycle.DRAFT, visit_lifecycle.ACTIVE)
+
+
 class VisitRepository:
     """Owns the stored visits, not the external send-serialization gate.
 
@@ -1130,12 +1134,13 @@ class VisitRepository:
         a day is published yet.
         """
         today_iso = today.isoformat()
+        rechecked = visit_lifecycle.sql_states(_RECHECKED_STATES)
         return await self._store.fetch_all(
             Statement(
                 f"""SELECT id, hospital, visit_date, department_code, clinic_code,
-                    clinic_session, doctor_code, room_code, state
+                    clinic_session, doctor_code, room_code, state, last_started_at
                 FROM visits
-                WHERE state IN ('{visit_lifecycle.DRAFT}', '{visit_lifecycle.ACTIVE}')
+                WHERE state IN {rechecked}
                     AND (((visit_date > ?
                             OR (visit_date = ? AND clinic_code IS NULL))
                         AND (preflight_last_checked_date IS NULL
@@ -1160,11 +1165,12 @@ class VisitRepository:
 
     async def mark_preflight_checked(self, visit_id: str, today: date) -> bool:
         """Record that the daily recheck checked this visit for today Taipei."""
+        rechecked = visit_lifecycle.sql_states(_RECHECKED_STATES)
         return (
             await self._store.execute(
                 Statement(
-                    """UPDATE visits SET preflight_last_checked_date = ?
-                    WHERE id = ? AND state IN ('draft', 'active')""",
+                    f"""UPDATE visits SET preflight_last_checked_date = ?
+                    WHERE id = ? AND state IN {rechecked}""",
                     (today.isoformat(), visit_id),
                     OUTSIDE_SEND_RECORD,
                 )

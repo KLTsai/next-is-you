@@ -17,17 +17,22 @@ from local_d1 import LocalD1
 from ntuh_reader_support import FakeSource
 from reader_alarm_support import CAPTURE_DAY, TAIPEI, capture_body, streamed
 from reader_recheck_support import RecheckHarness
-from running_visit_support import VISIT_DAY, Gate, a_running_visit, row
-from send_gate_support import LocalContext, a_paused_service
+from running_visit_support import (
+    VISIT_DAY,
+    Gate,
+    a_running_visit,
+    a_send_gate,
+    row,
+)
+from send_gate_support import a_paused_service
 from synthetic_hospital import FULL_SCHEDULE_ID
 
 from next_is_you import hospital_registry
 from next_is_you.attention_reasons import AttentionReason
-from next_is_you.domain import ClinicMatch, MatchQuery
+from next_is_you.domain import ClinicMatch, ClinicSession, MatchQuery
 from next_is_you.ntuh_reader import FetchedPage
 from next_is_you.persistence import VisitRepository
 from next_is_you.scheduler import OutboxScheduler
-from next_is_you.send_gate import SystemSendGate
 
 CANCELLED = AttentionReason("clinic_cancelled")
 # Two clinics the capture lists on its own day: one marked 停診, one that runs.
@@ -363,19 +368,165 @@ async def test_the_send_gate_reads_no_clinic_schedule_for_the_visit_day_check() 
     harness = RecheckHarness(schedule_page())
     harness.clock.now = on_the_day(7)
     in_the_gate = FakeSource()
-    gate = SystemSendGate(
-        LocalContext(),
-        {
-            "DB": database,
-            "NIY006_LOCAL_TEST_MODE": "1",
-            "NIY_ENVIRONMENT": "local-test",
-            "NTUH_READER_ENABLED": "1",
-            "SCHEDULE_READER": harness.namespace,
-        },
-    )
+    gate = a_send_gate(database, harness.namespace)
     gate.ntuh_fetcher = in_the_gate
 
     await gate.scheduled_tick(on_the_day(7).isoformat())
 
     assert harness.namespace.names
     assert [r.url for r in in_the_gate.requests if "Schedule" in r.url] == []
+
+
+# The clinic as the visit day's live cards name it when a substitute holds it
+# (synthetic), for the rooms of `RUNS` and `MARKED_CANCELLED`.
+RUNS_AS_SUBSTITUTE = ("morning", "12/總醫師(代)/角膜")
+CANCELLED_AS_SUBSTITUTE = ("afternoon", "03/總醫師(代)/青光眼")
+
+
+@pytest.mark.asyncio
+async def test_a_visit_naming_a_substitute_card_stays_running_while_the_room_runs() -> (
+    None
+):
+    database = LocalD1()
+    repository = await a_visit_today(database, RUNS_AS_SUBSTITUTE)
+
+    await ticks_from(repository, RecheckHarness(schedule_page()), on_the_day(7))
+
+    assert row(database)["state"] == "active"
+    assert row(database)["visit_day_checked"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "clinic, body, check_at",
+    (
+        (RUNS_AS_SUBSTITUTE, TYPHOON, on_the_day(7)),
+        (CANCELLED_AS_SUBSTITUTE, None, on_the_day(11, 30)),
+    ),
+    ids=("typhoon", "marked cancelled"),
+)
+async def test_a_cancelled_room_returns_a_visit_naming_a_substitute_card(
+    clinic: tuple[str, str], body: bytes | None, check_at: datetime
+) -> None:
+    database = LocalD1()
+    repository = await a_visit_today(database, clinic)
+
+    await ticks_from(repository, RecheckHarness(schedule_page(body)), check_at)
+
+    assert row(database)["state"] == "draft"
+    assert await repository.attention_reasons() == {"v1": (CANCELLED,)}
+
+
+async def a_second_visit_started(
+    database: LocalD1, repository: VisitRepository, at: datetime
+) -> None:
+    await repository.create_draft(
+        visit_id="v2",
+        hospital="ntuh-main",
+        visit_day=CAPTURE_DAY,
+        department_code="OPH",
+        clinic_code=RUNS[1],
+        clinic_session=RUNS[0],
+        patient_number=86,
+        now=at,
+    )
+    assert await repository.add_recipient("v2", "r1", at)
+    assert await repository.lifecycle.start("v2", at)
+
+
+async def reads_asked(
+    repository: VisitRepository,
+    harness: RecheckHarness,
+    at: datetime,
+    until: datetime,
+) -> list[str]:
+    """Tick every minute, and name the minutes that asked for the page."""
+    asked: list[str] = []
+    while at <= until:
+        before = harness.page_requests()
+        await tick(repository, harness, at)
+        asked += [f"{at:%H:%M}"] * (harness.page_requests() - before)
+        at += timedelta(minutes=1)
+    return asked
+
+
+@pytest.mark.asyncio
+async def test_a_visit_started_after_failed_reads_is_checked_once() -> None:
+    database = LocalD1()
+    repository = await a_visit_today(database, RUNS)
+    harness = RecheckHarness(FakeSource(schedule=FetchedPage(500, "")))
+    await reads_asked(repository, harness, on_the_day(7), on_the_day(8, 44))
+    await a_second_visit_started(database, repository, on_the_day(8, 45))
+
+    asked = await reads_asked(repository, harness, on_the_day(8, 45), on_the_day(10))
+
+    assert asked == ["08:45"]
+
+
+@pytest.mark.asyncio
+async def test_a_visit_started_after_failed_reads_is_answered_by_its_read() -> None:
+    database = LocalD1()
+    repository = await a_visit_today(database, RUNS)
+    harness = RecheckHarness(FakeSource(schedule=FetchedPage(500, "")))
+    await reads_asked(repository, harness, on_the_day(7), on_the_day(8, 44))
+    await a_second_visit_started(database, repository, on_the_day(8, 45))
+    harness.use(schedule_page(TYPHOON))
+
+    await ticks_from(repository, harness, on_the_day(8, 45))
+
+    assert row(database, "v2")["state"] == "draft"
+
+
+# The visit's own card does not read, so a complete read cannot say (synthetic).
+UNREADABLE = todays_card_edited('<div class="doc-name">朱筱桑</div>')
+
+
+@pytest.mark.asyncio
+async def test_a_read_that_cannot_answer_is_retried_until_the_published_start() -> None:
+    database = LocalD1()
+    repository = await a_visit_today(database, RUNS)
+    started = row(database)
+    harness = RecheckHarness(schedule_page(UNREADABLE))
+
+    asked = await reads_asked(repository, harness, on_the_day(6, 30), on_the_day(11))
+
+    assert asked == ["07:00", "07:30", "08:30"]
+    assert row(database) == started
+
+
+@pytest.mark.asyncio
+async def test_a_retry_answers_after_a_read_that_could_not() -> None:
+    database = LocalD1()
+    repository = await a_visit_today(database, RUNS)
+    harness = RecheckHarness(schedule_page(UNREADABLE))
+    await reads_asked(repository, harness, on_the_day(7), on_the_day(7, 10))
+    harness.use(schedule_page(TYPHOON))
+
+    await ticks_from(repository, harness, on_the_day(7, 30))
+
+    assert row(database)["state"] == "draft"
+
+
+@pytest.mark.asyncio
+async def test_another_callers_read_that_cannot_answer_is_not_repeated_at_once() -> (
+    None
+):
+    database = LocalD1()
+    repository = await a_visit_today(database, RUNS)
+    harness = RecheckHarness(schedule_page(UNREADABLE))
+    # A later day's daily recheck reads the page at 07:00.
+    harness.clock.now = on_the_day(7)
+    await harness.tick(
+        MatchQuery(
+            hospital="ntuh-main",
+            department_code="OPH",
+            visit_date=CAPTURE_DAY + timedelta(days=2),
+            session=ClinicSession.MORNING,
+            clinic_code=RUNS[1],
+        )
+    )
+    await harness.fire_alarms()
+
+    asked = await reads_asked(repository, harness, on_the_day(7, 2), on_the_day(11))
+
+    assert asked == ["07:31", "08:01"]

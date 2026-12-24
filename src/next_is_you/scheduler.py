@@ -298,7 +298,13 @@ class OutboxScheduler:
                         query, now, ReadEntry.DAILY_RECHECK
                     )
                 else:
-                    match = await self._schedule.match_today(query, now, check_from)
+                    started = visit["last_started_at"]
+                    match = await self._schedule.match_today(
+                        query,
+                        now,
+                        check_from,
+                        None if started is None else datetime.fromisoformat(started),
+                    )
             except Exception:
                 # A transport exception leaves the visit untouched and
                 # unmarked; a later tick asks again.

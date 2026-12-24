@@ -235,10 +235,11 @@ def parse_clinic_key(clinic_code: str) -> ClinicKey | None:
     """Read `room/doctor/clinic type`, for example `11/Hsiao-Sang Chu/Dr. Appt.`.
 
     The clinic type is everything after the second slash: 內科 publishes
-    `風濕病/關節炎`.
+    `風濕病/關節炎`. It may be empty, as on a card with a blank type; room and
+    doctor may not.
     """
     parts = [part.strip() for part in clinic_code.split("/", 2)]
-    if len(parts) != 3 or not all(parts):
+    if len(parts) != 3 or not all(parts[:2]):
         return None
     return ClinicKey(*parts)
 

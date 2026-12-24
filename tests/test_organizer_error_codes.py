@@ -370,7 +370,9 @@ UNREADABLE = {**DRAFT, "clinic_code": "03/合成醫師甲"}
     [("POST", "/api/organizer/visits"), ("PATCH", UNKNOWN_VISIT)],
     ids=["save", "update"],
 )
-@pytest.mark.parametrize("clinic_code", ["MED-A", "03/合成醫師甲", "03//角膜"])
+@pytest.mark.parametrize(
+    "clinic_code", ["MED-A", "03/合成醫師甲", "03//角膜", "/合成醫師甲/角膜"]
+)
 def test_an_unreadable_clinic_code_is_refused_and_nothing_is_stored(
     method: str, path: str, clinic_code: str
 ) -> None:
@@ -418,6 +420,28 @@ def one_database():
         visit_repository=VisitRepository(store),
         send_gate=make_gate(database),
     )
+
+
+def test_a_clinic_code_with_a_blank_type_is_saved_as_typed() -> None:
+    app = one_database()
+
+    async def call():
+        async with client(app) as browser:
+            set_session(browser, ORGANIZER, "organizer")
+            saved = await browser.post(
+                "/api/organizer/visits",
+                json={**TO_BE_CHOSEN, "clinic_code": "03/合成醫師甲/"},
+                headers=csrf(browser),
+            )
+            listed = await browser.get("/api/organizer/visits")
+            return saved, listed
+
+    saved, listed = asyncio.run(call())
+
+    assert saved.status_code == 201
+    [visit] = listed.json()["visits"]
+    assert visit["clinic_code"] == "03/合成醫師甲/"
+    assert visit["clinic_picker_name"] == "03 · 合成醫師甲"
 
 
 def test_a_clinic_to_be_chosen_is_saved_updated_and_listed_as_null() -> None:

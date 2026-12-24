@@ -21,9 +21,9 @@ from next_is_you.hospital_registry import clinic_name, is_after_published_start
 from next_is_you.line_messaging import LinePushResult
 from next_is_you.paused_service import PausedService, ReadEntry
 from next_is_you.schedule_check import ScheduleCheck
-from next_is_you.persistence import VisitRepository
+from next_is_you.persistence import VisitRepository, still_the_draft_of
 from next_is_you.read_verdict import judged_read
-from next_is_you.refusal_catalog import CLINIC_TO_BE_CHOSEN
+from next_is_you.refusal_catalog import CLINIC_TO_BE_CHOSEN, ReasonClass
 from next_is_you.reminder_decision import decide_reminders
 from next_is_you.storage import TAIPEI
 from next_is_you.visit_lifecycle import visit_cutoff
@@ -282,11 +282,13 @@ class OutboxScheduler:
             reason = confirmed_mismatch(match)
             if reason is not None:
                 await self._visits.raise_attention_reason(
-                    draft_id, reason, clinic=query, now=now
+                    draft_id, reason, guard=still_the_draft_of(draft_id, query), now=now
                 )
                 mismatched += 1
             elif match.kind is MatchKind.MATCHED:
-                await self._visits.clear_confirmed_mismatch(draft_id)
+                await self._visits.clear_attention_reasons(
+                    draft_id, (ReasonClass.CONFIRMED_MISMATCH,)
+                )
             await self._visits.mark_preflight_checked(draft_id, today)
             rechecked += 1
         return rechecked, mismatched
@@ -325,7 +327,7 @@ class OutboxScheduler:
             await self._visits.raise_attention_reason(
                 draft_id,
                 AttentionReason(CLINIC_TO_BE_CHOSEN),
-                clinic=clinic,
+                guard=still_the_draft_of(draft_id, clinic),
                 now=now,
             )
         await self._visits.mark_preflight_checked(draft_id, today)

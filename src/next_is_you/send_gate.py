@@ -72,6 +72,7 @@ from next_is_you.paused_service import (
     SendInterruptionReason,
 )
 from next_is_you.refusal_catalog import (
+    ReasonClass,
     RefusalCode,
     SourceReadReason,
     SourceReadStatus,
@@ -719,7 +720,9 @@ class SystemSendGate(_DurableObjectBase):
             except DuplicateVisit as duplicate:
                 return _duplicate(duplicate)
             clinic_code = match.clinic_code
-        await repository.clear_confirmed_mismatch(visit_id)
+        await repository.clear_attention_reasons(
+            visit_id, (ReasonClass.CONFIRMED_MISMATCH,)
+        )
         return {
             "clinic_code": clinic_code,
             "substitute_doctor": match.substitute_doctor,

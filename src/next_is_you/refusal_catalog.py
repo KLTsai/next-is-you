@@ -13,6 +13,7 @@ frontend keeps one text map keyed by the same codes, and `tests/test_refusal_cat
 when the two drift apart.
 """
 
+from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
 
@@ -158,13 +159,59 @@ CONFIRMED_MISMATCHES: frozenset[str] = frozenset(m.value for m in ConfirmedMisma
 # (#150). Picking the clinic clears it.
 CLINIC_TO_BE_CHOSEN = "clinic_to_be_chosen"
 
-# The attention reasons a visit can carry, in the order they are shown (#130).
-# The one place that order lives.
-ATTENTION_REASON_PRIORITY: tuple[str, ...] = (
-    ConfirmedMismatch.NOT_SCHEDULED,
-    ConfirmedMismatch.CANCELLED,
-    ConfirmedMismatch.MOVED,
-    CLINIC_TO_BE_CHOSEN,
+
+class ReasonClass(StrEnum):
+    """The class of an attention reason (#144)."""
+
+    CONFIRMED_MISMATCH = "confirmed_mismatch"
+    DRAFT_ONLY = "draft_only"
+
+
+# A visit holds at most one reason of these classes: a new one replaces it.
+EXCLUSIVE_CLASSES: frozenset[ReasonClass] = frozenset((ReasonClass.CONFIRMED_MISMATCH,))
+
+
+class ClearedBy(StrEnum):
+    """What removes an attention reason from a visit, besides its deletion."""
+
+    SETUP_CHANGE = "setup_change"
+    RECHECK_MATCH = "recheck_match"
+
+
+@dataclass(frozen=True, slots=True)
+class AttentionRule:
+    reason_class: ReasonClass
+    cleared_by: frozenset[ClearedBy]
+    # Whether the organizer's 知道了 may clear it.
+    acknowledgeable: bool = False
+
+
+_MISMATCH = AttentionRule(
+    ReasonClass.CONFIRMED_MISMATCH,
+    frozenset((ClearedBy.SETUP_CHANGE, ClearedBy.RECHECK_MATCH)),
 )
 
-ATTENTION_REASONS: frozenset[str] = frozenset(ATTENTION_REASON_PRIORITY)
+# The attention reasons a visit can carry, in the order they are shown (#130).
+# The one place that order and each reason's rule live.
+ATTENTION_RULES: MappingProxyType[str, AttentionRule] = MappingProxyType(
+    {
+        ConfirmedMismatch.NOT_SCHEDULED: _MISMATCH,
+        ConfirmedMismatch.CANCELLED: _MISMATCH,
+        ConfirmedMismatch.MOVED: _MISMATCH,
+        CLINIC_TO_BE_CHOSEN: AttentionRule(
+            ReasonClass.DRAFT_ONLY, frozenset((ClearedBy.SETUP_CHANGE,))
+        ),
+    }
+)
+ATTENTION_REASON_PRIORITY: tuple[str, ...] = tuple(ATTENTION_RULES)
+ATTENTION_REASONS: frozenset[str] = frozenset(ATTENTION_RULES)
+
+
+def reasons_of(*classes: ReasonClass) -> tuple[str, ...]:
+    return tuple(
+        sorted(c for c, r in ATTENTION_RULES.items() if r.reason_class in classes)
+    )
+
+
+def reasons_cleared_by(event: ClearedBy) -> tuple[str, ...]:
+    return tuple(sorted(c for c, r in ATTENTION_RULES.items() if event in r.cleared_by))

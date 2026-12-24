@@ -5,8 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Any, Mapping, Sequence
+from typing import Any, Collection, Mapping, Sequence
 
 from next_is_you import visit_lifecycle
 from next_is_you.attention_reasons import AttentionReason
@@ -15,7 +16,10 @@ from next_is_you.recipient_lifecycle import RecipientLifecycle, may_receive
 from next_is_you.refusal_catalog import (
     ATTENTION_REASON_PRIORITY,
     ATTENTION_REASONS,
-    CONFIRMED_MISMATCHES,
+    ATTENTION_RULES,
+    EXCLUSIVE_CLASSES,
+    ReasonClass,
+    reasons_of,
     SOURCE_READ_REASONS,
     SOURCE_READ_STATUSES,
 )
@@ -103,6 +107,20 @@ OUTSIDE_SEND_RECORD = "outside_send_record"
 SEND_RESULT = "send_result"
 
 
+def _bump_version_if_carrying(visit_id: str, codes: Sequence[str]) -> Statement:
+    """Move the version of a visit that is about to lose one of `codes` (#151)."""
+    placeholders = ",".join("?" for _ in codes)
+    return Statement(
+        f"""UPDATE visits SET version = version + 1
+        WHERE id = ? AND EXISTS (
+            SELECT 1 FROM visit_attention_reasons
+            WHERE visit_id = ? AND reason IN ({placeholders})
+        )""",
+        (visit_id, visit_id, *codes),
+        OUTSIDE_SEND_RECORD,
+    )
+
+
 def _delete_attention_reasons(visit_id: str, codes: Sequence[str]) -> Statement:
     placeholders = ",".join("?" for _ in codes)
     return Statement(
@@ -113,23 +131,34 @@ def _delete_attention_reasons(visit_id: str, codes: Sequence[str]) -> Statement:
     )
 
 
-_STILL_THE_DRAFT_OF = """EXISTS (
-    SELECT 1 FROM visits WHERE id = ? AND state = 'draft'
-    AND hospital IS ? AND visit_date IS ? AND department_code IS ?
-    AND clinic_code IS ? AND clinic_session IS ?
-)"""
+@dataclass(frozen=True, slots=True)
+class Guard:
+    """What must still be true for an attention reason to be written.
+
+    `sql` is a condition on the database, so the check and the write are one
+    statement.
+    """
+
+    sql: str
+    values: tuple[str | None, ...]
 
 
-def _still_the_draft_of(
-    visit_id: str, clinic: MatchQuery | ClinicSlot
-) -> tuple[str | None, ...]:
-    return (
-        visit_id,
-        clinic.hospital,
-        clinic.visit_date.isoformat(),
-        clinic.department_code,
-        clinic.clinic_code if isinstance(clinic, MatchQuery) else None,
-        clinic.session.value,
+def still_the_draft_of(visit_id: str, clinic: MatchQuery | ClinicSlot) -> Guard:
+    """The visit is still a draft for `clinic`, what the answer was about."""
+    return Guard(
+        """EXISTS (
+            SELECT 1 FROM visits WHERE id = ? AND state = 'draft'
+            AND hospital IS ? AND visit_date IS ? AND department_code IS ?
+            AND clinic_code IS ? AND clinic_session IS ?
+        )""",
+        (
+            visit_id,
+            clinic.hospital,
+            clinic.visit_date.isoformat(),
+            clinic.department_code,
+            clinic.clinic_code if isinstance(clinic, MatchQuery) else None,
+            clinic.session.value,
+        ),
     )
 
 
@@ -227,16 +256,15 @@ class VisitRepository:
         visit_id: str,
         reason: AttentionReason,
         *,
-        clinic: MatchQuery | ClinicSlot,
+        guard: Guard,
         now: datetime,
     ) -> None:
-        """Mark the visit with one reason found about `clinic`.
+        """Mark the visit with one reason, while `guard` holds.
 
-        Nothing is written unless the visit is still a draft for that clinic,
-        so an answer about a clinic the organizer has since changed is dropped.
-        A confirmed mismatch replaces any other the visit carries, so it holds at
-        most one; reasons of other classes stay. The same code with the same
-        detail keeps its row and when it was found.
+        So an answer about a clinic the organizer has since changed is dropped.
+        A reason of an exclusive class replaces any other of its class; reasons
+        of other classes stay. The same code with the same detail keeps its row
+        and when it was found.
         """
         if reason.code not in ATTENTION_REASONS:
             raise ValueError("invalid attention reason")
@@ -245,52 +273,50 @@ class VisitRepository:
             if reason.detail is None
             else json.dumps(dict(reason.detail), sort_keys=True, separators=(",", ":"))
         )
-        still = _still_the_draft_of(visit_id, clinic)
         changed = Statement(
             f"""UPDATE visits SET version = version + 1
-            WHERE id = ? AND {_STILL_THE_DRAFT_OF} AND NOT EXISTS (
+            WHERE id = ? AND {guard.sql} AND NOT EXISTS (
                 SELECT 1 FROM visit_attention_reasons
                 WHERE visit_id = ? AND reason = ? AND detail IS ?
             )""",
-            (visit_id, *still, visit_id, reason.code, detail),
+            (visit_id, *guard.values, visit_id, reason.code, detail),
             OUTSIDE_SEND_RECORD,
         )
         upsert = Statement(
             f"""INSERT INTO visit_attention_reasons (visit_id, reason, detail, found_at)
-            SELECT ?, ?, ?, ? WHERE {_STILL_THE_DRAFT_OF}
+            SELECT ?, ?, ?, ? WHERE {guard.sql}
             ON CONFLICT (visit_id, reason) DO UPDATE SET
                 detail = excluded.detail, found_at = excluded.found_at
             WHERE visit_attention_reasons.detail IS NOT excluded.detail""",
-            (visit_id, reason.code, detail, iso_utc(now), *still),
+            (visit_id, reason.code, detail, iso_utc(now), *guard.values),
             OUTSIDE_SEND_RECORD,
         )
         # The version moves first, while the reason it compares with is still stored.
-        if reason.code not in CONFIRMED_MISMATCHES:
+        reason_class = ATTENTION_RULES[reason.code].reason_class
+        others = (
+            tuple(c for c in reasons_of(reason_class) if c != reason.code)
+            if reason_class in EXCLUSIVE_CLASSES
+            else ()
+        )
+        if not others:
             await self._store.batch((changed, upsert))
             return
-        others = sorted(CONFIRMED_MISMATCHES - {reason.code})
         delete_others = _delete_attention_reasons(visit_id, others)
         guarded_delete = Statement(
-            f"{delete_others.sql} AND {_STILL_THE_DRAFT_OF}",
-            (*delete_others.values, *still),
+            f"{delete_others.sql} AND {guard.sql}",
+            (*delete_others.values, *guard.values),
             OUTSIDE_SEND_RECORD,
         )
         await self._store.batch((changed, guarded_delete, upsert))
 
-    async def clear_confirmed_mismatch(self, visit_id: str) -> None:
-        codes = sorted(CONFIRMED_MISMATCHES)
-        placeholders = ",".join("?" for _ in codes)
+    async def clear_attention_reasons(
+        self, visit_id: str, classes: Collection[ReasonClass]
+    ) -> None:
+        """Remove the visit's reasons of `classes`."""
+        codes = reasons_of(*classes)
         await self._store.batch(
             (
-                Statement(
-                    f"""UPDATE visits SET version = version + 1
-                    WHERE id = ? AND EXISTS (
-                        SELECT 1 FROM visit_attention_reasons
-                        WHERE visit_id = ? AND reason IN ({placeholders})
-                    )""",
-                    (visit_id, visit_id, *codes),
-                    OUTSIDE_SEND_RECORD,
-                ),
+                _bump_version_if_carrying(visit_id, codes),
                 _delete_attention_reasons(visit_id, codes),
             )
         )

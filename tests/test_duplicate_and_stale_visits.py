@@ -15,6 +15,7 @@ from httpx import ASGITransport, AsyncClient
 
 from browser_journey_support import Journey
 from next_is_you import hospital_registry
+from next_is_you.refusal_catalog import ReasonClass
 from next_is_you.attention_reasons import AttentionReason
 from next_is_you.auth import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME, issue_session
 from next_is_you.domain import (
@@ -23,7 +24,7 @@ from next_is_you.domain import (
     MatchKind,
     MatchQuery,
 )
-from next_is_you.persistence import VisitRepository
+from next_is_you.persistence import VisitRepository, still_the_draft_of
 from local_acceptance_support import SECRET
 from start_refusal_cases import NOW, TODAY, TOMORROW, full_schedule_registration
 from synthetic_hospital import FULL_SCHEDULE_ID
@@ -121,7 +122,7 @@ class Organizer:
         await self.visits.raise_attention_reason(
             visit_id,
             AttentionReason("doctor_moved", {"room": room, "session": "morning"}),
-            clinic=await self.clinic_of(visit_id),
+            guard=still_the_draft_of(visit_id, await self.clinic_of(visit_id)),
             now=NOW,
         )
 
@@ -272,14 +273,18 @@ async def test_the_version_moves_only_when_the_reasons_do(monkeypatch):
     async def version() -> int:
         return (await organizer.listed())["v1"]["version"]
 
-    await organizer.visits.clear_confirmed_mismatch("v1")
+    await organizer.visits.clear_attention_reasons(
+        "v1", (ReasonClass.CONFIRMED_MISMATCH,)
+    )
     assert await version() == 1
     await organizer.mismatch("v1")
     await organizer.mismatch("v1")
     assert await version() == 2
     await organizer.mismatch("v1", room="10")
     assert await version() == 3
-    await organizer.visits.clear_confirmed_mismatch("v1")
+    await organizer.visits.clear_attention_reasons(
+        "v1", (ReasonClass.CONFIRMED_MISMATCH,)
+    )
     assert await version() == 4
 
 

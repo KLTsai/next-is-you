@@ -18,7 +18,7 @@ from browser_journey_support import Journey, run_in_browser
 from next_is_you import hospital_registry
 from next_is_you.attention_reasons import AttentionReason
 from next_is_you.domain import ClinicSession, MatchQuery
-from next_is_you.persistence import VisitRepository
+from next_is_you.persistence import VisitRepository, still_the_draft_of
 from start_refusal_cases import (
     CLINIC_CODE,
     DRAFT_ID,
@@ -96,12 +96,15 @@ def test_an_out_of_date_draft_shows_why_and_is_not_overwritten(
         raising = VisitRepository(journey.database).raise_attention_reason(
             DRAFT_ID,
             AttentionReason("clinic_cancelled"),
-            clinic=MatchQuery(
-                hospital=FULL_SCHEDULE_ID,
-                department_code="OPH",
-                visit_date=VISIT_DAY,
-                session=ClinicSession.AFTERNOON,
-                clinic_code=CLINIC_CODE,
+            guard=still_the_draft_of(
+                DRAFT_ID,
+                MatchQuery(
+                    hospital=FULL_SCHEDULE_ID,
+                    department_code="OPH",
+                    visit_date=VISIT_DAY,
+                    session=ClinicSession.AFTERNOON,
+                    clinic_code=CLINIC_CODE,
+                ),
             ),
             now=journey.now,
         )

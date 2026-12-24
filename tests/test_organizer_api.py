@@ -13,7 +13,7 @@ from next_is_you.attention_reasons import AttentionReason
 from next_is_you.domain import ClinicSession, MatchQuery
 from next_is_you.auth import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME, issue_session
 from next_is_you.identity import IdentityRepository
-from next_is_you.persistence import VisitRepository
+from next_is_you.persistence import VisitRepository, still_the_draft_of
 from next_is_you.progress_links import progress_link
 from worker import create_app
 
@@ -781,12 +781,15 @@ def test_the_visit_list_carries_a_draft_s_reasons_until_its_setup_changes():
             await http.gate.visits.raise_attention_reason(
                 visit_id,
                 AttentionReason("doctor_moved", moved),
-                clinic=MatchQuery(
-                    hospital="ntuh-main",
-                    department_code="OPH",
-                    visit_date=date(2026, 9, 29),
-                    session=ClinicSession.MORNING,
-                    clinic_code="11/合成醫師甲/角膜",
+                guard=still_the_draft_of(
+                    visit_id,
+                    MatchQuery(
+                        hospital="ntuh-main",
+                        department_code="OPH",
+                        visit_date=date(2026, 9, 29),
+                        session=ClinicSession.MORNING,
+                        clinic_code="11/合成醫師甲/角膜",
+                    ),
                 ),
                 now=datetime(2026, 9, 28, 10, 0, tzinfo=timezone.utc),
             )

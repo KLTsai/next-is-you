@@ -12,6 +12,7 @@ from datetime import timedelta
 
 import pytest
 
+from next_is_you.persistence import still_the_draft_of
 from next_is_you.attention_reasons import AttentionReason
 from next_is_you.domain import ClinicSession, MatchQuery
 from ntuh_reads import ScheduleRead, schedule
@@ -207,7 +208,7 @@ async def test_only_a_matched_start_clears_a_confirmed_mismatch(
         clinic_code=code,
     )
     await repository.raise_attention_reason(
-        "v", CANCELLED, clinic=saved, now=preflight_now()
+        "v", CANCELLED, guard=still_the_draft_of("v", saved), now=preflight_now()
     )
     assert await gate.withdraw_recipient("r1", preflight_now().isoformat())
 

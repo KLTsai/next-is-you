@@ -18,9 +18,11 @@ from next_is_you.attention_reason_writes import (
     delete_attention_reasons,
     may_not_have_delivered,
     raise_statements,
+    still_the_draft_of,
     visit_exists,
 )
 from next_is_you.attention_reasons import AttentionReason
+from next_is_you.domain import MatchQuery
 from next_is_you.recipient_lifecycle import RecipientLifecycle, may_receive
 from next_is_you.refusal_catalog import (
     ATTENTION_REASON_PRIORITY,
@@ -227,6 +229,32 @@ class VisitRepository:
         and when it was found.
         """
         await self._store.batch(raise_statements(visit_id, reason, guard, now))
+
+    async def return_to_draft(
+        self,
+        visit_id: str,
+        clinic: MatchQuery,
+        reason: AttentionReason,
+        now: datetime,
+    ) -> None:
+        """Return a running visit for `clinic` to draft, marked with `reason`.
+
+        The state, the cancelled reminders and the reason are one batch, so a
+        crash cannot leave one without the others.
+        """
+        transition = self.lifecycle.return_to_draft(
+            visit_id, clinic.visit_date, reason.code, now
+        )
+        if not transition:
+            return
+        await self._store.batch(
+            (
+                *transition,
+                *raise_statements(
+                    visit_id, reason, still_the_draft_of(visit_id, clinic), now
+                ),
+            )
+        )
 
     async def clear_attention_reasons(
         self, visit_id: str, classes: Collection[ReasonClass]
@@ -1090,41 +1118,39 @@ class VisitRepository:
         if rows:
             raise DuplicateVisit(str(rows[0]["id"]))
 
-    async def drafts_due_for_preflight_sweep(
-        self, today: date
-    ) -> list[Mapping[str, Any]]:
-        """Drafts the daily recheck has not swept today.
+    async def visits_due_for_recheck(self, today: date) -> list[Mapping[str, Any]]:
+        """Drafts and running visits the daily recheck has not checked today.
 
-        Those dated after today, and one whose clinic is to be chosen on its
+        Those dated after today, and a draft whose clinic is to be chosen on its
         visit day too (#150): that day's list of cards is what it can be picked
         from.
 
         No day count bounds the query: each hospital's reader answers whether
         a day is published yet.
         """
-        after = today.isoformat()
         today_iso = today.isoformat()
         return await self._store.fetch_all(
             Statement(
-                """SELECT id, hospital, visit_date, department_code, clinic_code,
-                    clinic_session, doctor_code, room_code
+                f"""SELECT id, hospital, visit_date, department_code, clinic_code,
+                    clinic_session, doctor_code, room_code, state
                 FROM visits
-                WHERE state = 'draft'
-                    AND (visit_date > ? OR (visit_date = ? AND clinic_code IS NULL))
+                WHERE state IN ('{visit_lifecycle.DRAFT}', '{visit_lifecycle.ACTIVE}')
+                    AND (visit_date > ?
+                        OR (visit_date = ? AND clinic_code IS NULL))
                     AND (preflight_last_checked_date IS NULL
                          OR preflight_last_checked_date != ?)
                 ORDER BY hospital, department_code, visit_date, id""",
-                (after, today_iso, today_iso),
+                (today_iso, today_iso, today_iso),
             )
         )
 
     async def mark_preflight_checked(self, visit_id: str, today: date) -> bool:
-        """Record that the sweep ran against this draft for today Taipei."""
+        """Record that the daily recheck checked this visit for today Taipei."""
         return (
             await self._store.execute(
                 Statement(
                     """UPDATE visits SET preflight_last_checked_date = ?
-                    WHERE id = ? AND state = 'draft'""",
+                    WHERE id = ? AND state IN ('draft', 'active')""",
                     (today.isoformat(), visit_id),
                     OUTSIDE_SEND_RECORD,
                 )

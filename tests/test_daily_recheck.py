@@ -204,8 +204,8 @@ async def test_sweep_keeps_a_draft_whose_doctor_is_still_scheduled() -> None:
     )
     scheduler = _scheduler(repository, reader)
     plan = await scheduler.prepare_tick(now)
-    assert plan.drafts_rechecked == 1
-    assert plan.drafts_confirmed_mismatch == 0
+    assert plan.rechecked == 1
+    assert plan.confirmed_mismatches == 0
     assert await _state(database, "v-ok") == "draft"
     status, reason = await _source_read(database, "v-ok")
     assert (status, reason) == ("unavailable", "no_observation")
@@ -234,7 +234,7 @@ async def test_sweep_still_reads_the_schedule_under_a_reading_stop() -> None:
         }
     )
     plan = await _scheduler(repository, reader, paused).prepare_tick(now)
-    assert plan.drafts_rechecked == 1
+    assert plan.rechecked == 1
     assert await _preflight_date(database, "v-ok") == "2026-11-09"
 
 
@@ -256,8 +256,8 @@ async def test_sweep_flags_a_draft_whose_doctor_is_no_longer_scheduled() -> None
     )
     scheduler = _scheduler(repository, reader)
     plan = await scheduler.prepare_tick(now)
-    assert plan.drafts_rechecked == 1
-    assert plan.drafts_confirmed_mismatch == 1
+    assert plan.rechecked == 1
+    assert plan.confirmed_mismatches == 1
     assert await repository.attention_reasons() == {
         "v-gone": (AttentionReason("clinic_not_scheduled"),)
     }
@@ -280,7 +280,7 @@ async def test_sweep_flags_a_draft_the_hospital_cancelled() -> None:
         ClinicMatch(MatchKind.CANCELLED), read=lambda scope, at: None
     )
     plan = await _scheduler(repository, reader).prepare_tick(now)
-    assert plan.drafts_confirmed_mismatch == 1
+    assert plan.confirmed_mismatches == 1
     assert await repository.attention_reasons() == {
         "v-cancelled": (AttentionReason("clinic_cancelled"),)
     }
@@ -304,8 +304,8 @@ async def test_sweep_is_a_noop_when_schedule_source_fails() -> None:
     )
     scheduler = _scheduler(repository, reader)
     plan = await scheduler.prepare_tick(now)
-    assert plan.drafts_rechecked == 0
-    assert plan.drafts_confirmed_mismatch == 0
+    assert plan.rechecked == 0
+    assert plan.confirmed_mismatches == 0
     # The draft is untouched: no reason, no preflight marker.
     assert await repository.attention_reasons() == {}
     status, reason = await _source_read(database, "v-hiccup")
@@ -333,12 +333,12 @@ async def test_sweep_is_idempotent_within_one_taipei_day() -> None:
     )
     scheduler = _scheduler(repository, reader)
     first = await scheduler.prepare_tick(now)
-    assert first.drafts_rechecked == 1
+    assert first.rechecked == 1
     # A second tick five minutes later finds the draft already flagged as
     # swept today and skips it entirely.
     later = taipei(2026, 11, 9, 14) + timedelta(minutes=5)
     second = await scheduler.prepare_tick(later)
-    assert second.drafts_rechecked == 0
+    assert second.rechecked == 0
     assert len(reader.calls) == 1
 
 
@@ -385,7 +385,7 @@ async def test_sweep_validates_a_draft_exactly_at_the_window_edge() -> None:
     )
     scheduler = _scheduler(repository, reader)
     plan = await scheduler.prepare_tick(now)
-    assert plan.drafts_rechecked == 1
+    assert plan.rechecked == 1
 
 
 class PublishingReader(FakeRosterReader):
@@ -419,18 +419,18 @@ async def test_sweep_skips_an_unpublished_far_draft_then_checks_it_once_publishe
 
     first = await scheduler.prepare_tick(today)
     # Not flagged, source-read status untouched, but checked for today.
-    assert first.drafts_confirmed_mismatch == 0
+    assert first.confirmed_mismatches == 0
     assert await _source_read(database, "v-far") == ("unavailable", "no_observation")
     assert await _preflight_date(database, "v-far") == "2026-11-09"
 
     # Same Taipei day: not asked again.
     again = await scheduler.prepare_tick(today + timedelta(minutes=5))
-    assert again.drafts_rechecked == 0
+    assert again.rechecked == 0
 
     # The hospital publishes the day; the next sweep flags the missing doctor.
     reader.published_through = far
     second = await scheduler.prepare_tick(taipei(2026, 11, 10, 14))
-    assert second.drafts_confirmed_mismatch == 1
+    assert second.confirmed_mismatches == 1
     assert await repository.attention_reasons() == {
         "v-far": (AttentionReason("clinic_not_scheduled"),)
     }
@@ -453,8 +453,8 @@ async def test_sweep_matches_a_far_draft_once_its_day_is_published() -> None:
         published_through=far,
     )
     plan = await _scheduler(repository, reader).prepare_tick(today)
-    assert plan.drafts_rechecked == 1
-    assert plan.drafts_confirmed_mismatch == 0
+    assert plan.rechecked == 1
+    assert plan.confirmed_mismatches == 0
     assert await _source_read(database, "v-far") == ("unavailable", "no_observation")
 
 
@@ -473,7 +473,7 @@ async def test_sweep_ignores_a_draft_whose_visit_date_is_today() -> None:
     reader = FakeRosterReader({})
     scheduler = _scheduler(repository, reader)
     plan = await scheduler.prepare_tick(now)
-    assert plan.drafts_rechecked == 0
+    assert plan.rechecked == 0
     assert reader.calls == []
 
 
@@ -524,8 +524,8 @@ async def test_sweep_shares_one_fetch_across_drafts_of_the_same_group() -> None:
     )
     scheduler = _scheduler(repository, reader)
     plan = await scheduler.prepare_tick(now)
-    assert plan.drafts_rechecked == 2
-    assert plan.drafts_confirmed_mismatch == 0
+    assert plan.rechecked == 2
+    assert plan.confirmed_mismatches == 0
     # Both drafts share the same (hospital, dept, date) and therefore ONE fetch.
     assert len(reader.calls) == 1
 
@@ -562,6 +562,6 @@ async def test_sweep_separates_fetches_across_different_dates() -> None:
     )
     scheduler = _scheduler(repository, reader)
     plan = await scheduler.prepare_tick(now)
-    assert plan.drafts_rechecked == 2
+    assert plan.rechecked == 2
     # Different visit dates → two fetches, one per (hospital, dept, date).
     assert len(reader.calls) == 2

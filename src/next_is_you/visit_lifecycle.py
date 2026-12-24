@@ -84,6 +84,17 @@ _FINALIZED_STOP = _Ending(STOPPING, ORGANIZER_STOPPED, waits_for_sends=True)
 _DAY_OVER = _Ending(ACTIVE, DAY_OVER, waits_for_sends=False)
 _NUMBER_LEFT_LIST = _Ending(ACTIVE, NUMBER_LEFT_LIST, waits_for_sends=False)
 
+# What a visit remembers of its clinic's progress, each with the value a new
+# draft holds. A return to draft forgets all of it, so nothing the old clinic
+# showed decides a reminder for the corrected one (#483). A new column of
+# `visits` is listed here when it holds such a memory.
+_FORGOTTEN_CLINIC_PROGRESS = """consecutive_unusable_reads = 0,
+    previous_own_status = NULL, checked_in_shown = 0, number_seen = 0,
+    clinic_called = 0, listed_absent_reads = NULL,
+    near_last_current_number = NULL, latest_observed_at = NULL,
+    latest_source_read_status = 'unavailable',
+    latest_source_read_reason = 'no_observation'"""
+
 _NO_SEND_IN_FLIGHT = """NOT EXISTS (
     SELECT 1 FROM outbound_events
     WHERE visit_id = visits.id AND outcome = 'in_flight'
@@ -243,6 +254,43 @@ class VisitLifecycle:
         Returned, not run: it commits in one batch with the final message.
         """
         return self._end(_NUMBER_LEFT_LIST, visit_id, now, cancelled_at=now)
+
+    def return_to_draft(
+        self, visit_id: str, visit_day: date, cause: str, now: datetime
+    ) -> tuple[Statement, ...]:
+        """A running visit the hospital says cannot happen becomes a draft again.
+
+        It goes from `active` straight to `draft`: it has not ended and records no
+        end reason (ADR 0009). It keeps its recipients and patient number, gets
+        its draft expiry back, is no longer frozen so a correction can be saved,
+        forgets the old clinic's progress and moves its version (#151). Its
+        `pending` and `unknown` reminders are cancelled for `cause`, the
+        confirmed-mismatch code. A visit that is not active, or whose day is
+        over, is left alone.
+
+        Returned, not run: it commits in one batch with the attention reason.
+        """
+        cancelled_at = iso_utc(now)
+        if now >= visit_cutoff(visit_day):
+            return ()
+        still_running = f"id = ? AND state = '{ACTIVE}' AND visit_date = ?"
+        running = (visit_id, visit_day.isoformat())
+        # First, while the visit is still the running one.
+        cancel = Statement(
+            f"""UPDATE outbound_events
+            SET outcome = 'cancelled', cancel_cause = ?, cancelled_at = ?
+            WHERE visit_id = ? AND outcome IN ('pending', 'unknown')
+            AND EXISTS (SELECT 1 FROM visits WHERE {still_running})""",
+            (cause, cancelled_at, visit_id, *running),
+        )
+        draft = Statement(
+            f"""UPDATE visits
+            SET state = '{DRAFT}', roster_frozen = 0, draft_expires_at = ?,
+                {_FORGOTTEN_CLINIC_PROGRESS}, version = version + 1
+            WHERE {still_running}""",
+            (iso_utc(draft_expiry(visit_day)), *running),
+        )
+        return cancel, draft
 
     async def end_day_over_visits(self, now: datetime) -> int:
         """End every active visit whose day is over, as of that day's cutoff.

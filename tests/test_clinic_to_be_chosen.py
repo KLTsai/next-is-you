@@ -229,4 +229,4 @@ async def test_a_visit_day_list_that_cannot_be_read_is_asked_again(reason) -> No
     database, repository = await a_draft(visit_day=NOW.date())
     await recheck(repository, Listing(ClinicRoster(False, (), reason)))
 
-    assert (await repository.drafts_due_for_preflight_sweep(NOW.date())) != []
+    assert (await repository.visits_due_for_recheck(NOW.date())) != []

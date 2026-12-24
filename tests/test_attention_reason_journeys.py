@@ -9,7 +9,9 @@ local test server. It is not evidence about any real hospital or about LINE.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from datetime import datetime, time, timedelta
 
 import pytest
 from playwright.sync_api import Page, expect
@@ -17,7 +19,13 @@ from playwright.sync_api import Page, expect
 from attention_reason_cases import ATTENTION_REASON_CASES, AttentionReasonCase
 from browser_journey_support import Journey, run_in_browser
 from next_is_you import hospital_registry
-from next_is_you.domain import ClinicOption, ClinicRoster, ClinicSession
+from next_is_you.domain import (
+    ClinicMatch,
+    ClinicOption,
+    ClinicRoster,
+    ClinicSession,
+    MatchKind,
+)
 from next_is_you.storage import TAIPEI
 from start_refusal_cases import DRAFT_ID, StartRefusalCase, seed_draft, usable_read
 from synthetic_hospital import FULL_SCHEDULE_ID, scripted_schedule_entry
@@ -132,3 +140,55 @@ def test_adding_a_recipient_while_the_clinic_list_is_unreadable_keeps_the_reason
     run_in_browser(journey, steps, screen)
 
     assert asyncio.run(journey.line_requests()) == []
+
+
+def test_a_running_visit_returned_to_draft_is_corrected_and_started_again(
+    monkeypatch, screen: dict
+) -> None:
+    """The daily recheck finds a running visit's clinic cancelled (#483)."""
+    cancelled = ATTENTION_REASON_CASES[1]
+    journey = a_rechecked_draft(
+        monkeypatch,
+        replace(cancelled, answer=ClinicMatch(MatchKind.MATCHED)),
+        CORRECTED,
+    )
+    scripted = journey.bindings["SCHEDULE_READER"].object.reader
+
+    def steps(page: Page) -> None:
+        card = page.locator(f'article[aria-labelledby="visit-{DRAFT_ID}"]')
+        reasons = card.get_by_role("group", name="需要處理")
+        start = card.get_by_role("button", name="重新檢查並開始")
+        stop = card.get_by_role("button", name="停止追蹤")
+        page.get_by_role("button", name="展開草稿").click()
+        start.click()
+        expect(stop).to_be_visible()
+
+        # The next day's recheck, then the organizer opens the page again.
+        scripted.answer = cancelled.answer
+        # The app's own clock stays, so the organizer's sign-in still holds.
+        tomorrow = journey.now + timedelta(days=1)
+        # On its own thread: Playwright already runs a loop on this one.
+        with ThreadPoolExecutor(max_workers=1) as other:
+            other.submit(
+                asyncio.run, journey.gate.scheduled_tick(tomorrow.isoformat())
+            ).result()
+        page.reload()
+        page.get_by_role("button", name="展開草稿").click()
+        expect(reasons.get_by_role("listitem").locator("strong")).to_have_text(
+            cancelled.text
+        )
+        expect(stop).to_have_count(0)
+        expect(card).to_contain_text("Selected family")
+
+        scripted.answer = ClinicMatch(MatchKind.MATCHED)
+        card.get_by_role("button", name="修正草稿").click()
+        page.locator('#visit-form select[name="clinic_code"]').select_option(
+            "09/合成醫師甲/角膜"
+        )
+        page.get_by_role("button", name="儲存草稿").click()
+        expect(card.get_by_role("heading")).to_contain_text("09/合成醫師甲/角膜")
+        expect(reasons).to_have_count(0)
+        start.click()
+        expect(stop).to_be_visible()
+
+    run_in_browser(journey, steps, screen)

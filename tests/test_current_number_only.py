@@ -173,7 +173,7 @@ async def test_the_daily_sweep_leaves_current_number_only_drafts_unflagged() -> 
     assert after[:-1] == before[:-1]
     assert after[-1] == TODAY.isoformat()
     assert source.requests == []
-    assert await repository.drafts_due_for_preflight_sweep(TODAY) == []
+    assert await repository.visits_due_for_recheck(TODAY) == []
 
 
 class _RefusedStartRead(hospital_registry.RegistryHospitalReader):
@@ -253,7 +253,7 @@ async def test_the_sweep_needs_no_registry_entry_to_skip_a_not_applicable_draft(
 
     status = row(database)[5:7]
     assert status[0] != "scope_mismatch"
-    assert await repository.drafts_due_for_preflight_sweep(TODAY) == []
+    assert await repository.visits_due_for_recheck(TODAY) == []
 
 
 @pytest.mark.asyncio

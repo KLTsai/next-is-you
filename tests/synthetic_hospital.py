@@ -195,7 +195,8 @@ class SyntheticScriptedScheduleReader:
         read: Callable[[ClinicScope, datetime], Result],
         roster: ClinicRoster = UNSCRIPTED_ROSTER,
     ) -> None:
-        self._match = match
+        # Public, so a test can change what the hospital publishes.
+        self.answer = match
         self._read = read
         self._roster = roster
 
@@ -209,7 +210,7 @@ class SyntheticScriptedScheduleReader:
         return self._roster
 
     async def match_clinic(self, query: MatchQuery, now: datetime) -> ClinicMatch:
-        return self._match
+        return self.answer
 
     async def offered_sessions(self, query: RosterQuery, now: datetime) -> None:
         return None

@@ -20,16 +20,18 @@ from next_is_you.persistence import (
 )
 from next_is_you.scheduler import OutboxScheduler
 from next_is_you.visit_view import organizer_visit_view
-from stepped_start_support import completed_read, schedule_source
+from recheck_capture_support import (
+    CANCELLED,
+    CAPTURED,
+    NOT_SCHEDULED,
+    captured_reader,
+)
 from send_gate_support import a_paused_service, a_schedule_check
 from synthetic_hospital import SyntheticScriptedScheduleReader
 
 TAIPEI = timezone(timedelta(hours=8))
 CAPTURE_NOW = datetime(2026, 11, 25, 10, 15, tzinfo=TAIPEI)
 NEXT_DAY = CAPTURE_NOW + timedelta(days=1)
-
-NOT_SCHEDULED = AttentionReason("clinic_not_scheduled")
-CANCELLED = AttentionReason("clinic_cancelled")
 
 
 def the_draft(clinic_code: str) -> MatchQuery:
@@ -46,11 +48,6 @@ def the_draft(clinic_code: str) -> MatchQuery:
 def answering(answer: ClinicMatch) -> SyntheticScriptedScheduleReader:
     """A schedule reader that gives one answer; the recheck reads no progress."""
     return SyntheticScriptedScheduleReader(answer, read=lambda scope, now: None)
-
-
-async def captured_reader():
-    """A reader object that has read the committed capture of the clinic schedule."""
-    return await completed_read(schedule_source())
 
 
 async def a_draft(
@@ -100,31 +97,6 @@ async def shown_on_the_page(repository: VisitRepository) -> list[str]:
     return [reason["code"] for reason in visit["attention_reasons"]]
 
 
-CAPTURED = {
-    # 王清泓 is nowhere on the clinic schedule of 11/27.
-    "not scheduled": (
-        "02/王清泓/青光眼",
-        date(2026, 11, 27),
-        "morning",
-        NOT_SCHEDULED,
-    ),
-    "cancelled": ("03/王清泓/青光眼", date(2026, 11, 26), "afternoon", CANCELLED),
-    # 賴佐庭 consults only in the afternoon on 11/27.
-    "moved": (
-        "02/賴佐庭/網膜",
-        date(2026, 11, 27),
-        "morning",
-        AttentionReason("doctor_moved", {"room": "02", "session": "afternoon"}),
-    ),
-    "role title listed elsewhere": (
-        "11/總醫師/普通門診",
-        date(2026, 11, 27),
-        "morning",
-        NOT_SCHEDULED,
-    ),
-}
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "clinic_code, visit_day, session, expected", CAPTURED.values(), ids=CAPTURED.keys()
@@ -137,7 +109,7 @@ async def test_the_recheck_raises_the_reason_the_clinic_schedule_gives(
 
     plan = await recheck(repository, await captured_reader())
 
-    assert (plan.drafts_rechecked, plan.drafts_confirmed_mismatch) == (1, 1)
+    assert (plan.rechecked, plan.confirmed_mismatches) == (1, 1)
     assert await repository.attention_reasons() == {"v1": (expected,)}
     assert await source_read(repository) == before
 
@@ -148,7 +120,7 @@ async def test_a_session_the_day_does_not_offer_is_not_scheduled() -> None:
 
     plan = await recheck(repository, await captured_reader())
 
-    assert plan.drafts_confirmed_mismatch == 1
+    assert plan.confirmed_mismatches == 1
     assert await repository.attention_reasons() == {"v1": (NOT_SCHEDULED,)}
 
 
@@ -163,11 +135,11 @@ async def test_an_answer_that_cannot_be_had_raises_no_reason(why: str) -> None:
         answering(ClinicMatch(MatchKind.UNAVAILABLE, reason=why)),
     )
 
-    assert (plan.drafts_rechecked, plan.drafts_confirmed_mismatch) == (1, 0)
+    assert (plan.rechecked, plan.confirmed_mismatches) == (1, 0)
     assert await repository.attention_reasons() == {}
     assert await source_read(repository) == before
     # Checked for the day: a later tick does not ask about it again.
-    assert (await recheck(repository, await captured_reader())).drafts_rechecked == 0
+    assert (await recheck(repository, await captured_reader())).rechecked == 0
 
 
 def a_reason_of_another_class(database: LocalD1) -> None:
@@ -211,7 +183,7 @@ async def test_the_captured_clinic_still_listed_clears_a_cancelled_reason() -> N
 
     plan = await recheck(repository, await captured_reader())
 
-    assert (plan.drafts_rechecked, plan.drafts_confirmed_mismatch) == (1, 0)
+    assert (plan.rechecked, plan.confirmed_mismatches) == (1, 0)
     assert await shown_on_the_page(repository) == ["line_monthly_limit"]
     assert await source_read(repository) == before
 

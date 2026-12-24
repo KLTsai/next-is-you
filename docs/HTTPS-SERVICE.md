@@ -106,9 +106,9 @@ Cron Triggers and alarms still run, so the budget keeps every limit under 50%.
 | One page opening (the page, its files, four API reads) | about 10 | about 2 | 0 | about 1,000 | 0 |
 | The organizer's own actions (estimate: 20 a day, five requests each) | 100 | 20 | 0 | about 10,000 | about 60 |
 | Family pages, LINE login and webhooks (estimate) | 100 | 20 | 0 | about 1,000 | about 20 |
-| Clinic schedule reads and calls into the reader Worker ([estimate below](#clinic-schedule-read-budget-issue-372): two department pages, 9 reads each, 10 drafts, 10 picker loads) | about 680 | about 850 | about 50 | 0 | 0 |
-| **One environment** | **about 2,700** | **about 4,100** | **about 430** | **about 760,000** | **about 4,400** |
-| **Staging and Production together** | **about 5,400** | **about 8,200** | **about 860** | **about 1,520,000** | **about 8,800** |
+| Clinic schedule reads and calls into the reader Worker ([estimate below](#clinic-schedule-read-budget-issue-372): two department pages, 10 reads each, 10 drafts, 10 picker loads) | about 690 | about 940 | about 55 | 0 | 0 |
+| **One environment** | **about 2,700** | **about 4,200** | **about 435** | **about 760,000** | **about 4,400** |
+| **Staging and Production together** | **about 5,400** | **about 8,400** | **about 870** | **about 1,520,000** | **about 8,800** |
 | Free limit | 100,000 | 100,000 | 13,000 | 5,000,000 | 100,000 |
 | Share of the limit | 5% | 8% | 7% | 30% | 9% |
 
@@ -195,20 +195,24 @@ today's read) reads every card row of the read: about 65 rows for 內科 and 22 
 眼科. Rows deleted count as rows written, which is the conservative reading.
 
 **One day at the pilot's expected use, one environment (estimate).** Two
-department pages, 內科 and 眼科, each read nine times: the daily recheck's read,
-6 picker-driven reads (the most the picker's 4-hour reuse allows in a day, #371)
-and 2 Starts. Ten drafts, ten picker loads, two Starts. The picker, Start and the
-recheck share a read when they can, so nine is a ceiling.
+department pages, 內科 and 眼科, each read ten times: the daily recheck's read,
+one visit-day check read (#484), 6 picker-driven reads (the most the picker's
+4-hour reuse allows in a day, #371) and 2 Starts. Ten drafts, ten picker loads,
+two Starts, one running visit's check on each page. The picker, Start and the
+recheck share a read when they can, so ten is a ceiling when no read fails. The
+visit-day check takes only a read fetched at or after its own time (2 hours
+before the session's published start), so an earlier read of the day does not
+serve it.
 
 | What | Worker requests | DO requests | DO SQLite rows written | DO SQLite rows read | Alarm invocations |
 | --- | --- | --- | --- | --- | --- |
-| 內科: 1 alarm-stepped read, 8 page-driven | about 505 | about 590 | about 1,930 | about 5,100 | 62 |
-| 眼科: 1 alarm-stepped read, 8 page-driven | about 160 | about 190 | about 630 | about 1,500 | 19 |
-| 10 draft rechecks, 10 picker loads (3 calls each), 2 Starts | about 10 | about 70 | about 20 | about 2,000 | 0 |
-| **One environment** | **about 680** | **about 850** | **about 2,600** | **about 8,600** | **81** |
-| **Staging and Production together** | **about 1,360** | **about 1,700** | **about 5,200** | **about 17,000** | **162** |
+| 內科: 2 alarm-stepped reads, 8 page-driven | about 505 | about 650 | about 2,260 | about 5,700 | 124 |
+| 眼科: 2 alarm-stepped reads, 8 page-driven | about 160 | about 210 | about 740 | about 1,700 | 38 |
+| 10 draft rechecks, 2 visit-day checks (about 3 calls each), 10 picker loads (3 calls each), 2 Starts | about 20 | about 80 | about 20 | about 2,000 | 0 |
+| **One environment** | **about 690** | **about 940** | **about 3,000** | **about 9,400** | **162** |
+| **Staging and Production together** | **about 1,380** | **about 1,880** | **about 6,000** | **about 18,800** | **324** |
 | Free limit | 100,000 | 100,000 | 100,000 | 5,000,000 | none stated |
-| Share of the limit | 1% | 2% | 5% | under 1% | |
+| Share of the limit | 1% | 2% | 6% | under 1% | |
 
 The Worker and DO request columns are the "reader" row of the table above, and
 the main table's totals include them. The DO SQLite columns are not in that
@@ -226,18 +230,26 @@ with a visit running and 10 drafts that cannot be rechecked:
   environments. Those calls do not each read the hospital: a failing page is read
   at most 6 times a Taipei day, and a retry starts at the next call at or after
   its time (#343, ADR 0008).
-- **Failed reads.** Six reads a day for each of the two pages, each failing at
-  the last step: 6 x 62 + 6 x 19 = about 490 alarm invocations, about 2,700 rows
+- **Visit-day check (#484).** Each check time (07:00, 11:30 and 16:00) adds at
+  most 3 failed or unanswerable reads of a page (at once, 30 minutes later and
+  an hour after that), plus one for each Start pressed in the 2 hours after a
+  read failed. The running visit asks on every tick of those hours, at most 360
+  calls a day; a call that finds a read unable to answer reads its card rows,
+  about 23,000 rows a day for 內科.
+- **Failed reads.** Six daily-recheck reads and, with all three check times, 9
+  visit-day check reads a day for each of the two pages, each failing at the
+  last step: 15 x 62 + 15 x 19 = about 1,200 alarm invocations, about 6,800 rows
   written (a failed read writes about 340 for 內科, which includes the discard
   of its page and cards).
-- **Both environments.** About 8,200 DO requests from the table above, plus
-  19,200 calls and 980 alarm invocations, is about 28,400: 28% of the limit.
-  SQLite rows written are about 5,200 + 5,400 = 10,600: 11%. Rows read are about
-  1,260,000: 25%. Worker requests rise by the calls too: about 5,400 + 19,200 = 24,600:
-  25%.
+- **Both environments.** About 8,400 DO requests from the table above, plus
+  19,900 calls and 2,400 alarm invocations, is about 30,700: 31% of the limit.
+  SQLite rows written are about 6,000 + 13,600 = 19,600: 20%. Rows read are about
+  1,310,000: 26%. Worker requests rise by the calls too: about 5,400 + 19,900 = 25,300:
+  25%. Each Start pressed after a failed check read adds about 80 alarm
+  invocations at most.
 
 **Verdict.** Every column stays under 50% of its Free limit, both in the expected
-use (at most 8%) and in the worst case (at most 28%). The gap that matters is
+use (at most 8%) and in the worst case (at most 31%). The gap that matters is
 not a limit but an unmeasured figure: the SQLite row counts and whether an
 alarm invocation counts as a Durable Object request. The row counts are from the
 code, and the table counts alarms as requests, the conservative choice. The

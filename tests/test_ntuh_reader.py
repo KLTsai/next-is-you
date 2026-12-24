@@ -1295,6 +1295,9 @@ async def test_gate_reports_no_release_time_when_the_reader_states_none(
         async def match_clinic(self, query, now):
             return ClinicMatch(MatchKind.NOT_YET_PUBLISHED)
 
+        async def match_today(self, query, now):
+            return await self.match_clinic(query, now)
+
         async def offered_sessions(self, query, now):
             return None
 

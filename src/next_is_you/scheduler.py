@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any, Awaitable, Callable, Mapping, Protocol
 
 from next_is_you.attention_reason_writes import still_the_draft_of
@@ -18,7 +18,11 @@ from next_is_you.domain import (
     MatchQuery,
     ReadFailed,
 )
-from next_is_you.hospital_registry import clinic_name, is_after_published_start
+from next_is_you.hospital_registry import (
+    clinic_name,
+    is_after_published_start,
+    published_start_of,
+)
 from next_is_you.line_messaging import LinePushResult
 from next_is_you.paused_service import PausedService, ReadEntry
 from next_is_you.schedule_check import ScheduleCheck
@@ -32,18 +36,21 @@ from next_is_you.read_verdict import judged_read
 from next_is_you.refusal_catalog import CLINIC_TO_BE_CHOSEN, ReasonClass
 from next_is_you.reminder_decision import decide_reminders
 from next_is_you.storage import TAIPEI
-from next_is_you.visit_lifecycle import visit_cutoff
+from next_is_you.visit_lifecycle import ACTIVE, DRAFT, visit_cutoff
 
 # LINE forgets a retry key after a day; a later request could send a second copy.
 LINE_RETRY_WINDOW = timedelta(hours=24)
-# The Taipei hours in which drafts are rechecked: from the first, up to but not
+# The Taipei hours in which visits are rechecked: from the first, up to but not
 # including the second.
 RECHECK_FROM = time(6)
 RECHECK_UNTIL = time(22)
+# How long before the session's published start a running visit's clinic is
+# checked on its day (#484).
+VISIT_DAY_CHECK_LEAD = timedelta(hours=2)
 # Reasons that mean a schedule read failed transiently; the sweep leaves such
-# drafts untouched and unmarked, so a later tick asks again. The reader decides
+# visits untouched and unmarked, so a later tick asks again. The reader decides
 # when the hospital is read again (`schedule_recheck`, #343).
-_SWEEP_TRANSIENT_REASONS = frozenset(
+_RECHECK_TRANSIENT_REASONS = frozenset(
     ("no_observation", "access_denied", "timeout", "schema_drift")
 )
 
@@ -63,8 +70,9 @@ class TickPlan:
     events_created: int = 0
     event_ids: tuple[str, ...] = ()
     closed: int = 0
-    drafts_rechecked: int = 0
-    drafts_confirmed_mismatch: int = 0
+    # Drafts and running visits the daily recheck answered about.
+    rechecked: int = 0
+    confirmed_mismatches: int = 0
     # (visit id, recipient id) of each reminder the cap of 8 blocked this tick.
     cap_reached: tuple[tuple[str, str], ...] = ()
 
@@ -135,12 +143,10 @@ class OutboxScheduler:
         if now.tzinfo is None:
             raise ValueError("scheduler time must be timezone-aware")
 
-        rechecked, mismatched = await self._preflight_sweep(now)
+        rechecked, mismatched = await self._daily_recheck(now)
 
         if self._hospital is None or self._line is None:
-            return TickPlan(
-                drafts_rechecked=rechecked, drafts_confirmed_mismatch=mismatched
-            )
+            return TickPlan(rechecked=rechecked, confirmed_mismatches=mismatched)
 
         # Before the reads, so a visit ending in this tick is not listed twice.
         event_ids: list[str] = await self._visits.owed_final_events()
@@ -215,8 +221,8 @@ class OutboxScheduler:
             events_created=created,
             event_ids=tuple(event_ids),
             closed=closed,
-            drafts_rechecked=rechecked,
-            drafts_confirmed_mismatch=mismatched,
+            rechecked=rechecked,
+            confirmed_mismatches=mismatched,
             cap_reached=tuple(cap_reached),
         )
 
@@ -228,23 +234,30 @@ class OutboxScheduler:
             ReadEntry.SCHEDULED_PROGRESS, scope, lambda: hospital.observe(scope, now)
         )
 
-    async def _preflight_sweep(self, now: datetime) -> tuple[int, int]:
-        """Re-validate every future draft once per Taipei day.
+    async def _daily_recheck(self, now: datetime) -> tuple[int, int]:
+        """Re-validate every future draft and running visit once per Taipei day.
+
+        A running visit's own day is checked once more, from
+        `VISIT_DAY_CHECK_LEAD` before the session's published start and only
+        until that start (#484). It asks the schedule's rows for today, from a
+        read made since the check's time, and neither the day's earlier mark nor
+        its earlier reads hold it back.
 
         Runs from 06:00 to 22:00 Taipei time (#343). Outside those hours the
-        tick looks for no draft and calls no reader. The reader Worker starts no
+        tick looks for no visit and calls no reader. The reader Worker starts no
         new read from 21:50, so a refusal reaches a tick the same evening.
 
-        Asks the hospital's reader whether each draft is still on its clinic
-        schedule and branches only on the answer. A confirmed mismatch marks the
-        draft with its attention reason, and a match clears one found earlier;
-        the source-read status is left alone, since nothing here reads the
-        clinic's progress. A transient read failure leaves the
-        draft untouched and unmarked, so the next tick asks again; the reader Worker
-        retries the hospital's page 30 minutes after a failed read, then hourly, at
-        most 5 times that Taipei day (`schedule_recheck`). A day the hospital
-        has not published yet marks the draft checked today and changes nothing
-        else, so it is asked again once the hospital publishes that day.
+        Asks the hospital's reader whether each visit is still on its clinic
+        schedule and branches only on the answer. A confirmed mismatch marks a
+        draft with its attention reason, and returns a running visit to draft
+        with it (#483); a match clears one a draft carries. The source-read
+        status of a draft is left alone, since nothing here reads the clinic's
+        progress. A transient read failure leaves the visit untouched and
+        unmarked, so the next tick asks again; the reader Worker retries the
+        hospital's page 30 minutes after a failed read, then hourly, at most 5
+        times that Taipei day (`schedule_recheck`). A day the hospital has not
+        published yet marks the visit checked today and changes nothing else, so
+        it is asked again once the hospital publishes that day.
         """
         if self._schedule is None:
             return 0, 0
@@ -252,58 +265,88 @@ class OutboxScheduler:
         if not RECHECK_FROM <= local.time() < RECHECK_UNTIL:
             return 0, 0
         today = local.date()
-        drafts = await self._visits.drafts_due_for_preflight_sweep(today)
-        if not drafts:
+        due = await self._visits.visits_due_for_recheck(today)
+        if not due:
             return 0, 0
         rechecked = 0
         mismatched = 0
-        for draft in drafts:
-            if draft["clinic_code"] is None:
-                if await self._recheck_to_be_chosen(draft, now):
+        for visit in due:
+            # A running visit always has its clinic chosen.
+            if visit["clinic_code"] is None:
+                if await self._recheck_to_be_chosen(visit, now):
                     rechecked += 1
                 continue
             try:
                 query = MatchQuery(
-                    hospital=str(draft["hospital"]),
-                    department_code=str(draft["department_code"]),
-                    visit_date=datetime.fromisoformat(str(draft["visit_date"])).date(),
-                    session=ClinicSession(str(draft["clinic_session"])),
-                    clinic_code=str(draft["clinic_code"]),
+                    hospital=str(visit["hospital"]),
+                    department_code=str(visit["department_code"]),
+                    visit_date=datetime.fromisoformat(str(visit["visit_date"])).date(),
+                    session=ClinicSession(str(visit["clinic_session"])),
+                    clinic_code=str(visit["clinic_code"]),
                 )
             except ValueError:
                 continue
+            check_from = None
+            if visit["state"] == ACTIVE and query.visit_date == today:
+                start = published_start_of(_scope(visit))
+                if start is None or not start - VISIT_DAY_CHECK_LEAD <= now < start:
+                    continue
+                check_from = start - VISIT_DAY_CHECK_LEAD
             try:
-                match = await self._schedule.match_clinic(
-                    query, now, ReadEntry.DAILY_RECHECK
-                )
+                if check_from is None:
+                    match = await self._schedule.match_clinic(
+                        query, now, ReadEntry.DAILY_RECHECK
+                    )
+                else:
+                    started = visit["last_started_at"]
+                    match = await self._schedule.match_today(
+                        query,
+                        now,
+                        check_from,
+                        None if started is None else datetime.fromisoformat(started),
+                    )
             except Exception:
-                # A transport exception leaves the draft untouched and
+                # A transport exception leaves the visit untouched and
                 # unmarked; a later tick asks again.
                 continue
-            draft_id = str(draft["id"])
+            visit_id = str(visit["id"])
             if (
                 match.kind is MatchKind.UNAVAILABLE
-                and match.reason in _SWEEP_TRANSIENT_REASONS
+                and match.reason in _RECHECK_TRANSIENT_REASONS
             ):
                 continue
             if match.kind in (MatchKind.NOT_APPLICABLE, MatchKind.NOT_YET_PUBLISHED):
                 # Nothing to check against: reasons stay, and the day is marked
-                # so the draft is not asked again before the next one.
-                await self._visits.mark_preflight_checked(draft_id, today)
+                # so the visit is not asked again before the next one.
+                await self._mark_rechecked(visit_id, today, check_from)
                 continue
             reason = confirmed_mismatch(match)
             if reason is not None:
-                await self._visits.raise_attention_reason(
-                    draft_id, reason, guard=still_the_draft_of(draft_id, query), now=now
-                )
+                if visit["state"] == ACTIVE:
+                    await self._visits.return_to_draft(visit_id, query, reason, now)
+                else:
+                    await self._visits.raise_attention_reason(
+                        visit_id,
+                        reason,
+                        guard=still_the_draft_of(visit_id, query),
+                        now=now,
+                    )
                 mismatched += 1
-            elif match.kind is MatchKind.MATCHED:
+            elif match.kind is MatchKind.MATCHED and visit["state"] == DRAFT:
                 await self._visits.clear_attention_reasons(
-                    draft_id, (ReasonClass.CONFIRMED_MISMATCH,)
+                    visit_id, (ReasonClass.CONFIRMED_MISMATCH,)
                 )
-            await self._visits.mark_preflight_checked(draft_id, today)
+            await self._mark_rechecked(visit_id, today, check_from)
             rechecked += 1
         return rechecked, mismatched
+
+    async def _mark_rechecked(
+        self, visit_id: str, today: date, check_from: datetime | None
+    ) -> None:
+        if check_from is None:
+            await self._visits.mark_preflight_checked(visit_id, today)
+        else:
+            await self._visits.mark_visit_day_checked(visit_id)
 
     async def _recheck_to_be_chosen(
         self, draft: Mapping[str, Any], now: datetime
@@ -328,7 +371,7 @@ class OutboxScheduler:
             roster = await self._schedule.recheck_roster(clinic.roster_query, now)
         except Exception:
             return False
-        if roster is None or roster.reason in _SWEEP_TRANSIENT_REASONS:
+        if roster is None or roster.reason in _RECHECK_TRANSIENT_REASONS:
             return False
         draft_id = str(draft["id"])
         today = now.astimezone(TAIPEI).date()

@@ -503,14 +503,14 @@ async def test_the_main_worker_marks_the_draft_from_the_readers_answer(
     )
 
     first = await scheduler.prepare_tick(CAPTURE_NOW)
-    assert first.drafts_confirmed_mismatch == 0
+    assert first.confirmed_mismatches == 0
     await _step_the_read(worker)
     plan = await scheduler.prepare_tick(CAPTURE_NOW)
 
-    assert (plan.drafts_rechecked, plan.drafts_confirmed_mismatch) == (1, 1)
+    assert (plan.rechecked, plan.confirmed_mismatches) == (1, 1)
     assert await repository.attention_reasons() == {"v-gone": (expected,)}
     # Checked for the day: a later tick does not ask about it again.
-    assert (await scheduler.prepare_tick(CAPTURE_NOW)).drafts_rechecked == 0
+    assert (await scheduler.prepare_tick(CAPTURE_NOW)).rechecked == 0
 
 
 @pytest.mark.asyncio
@@ -537,7 +537,7 @@ async def test_a_refusal_over_the_binding_leaves_the_draft_and_stops_the_reading
     await _step_the_read(worker)
     plan = await scheduler.prepare_tick(CAPTURE_NOW)
 
-    assert plan.drafts_confirmed_mismatch == 0
+    assert plan.confirmed_mismatches == 0
     assert _source_read(database, "v-held") == before
     assert await repository.attention_reasons() == {}
     source = ReadSource("ntuh-main", "OPH", ClinicSession.MORNING)

@@ -59,6 +59,31 @@ class ReaderWorkerSchedule:
         unchecked for a later tick, and the reader starts a read when its retry
         schedule allows one (`schedule_recheck`), stepped by its own alarm.
         """
+        return await self._recheck_match(wire.MATCH_CLINIC, query, now)
+
+    async def recheck_today(
+        self,
+        query: MatchQuery,
+        now: datetime,
+        since: datetime,
+        started_at: datetime | None,
+    ) -> ClinicMatch | SourceRefused:
+        """The visit-day check's match, asked as `recheck_clinic` is (#484).
+
+        A reader Worker that does not know the operation yet is no observation.
+        """
+        return await self._recheck_match(
+            wire.MATCH_TODAY, query, now, since, started_at
+        )
+
+    async def _recheck_match(
+        self,
+        operation: str,
+        query: MatchQuery,
+        now: datetime,
+        since: datetime | None = None,
+        started_at: datetime | None = None,
+    ) -> ClinicMatch | SourceRefused:
         no_read = ClinicMatch(MatchKind.UNAVAILABLE, reason=_NO_OBSERVATION)
         try:
             stub = self._namespace.getByName(
@@ -66,7 +91,13 @@ class ReaderWorkerSchedule:
             )
             text = str(
                 await stub.recheck_rpc(
-                    wire.encode_request(wire.MATCH_CLINIC, query, now)
+                    wire.encode_request(
+                        operation,
+                        query,
+                        now,
+                        fetched_since=since,
+                        started_at=started_at,
+                    )
                 )
             )
             if wire.is_unsupported(text):

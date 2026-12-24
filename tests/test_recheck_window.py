@@ -26,12 +26,13 @@ class _Drafts:
     def __init__(self) -> None:
         self.queries = 0
 
-    async def drafts_due_for_preflight_sweep(self, today: date) -> list[dict[str, Any]]:
+    async def visits_due_for_recheck(self, today: date) -> list[dict[str, Any]]:
         self.queries += 1
         query = capture_match("oph")
         return [
             {
                 "id": "draft-1",
+                "state": "draft",
                 "hospital": query.hospital,
                 "department_code": query.department_code,
                 "visit_date": query.visit_date.isoformat(),

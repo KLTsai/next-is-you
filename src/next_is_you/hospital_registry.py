@@ -213,6 +213,14 @@ def picker_clinic_name(hospital: HospitalId, clinic_code: str) -> str:
     return name or clinic_code
 
 
+def published_start_of(scope: ClinicScope) -> datetime | None:
+    """When the session is published to start, or `None` for a hospital that names none."""
+    entry = HOSPITAL_REGISTRY.get(scope.hospital)
+    if entry is None or entry.published_start is None:
+        return None
+    return entry.published_start(scope)
+
+
 def is_after_published_start(scope: ClinicScope, now: datetime) -> bool:
     """Whether the session's published start has passed at `now`.
 

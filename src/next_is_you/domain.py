@@ -410,3 +410,13 @@ class ScheduleReader(Protocol):
         vocabulary; callers branch only on the returned `MatchKind`.
         """
         ...
+
+    async def match_today(
+        self, query: MatchQuery, now: datetime
+    ) -> ClinicMatch | SourceRefused:
+        """`match_clinic` for the visit day, answered by the clinic schedule itself.
+
+        `match_clinic` may answer the visit day from what the hospital shows
+        live, which need not say that a clinic was cancelled or moved (#484).
+        """
+        ...

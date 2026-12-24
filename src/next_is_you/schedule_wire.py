@@ -42,7 +42,11 @@ from next_is_you.storage import TAIPEI
 LIST_CLINICS = "list_clinics"
 OFFERED_SESSIONS = "offered_sessions"
 MATCH_CLINIC = "match_clinic"
-OPERATIONS = frozenset((LIST_CLINICS, OFFERED_SESSIONS, MATCH_CLINIC))
+# The visit-day check's match (#484): its own operation, so a reader that does
+# not know it never answers it as `match_clinic`, from the light table.
+MATCH_TODAY = "match_today"
+_MATCHES = (MATCH_CLINIC, MATCH_TODAY)
+OPERATIONS = frozenset((LIST_CLINICS, OFFERED_SESSIONS, *_MATCHES))
 
 REFUSED = {"refused": True}
 UNSUPPORTED = {"unsupported": True}
@@ -106,6 +110,9 @@ async def run_operation(
     if operation == MATCH_CLINIC:
         assert isinstance(query, MatchQuery)
         return await reader.match_clinic(query, now)
+    if operation == MATCH_TODAY:
+        assert isinstance(query, MatchQuery)
+        return await reader.match_today(query, now)
     assert isinstance(query, RosterQuery)
     if operation == OFFERED_SESSIONS:
         return await reader.offered_sessions(query, now)
@@ -147,6 +154,7 @@ def encode_request(
     *,
     after_read: bool = False,
     fetched_since: datetime | None = None,
+    started_at: datetime | None = None,
 ) -> str:
     body: dict[str, Any] = {
         "operation": operation,
@@ -162,6 +170,8 @@ def encode_request(
         body["after_read"] = True
     if fetched_since is not None:
         body["fetched_since"] = fetched_since.isoformat()
+    if started_at is not None:
+        body["started_at"] = started_at.isoformat()
     return json.dumps(body, separators=(",", ":"))
 
 
@@ -172,7 +182,7 @@ def decode_request(text: str) -> tuple[str, RosterQuery | MatchQuery, datetime]:
         raise ValueError(f"unknown operation {operation!r}")
     visit_date = date.fromisoformat(str(body["visit_date"]))
     now = datetime.fromisoformat(str(body["now"]))
-    if operation == MATCH_CLINIC:
+    if operation in _MATCHES:
         query: RosterQuery | MatchQuery = MatchQuery(
             hospital=str(body["hospital"]),
             department_code=str(body["department_code"]),
@@ -197,6 +207,11 @@ def is_after_read(text: str) -> bool:
 def fetched_since(text: str) -> datetime | None:
     """The oldest fetch the caller accepts; an older read is no read to it."""
     return _datetime(json.loads(text).get("fetched_since"))
+
+
+def started_at(text: str) -> datetime | None:
+    """When the visit asking was last started (#484)."""
+    return _datetime(json.loads(text).get("started_at"))
 
 
 def encode_answer(

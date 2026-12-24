@@ -21,7 +21,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from next_is_you import schedule_wire as wire
-from next_is_you.domain import SourceRefused
+from next_is_you.domain import MatchKind, SourceRefused
 from next_is_you.hospital_registry import HOSPITAL_REGISTRY, require_registered
 from next_is_you.ntuh_reader import Fetcher, WorkersFetcher
 from next_is_you.ntuh_clinic_schedule import ClinicSchedule
@@ -50,6 +50,7 @@ from next_is_you.schedule_page_store import (
 )
 
 from next_is_you.schedule_recheck import (
+    FIRST_RETRY_AFTER,
     REFUSED,
     SCAN,
     STORE,
@@ -269,7 +270,8 @@ class ClinicScheduleReader(_DurableObjectBase):
         A visit-day clinic list is the one call that reads at once
         (`_visit_day_roster`).
 
-        With a complete read of the same Taipei day, answers as `answer_rpc`.
+        With a complete read of the same Taipei day, fetched since the time the
+        request names if it names one (#484), answers as `answer_rpc`.
         Without, starts a read job if none is running and the day's retry
         schedule allows one (`schedule_recheck`), and answers `no_read` at once:
         this call never awaits the hospital. The alarm steps the read
@@ -285,18 +287,44 @@ class ClinicScheduleReader(_DurableObjectBase):
         today = at.astimezone(TAIPEI).date()
         if operation == wire.LIST_CLINICS and query.visit_date == today:
             return await self._visit_day_roster(hospital, query, now, at)
+        since = wire.fetched_since(request_json)
         read = self._complete_read()
-        if read is not None and read.fetched_at.astimezone(TAIPEI).date() == today:
-            return await self._answer_from(read, hospital, operation, query, now)
+        answer = None
+        if (
+            read is not None
+            and read.fetched_at.astimezone(TAIPEI).date() == today
+            and (since is None or read.fetched_at >= since)
+        ):
+            answer = await self._answer_from(read, hospital, operation, query, now)
+            if since is None or not _cannot_say(answer):
+                return answer
         jobs = self._job_table()
+        # The visit-day check asks again when the read could not say, on a
+        # failed read's times. A read someone else made has none yet: it waits
+        # as long as a first retry.
+        if (
+            answer is not None
+            and read is not None
+            and since is not None
+            and not jobs.has_check_read(since)
+            and at < read.fetched_at + FIRST_RETRY_AFTER
+        ):
+            return answer
         job = jobs.get()
         if job is not None and job.phase == REFUSED:
             jobs.clear()
             return _dump(wire.REFUSED)
         if job is None or is_stuck(job, at):
-            if jobs.start(hospital, query.department_code, today, at):
+            if jobs.start(
+                hospital,
+                query.department_code,
+                today,
+                at,
+                since,
+                wire.started_at(request_json),
+            ):
                 await self._arm()
-        return _dump(wire.NO_READ)
+        return answer or _dump(wire.NO_READ)
 
     async def _visit_day_roster(
         self, hospital: str, query: Any, now: datetime, at: datetime
@@ -329,14 +357,17 @@ class ClinicScheduleReader(_DurableObjectBase):
         if job is None:
             return
         at = self.clock()
+        since = jobs.check_since(job)
         try:
             if job.phase == STORE and jobs.asked():
                 # The object restarted during the request: that read failed.
                 jobs.clear()
-            elif job.phase == STORE and self._read_on(job.today):
+            elif job.phase == STORE and self._read_on(
+                job.today, None if since is None else job.touched_at
+            ):
                 # A page-driven Start finished a read since the job began (#368).
                 jobs.clear()
-            elif job.phase == STORE and (page := self._pending_page()) is not None:
+            elif job.phase == STORE and (page := self._pending_page(since)):
                 # A page-driven Start already stored it: step that one (#368).
                 jobs.stored(job, page, at)
             elif job.phase == STORE:
@@ -370,16 +401,26 @@ class ClinicScheduleReader(_DurableObjectBase):
             jobs.clear()
         await self._arm()
 
-    def _read_on(self, day: date) -> bool:
-        """Whether the object holds a complete read fetched on this Taipei day."""
-        fetched_at = self._scanner().complete_fetched_at()
-        return fetched_at is not None and fetched_at.astimezone(TAIPEI).date() == day
+    def _read_on(self, day: date, since: datetime | None) -> bool:
+        """Whether the object holds a complete read of this Taipei day, since `since`.
 
-    def _pending_page(self) -> str | None:
-        """The read id of a stored page that still waits for its scan."""
+        The visit-day check's job passes when it began: an older read is the one
+        that could not answer.
+        """
+        fetched_at = self._scanner().complete_fetched_at()
+        return (
+            fetched_at is not None
+            and fetched_at.astimezone(TAIPEI).date() == day
+            and (since is None or fetched_at >= since)
+        )
+
+    def _pending_page(self, since: datetime | None) -> str | None:
+        """The read id of a page stored since `since` that still waits for its scan."""
         self._scanner().expire(self.clock())
         page = self._page_store().stored()
-        return None if page is None else page.read_id
+        if page is None or page.fetched_at is None:
+            return None
+        return page.read_id if since is None or page.fetched_at >= since else None
 
     async def _arm(self) -> None:
         """The one place the object's alarm is set: the job's next step."""
@@ -465,6 +506,20 @@ def _log_step(department_code: str, step: StepResult) -> None:
 
 class _NoStoredRead(Exception):
     """The operation needs the schedule and the object holds no read to answer from."""
+
+
+def _cannot_say(answer: str) -> bool:
+    """Whether a complete read's answer to a match is that it cannot tell."""
+    timed = None if wire.is_unsupported(answer) else wire.decode_timed(answer)
+    if timed is None:
+        return False
+    match = wire.decode_match(timed[1])
+    if isinstance(match, SourceRefused):
+        return False
+    return match.kind is MatchKind.UNAVAILABLE and match.reason in (
+        "schema_drift",
+        "no_observation",
+    )
 
 
 def _dump(body: dict[str, Any]) -> str:

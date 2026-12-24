@@ -66,6 +66,11 @@ class ScheduleView:
     ) -> ClinicMatch | SourceRefused:
         return wire.decode_match(await self._answer(wire.MATCH_CLINIC, query, now))
 
+    async def match_today(
+        self, query: MatchQuery, now: datetime
+    ) -> ClinicMatch | SourceRefused:
+        return wire.decode_match(await self._answer(wire.MATCH_TODAY, query, now))
+
     async def _answer(
         self, operation: str, query: RosterQuery | MatchQuery, now: datetime
     ) -> str:

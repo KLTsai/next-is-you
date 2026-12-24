@@ -138,8 +138,9 @@ the switch itself and the checks right after it (split from #129, 2026-12-08).
 - [ ] #130, organizer side: the real reason a Start or daily recheck fails
   (built through #144 and its slices). The family per-reason wording is a gate
   before Production (#400, captain 2026-12-08).
-- [ ] #143: every organizer action has a specific error text and a browser
-  journey, slices A, B and C (captain, 2026-12-08).
+- [x] #143: every organizer action has a specific error text and a browser
+  journey, slices A, B and C (captain, 2026-12-08). Evidence: PR #440, fixture/mock
+  and local integration (#143, closed 2026-12-10).
 - [x] #139: the agreed words on screen. Here because #160, and through it #142,
   builds on its texts. Evidence: PR #268 and PR #275, fixture/mock and local
   integration (#139).

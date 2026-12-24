@@ -34,7 +34,10 @@ through one interface and one dispatcher:
   adds on top of `HospitalReader`: `list_clinics(RosterQuery) -> ClinicRoster`,
   the day's consulting doctors and rooms for the picker, and
   `match_clinic(MatchQuery, now) -> ClinicMatch`, which Start and the daily
-  recheck use to decide whether a stored draft is still on the schedule. `RegistryHospitalReader`
+  recheck use to decide whether a stored visit is still on the schedule, and
+  `match_today(MatchQuery, now) -> ClinicMatch`, the visit-day check's match
+  (#484): it must answer from the clinic schedule's own rows, so that a clinic
+  cancelled or moved today is said, which a live list need not do. `RegistryHospitalReader`
   offers a roster only for `FULL_SCHEDULE` hospitals. A `CURRENT_NUMBER_ONLY`
   hospital's clinic is typed by hand; a `FULL_SCHEDULE` one's is only ever picked
   from the list.
@@ -53,7 +56,10 @@ Every hospital has a `SourceCapability`, which the setup UI reads to decide how
 much to offer. Nobody declares it: it is derived from the entry's `reader_type`
 (no reader means `UNSUPPORTED`; a reader with both `list_clinics` and
 `match_clinic` means `FULL_SCHEDULE`; any other reader means
-`CURRENT_NUMBER_ONLY`), without building a reader or touching transport. Decide which tier a hospital is in from what its
+`CURRENT_NUMBER_ONLY`), without building a reader or touching transport. A
+`FULL_SCHEDULE` reader also needs `match_today`, which the derivation does not
+check, and its registry entry's `published_start` is what arms the visit-day
+check of its running visits. Decide which tier a hospital is in from what its
 public source exposes:
 
 | Capability | The source exposes | User experience |
@@ -87,8 +93,8 @@ still being evidenced; reads for it fail closed and it is offered to no one.
    transport.
 2. **Write the reader module**, for example `shin_kong_reader.py`, implementing
    `HospitalReader` (`observe` and `observe_for_start`). For a `FULL_SCHEDULE`
-   source also implement `ScheduleReader.list_clinics` so the picker can offer a
-   doctor/room dropdown. Keep every hospital specific inside it. Honor the
+   source also implement `ScheduleReader`: `list_clinics` so the picker can offer
+   a doctor/room dropdown, `match_clinic` and `match_today`. Keep every hospital specific inside it. Honor the
    invariants below.
 3. **Register it** in `HOSPITAL_REGISTRY` with its `display_name`,
    `reader_type` (for example `ShinKongReader`, built as
@@ -100,7 +106,10 @@ still being evidenced; reads for it fail closed and it is offered to no one.
    as the picker named it, session aside: the organizer's page shows it, and
    without it the stored code is shown. A hospital whose sessions have a published start also
    registers `published_start`: the unavailable message waits for it, and without
-   it the message may be sent from the start of the visit day. A reader that stores
+   it the message may be sent from the start of the visit day. It also arms the
+   visit-day check: a running visit's clinic is checked once with `match_today`
+   from 2 hours before that start, and a hospital without one is not checked on
+   the visit day. A reader that stores
    transient state also registers `forget_other_days`, a function of the storage
    and the Taipei day that drops the state of every other day. The send gate calls
    it at the start of every tick, before any hold, and it stays registered when
@@ -178,7 +187,8 @@ Also (decided in #129, 2026-11-20):
   hour before its session's published start; Start on the visit day still reads
   whatever the hour (captain, 2026-11-22, #181). Read the clinic schedule for the
   clinics of drafts and running visits whose day has not come (the daily recheck,
-  `GLOSSARY.md`), while an organizer picks a clinic, and at Start. Saving or
+  `GLOSSARY.md`), on the visit day for a running visit (the visit-day check,
+  below), while an organizer picks a clinic, and at Start. Saving or
   editing a draft reads no schedule (#370). A daily recheck that reads the
   schedule successfully does not read it again that Taipei day; a failed one
   retries 30 minutes later, then hourly, at most 5 times that day (#188,
@@ -189,8 +199,12 @@ Also (decided in #129, 2026-11-20):
   demand. A reader without `recheck_clinic` is read on every tick that finds a
   draft unchecked, so a hospital read from a deployed environment needs the same
   bound. Count the rate across every live environment together, not per
-  environment. (Captain decision, 2026-11-21. Today the scheduler rechecks drafts
-  only; running visits join the recheck with #148.)
+  environment. (Captain decision, 2026-11-21.) The visit-day check (#484,
+  captain, 2026-12-07 and 2026-12-23) reads once from 2 hours before the
+  session's published start, only a read fetched since then answering it. A read
+  that fails or cannot answer is retried 30 minutes later, then hourly, until
+  that start, apart from the daily recheck's 6; a visit started after the last
+  such read gets one more.
 - On a challenge, block or error page, stop reading that hospital and do not
   retry around it. A clear refusal (401, 403, 451 or a challenge) ends reading the
   whole hospital until the captain clears it; a redirect ends it for the day. Start

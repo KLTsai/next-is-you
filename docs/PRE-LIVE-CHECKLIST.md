@@ -91,9 +91,10 @@ the switch itself and the checks right after it (split from #129, 2026-12-08).
 - [ ] #188: a clinic schedule read stays within the Free plan's 10 ms and the reader's
   size limit, for the picker, Start and the daily recheck. The reader runs in its
   own Worker ([ADR 0008](adr/0008-clinic-schedule-reader-runs-in-its-own-worker.md)).
-  Evidence label live provider: the captain's pre-live read (#242) of the largest
-  offered clinic schedule page, with every reader invocation recorded against the
-  10 ms figure and the accepted exceptions below.
+  Evidence label live provider: the captain's pre-live read (#242) of the internal
+  medicine (`MED`) clinic schedule page, with every reader invocation recorded
+  against the 10 ms figure and the accepted exceptions below. `MED` is the heaviest
+  page the pre-live read measures, though not offered (captain, 2026-12-24).
   A reader forced over its memory limit leaves a running tick untouched: fixture/mock
   (#342, #355). Its deployed check was waived by the captain on 2026-12-04, because
   Staging is not live (#352); the waiver covers the isolation check only. From #365

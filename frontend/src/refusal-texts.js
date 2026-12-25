@@ -187,7 +187,7 @@ export const REFUSAL_TEXTS = Object.freeze({
   visit_date_out_of_schedule_window: { text: unpublishedDayText, action: "wait_for_schedule" },
   start_on_visit_day_only: { text: visitDayOnlyText, action: "start_on_visit_day" },
   clinic_looks_ended: {
-    text: "這個診今天看起來已經看完了，所以沒有開始提醒。",
+    text: "此診今天看起來已經看完了，所以沒有開始追蹤。",
     action: "book_another_day",
   },
   hospital_cannot_find_clinic: {

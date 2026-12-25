@@ -313,7 +313,7 @@ START_REFUSAL_CASES: tuple[StartRefusalCase, ...] = (
     ),
     StartRefusalCase(
         code="clinic_looks_ended",
-        text="這個診今天看起來已經看完了，所以沒有開始提醒。",
+        text="此診今天看起來已經看完了，所以沒有開始追蹤。",
         hospital=full_schedule_registration(
             read=lambda scope, now: ReadSkipped("clinic_quiet")
         ),

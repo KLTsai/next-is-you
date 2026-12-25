@@ -168,13 +168,13 @@ class ClinicMemory:
     def _note_change(self, page: PageFacts, at: datetime, *, was_called: bool) -> bool:
         changed = page.key() != self._entry.get("facts")
         watched: list[list[str]] = self._entry.get("stretch", [])
-        seen = self._entry.get("seen_at")
+        seen = _time(self._entry.get("seen_at"))
         unread = self._entry.pop("unread", False)
-        if seen is not None and not unread and at - _time(seen) <= UNWATCHED_AFTER:
-            if watched and watched[-1][1] == seen:
+        if seen is not None and not unread and at - seen <= UNWATCHED_AFTER:
+            if watched and watched[-1][1] == seen.isoformat():
                 watched[-1][1] = at.isoformat()
             else:
-                watched.append([seen, at.isoformat()])
+                watched.append([seen.isoformat(), at.isoformat()])
         if changed:
             if was_called and watched:
                 self._keep_stretch(watched)

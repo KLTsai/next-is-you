@@ -145,7 +145,7 @@ Any message the system sends someone on LINE: a reminder, an unavailable message
 _Avoid_: Push, alert, notification, 提醒
 
 **Reminder**:
-A LINE message telling one recipient, from what the hospital's page shows, where the patient stands in the clinic's queue and what to do now: check in, walk to the clinic, wait at its door, or ask at the desk. There are eight kinds, and each is sent to a recipient at most once per visit. When several kinds become due in one read, only the most urgent is sent; the others are skipped, which counts as sent, so they are never sent later. Shown to users as 進度通知.
+A LINE message telling one recipient, from what the hospital's page shows, where the patient stands in the clinic's queue and what to do now: check in, walk to the clinic, wait at its door, or ask at the desk. There are eight kinds, and each is sent to a recipient at most once per visit, except that one cancelled when the visit returned to draft for a confirmed mismatch can be sent again for the corrected clinic. When several kinds become due in one read, only the most urgent is sent; the others are skipped, which counts as sent, so they are never sent later. Shown to users as 進度通知.
 _Avoid_: Alert, notification, near reminder, 提醒, 叫號通知
 
 **Reminder cap**:

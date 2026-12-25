@@ -1,8 +1,9 @@
 """Which reminders a read owes each recipient, and what the visit remembers.
 
-One module owns the rule: the reminder kinds, their thresholds and texts, sending each
-kind at most once, the reminder cap, the unavailable message's trigger and which queued
-reminders a read cancels or rewords. It is pure.
+One module owns the rule: the reminder kinds, their thresholds and texts, when a stored
+reminder keeps its kind from being sent again, the reminder cap, the
+unavailable message's trigger and which queued reminders a read cancels or rewords. It
+is pure.
 The caller loads the visit's `ReminderState` from storage, passes the read in, and
 commits the returned `ReminderDecision` in one atomic write
 (`VisitRepository.commit_reminders`). Whether a kind was already sent, or skipped,
@@ -481,9 +482,10 @@ def decide_reminders(
     the page labels 已叫最大號 in this session, while the light is another number
     or blank and 預計叫號 does not list it, is owed the may-have-been-called
     message, stored as (b): a call may have fallen between two reads. The label
-    proves nothing else. Each kind is sent once per recipient:
-    when several are due in one read only the most urgent is sent and the others
-    are stored as skipped. The current light alone owes nothing, a read that
+    proves nothing else. Each kind is sent once per recipient, unless the stored
+    one no longer holds its kind (`StoredReminder.holds_its_kind`): when several
+    are due in one read only the most urgent is sent and the others are stored as
+    skipped. The current light alone owes nothing, a read that
     lists no numbers owes nothing (it is never 0 ahead), a number the page does
     not list owes no reminder, and neither does a checked-in number being seen.
 
@@ -491,9 +493,9 @@ def decide_reminders(
     the patient's own status in the returned memory. A status of checked in or
     being seen is also remembered for the rest of the visit.
 
-    The unavailable message is owed once, to each recipient, and only once
-    `after_published_start` or once the clinic has been seen calling. Then it is
-    owed on an unusable read that is at least the third in a row, or that found
+    The unavailable message is owed once, by the same rule, to each recipient, and
+    only once `after_published_start` or once the clinic has been seen calling. Then
+    it is owed on an unusable read that is at least the third in a row, or that found
     no card or several; and when the highest called has passed a number that no
     read of the visit ever named. A later usable read sends nothing about it.
     Reminders and the unavailable message together stop at ``REMINDER_CAP``

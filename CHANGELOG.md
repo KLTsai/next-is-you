@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.10.0](https://github.com/KLTsai/next-is-you/compare/v0.9.0...v0.10.0) (2026-12-25)
+
+
+### Features
+
+* alert the captain when sending is interrupted ([#492](https://github.com/KLTsai/next-is-you/issues/492)) ([35e22bb](https://github.com/KLTsai/next-is-you/commit/35e22bbdc8b5331ddbaacf11365564ceacef98af))
+* end a visit when its clinic ends, not at midnight ([#517](https://github.com/KLTsai/next-is-you/issues/517)) ([1edc568](https://github.com/KLTsai/next-is-you/commit/1edc568eb987b54f999b283aea85f081527d2cce))
+* end the visit when the patient number leaves the list ([#494](https://github.com/KLTsai/next-is-you/issues/494)) ([f331df2](https://github.com/KLTsai/next-is-you/commit/f331df2609e707398785c72b9700cfca0c32d637)), closes [#169](https://github.com/KLTsai/next-is-you/issues/169)
+* give up on a LINE message after five tries and say when the monthly limit is used up ([#510](https://github.com/KLTsai/next-is-you/issues/510)) ([461d0a5](https://github.com/KLTsai/next-is-you/commit/461d0a5d348d97ecc09c5d5ba68602db35f3b68f)), closes [#137](https://github.com/KLTsai/next-is-you/issues/137)
+* keep an organizer's own LINE record working and let the captain put one back ([#518](https://github.com/KLTsai/next-is-you/issues/518)) ([6009346](https://github.com/KLTsai/next-is-you/commit/600934646d9b50ad0a890526f354a805127e4c45))
+* let the captain run the pre-live detail page read from the organizer page ([#486](https://github.com/KLTsai/next-is-you/issues/486)) ([1055686](https://github.com/KLTsai/next-is-you/commit/1055686dd33684e502c1fa3733709a2a99d41f67))
+* let the pre-live read cover the MED clinic schedule page ([#502](https://github.com/KLTsai/next-is-you/issues/502)) ([cf57f62](https://github.com/KLTsai/next-is-you/commit/cf57f623ea6a5fe0cf25aab71b1a990623620b6c))
+* refuse duplicate visits and edits based on an out-of-date visit ([#493](https://github.com/KLTsai/next-is-you/issues/493)) ([38e7281](https://github.com/KLTsai/next-is-you/commit/38e728130dc972cc008a42518fef9af0b32507b6))
+* return a running visit to draft when its clinic cannot happen ([#511](https://github.com/KLTsai/next-is-you/issues/511)) ([db588ed](https://github.com/KLTsai/next-is-you/commit/db588ed3518137f9a8af08d1d1b478a7191e1613))
+* say across the organizer page that LINE notices are paused, and allow Start and Stop meanwhile ([#513](https://github.com/KLTsai/next-is-you/issues/513)) ([273d0e4](https://github.com/KLTsai/next-is-you/commit/273d0e435534e753e8d59b98e6982a34034931eb))
+* send a family message only while the latest read still supports it ([#512](https://github.com/KLTsai/next-is-you/issues/512)) ([1c71966](https://github.com/KLTsai/next-is-you/commit/1c7196685621fa1dc6ce7fc9096af16fe5a5d30f))
+* show when the clinic schedule was read, and keep it when a new read fails ([#497](https://github.com/KLTsai/next-is-you/issues/497)) ([cf6a058](https://github.com/KLTsai/next-is-you/commit/cf6a058a97eaeed635a3151bb0dc926e3d14976b))
+* tell a first visit, a sign-out and a lapsed sign-in apart on the login screen ([#500](https://github.com/KLTsai/next-is-you/issues/500)) ([661d735](https://github.com/KLTsai/next-is-you/commit/661d735c89def2631d871827a9ae5f7510e01085))
+* tell the family when the number may have been called between two reads ([#496](https://github.com/KLTsai/next-is-you/issues/496)) ([db04f56](https://github.com/KLTsai/next-is-you/commit/db04f567639bb6efa977a071fc8d5cf37fd95fb0))
+
+
+### Bug Fixes
+
+* accept NTUH clinics whose clinic type is blank ([#499](https://github.com/KLTsai/next-is-you/issues/499)) ([679b008](https://github.com/KLTsai/next-is-you/commit/679b008420be1395c88ebfa68fb7dab23a0a838e))
+* keep the outcome of an organizer action in view ([#479](https://github.com/KLTsai/next-is-you/issues/479)) ([4dc9727](https://github.com/KLTsai/next-is-you/commit/4dc972765b05b62730ad9aaecab93833a70a6d48))
+* name the check-in order as the clinic's in family reminders ([#498](https://github.com/KLTsai/next-is-you/issues/498)) ([232118c](https://github.com/KLTsai/next-is-you/commit/232118c58fc7f9ff9f880029fd8998042d5e7a98))
+* name the department and session in Chinese on the organizer's visit cards ([#473](https://github.com/KLTsai/next-is-you/issues/473)) ([77d3ed1](https://github.com/KLTsai/next-is-you/commit/77d3ed17e815c5fd737c083aea99dd8edce41a47))
+* record a refused visit-day picker read and finish a running scan ([#475](https://github.com/KLTsai/next-is-you/issues/475)) ([97ac524](https://github.com/KLTsai/next-is-you/commit/97ac524154b6b9ccc2bcd8d4ce88be282a4cf529))
+* report the last completed scheduler tick, not the last started one ([#476](https://github.com/KLTsai/next-is-you/issues/476)) ([f7bd366](https://github.com/KLTsai/next-is-you/commit/f7bd3667534cf770b852a7c84ddb44168a266b79))
+* tell an invitee with a lapsed sign-in to ask for a new invitation ([#482](https://github.com/KLTsai/next-is-you/issues/482)) ([b1ebf55](https://github.com/KLTsai/next-is-you/commit/b1ebf555a49ae67a4acfb97bba1de74748220d05))
+* tidy the organizer card's clinic name, source status, form and focus styling ([#477](https://github.com/KLTsai/next-is-you/issues/477)) ([356f48a](https://github.com/KLTsai/next-is-you/commit/356f48afe03e543815c3905e97409016b970bd06)), closes [#437](https://github.com/KLTsai/next-is-you/issues/437)
+* word the consent page's refusals by their error code ([#480](https://github.com/KLTsai/next-is-you/issues/480)) ([53309f5](https://github.com/KLTsai/next-is-you/commit/53309f57e3eadee8c59873635564231b3a60fadb))
+
 ## [0.9.0](https://github.com/KLTsai/next-is-you/compare/v0.8.0...v0.9.0) (2026-12-22)
 
 

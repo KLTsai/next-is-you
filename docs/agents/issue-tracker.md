@@ -52,6 +52,7 @@ Every open issue carries exactly one state label and at least one `area:*` label
 
   All of it is built in this repository's own session (see `research/firstmate-and-matt-skills-workflow.md`, Option A).
 - After `/to-tickets` slices a spec, label the parent `blocked` and link each ticket as its sub-issue. This overrides to-tickets' "do not modify the parent". Close the parent when every sub-issue is closed and its own criteria are ticked.
+- Slicing is done only when every decision and acceptance criterion on the parent, later updates and comments included, maps to a sub-ticket or to a named ticket it is deferred to. List any leftover on the parent before building.
 - `/implement-spec` references the spec and tickets with `Refs #N` in the PR body, never a closing keyword, because an issue closes only once its boxes are ticked with evidence.
 - Under `/implement-spec`, each implementer and merger subagent checks what it changed: the test files it affects, `npm run lint` and `npm run typecheck`. The full `npm run check` runs once on the integration branch, after the code review fixes and before the pull request is marked ready; earlier pushes to the draft pull request rely on CI.
 - Each acceptance criterion names its evidence label (fixture/mock, local integration, deployed, live provider) and is ticked only with a pointer to the evidence: a test name, a PR, a log excerpt or a screenshot.
@@ -64,8 +65,14 @@ Every open issue carries exactly one state label and at least one `area:*` label
 - **Proof by kind of change:**
   - Reader or parser: a replay test over a real capture ([ADR 0006](../adr/0006-real-hospital-captures-are-test-fixtures.md)).
   - Scheduling: a fixture test with a fake clock.
-  - UI: a browser test, plus a Playwright screenshot (static layout) or video (scrolling, focus, typing) taken the way a user would operate it, with synthetic data, attached to the PR.
+  - UI: a browser test, plus a Playwright screenshot (static layout) or video (scrolling, focus, typing) taken the way a user would operate it, with synthetic data, attached to the PR (see [Screenshots](#screenshots)).
   - Deployment config: a test that asserts the config.
+
+### Screenshots
+
+`scripts/pr_screenshots.py <scenario.py> --out <dir>` shoots a scenario at 360, 390 and 1280 px over the fake API and writes one sheet per state, so read the sheets rather than each width. The scenario file is throwaway; the script's docstring shows its shape.
+
+`gh` cannot upload images. Attach the sheets through the browser: open the pull request with Claude in Chrome, find the new-comment box's file input, `file_upload` the sheets to it and press Comment. Without a signed-in Chrome, give the captain the sheet paths and say they are not attached.
 
 ### Before rerunning a failed browser test
 

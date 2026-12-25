@@ -19,7 +19,7 @@ A test observes behaviour through what the module under test exposes: its return
 - Why: a test that reads a private attribute or queries storage directly passes as long as the internals look right, and breaks on a refactor that keeps behaviour intact.
 - Scope: `tests/`, `frontend/test/`.
 - Kind: hard.
-- Check: `scripts/check_test_hygiene.py` (run by `npm run lint`) fails on a private name taken from another module; its allowlist holds the violations that predate it.
+- Check: `scripts/check_test_hygiene.py` (run by `npm run lint`) fails on a private name taken from another module and on a SQL `SELECT` in a `test_*.py` module; its allowlist holds the violations that predate it.
 - History: tests read `gate._hospital_reader`, `repository._store` and `gate._save_ledger`, and patch `delivery_state._read_*` functions.
 
 ### 2. Write expected values as literals the reader can check by hand

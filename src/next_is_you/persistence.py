@@ -562,7 +562,8 @@ class VisitRepository:
                     (visit_id,),
                 ),
                 Statement(
-                    """SELECT recipient_id, event_kind, outcome, attempt_count, id
+                    """SELECT recipient_id, event_kind, outcome, attempt_count, id,
+                        cancel_cause
                     FROM outbound_events WHERE visit_id = ?
                     ORDER BY created_at, rowid""",
                     (visit_id,),
@@ -588,6 +589,7 @@ class VisitRepository:
                         str(row["outcome"]),
                         int(row["attempt_count"]),
                         str(row["id"]),
+                        row["cancel_cause"],
                     )
                     for row in reminder_rows
                 )

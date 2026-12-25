@@ -20,14 +20,19 @@ from typing import Callable, Iterable, Sequence
 
 from next_is_you.domain import ClinicScope, NumberState, QueueObservation
 from next_is_you.read_verdict import JudgedRead, reads_current_number
-from next_is_you.refusal_catalog import EndReason, SourceReadReason
+from next_is_you.refusal_catalog import (
+    CONFIRMED_MISMATCHES,
+    EndReason,
+    SourceReadReason,
+)
 from next_is_you.storage import iso_utc
 
 UNAVAILABLE = "unavailable"
 # The final messages of a number that left the list (#136 g and h).
 LEFT_LIST, LEFT_LIST_NOT_CHECKED_IN = "left_list", "left_list_not_checked_in"
 # The reminder kinds of #136, in its letter order (a) to (h). Each is stored at most
-# once per recipient and visit; `passed` also covers "being seen while not checked in"
+# once per recipient and visit, unless it stops holding its kind
+# (`StoredReminder.holds_its_kind`); `passed` also covers "being seen while not checked in"
 # and "may have been called" (#487).
 REMINDER_KINDS = (
     "check_in_soon",
@@ -182,11 +187,27 @@ class StoredReminder:
     # arrived.
     attempt_count: int
     event_id: str
+    cancel_cause: str | None = None
 
     @property
-    def holds_nothing(self) -> bool:
-        """Cancelled before any request: it keeps no kind and does not count."""
+    def never_requested_and_cancelled(self) -> bool:
+        """Cancelled before any request: it cannot have arrived (#294)."""
         return self.outcome == "cancelled" and self.attempt_count == 0
+
+    @property
+    def holds_its_kind(self) -> bool:
+        """Whether another reminder of this kind would repeat this one.
+
+        One a confirmed mismatch cancelled named a clinic the hospital says is
+        wrong, so the corrected clinic's reminder is a different message (#485).
+        """
+        return not (
+            self.never_requested_and_cancelled
+            or (
+                self.outcome == "cancelled"
+                and self.cancel_cause in CONFIRMED_MISMATCHES
+            )
+        )
 
     @property
     def unsent(self) -> bool:
@@ -198,15 +219,16 @@ class StoredReminder:
 class StoredReminders:
     """The reminders already stored for one visit, whatever became of them.
 
-    A cancelled one holds its kind and counts toward the cap only if it was
-    requested from LINE, since only then may it have arrived (#294).
+    A cancelled one counts toward the cap only if it was requested from LINE,
+    since only then may it have arrived (#294). It also holds its kind then,
+    unless a confirmed mismatch cancelled it (#485).
     """
 
     rows: tuple[StoredReminder, ...]
 
     def has(self, recipient_id: str, kind: str) -> bool:
         return any(
-            row.kind == kind and not row.holds_nothing for row in self._of(recipient_id)
+            row.kind == kind and row.holds_its_kind for row in self._of(recipient_id)
         )
 
     def outcomes(self, recipient_id: str) -> dict[str, tuple[str, ...]]:
@@ -223,7 +245,7 @@ class StoredReminders:
             for row in self._of(recipient_id)
             if row.kind not in ORGANIZER_NOTICE_KINDS
             and row.outcome != "skipped"
-            and not row.holds_nothing
+            and not row.never_requested_and_cancelled
         )
 
     def unsent(self, recipient_id: str) -> tuple[StoredReminder, ...]:

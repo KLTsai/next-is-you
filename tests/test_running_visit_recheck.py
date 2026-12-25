@@ -322,7 +322,7 @@ async def test_the_corrected_visit_runs_again_with_the_cap_still_counting() -> N
 
 
 @pytest.mark.asyncio
-async def test_no_line_request_follows_the_cancelled_reminders(monkeypatch) -> None:
+async def test_a_cancelled_reminder_is_never_requested_again(monkeypatch) -> None:
     system = Gate(monkeypatch)
     repository = await a_running_visit(system.database)
     await system.gate.set_test_line_mode("unknown")
@@ -330,7 +330,7 @@ async def test_no_line_request_follows_the_cancelled_reminders(monkeypatch) -> N
     assert [outcome for outcome, _, _ in events(system.database).values()] == [
         "unknown"
     ]
-    sent = len(await system.line_requests())
+    (first,) = await system.line_requests()
     await system.gate.set_test_line_mode("accepted")
     system.schedule.answer = CANCELLED
 
@@ -363,7 +363,11 @@ async def test_no_line_request_follows_the_cancelled_reminders(monkeypatch) -> N
     assert await system.gate.resume_after_reconciliation(True)
     after = await system.tick(NOW + timedelta(minutes=5))
     assert after["held"] is False
-    assert len(await system.line_requests()) == sent
+    # Only the corrected clinic's own reminder goes out (#485).
+    old, new = await system.line_requests()
+    assert old == first
+    assert new["retry_key"] != first["retry_key"]
+    assert "10/合成醫師乙/角膜" in new["body"]
 
 
 @pytest.mark.asyncio

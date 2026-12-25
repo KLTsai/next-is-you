@@ -44,6 +44,8 @@ class RefusalCode(StrEnum):
     SCHEDULE_READ_UNFINISHED = "schedule_read_unfinished"
     VISIT_DATE_OUT_OF_SCHEDULE_WINDOW = "visit_date_out_of_schedule_window"
     START_ON_VISIT_DAY_ONLY = "start_on_visit_day_only"
+    # The product already decided today that this clinic ended (#138).
+    CLINIC_LOOKS_ENDED = "clinic_looks_ended"
     HOSPITAL_CANNOT_FIND_CLINIC = "hospital_cannot_find_clinic"
     HOSPITAL_PAGE_UNREACHABLE = "hospital_page_unreachable"
 
@@ -68,6 +70,7 @@ START_REFUSAL_CODES = MappingProxyType(
         RefusalCode.SCHEDULE_READ_UNFINISHED: 503,
         RefusalCode.VISIT_DATE_OUT_OF_SCHEDULE_WINDOW: 409,
         RefusalCode.START_ON_VISIT_DAY_ONLY: 409,
+        RefusalCode.CLINIC_LOOKS_ENDED: 409,
         RefusalCode.HOSPITAL_CANNOT_FIND_CLINIC: 409,
         RefusalCode.HOSPITAL_PAGE_UNREACHABLE: 503,
     }

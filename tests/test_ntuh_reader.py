@@ -521,45 +521,24 @@ async def test_card_missing_its_number_is_schema_drift_not_a_clinic_end(method):
         ),
     ],
 )
-async def test_the_watch_ends_once_the_number_is_gone_for_two_reads(
+async def test_a_list_read_never_decides_the_clinic_ended(
     absent, session, hour
 ) -> None:
     # A card without a detail link is read from the list alone, as before #163.
-    source = FakeSource(PAGE, absent, links=False)
+    source = FakeSource(PAGE, absent, absent, absent, PAGE, links=False)
     r = reader(source)
-    # A number opens the watch.
     assert isinstance(
         await r.observe(scope(session=session), taipei(hour, 0)), QueueObservation
     )
-    # One read without it is an unusable read, not the end: the source may yet
-    # come back, and a single blank must not stop the watch for good.
-    assert await r.observe(scope(session=session), taipei(hour, 2)) == ReadFailed(
-        "unavailable", "empty_result"
+    # Every read without the number is an unusable read, however many in a row.
+    unusable = ReadFailed("unavailable", "empty_result")
+    for minute in (2, 4, 6):
+        assert await r.observe(scope(session=session), taipei(hour, minute)) == unusable
+    # The clinic is still read, and its number coming back is read as any other.
+    assert isinstance(
+        await r.observe(scope(session=session), taipei(hour, 11)), QueueObservation
     )
-    assert await r.observe(scope(session=session), taipei(hour, 4)) == ReadSkipped(
-        "clinic_ended"
-    )
-    # Ended means ended: no further reads that day.
-    assert await r.observe(scope(session=session), taipei(hour, 6)) == ReadSkipped(
-        "clinic_ended"
-    )
-    assert await r.observe_for_start(
-        scope(session=session), taipei(hour, 8)
-    ) == ReadSkipped("clinic_ended")
-    assert len(source.urls) == 3
-
-
-@pytest.mark.asyncio
-async def test_a_number_returning_clears_the_blank_run() -> None:
-    source = FakeSource(PAGE, page_with(""), PAGE, PAGE, links=False)
-    r = reader(source)
-    assert isinstance(await r.observe(scope(), taipei(15, 0)), QueueObservation)
-    assert await r.observe(scope(), taipei(15, 2)) == ReadFailed(
-        "unavailable", "empty_result"
-    )
-    assert isinstance(await r.observe(scope(), taipei(15, 4)), QueueObservation)
-    # The run restarts, so one later blank is again not the end.
-    assert isinstance(await r.observe(scope(), taipei(15, 6)), QueueObservation)
+    assert len(source.urls) == 5
 
 
 @pytest.mark.asyncio
@@ -1181,18 +1160,29 @@ async def test_three_failed_reads_inside_the_window_send_the_existing_unavailabl
 
 
 @pytest.mark.asyncio
-async def test_clinic_end_stops_reads_and_sends_no_unavailable_alert() -> None:
+async def test_blank_list_reads_count_as_unusable_reads_and_never_end_the_clinic() -> (
+    None
+):
     # The clinic is calling well short of the patient's number, then its number
     # goes blank and stays blank.
     source = FakeSource(page_with("010"), page_with(""), links=False)
     database, gate = await gate_with_visit(source)
     await active_visit(database, gate)
-    for minute in (31, 33, 35, 40, 50):
+    for minute in (31, 33, 35):
         result = await gate.scheduled_tick(taipei(16, minute).isoformat())
         assert result["events_created"] == 0
-    # One opening read, then the two blank reads that end the watch.
-    assert len(source.urls) == 3
-    assert (await gate.test_snapshot())["events"] == []
+    assert counts(database, "d1") == ("unavailable", "empty_result", 2)
+
+    # The third unusable read in a row tells the family, once.
+    created = 0
+    for minute in (40, 50):
+        result = await gate.scheduled_tick(taipei(16, minute).isoformat())
+        created += result["events_created"]
+
+    assert created == 1
+    kinds = [e["event_kind"] for e in (await gate.test_snapshot())["events"]]
+    assert kinds == ["unavailable"]
+    assert len(source.urls) == 5
 
 
 @pytest.mark.asyncio

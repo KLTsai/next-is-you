@@ -283,3 +283,46 @@ async def test_a_quiet_clinic_is_not_read_again_and_answers_start_as_ended():
     requests = len(source.requests)
     assert await r.observe(clinic, taipei(15, 7)) == ReadSkipped("clinic_quiet")
     assert len(source.requests) == requests
+
+
+async def draft_on_the_same_clinic(gate):
+    """A second visit on the captured clinic, saved and not yet started."""
+    await seed_ntuh_at(
+        gate.env["DB"], gate, "w", DAY, clinic_code=CLINIC, patient=PATIENT + 1
+    )
+    await accept_database_edits(gate)
+
+
+async def test_start_on_a_clinic_decided_as_ended_is_refused_as_looking_ended():
+    source, gate, repository = await called_at_14_02()
+    await tick_every_minute(gate, taipei(14, 3), taipei(15, 2))
+    assert await ending(repository) == QUIET
+    await draft_on_the_same_clinic(gate)
+
+    result = await gate.start_visit("w", taipei(15, 5).isoformat())
+
+    assert result == {"error": "clinic_looks_ended"}
+    assert (await repository.get_visit("w"))["state"] == "draft"
+
+
+async def test_start_whose_own_read_finds_the_clinic_quiet_is_refused_the_same():
+    source, gate, repository = await called_at_14_02()
+    assert await repository.lifecycle.stop("v", taipei(14, 3))
+    await draft_on_the_same_clinic(gate)
+    # No tick runs after the Stop, so the next read is Start's own, an hour on.
+
+    result = await gate.start_visit("w", taipei(15, 30).isoformat())
+
+    assert result == {"error": "clinic_looks_ended"}
+
+
+async def test_start_on_a_blank_clinic_not_yet_decided_as_ended_is_accepted():
+    source, gate, repository = await called_at_14_02()
+    source.detail = page_of(current_light=None)
+    await tick_every_minute(gate, taipei(14, 3), taipei(14, 30))
+    assert await repository.lifecycle.stop("v", taipei(14, 31))
+    await draft_on_the_same_clinic(gate)
+
+    result = await gate.start_visit("w", taipei(14, 40).isoformat())
+
+    assert result == {"state": "active"}

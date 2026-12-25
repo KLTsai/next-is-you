@@ -16,6 +16,7 @@ import pytest
 from next_is_you.domain import ClinicScope, ClinicSession, ReadSkipped
 from next_is_you.ntuh_reader import FetchedPage
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
+from next_is_you.refusal_catalog import EndReason
 from next_is_you.reminder_decision import Reminder, ReminderDecision, ReminderMemory
 from no_change_support import no_change_records
 from ntuh_captures_support import before_the_call, capture, detail
@@ -357,6 +358,59 @@ async def test_a_page_that_stood_still_for_40_minutes_and_moved_records_40():
 
     assert await ending(repository) == QUIET
     assert no_change_records(gate.env["DB"]) == [record(40, "clinic_quiet")]
+
+
+@pytest.mark.parametrize(
+    "started, earlier, minutes",
+    [
+        # The page stood still from 14:02 to 14:42: the second visit saw 12 of
+        # them. The first stopped before the page moved.
+        (taipei(14, 30), 0, 12),
+        # The first visit was running when the page moved; the second was not.
+        (taipei(14, 45), 40, 0),
+    ],
+    ids=["during the stretch", "after the stretch"],
+)
+async def test_a_visit_records_only_what_happened_during_it(started, earlier, minutes):
+    source, gate, repository = await called_at_14_02()
+    await draft_on_the_same_clinic(gate)
+
+    async def read_until(last):
+        """A tick every minute from 14:03; the page moves at 14:42."""
+        now = taipei(14, 3)
+        while now <= last:
+            if now == started:
+                assert await repository.lifecycle.stop("v", now) == "ended"
+                await accept_database_edits(gate)
+                assert await gate.start_visit("w", now.isoformat()) == {
+                    "state": "active"
+                }
+            if now == taipei(14, 42):
+                source.detail = page_of(current_light=16)
+            await gate.scheduled_tick(now.isoformat())
+            now += timedelta(minutes=1)
+
+    await read_until(taipei(14, 50))
+    assert await repository.lifecycle.stop("w", taipei(14, 51)) == "ended"
+
+    assert no_change_records(gate.env["DB"]) == [
+        record(earlier, "organizer_stopped"),
+        record(minutes, "organizer_stopped"),
+    ]
+
+
+async def test_an_end_reason_with_no_end_step_fails_and_leaves_the_visit_running():
+    source, gate, repository = await called_at_14_02()
+
+    with pytest.raises(KeyError):
+        await repository.commit_reminders(
+            "v",
+            ReminderDecision((), ReminderMemory(), ends_visit=EndReason.DAY_OVER),
+            observed_at=taipei(14, 3),
+            now=taipei(14, 3),
+        )
+
+    assert await ending(repository) == RUNNING
 
 
 async def test_time_the_page_could_not_be_read_is_not_counted_as_standing_still():

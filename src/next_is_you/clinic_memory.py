@@ -4,9 +4,9 @@ It is hospital-independent. A reader reports what one page proves; this module
 keeps what several reads of the same clinic say together: whether the clinic has
 called in this session, its highest called so far (as pages prove it), its last known
 check-in position (報到順序, which a 敬老號 read hides), whether anything new changed,
-the longest its page stood still and then moved, and whether the clinic ended. It decides that a
-clinic which has called and then stayed unchanged for `QUIET_AFTER` is quiet. Facts about one
-patient are reminder memory and never live here.
+the stretches in which its page stood still and then moved, and whether the clinic is
+quiet: it has called and then stayed unchanged for `QUIET_AFTER`, which ends it.
+Facts about one patient are reminder memory and never live here.
 
 The memory keeps itself in the dict it is given, which the reader stores for the
 day. What a reader learns from its own source, such as the baseline that
@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from next_is_you.domain import ExpectedCall, NumberStatus
+from next_is_you.domain import ExpectedCall, NoChangeStretch, NumberStatus
 
 # A clinic that has called and whose page then shows nothing new for this long has
 # ended (#138, captain: 60 minutes for the pilot).
@@ -97,34 +97,28 @@ class ClinicMemory:
         return int(value) if value else None
 
     @property
-    def ended(self) -> bool:
-        return bool(self._entry.get("ended"))
-
-    @property
     def quiet(self) -> bool:
-        """Whether it ended because its page stopped changing (`clinic_quiet`)."""
+        """Whether its page stopped changing, which ends it (`clinic_quiet`)."""
         return bool(self._entry.get("quiet"))
 
     @property
-    def longest_no_change(self) -> timedelta:
-        """The longest the page stood still and then moved, while calling.
+    def no_change_stretches(self) -> tuple[NoChangeStretch, ...]:
+        """The stretches in which the page stood still and then moved, while calling.
 
-        It is kept to check `QUIET_AFTER` against real clinics. A stretch counts
-        once a change ends it, which shows the clinic was still calling, so the
-        one still running (the hour that ends a clinic among them) is left out.
-        So is one that began before the clinic was seen calling, and any time the
-        page was not read.
+        They are kept to check `QUIET_AFTER` against real clinics
+        (`longest_no_change`). A stretch counts once a change ends it, which
+        shows the clinic was still calling, so the one still running (the hour
+        that ends a clinic among them) is left out. So is one that began before
+        the clinic was seen calling. One that a later, longer one outlasts is
+        dropped: it can be the longest within no visit.
         """
-        return timedelta(seconds=float(self._entry.get("longest_no_change") or 0))
+        return tuple(_stretch(spans) for spans in self._entry.get("stretches", ()))
 
     def is_below_top(self, highest_called: int) -> bool:
         return highest_called < self.top_called
 
     def mark_called(self) -> None:
         self._entry["called"] = True
-
-    def end(self) -> None:
-        self._entry["ended"] = True
 
     def observe(
         self,
@@ -165,7 +159,6 @@ class ClinicMemory:
         since = _time(self._entry.get("changed_at"))
         if self.called and since is not None and at - since >= QUIET_AFTER:
             self._entry["quiet"] = True
-            self.end()
         return Observed(changed=changed)
 
     def page_unread(self) -> None:
@@ -174,21 +167,34 @@ class ClinicMemory:
 
     def _note_change(self, page: PageFacts, at: datetime, *, was_called: bool) -> bool:
         changed = page.key() != self._entry.get("facts")
-        still = float(self._entry.get("still") or 0)
-        seen = _time(self._entry.get("seen_at"))
+        watched: list[list[str]] = self._entry.get("stretch", [])
+        seen = self._entry.get("seen_at")
         unread = self._entry.pop("unread", False)
-        if seen is not None and not unread and at - seen <= UNWATCHED_AFTER:
-            still += (at - seen).total_seconds()
+        if seen is not None and not unread and at - _time(seen) <= UNWATCHED_AFTER:
+            if watched and watched[-1][1] == seen:
+                watched[-1][1] = at.isoformat()
+            else:
+                watched.append([seen, at.isoformat()])
         if changed:
-            if was_called:
-                longest = float(self._entry.get("longest_no_change") or 0)
-                self._entry["longest_no_change"] = max(longest, still)
-            still = 0.0
+            if was_called and watched:
+                self._keep_stretch(watched)
+            watched = []
             self._entry["facts"] = page.key()
             self._entry["changed_at"] = at.isoformat()
-        self._entry["still"] = still
+        self._entry["stretch"] = watched
         self._entry["seen_at"] = at.isoformat()
         return changed
+
+    def _keep_stretch(self, spans: list[list[str]]) -> None:
+        """Add a finished stretch, dropping the earlier ones it outlasts.
+
+        A visit that saw any of an earlier one saw all of this later one.
+        """
+        length = _length(_stretch(spans))
+        kept = self._entry.get("stretches", [])
+        while kept and _length(_stretch(kept[-1])) <= length:
+            kept.pop()
+        self._entry["stretches"] = [*kept, spans]
 
     def record_unobserved(self, situation: str) -> bool:
         """True the first time this situation is seen at this clinic today."""
@@ -206,10 +212,37 @@ class ClinicMemory:
             "facts",
             "changed_at",
             "seen_at",
-            "still",
+            "stretch",
             "unread",
         ):
             self._entry.pop(fact, None)
+
+
+def longest_no_change(
+    stretches: tuple[NoChangeStretch, ...], since: datetime
+) -> timedelta:
+    """The longest of `stretches` counted from `since`, when a visit started.
+
+    One already running then counts from then.
+    """
+    return max((_length(stretch, since) for stretch in stretches), default=timedelta(0))
+
+
+def _length(stretch: NoChangeStretch, since: datetime | None = None) -> timedelta:
+    return sum(
+        (
+            max(end - (start if since is None else max(start, since)), timedelta(0))
+            for start, end in stretch
+        ),
+        timedelta(0),
+    )
+
+
+def _stretch(spans: list[list[str]]) -> NoChangeStretch:
+    return tuple(
+        (datetime.fromisoformat(start), datetime.fromisoformat(end))
+        for start, end in spans
+    )
 
 
 def _time(value: Any) -> datetime | None:

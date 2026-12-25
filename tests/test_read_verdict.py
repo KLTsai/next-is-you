@@ -145,7 +145,7 @@ def test_a_failed_read_keeps_its_status_and_reason(status, reason):
             "substitute_doctor",
         ),
         (ReadSkipped("blank_after_call"), "unavailable", "empty_result"),
-        (ReadSkipped("clinic_ended"), "unavailable", "empty_result"),
+        (ReadSkipped("clinic_quiet"), "unavailable", "empty_result"),
     ],
 )
 def test_a_skipped_read_maps_to_a_status_and_reason(skipped, status, reason):

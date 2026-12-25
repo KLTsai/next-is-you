@@ -760,12 +760,12 @@ class VisitRepository:
         )
         if decision.ends_visit:
             # Last: the writes above are for a visit still active.
-            end = (
-                self.lifecycle.clinic_quiet
-                if decision.ends_visit is EndReason.CLINIC_QUIET
-                else self.lifecycle.number_left_list
-            )
-            statements.extend(end(visit_id, now))
+            # A reason with no end step here is a KeyError, never another's end.
+            end_steps = {
+                EndReason.CLINIC_QUIET: self.lifecycle.clinic_quiet,
+                EndReason.NUMBER_LEFT_LIST: self.lifecycle.number_left_list,
+            }
+            statements.extend(end_steps[decision.ends_visit](visit_id, now))
         await self._store.batch(statements)
         if not event_ids:
             return 0

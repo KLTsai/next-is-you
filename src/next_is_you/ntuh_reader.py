@@ -936,8 +936,6 @@ class NtuhProgressReader:
             # Said again on every later read, so a visit whose end was not stored
             # still ends.
             return ReadSkipped("clinic_quiet")
-        if ClinicMemory(entry).ended:
-            return ReadSkipped("clinic_ended")
 
         read_at = _parse(entry.get("read_at"))
         age = now - read_at if read_at is not None else None
@@ -1295,9 +1293,7 @@ class NtuhProgressReader:
             called_in_session=called,
             before_published_start=read_at < published_start(scope),
             clinic_quiet=memory.quiet,
-            longest_no_change_minutes=(
-                int(memory.longest_no_change.total_seconds() // 60) if called else None
-            ),
+            no_change_stretches=memory.no_change_stretches if called else None,
         )
         if not called:
             if page.check_in_order and any(value is not None for value in signature):
@@ -1323,8 +1319,9 @@ class NtuhProgressReader:
             )
         if page.current_light is None:
             # Pages go blank for good when a clinic ends; the blank is not a
-            # failed read (#138 owns the end of a visit). A clinic that calls again
-            # after it is read as any other.
+            # failed read, and ends nothing by itself: only an hour with no change
+            # does (`clinic_memory.py`). A clinic that calls again after it is
+            # read as any other.
             return ReadSkipped(
                 "blank_after_call", substitute_doctor=substitute, progress=progress
             )

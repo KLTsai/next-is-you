@@ -690,7 +690,7 @@ in `no_change_records` (#509):
 | Column | Meaning |
 | --- | --- |
 | `visit_date`, `department_code`, `clinic_session` | The visit day, department and session. |
-| `longest_minutes` | The longest the clinic's page stood still and then moved, while the clinic was calling, in whole minutes. |
+| `longest_minutes` | The longest the clinic's page stood still and then moved during this visit, while the clinic was calling, in whole minutes. A stretch already running when the visit started counts from its start. |
 | `end_reason` | Why the visit ended. |
 
 The stretch still running when a visit ends is not counted, so the hour that ends

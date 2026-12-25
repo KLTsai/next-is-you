@@ -196,7 +196,6 @@ class _RefusedStartRead(hospital_registry.RegistryHospitalReader):
     ("refusal", "error"),
     [
         (ReadSkipped("clinic_not_started"), "hospital_cannot_find_clinic"),
-        (ReadSkipped("clinic_ended"), "clinic_looks_ended"),
         (ReadSkipped("clinic_quiet"), "clinic_looks_ended"),
         # A skip that says nothing about the clinic is not "cannot find the clinic".
         (ReadSkipped("not_due"), "hospital_page_unreachable"),

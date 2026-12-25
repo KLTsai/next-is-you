@@ -482,7 +482,7 @@ class VisitLifecycle:
             WHERE visit_id = ? AND reason IN ({placeholders}) AND {ended_here}""",
             (visit_id, *codes, *this_end),
         )
-        keep = Statement(
+        record_no_change = Statement(
             f"""INSERT INTO no_change_records (
                 visit_date, department_code, clinic_session, longest_minutes,
                 end_reason
@@ -493,9 +493,9 @@ class VisitLifecycle:
             AND longest_no_change_minutes IS NOT NULL""",
             (visit_id,),
         )
-        kept = Statement(
+        clear_recorded = Statement(
             f"""UPDATE visits SET longest_no_change_minutes = NULL
             WHERE id = ? AND state = '{ENDED}'""",
             (visit_id,),
         )
-        return end, cancel, moved, clear, keep, kept
+        return end, cancel, moved, clear, record_no_change, clear_recorded

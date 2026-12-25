@@ -576,9 +576,9 @@ class SystemSendGate(_DurableObjectBase):
                     return {"error": RefusalCode.CLINIC_AMBIGUOUS}
                 # Said of any hospital: a clinic decided ended is not one that
                 # could not be read or found.
-                if isinstance(observation, ReadSkipped) and observation.reason in (
-                    "clinic_ended",
-                    "clinic_quiet",
+                if (
+                    isinstance(observation, ReadSkipped)
+                    and observation.reason == "clinic_quiet"
                 ):
                     return {"error": RefusalCode.CLINIC_LOOKS_ENDED}
                 if current_number_only and isinstance(

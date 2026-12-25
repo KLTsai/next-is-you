@@ -680,6 +680,33 @@ LINE Login proves nothing about reminder delivery.
    reader gate, and real consented recipient and Start/provider journeys remain
    gated by the pre-live checklist.
 
+## Longest no-change records
+
+The 60 minutes without a change that ends a visit (`clinic_quiet`,
+[END-REASONS.md](END-REASONS.md)) is a pilot value, checked against real visits
+after the pilot (#22). When a visit whose clinic had called ends, one row is kept
+in `no_change_records` (#509):
+
+| Column | Meaning |
+| --- | --- |
+| `visit_date`, `department_code`, `clinic_session` | The visit day, department and session. |
+| `longest_minutes` | The longest the clinic's page stood still and then moved during this visit, while the clinic was calling, in whole minutes. A stretch already running when the visit started counts from its start. |
+| `end_reason` | Why the visit ended. |
+
+The stretch still running when a visit ends is not counted, so the hour that ends
+a visit as `clinic_quiet` is not in it. Time the page could not be read, or was
+not read for more than 10 minutes, is not counted either. A row names no patient
+number, recipient, doctor or visit, and outlives the visit's 48-hour deletion.
+
+Owner read-only query, longest first:
+
+```sh
+uv run python -m pywrangler d1 execute next-is-you-production --remote --config wrangler.production.jsonc --command 'SELECT visit_date, department_code, clinic_session, longest_minutes, end_reason FROM no_change_records ORDER BY longest_minutes DESC, visit_date'
+```
+
+For a local database, replace `--remote --config wrangler.production.jsonc` with
+`--local`.
+
 ## Stop, failure recovery and rollback
 
 For local foreground sessions Ctrl-C stops only that process; preserve its state

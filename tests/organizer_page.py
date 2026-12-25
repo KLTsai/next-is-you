@@ -318,6 +318,10 @@ class FakeBackend:
         visit = self._find(visit_id)
         visit["state"], visit["end_reason"] = "ended", "number_left_list"
 
+    def end_as_quiet(self, visit_id: str) -> None:
+        visit = self._find(visit_id)
+        visit["state"], visit["end_reason"] = "ended", "clinic_quiet"
+
     def show_highest_called(self, visit_id: str, number: int) -> None:
         """The visit has read a page whose highest called is `number`."""
         self._find(visit_id)["observation"]["highest_called"] = number
@@ -501,6 +505,17 @@ class RehearsalBackend:
                 },
             )
             self.control("tick", now=(noon + timedelta(minutes=minute)).isoformat())
+
+    def end_as_quiet(self, visit_id: str) -> None:
+        """A scheduled read on which the reader finds the clinic has gone quiet."""
+        noon = datetime.fromisoformat(visit_day()).replace(hour=4, tzinfo=timezone.utc)
+        self.control(
+            "observation",
+            current_number=70,
+            trustworthy=True,
+            progress={"called_in_session": True, "clinic_quiet": True},
+        )
+        self.control("tick", now=noon.isoformat())
 
     def hold_stop(self) -> None:
         """Put a fake LINE send in flight for the running visit: Stop has to wait."""

@@ -1057,9 +1057,9 @@ async def test_a_readable_page_between_failures_ends_their_run():
     await tick_at(gate, 14, 3)
     assert counts(database, "v")[2] == 2
     source.detail, source.listed = progress(highest=10), page_with("010")
-    await tick_every_minute(gate, taipei(14, 4), taipei(16, 59))
+    await tick_every_minute(gate, taipei(14, 4), taipei(14, 50))
     source.detail = source.listed = FetchedPage(503, "")
-    await tick_at(gate, 17, 1)
+    await tick_at(gate, 14, 52)
     assert counts(database, "v")[2] == 1
     assert await kinds(gate) == []
 

@@ -278,7 +278,12 @@ def test_every_frontend_end_sentence_has_an_end_reason():
 
 
 def test_the_catalog_holds_the_end_reasons_that_have_a_sentence():
-    assert END_REASONS == {"organizer_stopped", "day_over", "number_left_list"}
+    assert END_REASONS == {
+        "organizer_stopped",
+        "day_over",
+        "number_left_list",
+        "clinic_quiet",
+    }
 
 
 def test_the_lifecycle_ends_visits_only_with_catalog_end_reasons():
@@ -288,6 +293,7 @@ def test_the_lifecycle_ends_visits_only_with_catalog_end_reasons():
         visit_lifecycle.ORGANIZER_STOPPED,
         visit_lifecycle.DAY_OVER,
         visit_lifecycle.NUMBER_LEFT_LIST,
+        visit_lifecycle.CLINIC_QUIET,
     } <= END_REASONS
 
 

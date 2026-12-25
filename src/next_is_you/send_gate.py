@@ -574,6 +574,13 @@ class SystemSendGate(_DurableObjectBase):
                 await repository.set_source_read(visit_id, status, reason)
                 if reason is SourceReadReason.AMBIGUOUS_MATCH:
                     return {"error": RefusalCode.CLINIC_AMBIGUOUS}
+                # Said of any hospital: a clinic decided ended is not one that
+                # could not be read or found.
+                if (
+                    isinstance(observation, ReadSkipped)
+                    and observation.reason == "clinic_quiet"
+                ):
+                    return {"error": RefusalCode.CLINIC_LOOKS_ENDED}
                 if current_number_only and isinstance(
                     observation, (ReadSkipped, ReadFailed, SourceRefused)
                 ):
@@ -1259,7 +1266,8 @@ class SystemSendGate(_DurableObjectBase):
 
         `progress` takes the observation's own progress fields by name:
         highest_called_number, current_flag, check_in_order, check_in_position,
-        last_check_in_position, called_in_session, expected `[[number, kind, position]]`
+        last_check_in_position, called_in_session, clinic_quiet,
+        expected `[[number, kind, position]]`
         and numbers `[[number, state, position]]`. `called_in_session` false makes the read a
         clinic that has not started, and `check_in_order` true one with no called
         number, as a hospital's reader reports them.
@@ -1461,14 +1469,14 @@ def _current_number_only_error(
 ) -> RefusalCode:
     """Split a refused Start read into "cannot find the clinic" and "unreachable".
 
-    A skipped read means the hospital answered but the clinic is not open yet or
-    is over; an empty or mismatched answer means the clinic is not shown. Any
+    A skipped read means the hospital answered but the clinic is not open yet;
+    an empty or mismatched answer means the clinic is not shown. Any
     other unavailable read means the hospital page could not be read.
     """
     if isinstance(observation, SourceRefused):
         return RefusalCode.HOSPITAL_PAGE_UNREACHABLE
     if isinstance(observation, ReadSkipped):
-        if observation.reason in {"clinic_not_started", "clinic_ended"}:
+        if observation.reason == "clinic_not_started":
             return RefusalCode.HOSPITAL_CANNOT_FIND_CLINIC
         return RefusalCode.HOSPITAL_PAGE_UNREACHABLE
     if observation.reason in {"empty_result", "scope_mismatch", "ambiguous_match"}:

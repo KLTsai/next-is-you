@@ -41,6 +41,7 @@ def scripted_progress_fields(progress: Mapping[str, Any]) -> dict[str, Any]:
         "called_in_session",
         "expected",
         "numbers",
+        "clinic_quiet",
     }
     if unknown:
         raise ValueError(f"unknown progress fields: {sorted(unknown)}")
@@ -66,7 +67,12 @@ def scripted_progress_fields(progress: Mapping[str, Any]) -> dict[str, Any]:
             raise ValueError("a number is a positive integer")
     called = progress.get("called_in_session")
     check_in_order = progress.get("check_in_order", False)
-    if not (called is None or type(called) is bool) or type(check_in_order) is not bool:
+    quiet = progress.get("clinic_quiet", False)
+    if (
+        not (called is None or type(called) is bool)
+        or type(check_in_order) is not bool
+        or type(quiet) is not bool
+    ):
         raise ValueError("a yes-or-no field is true or false")
     return {
         "highest_called_number": progress.get("highest_called_number"),
@@ -77,6 +83,7 @@ def scripted_progress_fields(progress: Mapping[str, Any]) -> dict[str, Any]:
         "called_in_session": called,
         "expected": expected,
         "numbers": numbers if "numbers" in progress else None,
+        "clinic_quiet": quiet,
     }
 
 

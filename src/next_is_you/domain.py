@@ -119,6 +119,11 @@ def proven_highest_called(
     return labelled
 
 
+# One stretch in which a clinic's page showed no change, as the spans of it
+# during which the page was being read, each `(from, to)`, in time order.
+NoChangeStretch = tuple[tuple[datetime, datetime], ...]
+
+
 @dataclass(frozen=True, slots=True)
 class QueueObservation:
     scope: ClinicScope
@@ -162,6 +167,15 @@ class QueueObservation:
     # The page was read before its session's published start. Scheduled reads begin
     # an hour earlier (#181); a check-in-order clinic's reminders wait for the start.
     before_published_start: bool = False
+    # This read is the one on which the reader decided the clinic has ended: it
+    # has called and its page has shown nothing new for an hour. Later reads
+    # answer `ReadSkipped("clinic_quiet")`.
+    clinic_quiet: bool = False
+    # Today's stretches in which the clinic's page stood still and then moved,
+    # while calling (`clinic_memory.py`); each visit records the longest of them
+    # that falls within it. None before the clinic has called and for a source
+    # read that is not of its page.
+    no_change_stretches: tuple[NoChangeStretch, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,8 +183,8 @@ class ReadSkipped:
     """A reader outcome that is not a failed read and counts as no failure.
 
     `not_due` leaves the stored source status untouched. `clinic_not_started`,
-    `blank_after_call`, `clinic_ended` and `check_in_order` describe where the
-    clinic is in its own day, never a failed read, so they never count toward the
+    `blank_after_call`, `clinic_quiet` and `check_in_order`
+    describe where the clinic is in its own day, never a failed read, so they never count toward the
     run of unusable reads. `card_not_listed` is a card the hospital has not listed
     before the session's published start: the organizer sees it, but it is not
     yet an unusable read. `unobserved_situation` is one no one has observed on

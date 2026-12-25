@@ -644,6 +644,22 @@ def test_a_visit_whose_number_left_the_list_says_so_and_asks_for_no_correction(
         expect(card).not_to_contain_text(prompt)
 
 
+def test_a_visit_whose_clinic_went_quiet_says_so_and_asks_for_no_correction(
+    organizer,
+):
+    [visit] = organizer.open("active")
+    organizer.backend.end_as_quiet(visit)
+    organizer.press(organizer.button("重新整理"))
+
+    expect(organizer.state(visit)).to_have_text("已結束")
+    card = organizer.card(visit)
+    expect(card.get_by_role("status")).to_have_text(
+        "門診看起來已結束（一小時沒有變化）。"
+    )
+    for prompt in ("確認日期", "診次是否正確", "修正"):
+        expect(card).not_to_contain_text(prompt)
+
+
 def test_stop_on_a_visit_the_day_already_ended_names_the_day_over(organizer):
     # The rehearsal Worker cannot move time, so only the fake backend has one.
     if not isinstance(organizer.backend, FakeBackend):

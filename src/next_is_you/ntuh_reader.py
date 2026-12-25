@@ -126,8 +126,6 @@ PRE_ACTIVE_READ_INTERVAL = timedelta(minutes=5)
 # or a substitute doctor is still noticed (captain, 2026-11-22). A link that did
 # not lead to the clinic's page is not tried again sooner either.
 LIST_RECHECK_INTERVAL = timedelta(minutes=30)
-# Blank reads in a row that end the watch once the clinic has been calling.
-END_BLANK_READS = 2
 # Duplicate reads of the same clinic in one tick reuse the same result.
 SAME_READ_WINDOW = timedelta(seconds=30)
 RETRY_BACKOFF = (timedelta(minutes=1), timedelta(minutes=2), timedelta(minutes=4))
@@ -934,8 +932,10 @@ class NtuhProgressReader:
         # service module took over is reported as a refusal, so the caller records it.
         if _stored_refusal(states, source, scope.visit_date):
             return SourceRefused()
-        if ClinicMemory(entry).ended:
-            return ReadSkipped("clinic_ended")
+        if ClinicMemory(entry).quiet:
+            # Said again on every later read, so a visit whose end was not stored
+            # still ends.
+            return ReadSkipped("clinic_quiet")
 
         read_at = _parse(entry.get("read_at"))
         age = now - read_at if read_at is not None else None
@@ -963,10 +963,12 @@ class NtuhProgressReader:
                 # A refusal is the paused service module's to remember, not ours.
                 return SourceRefused()
             self._record(entry, result, now)
+            if "detail" not in result:
+                ClinicMemory(entry).page_unread()
             read_at = now
         assert read_at is not None and result is not None
         try:
-            return self._outcome(
+            outcome = self._outcome(
                 entry,
                 scope,
                 now,
@@ -975,6 +977,10 @@ class NtuhProgressReader:
                 fetched=not reuse,
                 for_start=for_start,
             )
+            if for_start and ClinicMemory(entry).quiet:
+                # Nothing is started on a clinic this very read found ended.
+                return ReadSkipped("clinic_quiet")
+            return outcome
         finally:
             # One save per read, made even if the outcome cannot be worked out, so
             # the cadence always advances.
@@ -1001,10 +1007,11 @@ class NtuhProgressReader:
             )
         rows = [ListRow(*row) for row in result["rows"]]
         if not rows:
-            # Once the clinic has called, its card going away is how this source
-            # ends a clinic. Before that, a card that is not listed is a finding.
+            # Once the clinic has called, a missing card is a blank list read: an
+            # unusable read, which never says the clinic ended. Before that, a
+            # card that is not listed is a finding.
             if ClinicMemory(entry).called:
-                return self._blank_list_read(entry, fetched=fetched)
+                return ReadFailed("unavailable", "empty_result")
             # Before the session's published start the finding is recorded but
             # is not an unusable read, so nobody is messaged for it.
             if not for_start and now < published_start(scope):
@@ -1057,7 +1064,7 @@ class NtuhProgressReader:
             )
         if not text:
             if memory.called:
-                return self._blank_list_read(entry, fetched=fetched)
+                return ReadFailed("unavailable", "empty_result")
             # A clinic that has never shown a number today has not started, and
             # that is not a failed read.
             return ReadSkipped(
@@ -1067,9 +1074,8 @@ class NtuhProgressReader:
         if number is None:
             return ReadFailed("invalid", "invalid_data")
         if fetched:
-            # A called number opens the watch and clears any run of blank reads.
+            # A called number opens the watch.
             memory.mark_called()
-            entry["blanks"] = 0
             entry["due_at"] = (now + MIN_READ_INTERVAL).isoformat()
         # With no detail page to read, the card is the session's own list, so a
         # number on it says the clinic has called in this session.
@@ -1077,23 +1083,6 @@ class NtuhProgressReader:
         # This validates the read and requested scope, not the physical room
         # light. Department/session are not labeled in source rows.
         return replace(progress, trustworthy_current=True)
-
-    def _blank_list_read(
-        self, entry: dict[str, Any], *, fetched: bool
-    ) -> ReadSkipped | ReadFailed:
-        """The list shows no number for a clinic that has called today.
-
-        The number going blank is how this list ends a clinic; a run of blank
-        reads confirms it before the watch stops for the day.
-        """
-        blanks = int(entry.get("blanks", 0)) + (1 if fetched else 0)
-        entry["blanks"] = blanks
-        memory = ClinicMemory(entry)
-        if blanks >= END_BLANK_READS:
-            memory.end()
-        if memory.ended:
-            return ReadSkipped("clinic_ended")
-        return ReadFailed("unavailable", "empty_result")
 
     async def _fetch_result(
         self, key: ClinicKey, scope: ClinicScope, entry: dict[str, Any], now: datetime
@@ -1250,7 +1239,7 @@ class NtuhProgressReader:
         """
         page = _progress_from_json(detail)
         facts = _page_facts(page)
-        signature = facts.key()
+        signature = _call_signature(facts)
         memory = ClinicMemory(entry)
         proves_call = False
         if fetched and not memory.called:
@@ -1303,6 +1292,8 @@ class NtuhProgressReader:
             numbers=page.numbers,
             called_in_session=called,
             before_published_start=read_at < published_start(scope),
+            clinic_quiet=memory.quiet,
+            no_change_stretches=memory.no_change_stretches if called else None,
         )
         if not called:
             if page.check_in_order and any(value is not None for value in signature):
@@ -1328,8 +1319,9 @@ class NtuhProgressReader:
             )
         if page.current_light is None:
             # Pages go blank for good when a clinic ends; the blank is not a
-            # failed read (#138 owns the end of a visit). A clinic that calls again
-            # after it is read as any other.
+            # failed read, and ends nothing by itself: only an hour with no change
+            # does (`clinic_memory.py`). A clinic that calls again after it is
+            # read as any other.
             return ReadSkipped(
                 "blank_after_call", substitute_doctor=substitute, progress=progress
             )
@@ -1526,7 +1518,12 @@ def _same_room(page_room: str, room: str) -> bool:
 
 def _signature(page: ProgressObservation) -> list[int | None]:
     """The values that move when a clinic calls, in `_NO_BASELINE` order."""
-    return _page_facts(page).key()
+    return _call_signature(_page_facts(page))
+
+
+def _call_signature(facts: PageFacts) -> list[int | None]:
+    """The values whose movement from the frozen state shows a call of this session."""
+    return [facts.light, facts.highest_called, facts.check_in_position]
 
 
 def _page_facts(page: ProgressObservation) -> PageFacts:
@@ -1535,6 +1532,9 @@ def _page_facts(page: ProgressObservation) -> PageFacts:
         page.highest_called,
         page.check_in_position,
         proven_highest_called(page.highest_called, page.numbers),
+        flag=page.current_flag,
+        expected=page.expected,
+        numbers=page.numbers,
     )
 
 

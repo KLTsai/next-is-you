@@ -9,6 +9,7 @@ from typing import Any, Awaitable, Callable, Mapping, Protocol
 
 from next_is_you.attention_reason_writes import still_the_draft_of
 from next_is_you.attention_reasons import AttentionReason, confirmed_mismatch
+from next_is_you.clinic_memory import longest_no_change
 from next_is_you.domain import (
     ClinicSlot,
     ClinicScope,
@@ -16,6 +17,7 @@ from next_is_you.domain import (
     HospitalReader,
     MatchKind,
     MatchQuery,
+    QueueObservation,
     ReadFailed,
 )
 from next_is_you.hospital_registry import (
@@ -203,6 +205,7 @@ class OutboxScheduler:
                         else sample_time
                     ),
                     now=sample_time,
+                    longest_no_change_minutes=_no_change_minutes(judged.page, visit),
                 )
                 cap_reached.extend(
                     (visit_id, recipient) for recipient in decision.cap_blocked
@@ -513,6 +516,20 @@ def _scope(row: Mapping[str, Any]) -> ClinicScope:
         else None,
         room_code=str(row["room_code"]) if row.get("room_code") is not None else None,
     )
+
+
+def _no_change_minutes(
+    page: QueueObservation | None, visit: Mapping[str, Any]
+) -> int | None:
+    """The longest the page stood still during this visit, in whole minutes."""
+    if page is None or page.no_change_stretches is None:
+        return None
+    # A visit started before `last_started_at` was stored has only its first start.
+    started = datetime.fromisoformat(
+        str(visit["last_started_at"] or visit["started_at"])
+    )
+    stretch = longest_no_change(page.no_change_stretches, started)
+    return int(stretch.total_seconds() // 60)
 
 
 def _parse_time(value: str) -> datetime:

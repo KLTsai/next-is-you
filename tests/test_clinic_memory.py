@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from next_is_you.clinic_memory import ClinicMemory, PageFacts, waiting_reason
+from next_is_you.clinic_memory import (
+    ClinicMemory,
+    PageFacts,
+    longest_no_change,
+    waiting_reason,
+)
 
 T0 = datetime(2026, 11, 30, 1, 0, tzinfo=timezone.utc)
 
@@ -72,17 +77,72 @@ def test_a_new_change_is_any_of_light_highest_called_or_position_moving():
     assert memory.observe(facts(light=6, highest=7, position=3), at(20)).changed
 
 
-def test_the_longest_no_change_stretch_counts_the_one_still_running():
+def read_every_5_minutes(memory, page, start: int, end: int) -> None:
+    for minute in range(start, end + 1, 5):
+        memory.observe(page, at(minute))
+
+
+def longest(memory: ClinicMemory, since: int = 0) -> timedelta:
+    """The longest stretch a visit started at minute `since` would record."""
+    return longest_no_change(memory.no_change_stretches, at(since))
+
+
+def calling(light: int) -> ClinicMemory:
+    """A clinic seen calling at minute 0 with `light` on its page."""
     memory = ClinicMemory()
-    memory.observe(facts(light=5), at(0))
-    memory.observe(facts(light=5), at(20))
+    memory.observe(facts(light=light), at(0), proves_call=True)
+    return memory
+
+
+def test_the_longest_no_change_stretch_is_one_the_page_moved_after():
+    memory = calling(5)
+    read_every_5_minutes(memory, facts(light=5), 5, 25)
+    assert longest(memory) == timedelta(0)
     memory.observe(facts(light=6), at(30))
-    assert memory.longest_no_change == timedelta(minutes=30)
+    assert longest(memory) == timedelta(minutes=30)
+    read_every_5_minutes(memory, facts(light=6), 35, 90)
+    assert longest(memory) == timedelta(minutes=30)
+    memory.observe(facts(light=7), at(95))
+    assert longest(memory) == timedelta(minutes=65)
+
+
+def test_a_stretch_running_when_a_visit_starts_counts_from_its_start():
+    memory = calling(5)
+    read_every_5_minutes(memory, facts(light=5), 5, 40)
     memory.observe(facts(light=6), at(45))
-    memory.observe(facts(light=6), at(50))
-    assert memory.longest_no_change == timedelta(minutes=30)
-    memory.observe(facts(light=6), at(75))
-    assert memory.longest_no_change == timedelta(minutes=45)
+    read_every_5_minutes(memory, facts(light=6), 50, 60)
+    memory.observe(facts(light=7), at(65))
+    # The first stretch ran 45 minutes, the second 20.
+    assert longest(memory) == timedelta(minutes=45)
+    assert longest(memory, since=30) == timedelta(minutes=20)
+    assert longest(memory, since=50) == timedelta(minutes=15)
+    assert longest(memory, since=65) == timedelta(0)
+
+
+def test_stillness_before_the_first_call_is_not_counted():
+    memory = ClinicMemory()
+    read_every_5_minutes(memory, facts(light=4), 0, 40)
+    memory.observe(facts(light=5), at(45), proves_call=True)
+    assert longest(memory) == timedelta(0)
+
+
+def test_the_time_around_a_failed_read_is_not_standing_still():
+    memory = calling(5)
+    memory.observe(facts(light=5), at(5))
+    memory.page_unread()
+    memory.observe(facts(light=5), at(12))
+    memory.observe(facts(light=6), at(15))
+    # 0 to 5 and 12 to 15.
+    assert longest(memory) == timedelta(minutes=8)
+
+
+def test_more_than_10_minutes_with_no_read_is_not_standing_still():
+    memory = calling(5)
+    memory.observe(facts(light=5), at(10))
+    memory.observe(facts(light=5), at(21))
+    memory.observe(facts(light=6), at(24))
+    # 0 to 10 and 21 to 24.
+    assert longest(memory) == timedelta(minutes=13)
 
 
 def test_an_unobserved_situation_is_new_once_per_day():
@@ -90,13 +150,6 @@ def test_an_unobserved_situation_is_new_once_per_day():
     assert memory.record_unobserved("later_block_opening") is True
     assert memory.record_unobserved("later_block_opening") is False
     assert memory.record_unobserved("another_situation") is True
-
-
-def test_the_clinic_ended_stays_ended():
-    memory = ClinicMemory()
-    assert memory.ended is False
-    memory.end()
-    assert memory.ended is True
 
 
 def test_what_was_learnt_from_one_page_is_forgotten_when_the_page_changes():

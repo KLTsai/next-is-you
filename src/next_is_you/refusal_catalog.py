@@ -44,6 +44,8 @@ class RefusalCode(StrEnum):
     SCHEDULE_READ_UNFINISHED = "schedule_read_unfinished"
     VISIT_DATE_OUT_OF_SCHEDULE_WINDOW = "visit_date_out_of_schedule_window"
     START_ON_VISIT_DAY_ONLY = "start_on_visit_day_only"
+    # The product already decided today that this clinic ended (#138).
+    CLINIC_LOOKS_ENDED = "clinic_looks_ended"
     HOSPITAL_CANNOT_FIND_CLINIC = "hospital_cannot_find_clinic"
     HOSPITAL_PAGE_UNREACHABLE = "hospital_page_unreachable"
 
@@ -68,6 +70,7 @@ START_REFUSAL_CODES = MappingProxyType(
         RefusalCode.SCHEDULE_READ_UNFINISHED: 503,
         RefusalCode.VISIT_DATE_OUT_OF_SCHEDULE_WINDOW: 409,
         RefusalCode.START_ON_VISIT_DAY_ONLY: 409,
+        RefusalCode.CLINIC_LOOKS_ENDED: 409,
         RefusalCode.HOSPITAL_CANNOT_FIND_CLINIC: 409,
         RefusalCode.HOSPITAL_PAGE_UNREACHABLE: 503,
     }
@@ -116,14 +119,14 @@ SOURCE_READ_REASONS: frozenset[str] = frozenset(m.value for m in SourceReadReaso
 class EndReason(StrEnum):
     """Why a visit ended, for the end reasons that have an organizer sentence.
 
-    The visits table's CHECK also admits `clinic_quiet` (#138) and
-    `recipients_removed` (#244); each joins this list with its sentence in the
-    frontend text map.
+    The visits table's CHECK also admits `recipients_removed` (#244), which joins
+    this list with its sentence in the frontend text map.
     """
 
     ORGANIZER_STOPPED = "organizer_stopped"
     DAY_OVER = "day_over"
     NUMBER_LEFT_LIST = "number_left_list"
+    CLINIC_QUIET = "clinic_quiet"
 
 
 END_REASONS: frozenset[str] = frozenset(m.value for m in EndReason)

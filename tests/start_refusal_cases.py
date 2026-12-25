@@ -27,6 +27,7 @@ from next_is_you.domain import (
     MovedTo,
     QueueObservation,
     ReadFailed,
+    ReadSkipped,
 )
 from next_is_you.hospital_registry import HOSPITAL_REGISTRY, HospitalEntry
 from next_is_you.persistence import VisitRepository
@@ -307,6 +308,14 @@ START_REFUSAL_CASES: tuple[StartRefusalCase, ...] = (
             read=lambda scope, now: replace(
                 usable_read(scope, now), observed_at="not a time"
             )
+        ),
+        visit_day=TODAY,
+    ),
+    StartRefusalCase(
+        code="clinic_looks_ended",
+        text="此診今天看起來已經看完了，所以沒有開始追蹤。",
+        hospital=full_schedule_registration(
+            read=lambda scope, now: ReadSkipped("clinic_quiet")
         ),
         visit_day=TODAY,
     ),

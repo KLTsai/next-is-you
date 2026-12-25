@@ -135,7 +135,8 @@ the switch itself and the checks right after it (split from #129, 2026-12-08).
 - [x] #137: at most 5 tries of a message with an unknown LINE outcome, and the
   monthly-limit `429` handled. Evidence: PR #510, fixture/mock and local
   integration (#137, closed 2026-12-24).
-- [ ] #138: a visit ends when its clinic ends.
+- [x] #138: a visit ends when its clinic ends. Evidence: PR #517, fixture/mock
+  and local integration.
 - [ ] #130, organizer side: the real reason a Start or daily recheck fails
   (built through #144 and its slices). The family per-reason wording is a gate
   before Production (#400, captain 2026-12-08).

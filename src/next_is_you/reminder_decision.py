@@ -20,7 +20,7 @@ from typing import Callable, Iterable, Sequence
 
 from next_is_you.domain import ClinicScope, NumberState, QueueObservation
 from next_is_you.read_verdict import JudgedRead, reads_current_number
-from next_is_you.refusal_catalog import SourceReadReason
+from next_is_you.refusal_catalog import EndReason, SourceReadReason
 from next_is_you.storage import iso_utc
 
 UNAVAILABLE = "unavailable"
@@ -277,8 +277,8 @@ class ReminderDecision:
     highest_called: int | None = None
     # Recipients whose reminder the cap of 8 stopped.
     cap_blocked: tuple[str, ...] = ()
-    # The number left the list: the visit ends in the write that stores this.
-    ends_visit: bool = False
+    # The visit ends in the write that stores this, for this reason.
+    ends_visit: EndReason | None = None
     # The ids of unsent reminders the read no longer supports (#294).
     cancelled: tuple[str, ...] = ()
     # `(id, text)` of each unsent reminder never requested that the read leaves
@@ -483,6 +483,11 @@ def decide_reminders(
     situation: a page frozen from an earlier session lists other patients. A
     recipient told (e) is told nothing more; any other is owed (g), or (h) when
     no read showed the number checked in.
+
+    A read on which the reader decided the clinic is quiet, or one that says it
+    already did, ends the visit with `clinic_quiet`: it owes nothing, and the end
+    cancels what is queued. A number that left the list on the same read wins,
+    because it still owes the family a message.
     """
     page = _page_of(read, expected_scope)
     supported = (
@@ -514,7 +519,16 @@ def decide_reminders(
         state=replace(state, stored=stored),
         after_published_start=after_published_start,
     )
-    if page is None or supported is None or decision is None or decision.ends_visit:
+    if decision is not None and decision.ends_visit:
+        return decision
+    if read.skip_reason == "clinic_quiet" or (page is not None and page.clinic_quiet):
+        return ReminderDecision(
+            reminders=(),
+            memory=state.memory if decision is None else decision.memory,
+            highest_called=None if decision is None else decision.highest_called,
+            ends_visit=EndReason.CLINIC_QUIET,
+        )
+    if page is None or supported is None or decision is None:
         return decision
     superseded = [
         row.event_id
@@ -815,7 +829,7 @@ def _left_list(
             message, clinic=clinic, patient_number=patient_number
         ),
     )
-    return replace(decision, ends_visit=True)
+    return replace(decision, ends_visit=EndReason.NUMBER_LEFT_LIST)
 
 
 def _send_unavailable(

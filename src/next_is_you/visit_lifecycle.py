@@ -27,11 +27,12 @@ STOPPING = "stopping"
 ENDED = "ended"
 STATES = (DRAFT, ACTIVE, STOPPING, ENDED)
 
-# Why a visit ended (ADR 0009). The other two, `clinic_quiet` and
-# `recipients_removed`, are in the schema's CHECK so #138 and #244 need no migration.
+# Why a visit ended (ADR 0009). The other one, `recipients_removed`, is in the
+# schema's CHECK so #244 needs no migration.
 ORGANIZER_STOPPED = EndReason.ORGANIZER_STOPPED.value
 DAY_OVER = EndReason.DAY_OVER.value
 NUMBER_LEFT_LIST = EndReason.NUMBER_LEFT_LIST.value
+CLINIC_QUIET = EndReason.CLINIC_QUIET.value
 
 # The final messages of an ended visit, (g) and (h): the end does not cancel them,
 # and they are retried until their last try (#137) or the visit day's cutoff (#169).
@@ -83,6 +84,7 @@ class _Ending:
 _FINALIZED_STOP = _Ending(STOPPING, ORGANIZER_STOPPED, waits_for_sends=True)
 _DAY_OVER = _Ending(ACTIVE, DAY_OVER, waits_for_sends=False)
 _NUMBER_LEFT_LIST = _Ending(ACTIVE, NUMBER_LEFT_LIST, waits_for_sends=False)
+_CLINIC_QUIET = _Ending(ACTIVE, CLINIC_QUIET, waits_for_sends=False)
 
 # What a visit remembers of its clinic's progress, each with the value a new
 # draft holds. A return to draft forgets all of it, so nothing the old clinic
@@ -92,6 +94,7 @@ _FORGOTTEN_CLINIC_PROGRESS = """consecutive_unusable_reads = 0,
     previous_own_status = NULL, checked_in_shown = 0, number_seen = 0,
     clinic_called = 0, listed_absent_reads = NULL,
     near_last_current_number = NULL, latest_observed_at = NULL,
+    longest_no_change_minutes = NULL,
     latest_source_read_status = 'unavailable',
     latest_source_read_reason = 'no_observation'"""
 
@@ -255,6 +258,13 @@ class VisitLifecycle:
         Returned, not run: it commits in one batch with the final message.
         """
         return self._end(_NUMBER_LEFT_LIST, visit_id, now, cancelled_at=now)
+
+    def clinic_quiet(self, visit_id: str, now: datetime) -> tuple[Statement, ...]:
+        """The end step of a clinic whose page stopped changing (#138).
+
+        Returned, not run: it commits in one batch with the read's memory.
+        """
+        return self._end(_CLINIC_QUIET, visit_id, now, cancelled_at=now)
 
     def return_to_draft(
         self, visit_id: str, visit_day: date, cause: str, now: datetime
@@ -426,6 +436,9 @@ class VisitLifecycle:
         its final message, which this step leaves alone. The attention reasons
         an end clears go too, and move the version. A
         day-over visit is dated with its cutoff, which is earlier than that time.
+        A visit that holds a longest no-change stretch leaves it in
+        `no_change_records`, with nothing that names the visit or a person, and
+        gives up its own copy so it is recorded once (#509).
         It cancels only once the visit is `ended`, so a stop still waiting for a
         send cancels nothing. What every end must also do belongs here.
         """
@@ -469,4 +482,20 @@ class VisitLifecycle:
             WHERE visit_id = ? AND reason IN ({placeholders}) AND {ended_here}""",
             (visit_id, *codes, *this_end),
         )
-        return end, cancel, moved, clear
+        record_no_change = Statement(
+            f"""INSERT INTO no_change_records (
+                visit_date, department_code, clinic_session, longest_minutes,
+                end_reason
+            )
+            SELECT visit_date, department_code, clinic_session,
+                longest_no_change_minutes, end_reason
+            FROM visits WHERE id = ? AND state = '{ENDED}'
+            AND longest_no_change_minutes IS NOT NULL""",
+            (visit_id,),
+        )
+        clear_recorded = Statement(
+            f"""UPDATE visits SET longest_no_change_minutes = NULL
+            WHERE id = ? AND state = '{ENDED}'""",
+            (visit_id,),
+        )
+        return end, cancel, moved, clear, record_no_change, clear_recorded

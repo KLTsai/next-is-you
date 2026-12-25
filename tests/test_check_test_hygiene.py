@@ -439,3 +439,36 @@ def test_a_clock_handed_in_and_called_now_is_not_the_local_clock(tmp_path):
     source = "def f(self):\n    return self.now()\n"
 
     assert run_production(tmp_path, {"src/mod.py": source}) == []
+
+
+def test_a_sql_read_in_a_test_fails_and_names_its_function(tmp_path):
+    source = "def visit(db):\n    return db.all('SELECT state FROM visits')\n"
+
+    errors = run(tmp_path, source)
+
+    assert len(errors) == 1
+    assert "tests/test_sample.py:2" in errors[0]
+    assert "rule 1" in errors[0]
+    assert run(tmp_path, source, "tests/test_sample.py::sql-in-visit\n") == []
+
+
+def test_an_f_string_query_fails_once(tmp_path):
+    source = "def count(db, t):\n    db.all(f'SELECT COUNT(*) FROM {t}')\n"
+
+    assert len(run(tmp_path, source)) == 1
+
+
+def test_a_write_or_a_fault_injecting_trigger_is_not_a_read(tmp_path):
+    source = (
+        "A = 'UPDATE visits SET state = 1'\n"
+        "B = 'CREATE TRIGGER t BEFORE UPDATE ON v BEGIN SELECT RAISE(ABORT, 1); END'\n"
+    )
+
+    assert run(tmp_path, source) == []
+
+
+def test_a_sql_entry_that_matches_nothing_is_stale(tmp_path):
+    errors = run(tmp_path, "A = 1\n", "tests/test_sample.py::sql-in-visit\n")
+
+    assert len(errors) == 1
+    assert "stale entry" in errors[0]

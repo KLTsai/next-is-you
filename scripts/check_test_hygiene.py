@@ -1,5 +1,5 @@
-"""Fail when a test reaches into private code, imports a test module or takes a UTC day,
-and when production code takes a day from UTC or the local clock.
+"""Fail when a test reaches into private code, queries storage, imports a test module or
+takes a UTC day, and when production code takes a day from UTC or the local clock.
 
 CODING_STANDARDS.md rule 1 (assert through the public interface), rule 4 (one
 shared fake per edge) and rule 9 (take every day from Taipei time) have a
@@ -19,6 +19,10 @@ mechanical part. A test module under tests/ must:
 5. install no browser page clock at the real time: `page.clock.install()` needs
    `time=`. Each fast-forward moves a page started minutes before Taipei midnight
    into the next day, and the page's own "today" changes under the test. Rule 9.
+
+6. as a `test_*.py` module, hold no SQL `SELECT`: read state back through the
+   interface a caller uses. Rule 1. Shared fakes in helper modules may query.
+   The allowlist names the enclosing function, `path::sql-in-<function>`.
 
 scripts/test_hygiene_allowlist.txt records each violation that predates this
 check, one `path::name` per line. A violation missing from the list fails, and so
@@ -228,6 +232,35 @@ def violations_in(source: str) -> list[tuple[int, str, str]]:
             name = _string_target_name(node)
             if name is not None and name not in own:
                 private(node.lineno, name)
+    return found
+
+
+# Anchored, so a fault-injection trigger or prose naming a SELECT passes.
+_SQL_READ = re.compile(r"\A\s*(?:SELECT|WITH)\b.*?\bFROM\b", re.DOTALL)
+
+
+def sql_reads_in(source: str) -> list[tuple[int, str, str]]:
+    """(line, name, "sql") for each SQL query a test module writes (rule 1)."""
+    found: list[tuple[int, str, str]] = []
+
+    def walk(node: ast.AST, function: str) -> None:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            function = node.name
+        # An f-string is one query: judge it by the text it starts with.
+        if isinstance(node, ast.JoinedStr):
+            node_value = "".join(
+                part.value if isinstance(part, ast.Constant) else "?"
+                for part in node.values
+            )
+        else:
+            node_value = node.value if isinstance(node, ast.Constant) else None
+        if isinstance(node_value, str) and _SQL_READ.match(node_value):
+            found.append((node.lineno, f"sql-in-{function}", "sql"))
+        if not isinstance(node, ast.JoinedStr):
+            for child in ast.iter_child_nodes(node):
+                walk(child, function)
+
+    walk(ast.parse(source), "module")
     return found
 
 
@@ -483,7 +516,11 @@ def check(tests_dir: Path, allowlist: Path, root: Path) -> list[str]:
     errors: list[str] = []
     for path in sorted(tests_dir.rglob("*.py")):
         rel = path.relative_to(root).as_posix()
-        for line, name, kind in violations_in(path.read_text(encoding="utf-8")):
+        source = path.read_text(encoding="utf-8")
+        found = violations_in(source)
+        if path.name.startswith("test_"):
+            found += sql_reads_in(source)
+        for line, name, kind in found:
             key = f"{rel}::{name}"
             seen.add(key)
             if key in allowed:
@@ -491,6 +528,9 @@ def check(tests_dir: Path, allowlist: Path, root: Path) -> list[str]:
             if kind == "test-import":
                 why = f"imports from the test module {name}; move the shared helper to a helper module"
                 rule = "rule 4"
+            elif kind == "sql":
+                why = "queries storage with SQL; read state back through the public interface"
+                rule = "rule 1"
             elif kind == "local-day":
                 why = f".{name}() reads the machine's local clock; use taipei_time.taipei_day, or give datetime.now() a zone"
                 rule = "rule 9"

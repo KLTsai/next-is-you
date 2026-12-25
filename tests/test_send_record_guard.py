@@ -88,6 +88,7 @@ NOT_GUARDED = {
     "restore_test_state",
     "set_test_observation",
     "set_test_line_mode",
+    "set_test_line_quota",
     "wait_test_request_started",
     "release_test_request",
     "seed_pending_test_recipient",

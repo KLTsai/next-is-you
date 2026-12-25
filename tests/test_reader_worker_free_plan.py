@@ -112,6 +112,10 @@ class CountedLine:
         self.meter.hit()
         return LinePushHttpResponse(status_code=200, request_id="fixture")
 
+    async def get(self, url: str, *, headers: dict[str, str]):
+        self.meter.hit()
+        return LinePushHttpResponse(status_code=200, body='{"type":"none"}')
+
     async def basic_id(self, channel_access_token: str) -> str:
         self.meter.hit()
         return "@111aaaaa"

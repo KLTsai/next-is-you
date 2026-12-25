@@ -61,6 +61,8 @@ class LineSender(Protocol):
         self, recipient_id: str, text: str, *, retry_key: str
     ) -> LinePushResult: ...
 
+    async def remaining_messages(self) -> float | None: ...
+
 
 Clock = Callable[[], datetime]
 
@@ -233,6 +235,7 @@ class OutboxScheduler:
             self._notices,
             monthly_limit=monthly_limit,
             other_requests=len(event_ids),
+            remaining_messages=self._remaining_messages,
         )
         created += notices.created
         event_ids.extend(notices.event_ids)
@@ -408,6 +411,9 @@ class OutboxScheduler:
             )
         await self._visits.mark_preflight_checked(draft_id, today)
         return True
+
+    async def _remaining_messages(self) -> float | None:
+        return None if self._line is None else await self._line.remaining_messages()
 
     async def send_event(
         self,

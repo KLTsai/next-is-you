@@ -1313,6 +1313,12 @@ class SystemSendGate(_DurableObjectBase):
         await self.ctx.storage.put("test_line_mode", mode)
         return True
 
+    async def set_test_line_quota(self, value: int | str, used: int = 0) -> bool:
+        """Script LINE's quota answers: a number, "none" or "failed"."""
+        self._require_test_mode()
+        await self.ctx.storage.put("test_line_quota", [value, used])
+        return True
+
     async def wait_test_request_started(self) -> bool:
         self._require_test_mode()
         await self._test_request_started.wait()

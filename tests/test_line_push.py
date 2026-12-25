@@ -1,10 +1,13 @@
 import asyncio
 import json
+import math
 
 import pytest
 
 from next_is_you.line_messaging import (
+    LINE_CONSUMPTION_URL,
     LINE_PUSH_URL,
+    LINE_QUOTA_URL,
     LinePushClient,
     LinePushHttpResponse,
 )
@@ -169,3 +172,55 @@ def test_push_rejects_group_or_room_ids_before_transport_call():
         assert transport.requests == []
 
     asyncio.run(scenario())
+
+
+class QuotaTransport:
+    """LINE's two quota endpoints."""
+
+    def __init__(self, quota, consumption) -> None:
+        self.answers = {LINE_QUOTA_URL: quota, LINE_CONSUMPTION_URL: consumption}
+        self.requests = []
+
+    async def get(self, url, *, headers):
+        self.requests.append((url, headers))
+        answer = self.answers[url]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def answer(body: str, status_code: int = 200) -> LinePushHttpResponse:
+    return LinePushHttpResponse(status_code=status_code, body=body)
+
+
+LIMITED = answer('{"type":"limited","value":200}')
+USED = answer('{"totalUsage":188}')
+
+
+@pytest.mark.parametrize(
+    ("quota", "consumption", "remaining", "requests"),
+    [
+        (LIMITED, USED, 12, 2),
+        (answer('{"type":"none"}'), USED, math.inf, 1),
+        (answer("", 500), USED, None, 1),
+        (LIMITED, answer("", 429), None, 2),
+        (LIMITED, TimeoutError(), None, 2),
+        (answer("not json"), USED, None, 1),
+        (LIMITED, answer("{}"), None, 2),
+    ],
+)
+def test_what_is_left_this_month_is_the_quota_minus_the_consumption(
+    quota, consumption, remaining, requests
+):
+    transport = QuotaTransport(quota, consumption)
+    client = LinePushClient("server-only-token", transport)
+
+    assert asyncio.run(client.remaining_messages()) == remaining
+    assert [url for url, _ in transport.requests] == [
+        LINE_QUOTA_URL,
+        LINE_CONSUMPTION_URL,
+    ][:requests]
+    assert all(
+        headers == {"Authorization": "Bearer server-only-token"}
+        for _, headers in transport.requests
+    )

@@ -7,6 +7,11 @@ visit's recipients, and does not count toward the reminder cap. It is queued
 once per visit, reason and organizer for the visit's whole life: a stored one,
 whatever became of it, is never queued again.
 
+A final notice follows for a reason still there shortly before the visit: at
+20:00 on the eve or 60 minutes before the session's published start (see
+`_final_due`). What LINE has left of the month's messages limits both
+(`_allowed`).
+
 A send interruption stops the tick before it gets here, so nothing is queued
 during one, and a reason still present is found again after resume.
 """
@@ -16,12 +21,13 @@ from __future__ import annotations
 import json
 import unicodedata
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
-from next_is_you.hospital_registry import clinic_name_parts
+from next_is_you.domain import ClinicScope, ClinicSession
+from next_is_you.hospital_registry import clinic_name_parts, published_start_of
 from next_is_you.recipient_lifecycle import may_receive
 from next_is_you.refusal_catalog import (
     ATTENTION_RULES,
@@ -47,17 +53,29 @@ from next_is_you.visit_lifecycle import (
 )
 
 FIRST_NOTICE = "first_notice"
+FINAL_NOTICE = "final_notice"
+_HEADINGS = {FIRST_NOTICE: "🩺 需要處理", FINAL_NOTICE: "⏳ 還沒處理"}
+# The final notice's time on the eve of the visit day, and ahead of the
+# session's published start on the day.
+_EVE_AT = time(20)
+_BEFORE_START = timedelta(minutes=60)
+# A first notice sent closer to the final time than this leaves no final notice.
+_LEAST_GAP = timedelta(hours=2)
 # A first notice found between these Taipei times waits for the second.
 QUIET_FROM = time(22)
 QUIET_UNTIL = time(7, 30)
 # The reasons the visit-day reads find. What they find on the visit day is sent
 # at once, quiet hours or not. A clinic to be chosen is not one (#526).
 _VISIT_DAY_READ_REASONS = CONFIRMED_MISMATCHES
+# The reasons an organizer has to act on, the only ones with a final notice.
+_ACTION_REASONS = CONFIRMED_MISMATCHES | {CLINIC_TO_BE_CHOSEN}
 # A tick's requests are bounded, each costing about ten D1 queries: notices
 # alone make at most the first number, and beside reminders, which never wait,
 # they bring the tick to at most the second. The rest go on a later tick.
 _REQUESTS_OF_NOTICES_ALONE = 3
 _REQUESTS_BESIDE_REMINDERS = 2
+# With fewer of the month's messages left, a first notice stays on the page only.
+_FIRST_NOTICE_NEEDS = 30
 # The widest line of a notice but its URL, in full-width characters.
 LINE_WIDTH = 13
 
@@ -116,8 +134,9 @@ def notice_text(
     detail: Mapping[str, Any] | None,
     visit: Mapping[str, Any],
     setup_url: str | None,
+    kind: str = FIRST_NOTICE,
 ) -> str:
-    """A first notice, in the captain's format. It names no recipient."""
+    """A first or final notice, in the captain's format. It names no recipient."""
     day = date.fromisoformat(str(visit["visit_date"]))
     place, room = clinic_name_parts(
         str(visit["hospital"]),
@@ -126,7 +145,7 @@ def notice_text(
     )
     session = _SESSIONS[str(visit["clinic_session"])]
     lines = [
-        f"🩺 需要處理｜{day.month}/{day.day}（{_WEEKDAYS[day.weekday()]}）",
+        f"{_HEADINGS[kind]}｜{day.month}/{day.day}（{_WEEKDAYS[day.weekday()]}）",
         *_wrapped(
             (
                 place,
@@ -204,13 +223,16 @@ class OrganizerNotices:
         settings: NoticeSettings,
         *,
         monthly_limit: bool,
+        remaining_messages: Callable[[], Awaitable[float | None]],
         other_requests: int = 0,
     ) -> QueuedNotices:
         """Store what is due, cancel what no longer holds, say what to request.
 
         A queued notice whose reason the visit no longer carries, because a read
         cleared it or the organizer corrected the setup, is cancelled (#294).
-        While LINE's monthly limit is used up no notice is created.
+        While LINE's monthly limit is used up no notice is created. What is left
+        of the month's messages is read only when a notice may be created, and
+        once: see `_allowed`.
         `other_requests` is how many reminders this tick requests.
         """
         reasons, organizers, stored = await self._store.fetch_batch(
@@ -258,26 +280,34 @@ class OrganizerNotices:
                 str(row["visit_id"]),
                 str(row["attention_reason"]),
                 str(row["recipient_id"]),
-            )
+                str(row["event_kind"]),
+            ): row
             for row in stored
-            if row["event_kind"] == FIRST_NOTICE
         }
-        # (tries so far, when queued, id), so a new notice goes before a retry.
-        due: list[tuple[int, str, str]] = []
-        created = 0
+        # (not final, tries so far, when queued, id): a final notice, which has
+        # a deadline, goes first, and a new notice before a retry.
+        due: list[tuple[bool, int, str, str]] = []
+        # What may be created, before what LINE has left is known: the notice if
+        # there is enough for a first notice, the one if there is not, and what
+        # it takes to store it.
+        wanted: list[tuple[str | None, str | None, tuple]] = []
         for reason in reasons:
             visit_id, code = str(reason["visit_id"]), str(reason["reason"])
             if not _may_be_told(reason, now):
                 continue
             detail = reason["detail"]
-            payload = outbox_payload(
-                notice_text(
-                    code,
-                    None if detail is None else json.loads(str(detail)),
-                    reason,
-                    settings.setup_url,
+            payloads = {
+                kind: outbox_payload(
+                    notice_text(
+                        code,
+                        None if detail is None else json.loads(str(detail)),
+                        reason,
+                        settings.setup_url,
+                        kind,
+                    )
                 )
-            )
+                for kind in _HEADINGS
+            }
             held = _held(reason, now)
             for row in unsent:
                 if (str(row["visit_id"]), str(row["attention_reason"])) != (
@@ -285,10 +315,14 @@ class OrganizerNotices:
                     code,
                 ) or str(row["recipient_id"]) not in organizer_ids:
                     continue
+                kind = str(row["event_kind"])
+                payload = payloads[kind]
                 # A request already made may have arrived: it is retried as it
                 # was, whatever the hour.
                 if row["attempt_count"] == 0:
-                    if held:
+                    # Quiet hours hold a first notice only. A final notice never
+                    # requested is left unsent once the session has started.
+                    if held if kind == FIRST_NOTICE else _started(reason, now):
                         continue
                     if row["payload_json"] != payload:
                         statements.append(
@@ -304,34 +338,64 @@ class OrganizerNotices:
                     datetime.fromisoformat(str(first)) + LINE_RETRY_WINDOW
                 ):
                     due.append(
-                        (int(row["attempt_count"]), row["created_at"], str(row["id"]))
+                        (
+                            kind != FINAL_NOTICE,
+                            int(row["attempt_count"]),
+                            row["created_at"],
+                            str(row["id"]),
+                        )
                     )
-            if held or monthly_limit:
+            if monthly_limit:
                 continue
             for recipient_id in organizer_ids:
-                if (visit_id, code, recipient_id) in known:
+                key = (visit_id, code, recipient_id)
+                if (*key, FINAL_NOTICE) in known:
+                    continue
+                first = known.get((*key, FIRST_NOTICE))
+                went_out = None if first is None else _went_out(first, now)
+                told = _told_from(reason) if went_out is None else went_out
+                final = (
+                    FINAL_NOTICE
+                    if _final_due(reason, told, went_out is not None, now)
+                    else None
+                )
+                if first is None:
+                    # Short of messages, the page has told the reason and only
+                    # the final notice goes.
+                    enough, short = None if held else FIRST_NOTICE, final
+                else:
+                    enough, short = final, final
+                if enough or short:
+                    wanted.append((enough, short, (*key, payloads)))
+        created = 0
+        if wanted:
+            remaining = await remaining_messages()
+            for enough, short, (visit_id, code, recipient_id, payloads) in wanted:
+                kind = _allowed(enough, short, remaining)
+                if kind is None:
                     continue
                 event_id = str(uuid.uuid4())
                 statements.append(
                     Statement(
-                        f"""INSERT INTO outbound_events (
+                        """INSERT INTO outbound_events (
                             id, visit_id, recipient_id, event_kind,
                             attention_reason, retry_key, payload_json, outcome,
                             created_at
-                        ) VALUES (?, ?, ?, '{FIRST_NOTICE}', ?, ?, ?, 'pending', ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
                         ON CONFLICT DO NOTHING""",
                         (
                             event_id,
                             visit_id,
                             recipient_id,
+                            kind,
                             code,
                             str(uuid.uuid4()),
-                            payload,
+                            payloads[kind],
                             iso_utc(now),
                         ),
                     )
                 )
-                due.append((0, iso_utc(now), event_id))
+                due.append((kind != FINAL_NOTICE, 0, iso_utc(now), event_id))
                 created += 1
         if statements:
             await self._store.batch(statements)
@@ -340,7 +404,7 @@ class OrganizerNotices:
             if other_requests
             else _REQUESTS_OF_NOTICES_ALONE
         )
-        return QueuedNotices(created, tuple(item[2] for item in sorted(due)[:room]))
+        return QueuedNotices(created, tuple(item[-1] for item in sorted(due)[:room]))
 
     async def was_accepted(self, visit_id: str, reason: str) -> bool:
         """Whether LINE accepted any organizer's notice for this visit and reason.
@@ -357,6 +421,78 @@ class OrganizerNotices:
             )
         )
         return bool(rows)
+
+
+def _session_start(reason: Mapping[str, Any]) -> datetime | None:
+    """The visit's published start, None for a hospital that publishes none."""
+    clinic_code = reason["clinic_code"]
+    return published_start_of(
+        ClinicScope(
+            str(reason["hospital"]),
+            date.fromisoformat(str(reason["visit_date"])),
+            str(reason["department_code"]),
+            "" if clinic_code is None else str(clinic_code),
+            ClinicSession(str(reason["clinic_session"])),
+        )
+    )
+
+
+def _started(reason: Mapping[str, Any], now: datetime) -> bool:
+    start = _session_start(reason)
+    return start is not None and now >= start
+
+
+def _went_out(first: Mapping[str, Any], now: datetime) -> datetime | None:
+    """When a stored first notice went out; None if it never did and never will.
+
+    One still waiting goes out no earlier than now.
+    """
+    if first["first_request_at"] is not None:
+        return datetime.fromisoformat(str(first["first_request_at"]))
+    return now if first["outcome"] == "pending" else None
+
+
+def _told_from(reason: Mapping[str, Any]) -> datetime:
+    """When a reason no first notice went out for could first have been told."""
+    found = datetime.fromisoformat(str(reason["found_at"]))
+    if not _held(reason, found):
+        return found
+    local = found.astimezone(TAIPEI)
+    day = local.date()
+    if local.time() >= QUIET_FROM:
+        day += timedelta(days=1)
+    return datetime.combine(day, QUIET_UNTIL, tzinfo=TAIPEI)
+
+
+def _final_due(
+    reason: Mapping[str, Any], told: datetime, sent: bool, now: datetime
+) -> bool:
+    """Whether the final notice is due for a reason first told at `told`.
+
+    Its time is the first of the eve's and the day's still ahead then. A first
+    notice `sent` too close to it leaves no final notice: the later time does
+    not stand in. After the session has started there is nothing left to act on.
+    """
+    start = _session_start(reason)
+    if str(reason["reason"]) not in _ACTION_REASONS or start is None or now >= start:
+        return False
+    day = date.fromisoformat(str(reason["visit_date"]))
+    eve = datetime.combine(day - timedelta(days=1), _EVE_AT, tzinfo=TAIPEI)
+    for final_at in (eve, start - _BEFORE_START):
+        if told < final_at:
+            return now >= final_at and (not sent or final_at - told >= _LEAST_GAP)
+    return False
+
+
+def _allowed(
+    enough: str | None, short: str | None, remaining: float | None
+) -> str | None:
+    """The notice LINE's remaining messages allow, `remaining` None if unread."""
+    if remaining is not None and remaining <= 0:
+        return None
+    if remaining is None or remaining < _FIRST_NOTICE_NEEDS:
+        return short
+    return enough
 
 
 def _may_be_told(reason: Mapping[str, Any], now: datetime) -> bool:

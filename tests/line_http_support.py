@@ -47,6 +47,10 @@ class RecordingLineTransport:
             raise self.answer
         return self.answer
 
+    async def get(self, url: str, *, headers: dict[str, str]) -> LinePushHttpResponse:
+        """An account with no monthly quota."""
+        return LinePushHttpResponse(status_code=200, body='{"type":"none"}')
+
     def pushes(self) -> list[dict[str, Any]]:
         return [json.loads(request["body"]) for request in self.requests]
 

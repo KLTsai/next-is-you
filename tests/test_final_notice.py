@@ -231,6 +231,28 @@ async def test_the_quota_is_read_once_a_tick_and_only_to_create_a_notice() -> No
     ]
 
 
+@pytest.mark.asyncio
+async def test_a_final_notice_overdue_in_quiet_hours_goes_without_a_first_one() -> None:
+    """No tick reads the quota and creates nothing (#528)."""
+    home = Household()
+    await told(home)
+    await quota(home, 200)
+    assert await home.gate.hold_for_reconciliation()
+    await home.find(NOON)
+    await home.tick(at(26, 20))
+    assert await home.gate.resume_after_reconciliation(True)
+
+    await home.tick(at(26, 22, 30))
+    await home.tick(at(26, 22, 35))
+    await home.tick(at(27, 7, 30))
+
+    assert await headings(home) == ["⏳"]
+    assert await quota_reads(home) == [
+        "https://api.line.me/v2/bot/message/quota",
+        "https://api.line.me/v2/bot/message/quota/consumption",
+    ]
+
+
 async def clear(home: Household) -> None:
     await home.visits.clear_attention_reasons(
         "v1", (ReasonClass.CONFIRMED_MISMATCH, ReasonClass.DRAFT_ONLY)

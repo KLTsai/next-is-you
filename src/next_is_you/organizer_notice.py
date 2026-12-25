@@ -361,8 +361,9 @@ class OrganizerNotices:
                 )
                 if first is None:
                     # Short of messages, the page has told the reason and only
-                    # the final notice goes.
-                    enough, short = None if held else FIRST_NOTICE, final
+                    # the final notice goes. It goes too when quiet hours hold
+                    # the first one: they do not move a final notice.
+                    enough, short = (final if held else FIRST_NOTICE), final
                 else:
                     enough, short = final, final
                 if enough or short:

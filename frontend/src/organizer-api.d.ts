@@ -69,6 +69,11 @@ export interface Recipient {
   is_organizer?: boolean;
 }
 
+export type OwnRecordProblem = "check_failed" | "not_friend" | "never_verified" | "withdrawn";
+
+// An organizer the captain may put back; `key` stands in for their LINE ID.
+export interface WithdrawnOrganizer { key: string; is_self: boolean }
+
 export interface AttentionReason {
   code: string;
   // What the reason's text names, for a reason whose text names anything.
@@ -126,7 +131,7 @@ export class OrganizerApiError extends Error {
   releaseTime: string | null;
 }
 
-export function listRecipients(options?: object): Promise<{ recipients: Recipient[] }>;
+export function listRecipients(options?: object): Promise<{ recipients: Recipient[]; own_record?: OwnRecordProblem | null; withdrawn_organizers?: WithdrawnOrganizer[] }>;
 // One paused service; the reason and start time are sent to the captain only.
 export interface PausedService {
   notice: "send_interrupted";
@@ -150,6 +155,7 @@ export function stepScheduleRead(target: ScheduleReadTarget, options?: object): 
 export function stopVisit(id: string, options?: object): Promise<{ state: "stopping" | "ended" }>;
 export function removeVisitRecipient(visitId: string, recipientId: string, options?: object): Promise<null>;
 export function createInvitation(memberLabel: string, options?: object): Promise<{ invitation_url: string; expires_at: string }>;
+export function putBackOrganizer(key: string, options?: object): Promise<null>;
 export function withdrawMember(recipientId: string, options?: object): Promise<null>;
 export function signOut(options?: object): Promise<null>;
 

@@ -80,6 +80,7 @@ from next_is_you.refusal_catalog import (
 from next_is_you.read_verdict import judge_read, judged_read
 from next_is_you.request_errors import RequestError, catalog_code
 from next_is_you.reminder_decision import after_start_read, decide_reminders
+from next_is_you.recipient_lifecycle import FriendshipCheck
 from next_is_you.pre_live_read import PreLiveRead
 from next_is_you import schedule_wire as wire
 from next_is_you.schedule_check import PickerAnswer, ScheduleCheck
@@ -773,7 +774,7 @@ class SystemSendGate(_DurableObjectBase):
         self,
         line_subject: str,
         now: str | None = None,
-        friendship_checked_at: str | None = None,
+        check: str = FriendshipCheck.UNKNOWN,
     ) -> None:
         """An organizer's sign-in writes their recipient record under the gate (#434).
 
@@ -783,11 +784,7 @@ class SystemSendGate(_DurableObjectBase):
         timestamp = _datetime(now)
         async with self._send_record_write(timestamp) as repository:
             await repository.recipients.organizer_signed_in(
-                line_subject,
-                timestamp,
-                None
-                if friendship_checked_at is None
-                else _datetime(friendship_checked_at),
+                line_subject, timestamp, FriendshipCheck(check)
             )
 
     async def hold_for_reconciliation(self) -> bool:

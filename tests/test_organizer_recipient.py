@@ -20,6 +20,7 @@ from line_identity_support import (
 )
 from local_d1 import LocalD1, LocalStore
 from next_is_you.identity import IdentityRepository
+from next_is_you.recipient_lifecycle import FriendshipCheck
 from next_is_you.organizer_recipient import record_organizer_sign_in
 from next_is_you.persistence import VisitRepository
 from send_gate_support import make_gate, seed, set_checked_in, tick
@@ -260,7 +261,7 @@ def test_a_reminder_goes_only_to_the_recipients_added_to_the_visit():
         await seed(gate)
         await set_checked_in(gate, 12)
         await IdentityRepository(LocalStore(database)).recipients.organizer_signed_in(
-            ORGANIZER, NOW, NOW
+            ORGANIZER, NOW, FriendshipCheck.FRIEND
         )
         assert await IdentityRepository(LocalStore(database)).recipient_is_active(
             ORGANIZER

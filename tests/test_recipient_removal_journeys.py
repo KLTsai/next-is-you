@@ -21,6 +21,7 @@ from browser_journey_support import Journey, run_in_browser
 from local_acceptance_support import NOW, NOW_TEXT
 from next_is_you.auth import CSRF_COOKIE_NAME
 from next_is_you.identity import IdentityRepository
+from next_is_you.recipient_lifecycle import FriendshipCheck
 from next_is_you.persistence import VisitRepository
 
 pytestmark = pytest.mark.usefixtures("built_ui")
@@ -259,7 +260,7 @@ def test_the_organizers_own_entry_leaves_the_list_also_when_it_is_already_gone(
     journey = Journey()
     asyncio.run(
         IdentityRepository(journey.database).recipients.organizer_signed_in(
-            ORGANIZER, NOW, NOW
+            ORGANIZER, NOW, FriendshipCheck.FRIEND
         )
     )
     own = journey.database.connection.execute(

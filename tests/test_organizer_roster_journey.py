@@ -17,6 +17,7 @@ from playwright.sync_api import Page, expect
 from browser_journey_support import Journey, run_in_browser
 from local_acceptance_support import NOW
 from next_is_you.identity import IdentityRepository
+from next_is_you.recipient_lifecycle import FriendshipCheck
 
 pytestmark = pytest.mark.usefixtures("built_ui")
 
@@ -32,7 +33,7 @@ def test_the_roster_shows_the_organizer_by_role_and_a_namesake_as_family(
     )
     asyncio.run(
         IdentityRepository(journey.database).recipients.organizer_signed_in(
-            ORGANIZER, NOW, NOW
+            ORGANIZER, NOW, FriendshipCheck.FRIEND
         )
     )
 
@@ -50,7 +51,7 @@ def test_the_roster_shows_the_organizer_by_role_and_a_namesake_as_family(
     # Removing themselves leaves them off for good: the next sign-in adds nothing.
     asyncio.run(
         IdentityRepository(journey.database).recipients.organizer_signed_in(
-            ORGANIZER, NOW, NOW
+            ORGANIZER, NOW, FriendshipCheck.FRIEND
         )
     )
     assert not asyncio.run(

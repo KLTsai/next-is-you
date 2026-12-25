@@ -8,7 +8,12 @@ import pytest
 
 from local_d1 import LocalStore
 from next_is_you.identity import IdentityRepository, hash_invitation
-from next_is_you.recipient_lifecycle import PENDING_INVITEE_LIMIT, may_receive
+from next_is_you.recipient_lifecycle import (
+    PENDING_INVITEE_LIMIT,
+    FriendshipCheck,
+    OwnRecordProblem,
+    may_receive,
+)
 
 T0 = datetime(2026, 9, 27, 9, 0, tzinfo=timezone.utc)
 T1 = datetime(2026, 9, 27, 9, 5, tzinfo=timezone.utc)
@@ -214,7 +219,7 @@ async def test_an_organizer_first_sign_in_creates_an_agreed_recipient_with_the_f
 ):
     store = LocalStore()
     identity = IdentityRepository(store)
-    await identity.recipients.organizer_signed_in(ORGANIZER, T0, T0)
+    await identity.recipients.organizer_signed_in(ORGANIZER, T0, FriendshipCheck.FRIEND)
 
     row = _organizer_row(store)
     assert row["active"] == 1
@@ -229,16 +234,18 @@ async def test_an_organizer_first_sign_in_creates_an_agreed_recipient_with_the_f
 async def test_a_later_organizer_sign_in_updates_the_friendship_result() -> None:
     store = LocalStore()
     identity = IdentityRepository(store)
-    await identity.recipients.organizer_signed_in(ORGANIZER, T0, T0)
+    await identity.recipients.organizer_signed_in(ORGANIZER, T0, FriendshipCheck.FRIEND)
     first_id = _organizer_row(store)["id"]
 
-    await identity.recipients.organizer_signed_in(ORGANIZER, T1, None)
+    await identity.recipients.organizer_signed_in(
+        ORGANIZER, T1, FriendshipCheck.NOT_FRIEND
+    )
     row = _organizer_row(store)
     assert row["id"] == first_id
     assert row["friendship_checked_at"] is None
     assert not await identity.recipient_is_active(ORGANIZER)
 
-    await identity.recipients.organizer_signed_in(ORGANIZER, T1, T1)
+    await identity.recipients.organizer_signed_in(ORGANIZER, T1, FriendshipCheck.FRIEND)
     assert await identity.recipient_is_active(ORGANIZER)
 
 
@@ -248,7 +255,9 @@ async def test_an_organizer_who_is_not_a_friend_gets_a_record_that_cannot_be_sen
 ):
     store = LocalStore()
     identity = IdentityRepository(store)
-    await identity.recipients.organizer_signed_in(ORGANIZER, T0, None)
+    await identity.recipients.organizer_signed_in(
+        ORGANIZER, T0, FriendshipCheck.NOT_FRIEND
+    )
 
     row = _organizer_row(store)
     assert row["is_organizer"] == 1
@@ -260,11 +269,11 @@ async def test_an_organizer_who_is_not_a_friend_gets_a_record_that_cannot_be_sen
 async def test_an_organizer_who_withdrew_stays_withdrawn_after_later_sign_ins() -> None:
     store = LocalStore()
     identity = IdentityRepository(store)
-    await identity.recipients.organizer_signed_in(ORGANIZER, T0, T0)
+    await identity.recipients.organizer_signed_in(ORGANIZER, T0, FriendshipCheck.FRIEND)
     assert await identity.recipients.withdraw(_organizer_row(store)["id"])
     assert _organizer_row(store) is None
 
-    await identity.recipients.organizer_signed_in(ORGANIZER, T1, T1)
+    await identity.recipients.organizer_signed_in(ORGANIZER, T1, FriendshipCheck.FRIEND)
 
     assert _organizer_row(store) is None
     assert not await identity.recipient_is_active(ORGANIZER)
@@ -276,7 +285,7 @@ async def test_an_organizer_withdrawal_with_a_send_in_flight_is_not_undone_by_si
 ):
     store = LocalStore()
     identity = IdentityRepository(store)
-    await identity.recipients.organizer_signed_in(ORGANIZER, T0, T0)
+    await identity.recipients.organizer_signed_in(ORGANIZER, T0, FriendshipCheck.FRIEND)
     recipient_id = _organizer_row(store)["id"]
     store.connection.execute("PRAGMA foreign_keys = OFF")
     store.connection.execute(
@@ -288,11 +297,48 @@ async def test_an_organizer_withdrawal_with_a_send_in_flight_is_not_undone_by_si
     )
     assert await identity.recipients.withdraw(recipient_id)
 
-    await identity.recipients.organizer_signed_in(ORGANIZER, T1, T1)
+    await identity.recipients.organizer_signed_in(ORGANIZER, T1, FriendshipCheck.FRIEND)
 
     row = _organizer_row(store)
     assert row["active"] == 0
     assert not await identity.recipient_is_active(ORGANIZER)
+
+
+@pytest.mark.asyncio
+async def test_an_organizer_put_back_while_a_send_is_in_flight_gets_a_new_record_later() -> (
+    None
+):
+    store = LocalStore()
+    identity = IdentityRepository(store)
+    await identity.recipients.organizer_signed_in(ORGANIZER, T0, FriendshipCheck.FRIEND)
+    recipient_id = _organizer_row(store)["id"]
+    store.connection.execute("PRAGMA foreign_keys = OFF")
+    store.connection.execute(
+        "INSERT INTO outbound_events (id, visit_id, recipient_id, event_kind,"
+        " retry_key, payload_json, outcome, created_at)"
+        " VALUES ('e1', 'v1', ?, 'getting_close', 'k1', '{}', 'in_flight',"
+        " '2026-09-27T09:00:00Z')",
+        (recipient_id,),
+    )
+    assert await identity.recipients.withdraw(recipient_id)
+    await identity.recipients.put_back_organizer(ORGANIZER)
+
+    # The old row, and its visits, is not revived while it waits to be erased.
+    await identity.recipients.organizer_signed_in(
+        ORGANIZER, T1, FriendshipCheck.UNKNOWN
+    )
+    assert not await identity.recipient_is_active(ORGANIZER)
+    assert (
+        await identity.recipients.own_record_problem(ORGANIZER)
+        is OwnRecordProblem.NEVER_VERIFIED
+    )
+
+    store.connection.execute("UPDATE outbound_events SET outcome = 'accepted'")
+    await identity.recipients.erase_settled_withdrawals()
+    await identity.recipients.organizer_signed_in(ORGANIZER, T1, FriendshipCheck.FRIEND)
+
+    assert await identity.recipient_is_active(ORGANIZER)
+    assert _organizer_row(store)["id"] != recipient_id
 
 
 @pytest.mark.asyncio
@@ -319,7 +365,7 @@ async def test_an_organizer_pending_from_an_invitation_becomes_the_organizer_rec
         now=T0,
         friendship_checked_at=T0,
     )
-    await identity.recipients.organizer_signed_in(ORGANIZER, T1, T1)
+    await identity.recipients.organizer_signed_in(ORGANIZER, T1, FriendshipCheck.FRIEND)
 
     row = _organizer_row(store)
     assert row["is_organizer"] == 1

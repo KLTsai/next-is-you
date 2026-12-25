@@ -146,7 +146,7 @@ export function withdrawMember(recipientId, options = {}) {
 
 // The captain lets an organizer's next sign-in add them to the list again (#488).
 export function putBackOrganizer(key, options = {}) {
-  return request(`/api/organizer/removed-organizers/${encodeURIComponent(key)}/put-back`, { ...options, method: "POST" });
+  return request(`/api/organizer/withdrawn-organizers/${encodeURIComponent(key)}/put-back`, { ...options, method: "POST" });
 }
 
 // Ends the organizer's own session (the backend clears both cookies). A refusal

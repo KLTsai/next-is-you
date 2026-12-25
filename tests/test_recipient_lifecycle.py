@@ -11,6 +11,7 @@ from next_is_you.identity import IdentityRepository, hash_invitation
 from next_is_you.recipient_lifecycle import (
     PENDING_INVITEE_LIMIT,
     FriendshipCheck,
+    OwnRecordProblem,
     may_receive,
 )
 
@@ -304,7 +305,7 @@ async def test_an_organizer_withdrawal_with_a_send_in_flight_is_not_undone_by_si
 
 
 @pytest.mark.asyncio
-async def test_an_organizer_put_back_while_a_send_is_in_flight_is_revived_by_sign_in() -> (
+async def test_an_organizer_put_back_while_a_send_is_in_flight_gets_a_new_record_later() -> (
     None
 ):
     store = LocalStore()
@@ -322,9 +323,22 @@ async def test_an_organizer_put_back_while_a_send_is_in_flight_is_revived_by_sig
     assert await identity.recipients.withdraw(recipient_id)
     await identity.recipients.put_back_organizer(ORGANIZER)
 
+    # The old row, and its visits, is not revived while it waits to be erased.
+    await identity.recipients.organizer_signed_in(
+        ORGANIZER, T1, FriendshipCheck.UNKNOWN
+    )
+    assert not await identity.recipient_is_active(ORGANIZER)
+    assert (
+        await identity.recipients.own_record_problem(ORGANIZER)
+        is OwnRecordProblem.NEVER_VERIFIED
+    )
+
+    store.connection.execute("UPDATE outbound_events SET outcome = 'accepted'")
+    await identity.recipients.erase_settled_withdrawals()
     await identity.recipients.organizer_signed_in(ORGANIZER, T1, FriendshipCheck.FRIEND)
 
     assert await identity.recipient_is_active(ORGANIZER)
+    assert _organizer_row(store)["id"] != recipient_id
 
 
 @pytest.mark.asyncio

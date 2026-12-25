@@ -66,7 +66,7 @@ class OwnRecordProblem(StrEnum):
     CHECK_FAILED = "check_failed"
     NOT_FRIEND = "not_friend"
     NEVER_VERIFIED = "never_verified"
-    REMOVED = "removed"
+    WITHDRAWN = "withdrawn"
 
 
 # The states a transition starts from.
@@ -178,8 +178,9 @@ class RecipientLifecycle:
 
         Signing in counts as agreeing. A friend gets `now` as their friendship
         time, "not a friend" clears it, and a check with no answer keeps what
-        was there. An organizer who withdrew stays off. Once the captain puts
-        them back, a sign-in also revives a row still waiting to be erased.
+        was there. An organizer who withdrew stays off until the captain puts
+        them back. A withdrawn row still waiting to be erased is left alone, so
+        it is never revived with its old visits: a later sign-in adds a new one.
         Someone still pending from an invitation becomes the organizer's record.
         """
         await self._store.execute(
@@ -202,8 +203,7 @@ class RecipientLifecycle:
                     consented_at = COALESCE(recipients.consented_at, excluded.consented_at),
                     active = 1,
                     is_organizer = 1
-                WHERE recipients.active = 1 OR recipients.consented_at IS NULL
-                    OR recipients.is_organizer = 1""",
+                WHERE recipients.active = 1 OR recipients.consented_at IS NULL""",
                 (
                     secrets.token_urlsafe(18),
                     line_subject,
@@ -219,11 +219,11 @@ class RecipientLifecycle:
     async def own_record_problem(self, line_subject: str) -> OwnRecordProblem | None:
         """Why an organizer's own record needs their attention, or None."""
         if line_subject in await self.withdrawn_organizers():
-            return OwnRecordProblem.REMOVED
+            return OwnRecordProblem.WITHDRAWN
         rows = await self._store.fetch_all(
             Statement(
                 f"""SELECT ({may_receive()}) AS reachable, friendship_last_check
-                FROM recipients WHERE line_subject = ?""",
+                FROM recipients WHERE line_subject = ? AND active = 1""",
                 (line_subject,),
             )
         )

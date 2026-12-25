@@ -83,7 +83,11 @@ from next_is_you.login_error_page import (
     login_error_page,
     organizer_login_error_page,
 )
-from next_is_you.organizer_recipient import organizer_key, record_organizer_sign_in
+from next_is_you.organizer_recipient import (
+    put_back,
+    record_organizer_sign_in,
+    withdrawn_organizer_list,
+)
 from next_is_you.line_login import (
     LineOAuthClient,
     WorkersLineOAuthClient,
@@ -450,17 +454,15 @@ def create_app(
         if repository is None or identity is None:
             return api_error(RequestError.SERVICE_UNAVAILABLE)
         rows = await repository.eligible_recipients()
-        removed = []
+        withdrawn: list[dict[str, Any]] = []
         if actor.is_captain:
             access = _access_config(request, _login_settings(request))
-            removed = [
-                {
-                    "key": organizer_key(subject, access.session_secret),
-                    "is_self": subject == actor.subject,
-                }
-                for subject in await identity.recipients.withdrawn_organizers()
-                if subject in access.organizer_subjects
-            ]
+            withdrawn = await withdrawn_organizer_list(
+                identity.recipients,
+                captain=actor.subject,
+                organizers=access.organizer_subjects,
+                secret=access.session_secret,
+            )
         return JSONResponse(
             {
                 "recipients": [
@@ -470,11 +472,11 @@ def create_app(
                 "own_record": await identity.recipients.own_record_problem(
                     actor.subject
                 ),
-                "removed_organizers": removed,
+                "withdrawn_organizers": withdrawn,
             }
         )
 
-    @app.post("/api/organizer/removed-organizers/{key}/put-back")
+    @app.post("/api/organizer/withdrawn-organizers/{key}/put-back")
     async def put_back_organizer(key: str, request: Request) -> Response:
         actor, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
         if denied:
@@ -485,11 +487,9 @@ def create_app(
         identity = _identity_repository(request)
         if identity is None:
             return api_error(RequestError.SERVICE_UNAVAILABLE)
-        secret = _login_settings(request).session_secret
-        # Back already, or never removed, is done too.
-        for subject in await identity.recipients.withdrawn_organizers():
-            if organizer_key(subject, secret) == key:
-                await identity.recipients.put_back_organizer(subject)
+        await put_back(
+            identity.recipients, key, _login_settings(request).session_secret
+        )
         return Response(status_code=204)
 
     @app.post("/api/organizer/recipients/{recipient_id}/withdraw")

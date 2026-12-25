@@ -113,7 +113,7 @@ def test_the_captain_puts_themselves_back_with_pending_and_failure_shown():
         expect(notice.locator("p")).to_have_text(
             "你目前收不到 LINE 通知，因為查不到你的好友狀態。請重新登入再試一次。"
         )
-        expect(page.locator(".removed-member")).to_have_count(0)
+        expect(page.locator(".withdrawn-organizer")).to_have_count(0)
 
     run_in_browser(
         _journey(FriendshipCheck.FRIEND, captain=True, removed=True), steps, PHONE

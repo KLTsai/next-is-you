@@ -194,8 +194,8 @@ footer p { margin: 0; }
 .own-record { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .own-record p { flex: 1 1 240px; margin: 0; word-break: keep-all; overflow-wrap: anywhere; }
 .own-record > :not(p) { flex: 0 0 auto; }
-.removed-member span { color: var(--muted); word-break: keep-all; }
-.removed-member b { display: inline-block; border-radius: 999px; padding: 1px 8px; background: #eef2ef; font-size: .76rem; white-space: nowrap; }
+.withdrawn-organizer span { color: var(--muted); word-break: keep-all; }
+.withdrawn-organizer b { display: inline-block; border-radius: 999px; padding: 1px 8px; background: #eef2ef; font-size: .76rem; white-space: nowrap; }
 .put-back-button { flex: 0 0 auto; font-size: .86rem; }
 .running-visit-link, .existing-visit-link { color: inherit; font-weight: 700; text-decoration: underline; white-space: nowrap; }
 .visit-heading h3 { scroll-margin-top: 96px; }

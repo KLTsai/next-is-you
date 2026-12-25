@@ -103,6 +103,8 @@ def test_local_http_acceptance_journey() -> None:
                         "is_organizer": False,
                     },
                 ],
+                "own_record": "never_verified",
+                "withdrawn_organizers": [],
             }
 
             # The frontend learns the hospitals and their capability from the

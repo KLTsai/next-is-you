@@ -69,10 +69,10 @@ export interface Recipient {
   is_organizer?: boolean;
 }
 
-export type OwnRecordProblem = "check_failed" | "not_friend" | "never_verified" | "removed";
+export type OwnRecordProblem = "check_failed" | "not_friend" | "never_verified" | "withdrawn";
 
 // An organizer the captain may put back; `key` stands in for their LINE ID.
-export interface RemovedOrganizer { key: string; is_self: boolean }
+export interface WithdrawnOrganizer { key: string; is_self: boolean }
 
 export interface AttentionReason {
   code: string;
@@ -131,7 +131,7 @@ export class OrganizerApiError extends Error {
   releaseTime: string | null;
 }
 
-export function listRecipients(options?: object): Promise<{ recipients: Recipient[]; own_record?: OwnRecordProblem | null; removed_organizers?: RemovedOrganizer[] }>;
+export function listRecipients(options?: object): Promise<{ recipients: Recipient[]; own_record?: OwnRecordProblem | null; withdrawn_organizers?: WithdrawnOrganizer[] }>;
 // One paused service; the reason and start time are sent to the captain only.
 export interface PausedService {
   notice: "send_interrupted";

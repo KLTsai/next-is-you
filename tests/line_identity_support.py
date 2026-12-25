@@ -24,12 +24,14 @@ class FakeOAuth:
 
 
 class FakeFriendship:
-    def __init__(self, result: bool | None = True) -> None:
+    def __init__(self, result: bool | None | Exception = True) -> None:
         self.result = result
         self.tokens: list[str] = []
 
     async def check_friendship(self, user_access_token: str) -> FriendshipResult:
         self.tokens.append(user_access_token)
+        if isinstance(self.result, Exception):
+            raise self.result
         return FriendshipResult(self.result)
 
 

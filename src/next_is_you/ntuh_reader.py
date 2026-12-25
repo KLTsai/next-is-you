@@ -641,6 +641,27 @@ class NtuhProgressReader:
         """
         return await self._match_schedule(query, now, today_from_rows=True)
 
+    async def match_live_list(self, query: MatchQuery) -> ClinicMatch | SourceRefused:
+        """Whether today's live list shows the visit's card, as Start would find it (#525).
+
+        The schedule leaves some clinics out, so its "not scheduled" is not
+        enough on the day. A list that cannot be read, or lists no card for the
+        session, cannot say.
+        """
+        key = parse_clinic_key(query.clinic_code)
+        if query.hospital != HOSPITAL_ID or key is None:
+            return ClinicMatch(MatchKind.UNAVAILABLE, reason="invalid_data")
+        status, rows = await self._fetch_session_rows(
+            query.department_code, query.session
+        )
+        if status in _REFUSED_PAGES:
+            return SourceRefused()
+        if status != "ok" or not rows:
+            return ClinicMatch(MatchKind.UNAVAILABLE, reason="no_observation")
+        if _identify(rows, key)[0]:
+            return ClinicMatch(MatchKind.MATCHED, query.clinic_code)
+        return ClinicMatch(MatchKind.NOT_SCHEDULED)
+
     async def _match_schedule(
         self, query: MatchQuery, now: datetime, *, today_from_rows: bool
     ) -> ClinicMatch | SourceRefused:

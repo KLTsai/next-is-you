@@ -22,6 +22,7 @@ from next_is_you.domain import (
     RosterQuery,
     SourceRefused,
 )
+from next_is_you.ntuh_reader import NtuhProgressReader
 from next_is_you.schedule_reader_client import ReaderWorkerSchedule
 from next_is_you.schedule_reader_worker import ClinicScheduleReader
 from reader_alarm_support import FakeClock, stepped
@@ -70,6 +71,10 @@ class ScheduleView:
         self, query: MatchQuery, now: datetime
     ) -> ClinicMatch | SourceRefused:
         return wire.decode_match(await self._answer(wire.MATCH_TODAY, query, now))
+
+    async def match_live_list(self, query: MatchQuery) -> ClinicMatch | SourceRefused:
+        reader = NtuhProgressReader(LocalDurableStorage(), self.worker.fetcher)
+        return await reader.match_live_list(query)
 
     async def _answer(
         self, operation: str, query: RosterQuery | MatchQuery, now: datetime

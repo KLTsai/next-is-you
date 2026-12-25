@@ -236,6 +236,13 @@ with a visit running and 10 drafts that cannot be rechecked:
   read failed. The running visit asks on every tick of those hours, at most 360
   calls a day; a call that finds a read unable to answer reads its card rows,
   about 23,000 rows a day for 內科.
+- **Visit-day live list (#525).** Only a running visit the schedule alone calls
+  not scheduled or moved reads the day's live list: one selector page and one
+  list per check that the list answers. A list that fails, or has no card, is
+  asked again on the check's retry times, at most 3 tries a check time plus one
+  for each Start pressed after a failed try, so at most about 18 hospital
+  requests a day for each department page beside those Starts. The try count is
+  one SQLite row written per failed try.
 - **Failed reads.** Six daily-recheck reads and, with all three check times, 9
   visit-day check reads a day for each of the two pages, each failing at the
   last step: 15 x 62 + 15 x 19 = about 1,200 alarm invocations, about 6,800 rows

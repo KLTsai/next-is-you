@@ -277,6 +277,9 @@ class ClinicScheduleReader(_DurableObjectBase):
         this call never awaits the hospital. The alarm steps the read
         (`alarm`), and a later call answers from it. A read the source refused
         answers as a refusal once, so the main Worker records the stop.
+
+        The visit-day check's "not scheduled" or "moved" reads the live list
+        at once (`_ask_live_list`).
         """
         try:
             operation, query, now = wire.decode_request(request_json)
@@ -296,6 +299,19 @@ class ClinicScheduleReader(_DurableObjectBase):
             and (since is None or read.fetched_at >= since)
         ):
             answer = await self._answer_from(read, hospital, operation, query, now)
+            if (
+                since is not None
+                and operation == wire.MATCH_TODAY
+                and _off_the_schedule(answer)
+            ):
+                return await self._ask_live_list(
+                    hospital,
+                    query,
+                    answer,
+                    since,
+                    wire.started_at(request_json),
+                    at,
+                )
             if since is None or not _cannot_say(answer):
                 return answer
         jobs = self._job_table()
@@ -348,6 +364,37 @@ class ClinicScheduleReader(_DurableObjectBase):
             or not roster.clinics
         ):
             jobs.roster_failed(today, at)
+        return answer
+
+    async def _ask_live_list(
+        self,
+        hospital: str,
+        query: Any,
+        answer: str,
+        since: datetime,
+        started_at: datetime | None,
+        at: datetime,
+    ) -> str:
+        """The schedule's `answer`, unless the day's live list shows the card (#525).
+
+        A list that cannot say answers `no_read`, so the visit stays unchecked,
+        and it is asked again on the check's retry times.
+        """
+        jobs = self._job_table()
+        if not jobs.live_list_due(since, at, started_at):
+            return _dump(wire.NO_READ)
+        entry = HOSPITAL_REGISTRY[hospital]
+        assert entry.schedule_reader_type is not None  # `answer` came from one
+        reader = entry.schedule_reader_type(self.ctx.storage, self.fetcher)
+        match = await reader.match_live_list(query)
+        if isinstance(match, SourceRefused):
+            jobs.live_list_failed(since, at)
+            return _dump(wire.REFUSED)
+        if match.kind is MatchKind.UNAVAILABLE:
+            jobs.live_list_failed(since, at)
+            return _dump(wire.NO_READ)
+        if match.kind is MatchKind.MATCHED:
+            return wire.encode_timed(at, wire.encode_answer(match), None)
         return answer
 
     async def alarm(self, alarm_info: Any = None) -> None:
@@ -519,6 +566,18 @@ def _cannot_say(answer: str) -> bool:
     return match.kind is MatchKind.UNAVAILABLE and match.reason in (
         "schema_drift",
         "no_observation",
+    )
+
+
+def _off_the_schedule(answer: str) -> bool:
+    """Whether a match's answer is that the schedule has no such clinic."""
+    timed = None if wire.is_unsupported(answer) else wire.decode_timed(answer)
+    if timed is None:
+        return False
+    match = wire.decode_match(timed[1])
+    return not isinstance(match, SourceRefused) and match.kind in (
+        MatchKind.NOT_SCHEDULED,
+        MatchKind.MOVED,
     )
 
 

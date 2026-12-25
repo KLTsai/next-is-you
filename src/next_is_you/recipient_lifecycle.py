@@ -12,10 +12,11 @@ and names no column combination of its own.
 - withdrawn: a recipient who left. Inactive but still consented, so it can never
   be mistaken for a pending invitee. Kept only while a send to them is in flight.
 - organizer recipient: an organizer who signed in. Active and consented without an
-  invitation or a confirm step, marked `is_organizer`. The friendship result is
-  kept current on every sign-in and may be missing, which means the record cannot
-  be sent to. An organizer who withdraws stays off: their LINE ID is kept in
-  `withdrawn_organizers` and later sign-ins add nothing (#257).
+  invitation or a confirm step, marked `is_organizer`. A sign-in that LINE
+  answers updates the friendship time; one with no answer keeps it (#488). A
+  missing time means the record cannot be sent to. An organizer who withdraws
+  stays off: their LINE ID is kept in `withdrawn_organizers` and later sign-ins
+  add nothing (#257) until the captain puts them back (#488).
 - erased: the row is gone, for a withdrawn recipient once nothing is in flight
   and for a pending invitee once the sign-in from their invitation has lapsed.
 
@@ -31,6 +32,7 @@ from __future__ import annotations
 
 import secrets
 from datetime import datetime, timedelta, timezone
+from enum import StrEnum
 
 from next_is_you.auth import SESSION_TTL_SECONDS
 from next_is_you.storage import SqlStore, Statement, iso_utc
@@ -46,6 +48,25 @@ def may_receive(alias: str = "recipients") -> str:
         f"{alias}.active = 1 AND {alias}.consented_at IS NOT NULL "
         f"AND {alias}.friendship_checked_at IS NOT NULL"
     )
+
+
+class FriendshipCheck(StrEnum):
+    """What the latest sign-in heard from LINE about the friendship."""
+
+    FRIEND = "friend"
+    NOT_FRIEND = "not_friend"
+    # The check failed, timed out or said nothing.
+    UNKNOWN = "unknown"
+
+
+class OwnRecordProblem(StrEnum):
+    """What an organizer is told about their own record (#488)."""
+
+    # Messages still arrive, on an earlier verified friendship.
+    CHECK_FAILED = "check_failed"
+    NOT_FRIEND = "not_friend"
+    NEVER_VERIFIED = "never_verified"
+    REMOVED = "removed"
 
 
 # The states a transition starts from.
@@ -151,41 +172,90 @@ class RecipientLifecycle:
         self,
         line_subject: str,
         now: datetime,
-        friendship_checked_at: datetime | None,
+        check: FriendshipCheck,
     ) -> None:
         """An organizer's sign-in creates or updates their recipient record.
 
-        Signing in counts as agreeing. `friendship_checked_at` is None when the
-        organizer is not a friend of the official account or the check failed:
-        the record then cannot be sent to. An organizer who withdrew as a
-        recipient stays withdrawn, and a withdrawal not yet erased is left alone.
+        Signing in counts as agreeing. A friend gets `now` as their friendship
+        time, "not a friend" clears it, and a check with no answer keeps what
+        was there. An organizer who withdrew stays off. Once the captain puts
+        them back, a sign-in also revives a row still waiting to be erased.
         Someone still pending from an invitation becomes the organizer's record.
         """
         await self._store.execute(
             Statement(
                 """INSERT INTO recipients (
                     id, line_subject, display_name, consented_at,
-                    friendship_checked_at, active, created_at, is_organizer
-                ) SELECT ?, ?, '', ?, ?, 1, ?, 1
+                    friendship_checked_at, active, created_at, is_organizer,
+                    friendship_last_check
+                ) SELECT ?, ?, '', ?, ?, 1, ?, 1, ?
                 WHERE NOT EXISTS (
                     SELECT 1 FROM withdrawn_organizers WHERE line_subject = ?
                 )
                 ON CONFLICT (line_subject) DO UPDATE SET
-                    friendship_checked_at = excluded.friendship_checked_at,
+                    friendship_checked_at = CASE
+                        WHEN excluded.friendship_last_check = 'unknown'
+                        THEN recipients.friendship_checked_at
+                        ELSE excluded.friendship_checked_at
+                    END,
+                    friendship_last_check = excluded.friendship_last_check,
                     consented_at = COALESCE(recipients.consented_at, excluded.consented_at),
                     active = 1,
                     is_organizer = 1
-                WHERE recipients.active = 1 OR recipients.consented_at IS NULL""",
+                WHERE recipients.active = 1 OR recipients.consented_at IS NULL
+                    OR recipients.is_organizer = 1""",
                 (
                     secrets.token_urlsafe(18),
                     line_subject,
                     iso_utc(now),
-                    None
-                    if friendship_checked_at is None
-                    else iso_utc(friendship_checked_at),
+                    iso_utc(now) if check is FriendshipCheck.FRIEND else None,
                     iso_utc(now),
+                    check.value,
                     line_subject,
                 ),
+            )
+        )
+
+    async def own_record_problem(self, line_subject: str) -> OwnRecordProblem | None:
+        """Why an organizer's own record needs their attention, or None."""
+        if line_subject in await self.withdrawn_organizers():
+            return OwnRecordProblem.REMOVED
+        rows = await self._store.fetch_all(
+            Statement(
+                f"""SELECT ({may_receive()}) AS reachable, friendship_last_check
+                FROM recipients WHERE line_subject = ?""",
+                (line_subject,),
+            )
+        )
+        if not rows:
+            return OwnRecordProblem.NEVER_VERIFIED
+        check = rows[0]["friendship_last_check"]
+        if rows[0]["reachable"]:
+            if check == FriendshipCheck.UNKNOWN:
+                return OwnRecordProblem.CHECK_FAILED
+            return None
+        if check == FriendshipCheck.NOT_FRIEND:
+            return OwnRecordProblem.NOT_FRIEND
+        return OwnRecordProblem.NEVER_VERIFIED
+
+    async def withdrawn_organizers(self) -> list[str]:
+        """The LINE IDs of organizers taken off the list."""
+        rows = await self._store.fetch_all(
+            Statement(
+                "SELECT line_subject FROM withdrawn_organizers ORDER BY line_subject"
+            )
+        )
+        return [str(row["line_subject"]) for row in rows]
+
+    async def put_back_organizer(self, line_subject: str) -> None:
+        """Let the organizer's next sign-in add them again.
+
+        The send record does not cover this table, so no gate write is needed.
+        """
+        await self._store.execute(
+            Statement(
+                "DELETE FROM withdrawn_organizers WHERE line_subject = ?",
+                (line_subject,),
             )
         )
 

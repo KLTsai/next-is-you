@@ -56,7 +56,8 @@ def _checked_at(database: LocalD1):
 async def test_signing_in_again_does_not_interrupt_sending(state: str) -> None:
     database, gate = await _gate_with_organizer_recipient(state)
 
-    for step, result in enumerate((True, False, None, True), start=1):
+    checks = ((True, True), (None, True), (False, False), (None, False), (True, True))
+    for step, (result, verified) in enumerate(checks, start=1):
         await record_organizer_sign_in(
             gate,
             FakeFriendship(result),
@@ -67,7 +68,7 @@ async def test_signing_in_again_does_not_interrupt_sending(state: str) -> None:
         await tick(gate, (NOW + timedelta(minutes=step, seconds=30)).isoformat())
 
         assert await gate.send_interruption_rpc() == ""
-        assert (_checked_at(database) is not None) is (result is True)
+        assert (_checked_at(database) is not None) is verified
 
 
 @pytest.mark.asyncio

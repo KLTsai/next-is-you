@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from attention_reason_cases import ATTENTION_REASON_CASES, DELIVERY_REASON_CODES
+from next_is_you.recipient_lifecycle import OwnRecordProblem
 from next_is_you.refusal_catalog import (
     ATTENTION_REASONS,
     ATTENTION_RULES,
@@ -487,3 +488,20 @@ def test_the_send_interruption_notice_has_the_decided_texts():
         },
         "draft_card": {"text": "現在可以開始，但要等恢復發送後才會發 LINE 通知。"},
     }
+
+
+def test_every_own_record_problem_has_a_frontend_text_and_no_text_is_extra():
+    node = shutil.which("node")
+    assert node, "node is required to read the frontend text map"
+    script = (
+        "import { OWN_RECORD_TEXTS } from './frontend/src/refusal-texts.js';"
+        "console.log(JSON.stringify(Object.keys(OWN_RECORD_TEXTS)));"
+    )
+    result = subprocess.run(
+        [node, "--input-type=module", "-e", script],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert set(json.loads(result.stdout)) == {p.value for p in OwnRecordProblem}

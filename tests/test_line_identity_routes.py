@@ -442,7 +442,7 @@ def test_organizer_can_withdraw_recipient_from_roster_and_block_future_sends():
             assert already_withdrawn.status_code == 204
 
             roster = await client.get("/api/organizer/recipients")
-            assert roster.json() == {"recipients": []}
+            assert roster.json()["recipients"] == []
 
             blocked = await client.post(
                 "/api/organizer/visits",

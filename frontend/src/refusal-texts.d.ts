@@ -48,6 +48,10 @@ export const NOTICE_TEXTS: Readonly<
   >
 >;
 
+export const OWN_RECORD_TEXTS: Readonly<
+  Record<"check_failed" | "not_friend" | "never_verified" | "removed", { text: string; others?: string }>
+>;
+
 export const PRE_LIVE_OUTCOME_TEXTS: Readonly<Record<string, string>>;
 
 export function visitErrorMessage(code: string, facts?: RefusalFacts): string;

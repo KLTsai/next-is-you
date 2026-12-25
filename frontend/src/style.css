@@ -190,6 +190,13 @@ footer p { margin: 0; }
   .stop-action { justify-items: stretch; max-width: none; text-align: center; }
   .invitation-link-row { flex-direction: column; }
 }
+/* What may keep messages from the signed-in organizer, and its one action (#488). */
+.own-record { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.own-record p { flex: 1 1 240px; margin: 0; word-break: keep-all; overflow-wrap: anywhere; }
+.own-record > :not(p) { flex: 0 0 auto; }
+.removed-member span { color: var(--muted); word-break: keep-all; }
+.removed-member b { display: inline-block; border-radius: 999px; padding: 1px 8px; background: #eef2ef; font-size: .76rem; white-space: nowrap; }
+.put-back-button { flex: 0 0 auto; font-size: .86rem; }
 .running-visit-link, .existing-visit-link { color: inherit; font-weight: 700; text-decoration: underline; white-space: nowrap; }
 .visit-heading h3 { scroll-margin-top: 96px; }
 /* A refusal on the consent page wraps at its punctuation, not inside a phrase (#481). */

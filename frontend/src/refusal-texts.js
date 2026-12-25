@@ -284,6 +284,19 @@ export const NOTICE_TEXTS = Object.freeze({
   }),
 });
 
+// What the signed-in organizer is told about their own record, keyed by the
+// backend's `OwnRecordProblem` (#488); the same test fails on drift. `others` is
+// what an organizer who is not the captain reads about being off the list.
+export const OWN_RECORD_TEXTS = Object.freeze({
+  check_failed: { text: "剛才查不到你的 LINE 好友狀態，請重新登入再試一次。" },
+  not_friend: { text: "你目前收不到 LINE 通知，因為還沒加官方帳號為好友，或已封鎖。請加好友或解除封鎖後，重新登入。" },
+  never_verified: { text: "你目前收不到 LINE 通知，因為查不到你的好友狀態。請重新登入再試一次。" },
+  removed: {
+    text: "你已移出通知名單，不會收到 LINE 通知。",
+    others: "你已移出通知名單，不會收到 LINE 通知。要加回請聯絡服務負責人。",
+  },
+});
+
 // How the captain's pre-live read went, keyed by the backend's
 // `PreLiveReadOutcome` (#426); the same test fails on drift.
 export const PRE_LIVE_OUTCOME_TEXTS = Object.freeze({

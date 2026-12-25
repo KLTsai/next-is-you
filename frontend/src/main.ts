@@ -18,7 +18,7 @@ import {
   stepScheduleRead,
   stopVisit,
   updateVisit,
-  withdrawMember,
+  putBackOrganizer, withdrawMember,
 } from "./organizer-api.js";
 import type {
   ClinicRoster,
@@ -29,7 +29,7 @@ import type {
   PreLiveRead,
   PreLiveReadChoice,
   PreLiveReadRecord,
-  Recipient,
+  Recipient, OwnRecordProblem, RemovedOrganizer,
   VisitInput,
 } from "./organizer-api.js";
 import { canRequestStart, endReasonSentence, endReasonText, formatSourceRead, formatVisitState, visitStatusKey } from "./visit-state.js";
@@ -45,7 +45,7 @@ import {
   unpublishedDayNotice,
   scheduleReadLabel,
 } from "./schedule-window.js";
-import { END_REASON_TEXTS, NOTICE_TEXTS, PRE_LIVE_OUTCOME_TEXTS, REFUSAL_TEXTS, SESSION_NAMES as sessionNames, startRefusalMessage as scheduleStartRefusalMessage, visitErrorMessage } from "./refusal-texts.js";
+import { END_REASON_TEXTS, NOTICE_TEXTS, OWN_RECORD_TEXTS, PRE_LIVE_OUTCOME_TEXTS, REFUSAL_TEXTS, SESSION_NAMES as sessionNames, startRefusalMessage as scheduleStartRefusalMessage, visitErrorMessage } from "./refusal-texts.js";
 import { endsSession, errorText, pickerFailure, sessionLapsed } from "./organizer-errors.js";
 import { PLAIN_NOTICES, rememberSignIn, signInNotice, SIGNED_OUT_TEXT } from "./sign-in-notice.js";
 import { withScheduleRead } from "./schedule-read.js";
@@ -57,6 +57,11 @@ const serviceStatus = document.querySelector<HTMLSpanElement>("#service-status")
 const canRemoveRecipientsOf = (item: OrganizerVisit) => ["active", "ended"].includes(item.state);
 
 let recipients: Recipient[] = [];
+// Why the signed-in organizer's own record needs attention, or null (#488).
+let ownRecord: OwnRecordProblem | null = null;
+// The organizers the captain may put back; empty for anyone else.
+let removedOrganizers: RemovedOrganizer[] = [];
+const pendingPutBacks = new Set<string>();
 let visits: OrganizerVisit[] = [];
 // Services the server has paused, as the visits list says.
 let pausedServices: PausedService[] = [];
@@ -235,6 +240,8 @@ function showLoginScreen(reason: string): void {
   actionError = "";
   actionErrorDuplicate = "";
   recipients = [];
+  ownRecord = null;
+  removedOrganizers = [];
   visits = [];
   pausedServices = [];
   isCaptain = false;
@@ -671,18 +678,45 @@ function visitCard(item: OrganizerVisit): string {
   </article>`;
 }
 
+function putBackButton(organizer: RemovedOrganizer, name: string): string {
+  const pending = pendingPutBacks.has(organizer.key);
+  return `<button class="secondary-button put-back-button" type="button" data-put-back="${escapeHtml(organizer.key)}"${name ? ` aria-label="加回通知名單 ${name}"` : ""} ${pending ? "disabled" : ""}>${pending ? "加回中…" : "加回通知名單"}</button>`;
+}
+
+// Why messages may not be reaching the signed-in organizer, and what to do.
+function ownRecordNotice(): string {
+  if (!ownRecord) return "";
+  const texts = OWN_RECORD_TEXTS[ownRecord];
+  let text = texts.text;
+  let action = `<a class="secondary-button link-button" href="/auth/line" data-sign-in-again>重新登入</a>`;
+  if (ownRecord === "removed") {
+    const own = removedOrganizers.find((organizer) => organizer.is_self);
+    action = own ? putBackButton(own, "") : "";
+    if (!isCaptain) text = texts.others ?? text;
+  }
+  return `<div class="message message-warning own-record" role="status"><p>${text}</p>${action}</div>`;
+}
+
+function removedOrganizerRows(): string {
+  return removedOrganizers.map((organizer) => {
+    const name = organizer.is_self ? "設定者（你）" : "其他設定者";
+    return `<li class="removed-member"><span>${name} <b>已移出</b></span>${putBackButton(organizer, name)}</li>`;
+  }).join("");
+}
+
 function membersPanel(): string {
   return `<section class="panel members-panel" aria-labelledby="members-heading">
     <div class="panel-heading"><h2 id="members-heading">通知名單</h2><div class="invite-controls"><label class="invite-label" for="member-label">稱呼</label><input id="member-label" type="text" maxlength="40" placeholder="例如：媽媽" value="${escapeHtml(memberLabelDraft)}"><button class="primary-button" id="invite-member" type="button" ${invitationCreating ? "disabled" : ""}>${invitationCreating ? "建立邀請中…" : "邀請家人"}</button></div></div>
     ${invitationError ? `<p class="message message-warning" role="alert">${escapeHtml(invitationError)}</p>` : ""}
     ${invitationUrl ? `<div class="invitation-link"><label for="invitation-url-input">邀請連結（限一次使用）</label><div class="invitation-link-row"><input id="invitation-url-input" type="text" readonly value="${escapeHtml(invitationUrl)}"><button class="secondary-button" id="copy-invitation" type="button">${copyFeedback || "複製連結"}</button></div><p class="gate-note">請自行透過你的 LINE 將這個連結傳送給家人；連結限一次使用，使用後即失效。</p></div>` : ""}
-    ${recipients.length
+    ${recipients.length ? "" : `<p class="empty-inline">通知名單目前沒有人。</p>`}
+    ${recipients.length || removedOrganizers.length
       ? `<ul class="member-list">${recipients.map((recipient) => {
         const pending = pendingMemberWithdrawals.has(recipient.id);
         const label = recipientLabel(recipient);
         return `<li><span>${escapeHtml(label)}</span><button class="recipient-remove-button" type="button" data-withdraw-member="${escapeHtml(recipient.id)}" aria-label="從通知名單移除 ${escapeHtml(label)}" ${pending ? "disabled" : ""}>${pending ? "移除中…" : "移除"}</button></li>`;
-      }).join("")}</ul>`
-      : `<p class="empty-inline">通知名單目前沒有人。</p>`}
+      }).join("")}${removedOrganizerRows()}</ul>`
+      : ""}
   </section>`;
 }
 
@@ -835,7 +869,7 @@ function paintPausedPanel(): void {
 function serverState(): string {
   return JSON.stringify([
     authorized, loading, localTestMode, message, refreshWarning,
-    recipients, visits, pausedServices, isCaptain, hospitals, preLive,
+    recipients, ownRecord, removedOrganizers, visits, pausedServices, isCaptain, hospitals, preLive,
   ]);
 }
 
@@ -908,6 +942,7 @@ function renderDashboard(preserveCurrentForm = true): void {
   ].join("");
   app.innerHTML = `<div class="dashboard-top"><h1>叫號追蹤</h1><div class="dashboard-actions"><button class="secondary-button refresh-button" id="refresh" type="button" ${loading ? "disabled" : ""}>重新整理</button><button class="secondary-button sign-out-button" id="sign-out" type="button" ${signingOut ? "disabled" : ""}>${signingOut ? "登出中…" : "登出"}</button></div></div>
     ${pausedSummaryMarkup(pausedServices)}
+    ${ownRecordNotice()}
     ${outcomes ? `<div class="outcomes">${outcomes}</div>` : ""}
     ${refreshWarning ? `<p class="message message-warning" role="status">${escapeHtml(refreshWarning)}</p>` : ""}
     ${membersPanel()}
@@ -1026,6 +1061,8 @@ async function loadDashboard(preserveSaveConfirmation = false): Promise<void> {
     ]);
     if (signOuts !== signOutsBefore) return;
     recipients = recipientRoster.recipients;
+    ownRecord = recipientRoster.own_record ?? null;
+    removedOrganizers = recipientRoster.removed_organizers ?? [];
     takeVisits(projection);
     hospitals = catalog.hospitals;
     authorized = true;
@@ -1212,6 +1249,26 @@ function bindActions(): void {
       await loadDashboard();
     }
   }));
+  document.querySelectorAll<HTMLButtonElement>("[data-put-back]").forEach((button) => button.addEventListener("click", async () => {
+    const key = button.dataset.putBack;
+    if (!key || pendingPutBacks.has(key)) return;
+    pendingPutBacks.add(key);
+    clearActionOutcome();
+    renderDashboard();
+    try {
+      await putBackOrganizer(key);
+      message = "已加回通知名單，下次登入後生效。";
+    } catch (error) {
+      reportFailure(error);
+    } finally {
+      pendingPutBacks.delete(key);
+      await loadDashboard();
+    }
+  }));
+  // Signing in again leaves the page, so typed changes are asked about first.
+  document.querySelector<HTMLAnchorElement>("[data-sign-in-again]")?.addEventListener("click", (event) => {
+    if (blockNavigationWithUnsavedChanges()) event.preventDefault();
+  });
   // The visit may be a draft in the collapsed list, so the list opens first.
   document.querySelectorAll<HTMLAnchorElement>("[data-show-visit]").forEach((link) => link.addEventListener("click", (event) => {
     event.preventDefault();

@@ -154,7 +154,9 @@ def test_organizer_reads_eligible_roster_and_creates_draft_with_auth_and_csrf(
                         "display_name": "Family Name",
                         "is_organizer": False,
                     }
-                ]
+                ],
+                "own_record": "never_verified",
+                "removed_organizers": [],
             }
             body = {
                 "hospital": "ntuh-main",

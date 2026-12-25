@@ -9,6 +9,7 @@ from next_is_you.auth import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME, issue_sessio
 from next_is_you.line_login import VerifiedLineIdentity
 from next_is_you.line_messaging import FriendshipResult
 from next_is_you.persistence import VisitRepository
+from next_is_you.recipient_lifecycle import FriendshipCheck
 
 
 SECRET = "local-test-secret-with-at-least-32-bytes"
@@ -41,14 +42,10 @@ class FakeSendGate:
         return await self.visits.recipients.withdraw(recipient_id)
 
     async def organizer_signed_in(
-        self, line_subject: str, now: str, friendship_checked_at: str | None
+        self, line_subject: str, now: str, check: str
     ) -> None:
         await self.visits.recipients.organizer_signed_in(
-            line_subject,
-            datetime.fromisoformat(now),
-            None
-            if friendship_checked_at is None
-            else datetime.fromisoformat(friendship_checked_at),
+            line_subject, datetime.fromisoformat(now), FriendshipCheck(check)
         )
 
     async def hold_for_reconciliation(self) -> bool:

@@ -27,16 +27,15 @@ def _journey(*checks: FriendshipCheck, captain: bool = False, removed: bool = Fa
     journey = Journey()
     if captain:
         journey.settings["captain_subject"] = ORGANIZER
-    recipients = IdentityRepository(journey.database).recipients
+    identity = IdentityRepository(journey.database)
 
     async def prepare() -> None:
         for check in checks:
-            await recipients.organizer_signed_in(ORGANIZER, NOW, check)
+            await identity.recipients.organizer_signed_in(ORGANIZER, NOW, check)
         if removed:
-            row = journey.database.connection.execute(
-                "SELECT id FROM recipients WHERE line_subject = ?", (ORGANIZER,)
-            ).fetchone()
-            await recipients.withdraw(row["id"])
+            own = await identity.recipient_id(ORGANIZER)
+            assert own is not None
+            await identity.recipients.withdraw(own)
 
     asyncio.run(prepare())
     return journey

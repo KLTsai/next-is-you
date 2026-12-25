@@ -94,6 +94,7 @@ _FORGOTTEN_CLINIC_PROGRESS = """consecutive_unusable_reads = 0,
     previous_own_status = NULL, checked_in_shown = 0, number_seen = 0,
     clinic_called = 0, listed_absent_reads = NULL,
     near_last_current_number = NULL, latest_observed_at = NULL,
+    longest_no_change_minutes = NULL,
     latest_source_read_status = 'unavailable',
     latest_source_read_reason = 'no_observation'"""
 
@@ -435,6 +436,9 @@ class VisitLifecycle:
         its final message, which this step leaves alone. The attention reasons
         an end clears go too, and move the version. A
         day-over visit is dated with its cutoff, which is earlier than that time.
+        A visit that holds a longest no-change stretch leaves it in
+        `no_change_records`, with nothing that names the visit or a person, and
+        gives up its own copy so it is recorded once (#509).
         It cancels only once the visit is `ended`, so a stop still waiting for a
         send cancels nothing. What every end must also do belongs here.
         """
@@ -478,4 +482,20 @@ class VisitLifecycle:
             WHERE visit_id = ? AND reason IN ({placeholders}) AND {ended_here}""",
             (visit_id, *codes, *this_end),
         )
-        return end, cancel, moved, clear
+        keep = Statement(
+            f"""INSERT INTO no_change_records (
+                visit_date, department_code, clinic_session, longest_minutes,
+                end_reason
+            )
+            SELECT visit_date, department_code, clinic_session,
+                longest_no_change_minutes, end_reason
+            FROM visits WHERE id = ? AND state = '{ENDED}'
+            AND longest_no_change_minutes IS NOT NULL""",
+            (visit_id,),
+        )
+        kept = Statement(
+            f"""UPDATE visits SET longest_no_change_minutes = NULL
+            WHERE id = ? AND state = '{ENDED}'""",
+            (visit_id,),
+        )
+        return end, cancel, moved, clear, keep, kept

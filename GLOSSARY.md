@@ -83,7 +83,7 @@ The product's own judgment that a clinic has finished its session: after it has 
 _Avoid_: Finished, closed, blank, 完診
 
 **Clinic memory**:
-What the reader has learnt from today's pages about one clinic, the same for every visit on that clinic: whether it has called in this session, its highest called so far, when its page last changed, its last known check-in position. Kept for the day only. Facts about one patient are reminder memory, never clinic memory. Not shown to users.
+What the reader has learnt from today's pages about one clinic, the same for every visit on that clinic: whether it has called in this session, its highest called so far, when its page last changed, the longest it stood still and then moved, its last known check-in position. Kept for the day only. Facts about one patient are reminder memory, never clinic memory. Not shown to users.
 _Avoid_: Reader state, clinic timeline, entry
 
 **Reminder memory**:

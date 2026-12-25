@@ -72,17 +72,54 @@ def test_a_new_change_is_any_of_light_highest_called_or_position_moving():
     assert memory.observe(facts(light=6, highest=7, position=3), at(20)).changed
 
 
-def test_the_longest_no_change_stretch_counts_the_one_still_running():
+def read_every_5_minutes(memory, page, start: int, end: int) -> None:
+    for minute in range(start, end + 1, 5):
+        memory.observe(page, at(minute))
+
+
+def calling(light: int) -> ClinicMemory:
+    """A clinic seen calling at minute 0 with `light` on its page."""
     memory = ClinicMemory()
-    memory.observe(facts(light=5), at(0))
-    memory.observe(facts(light=5), at(20))
+    memory.observe(facts(light=light), at(0), proves_call=True)
+    return memory
+
+
+def test_the_longest_no_change_stretch_is_one_the_page_moved_after():
+    memory = calling(5)
+    read_every_5_minutes(memory, facts(light=5), 5, 25)
+    assert memory.longest_no_change == timedelta(0)
     memory.observe(facts(light=6), at(30))
     assert memory.longest_no_change == timedelta(minutes=30)
-    memory.observe(facts(light=6), at(45))
-    memory.observe(facts(light=6), at(50))
+    read_every_5_minutes(memory, facts(light=6), 35, 90)
     assert memory.longest_no_change == timedelta(minutes=30)
-    memory.observe(facts(light=6), at(75))
-    assert memory.longest_no_change == timedelta(minutes=45)
+    memory.observe(facts(light=7), at(95))
+    assert memory.longest_no_change == timedelta(minutes=65)
+
+
+def test_stillness_before_the_first_call_is_not_counted():
+    memory = ClinicMemory()
+    read_every_5_minutes(memory, facts(light=4), 0, 40)
+    memory.observe(facts(light=5), at(45), proves_call=True)
+    assert memory.longest_no_change == timedelta(0)
+
+
+def test_the_time_around_a_failed_read_is_not_standing_still():
+    memory = calling(5)
+    memory.observe(facts(light=5), at(5))
+    memory.page_unread()
+    memory.observe(facts(light=5), at(12))
+    memory.observe(facts(light=6), at(15))
+    # 0 to 5 and 12 to 15.
+    assert memory.longest_no_change == timedelta(minutes=8)
+
+
+def test_more_than_10_minutes_with_no_read_is_not_standing_still():
+    memory = calling(5)
+    memory.observe(facts(light=5), at(10))
+    memory.observe(facts(light=5), at(21))
+    memory.observe(facts(light=6), at(24))
+    # 0 to 10 and 21 to 24.
+    assert memory.longest_no_change == timedelta(minutes=13)
 
 
 def test_an_unobserved_situation_is_new_once_per_day():

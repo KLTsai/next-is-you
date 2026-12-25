@@ -232,6 +232,7 @@ REMEMBERED_FROM_THE_CLINIC = {
     "listed_absent_reads",
     "near_last_current_number",
     "latest_observed_at",
+    "longest_no_change_minutes",
     "latest_source_read_status",
     "latest_source_read_reason",
 }
@@ -275,6 +276,7 @@ async def test_the_returned_draft_remembers_nothing_of_the_old_clinic() -> None:
         ),
         observed_at=NOW,
         now=NOW,
+        longest_no_change_minutes=40,
     )
     assert await repository.set_source_read("v1", "usable", "none")
     remembering = row(database)

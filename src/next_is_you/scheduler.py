@@ -203,6 +203,11 @@ class OutboxScheduler:
                         else sample_time
                     ),
                     now=sample_time,
+                    longest_no_change_minutes=(
+                        judged.page.longest_no_change_minutes
+                        if judged.page is not None
+                        else None
+                    ),
                 )
                 cap_reached.extend(
                     (visit_id, recipient) for recipient in decision.cap_blocked

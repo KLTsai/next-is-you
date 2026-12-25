@@ -967,6 +967,8 @@ class NtuhProgressReader:
                 # A refusal is the paused service module's to remember, not ours.
                 return SourceRefused()
             self._record(entry, result, now)
+            if "detail" not in result:
+                ClinicMemory(entry).page_unread()
             read_at = now
         assert read_at is not None and result is not None
         try:
@@ -1312,6 +1314,9 @@ class NtuhProgressReader:
             called_in_session=called,
             before_published_start=read_at < published_start(scope),
             clinic_quiet=memory.quiet,
+            longest_no_change_minutes=(
+                int(memory.longest_no_change.total_seconds() // 60) if called else None
+            ),
         )
         if not called:
             if page.check_in_order and any(value is not None for value in signature):

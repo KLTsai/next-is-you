@@ -650,6 +650,7 @@ class VisitRepository:
         *,
         observed_at: datetime,
         now: datetime,
+        longest_no_change_minutes: int | None = None,
     ) -> int:
         """Store one reminder decision in one atomic batch, and say how many stuck.
 
@@ -666,6 +667,8 @@ class VisitRepository:
         The highest called the read showed (`decision.highest_called`) is stored with it;
         a read with none leaves the stored one. Its column keeps the legacy name
         `near_last_current_number` (#391).
+        `longest_no_change_minutes` only grows; None leaves it. The visit's end
+        keeps it (#509).
         Returns the number of reminders stored.
         """
         created_at = iso_utc(now)
@@ -735,7 +738,11 @@ class VisitRepository:
                     clinic_called = ?,
                     listed_absent_reads = ?,
                     near_last_current_number = COALESCE(?, near_last_current_number),
-                    latest_observed_at = ?
+                    latest_observed_at = ?,
+                    longest_no_change_minutes = COALESCE(
+                        MAX(COALESCE(longest_no_change_minutes, 0), ?),
+                        longest_no_change_minutes
+                    )
                 WHERE id = ? AND state = 'active'""",
                 (
                     decision.memory.unusable_reads,
@@ -746,6 +753,7 @@ class VisitRepository:
                     decision.memory.listed_absent_reads,
                     decision.highest_called,
                     iso_utc(observed_at),
+                    longest_no_change_minutes,
                     visit_id,
                 ),
             )

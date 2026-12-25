@@ -4,7 +4,7 @@ It is hospital-independent. A reader reports what one page proves; this module
 keeps what several reads of the same clinic say together: whether the clinic has
 called in this session, its highest called so far (as pages prove it), its last known
 check-in position (報到順序, which a 敬老號 read hides), whether anything new changed,
-the longest stretch with no change, and whether the clinic ended. It decides that a
+the longest its page stood still and then moved, and whether the clinic ended. It decides that a
 clinic which has called and then stayed unchanged for `QUIET_AFTER` is quiet. Facts about one
 patient are reminder memory and never live here.
 
@@ -25,6 +25,10 @@ from next_is_you.domain import ExpectedCall, NumberStatus
 # A clinic that has called and whose page then shows nothing new for this long has
 # ended (#138, captain: 60 minutes for the pilot).
 QUIET_AFTER = timedelta(minutes=60)
+# Two reads of the page further apart than this do not show that it stood still in
+# between: nobody was reading it (#509). Reads of a calling clinic are a few
+# minutes apart, and a source asks to be left alone for at most this long.
+UNWATCHED_AFTER = timedelta(minutes=10)
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,15 +107,15 @@ class ClinicMemory:
 
     @property
     def longest_no_change(self) -> timedelta:
-        """The longest stretch with no change, the one still running included."""
-        longest = float(self._entry.get("longest_no_change") or 0)
-        since, seen = (
-            _time(self._entry.get("changed_at")),
-            _time(self._entry.get("seen_at")),
-        )
-        if since is not None and seen is not None:
-            longest = max(longest, (seen - since).total_seconds())
-        return timedelta(seconds=longest)
+        """The longest the page stood still and then moved, while calling.
+
+        It is kept to check `QUIET_AFTER` against real clinics. A stretch counts
+        once a change ends it, which shows the clinic was still calling, so the
+        one still running (the hour that ends a clinic among them) is left out.
+        So is one that began before the clinic was seen calling, and any time the
+        page was not read.
+        """
+        return timedelta(seconds=float(self._entry.get("longest_no_change") or 0))
 
     def is_below_top(self, highest_called: int) -> bool:
         return highest_called < self.top_called
@@ -142,6 +146,7 @@ class ClinicMemory:
         read is never judged: the clinic ends only on a readable page, at least
         `QUIET_AFTER` after the last change.
         """
+        was_called = self.called
         if proves_call:
             self.mark_called()
         if (
@@ -156,23 +161,32 @@ class ClinicMemory:
             and page.check_in_position != carried_over_position
         ):
             self._entry["check_in_position"] = page.check_in_position
-        changed = self._note_change(page, at)
+        changed = self._note_change(page, at, was_called=was_called)
         since = _time(self._entry.get("changed_at"))
         if self.called and since is not None and at - since >= QUIET_AFTER:
             self._entry["quiet"] = True
             self.end()
         return Observed(changed=changed)
 
-    def _note_change(self, page: PageFacts, at: datetime) -> bool:
+    def page_unread(self) -> None:
+        """A read that failed to get the page: time up to the next one is unknown."""
+        self._entry["unread"] = True
+
+    def _note_change(self, page: PageFacts, at: datetime, *, was_called: bool) -> bool:
         changed = page.key() != self._entry.get("facts")
+        still = float(self._entry.get("still") or 0)
+        seen = _time(self._entry.get("seen_at"))
+        unread = self._entry.pop("unread", False)
+        if seen is not None and not unread and at - seen <= UNWATCHED_AFTER:
+            still += (at - seen).total_seconds()
         if changed:
-            since = _time(self._entry.get("changed_at"))
-            if since is not None:
-                stretch = (at - since).total_seconds()
+            if was_called:
                 longest = float(self._entry.get("longest_no_change") or 0)
-                self._entry["longest_no_change"] = max(longest, stretch)
+                self._entry["longest_no_change"] = max(longest, still)
+            still = 0.0
             self._entry["facts"] = page.key()
             self._entry["changed_at"] = at.isoformat()
+        self._entry["still"] = still
         self._entry["seen_at"] = at.isoformat()
         return changed
 
@@ -192,6 +206,8 @@ class ClinicMemory:
             "facts",
             "changed_at",
             "seen_at",
+            "still",
+            "unread",
         ):
             self._entry.pop(fact, None)
 

@@ -37,7 +37,10 @@ through one interface and one dispatcher:
   recheck use to decide whether a stored visit is still on the schedule, and
   `match_today(MatchQuery, now) -> ClinicMatch`, the visit-day check's match
   (#484): it must answer from the clinic schedule's own rows, so that a clinic
-  cancelled or moved today is said, which a live list need not do. `RegistryHospitalReader`
+  cancelled or moved today is said, which a live list need not do, and
+  `match_live_list(MatchQuery) -> ClinicMatch`, whether today's live list shows
+  the clinic, which that check asks when the clinic schedule alone says not
+  scheduled or moved (#525). `RegistryHospitalReader`
   offers a roster only for `FULL_SCHEDULE` hospitals. A `CURRENT_NUMBER_ONLY`
   hospital's clinic is typed by hand; a `FULL_SCHEDULE` one's is only ever picked
   from the list.
@@ -57,8 +60,8 @@ much to offer. Nobody declares it: it is derived from the entry's `reader_type`
 (no reader means `UNSUPPORTED`; a reader with both `list_clinics` and
 `match_clinic` means `FULL_SCHEDULE`; any other reader means
 `CURRENT_NUMBER_ONLY`), without building a reader or touching transport. A
-`FULL_SCHEDULE` reader also needs `match_today`, which the derivation does not
-check, and its registry entry's `published_start` is what arms the visit-day
+`FULL_SCHEDULE` reader also needs `match_today` and `match_live_list`, which the
+derivation does not check, and its registry entry's `published_start` is what arms the visit-day
 check of its running visits. Decide which tier a hospital is in from what its
 public source exposes:
 
@@ -94,7 +97,7 @@ still being evidenced; reads for it fail closed and it is offered to no one.
 2. **Write the reader module**, for example `shin_kong_reader.py`, implementing
    `HospitalReader` (`observe` and `observe_for_start`). For a `FULL_SCHEDULE`
    source also implement `ScheduleReader`: `list_clinics` so the picker can offer
-   a doctor/room dropdown, `match_clinic` and `match_today`. Keep every hospital specific inside it. Honor the
+   a doctor/room dropdown, `match_clinic`, `match_today` and `match_live_list`. Keep every hospital specific inside it. Honor the
    invariants below.
 3. **Register it** in `HOSPITAL_REGISTRY` with its `display_name`,
    `reader_type` (for example `ShinKongReader`, built as
@@ -204,7 +207,9 @@ Also (decided in #129, 2026-11-20):
   session's published start, only a read fetched since then answering it. A read
   that fails or cannot answer is retried 30 minutes later, then hourly, until
   that start, apart from the daily recheck's 6; a visit started after the last
-  such read gets one more.
+  such read gets one more. A clinic the schedule leaves out is also asked of the
+  day's live list (#525; rule and retries in `docs/NTUH-READER.md`, "The
+  visit-day check").
 - On a challenge, block or error page, stop reading that hospital and do not
   retry around it. A clear refusal (401, 403, 451 or a challenge) ends reading the
   whole hospital until the captain clears it; a redirect ends it for the day. Start

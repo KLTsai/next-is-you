@@ -1259,7 +1259,8 @@ class SystemSendGate(_DurableObjectBase):
 
         `progress` takes the observation's own progress fields by name:
         highest_called_number, current_flag, check_in_order, check_in_position,
-        last_check_in_position, called_in_session, expected `[[number, kind, position]]`
+        last_check_in_position, called_in_session, clinic_quiet,
+        expected `[[number, kind, position]]`
         and numbers `[[number, state, position]]`. `called_in_session` false makes the read a
         clinic that has not started, and `check_in_order` true one with no called
         number, as a hospital's reader reports them.
@@ -1468,7 +1469,11 @@ def _current_number_only_error(
     if isinstance(observation, SourceRefused):
         return RefusalCode.HOSPITAL_PAGE_UNREACHABLE
     if isinstance(observation, ReadSkipped):
-        if observation.reason in {"clinic_not_started", "clinic_ended"}:
+        if observation.reason in {
+            "clinic_not_started",
+            "clinic_ended",
+            "clinic_quiet",
+        }:
             return RefusalCode.HOSPITAL_CANNOT_FIND_CLINIC
         return RefusalCode.HOSPITAL_PAGE_UNREACHABLE
     if observation.reason in {"empty_result", "scope_mismatch", "ambiguous_match"}:

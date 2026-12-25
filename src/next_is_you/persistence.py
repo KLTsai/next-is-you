@@ -25,6 +25,7 @@ from next_is_you.attention_reasons import AttentionReason
 from next_is_you.domain import MatchQuery
 from next_is_you.recipient_lifecycle import RecipientLifecycle, may_receive
 from next_is_you.refusal_catalog import (
+    EndReason,
     ATTENTION_REASON_PRIORITY,
     ATTENTION_RULES,
     LINE_MONTHLY_LIMIT,
@@ -751,7 +752,12 @@ class VisitRepository:
         )
         if decision.ends_visit:
             # Last: the writes above are for a visit still active.
-            statements.extend(self.lifecycle.number_left_list(visit_id, now))
+            end = (
+                self.lifecycle.clinic_quiet
+                if decision.ends_visit is EndReason.CLINIC_QUIET
+                else self.lifecycle.number_left_list
+            )
+            statements.extend(end(visit_id, now))
         await self._store.batch(statements)
         if not event_ids:
             return 0

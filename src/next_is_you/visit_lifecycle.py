@@ -27,11 +27,12 @@ STOPPING = "stopping"
 ENDED = "ended"
 STATES = (DRAFT, ACTIVE, STOPPING, ENDED)
 
-# Why a visit ended (ADR 0009). The other two, `clinic_quiet` and
-# `recipients_removed`, are in the schema's CHECK so #138 and #244 need no migration.
+# Why a visit ended (ADR 0009). The other one, `recipients_removed`, is in the
+# schema's CHECK so #244 needs no migration.
 ORGANIZER_STOPPED = EndReason.ORGANIZER_STOPPED.value
 DAY_OVER = EndReason.DAY_OVER.value
 NUMBER_LEFT_LIST = EndReason.NUMBER_LEFT_LIST.value
+CLINIC_QUIET = EndReason.CLINIC_QUIET.value
 
 # The final messages of an ended visit, (g) and (h): the end does not cancel them,
 # and they are retried until their last try (#137) or the visit day's cutoff (#169).
@@ -83,6 +84,7 @@ class _Ending:
 _FINALIZED_STOP = _Ending(STOPPING, ORGANIZER_STOPPED, waits_for_sends=True)
 _DAY_OVER = _Ending(ACTIVE, DAY_OVER, waits_for_sends=False)
 _NUMBER_LEFT_LIST = _Ending(ACTIVE, NUMBER_LEFT_LIST, waits_for_sends=False)
+_CLINIC_QUIET = _Ending(ACTIVE, CLINIC_QUIET, waits_for_sends=False)
 
 # What a visit remembers of its clinic's progress, each with the value a new
 # draft holds. A return to draft forgets all of it, so nothing the old clinic
@@ -255,6 +257,13 @@ class VisitLifecycle:
         Returned, not run: it commits in one batch with the final message.
         """
         return self._end(_NUMBER_LEFT_LIST, visit_id, now, cancelled_at=now)
+
+    def clinic_quiet(self, visit_id: str, now: datetime) -> tuple[Statement, ...]:
+        """The end step of a clinic whose page stopped changing (#138).
+
+        Returned, not run: it commits in one batch with the read's memory.
+        """
+        return self._end(_CLINIC_QUIET, visit_id, now, cancelled_at=now)
 
     def return_to_draft(
         self, visit_id: str, visit_day: date, cause: str, now: datetime

@@ -4,7 +4,8 @@ It is hospital-independent. A reader reports what one page proves; this module
 keeps what several reads of the same clinic say together: whether the clinic has
 called in this session, its highest called so far (as pages prove it), its last known
 check-in position (報到順序, which a 敬老號 read hides), whether anything new changed,
-the longest stretch with no change, and whether the clinic ended. Facts about one
+the longest stretch with no change, and whether the clinic ended. It decides that a
+clinic which has called and then stayed unchanged for `QUIET_AFTER` is quiet. Facts about one
 patient are reminder memory and never live here.
 
 The memory keeps itself in the dict it is given, which the reader stores for the
@@ -19,6 +20,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from next_is_you.domain import ExpectedCall, NumberStatus
+
+# A clinic that has called and whose page then shows nothing new for this long has
+# ended (#138, captain: 60 minutes for the pilot).
+QUIET_AFTER = timedelta(minutes=60)
+
 
 @dataclass(frozen=True, slots=True)
 class PageFacts:
@@ -28,16 +35,29 @@ class PageFacts:
     `proven_highest_called` is the highest called when the page proves that number
     was called (`proven_highest_called` in `domain.py`). It is not part of the
     change: the later block comparison reads it, and a raw highest called that goes
-    down proves nothing.
+    down proves nothing. `highest_called` is the label as the page states it, so a
+    page that moves only there still counts as moving. `flag` is the flag under the
+    light, `expected` is 預計叫號 and `numbers` is the number list with statuses.
     """
 
     light: int | None = None
     highest_called: int | None = None
     check_in_position: int | None = None
     proven_highest_called: int | None = None
+    flag: str | None = None
+    expected: tuple[ExpectedCall, ...] = ()
+    numbers: tuple[NumberStatus, ...] = ()
 
-    def key(self) -> list[int | None]:
-        return [self.light, self.highest_called, self.check_in_position]
+    def key(self) -> list[Any]:
+        """As stored in JSON, so it compares equal after a round trip."""
+        return [
+            self.light,
+            self.highest_called,
+            self.check_in_position,
+            self.flag,
+            [[e.number, e.kind, e.check_in_position] for e in self.expected],
+            [[n.number, n.state, n.check_in_position] for n in self.numbers],
+        ]
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +97,11 @@ class ClinicMemory:
         return bool(self._entry.get("ended"))
 
     @property
+    def quiet(self) -> bool:
+        """Whether it ended because its page stopped changing (`clinic_quiet`)."""
+        return bool(self._entry.get("quiet"))
+
+    @property
     def longest_no_change(self) -> timedelta:
         """The longest stretch with no change, the one still running included."""
         longest = float(self._entry.get("longest_no_change") or 0)
@@ -112,6 +137,10 @@ class ClinicMemory:
         session. `carried_over` is a highest called the reader knows was left
         from an earlier session, which is not this session's. `carried_over_position`
         is the same for the check-in position.
+
+        Only a page that was read is passed here, so time when the page cannot be
+        read is never judged: the clinic ends only on a readable page, at least
+        `QUIET_AFTER` after the last change.
         """
         if proves_call:
             self.mark_called()
@@ -127,7 +156,12 @@ class ClinicMemory:
             and page.check_in_position != carried_over_position
         ):
             self._entry["check_in_position"] = page.check_in_position
-        return Observed(changed=self._note_change(page, at))
+        changed = self._note_change(page, at)
+        since = _time(self._entry.get("changed_at"))
+        if self.called and since is not None and at - since >= QUIET_AFTER:
+            self._entry["quiet"] = True
+            self.end()
+        return Observed(changed=changed)
 
     def _note_change(self, page: PageFacts, at: datetime) -> bool:
         changed = page.key() != self._entry.get("facts")

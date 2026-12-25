@@ -258,6 +258,7 @@ export const END_REASON_TEXTS = Object.freeze({
   organizer_stopped: "已停止追蹤，不會再發新的 LINE 通知。",
   day_over: "看診日期已過",
   number_left_list: "看診號碼已不在候診名單上。",
+  clinic_quiet: "門診看起來已結束（一小時沒有變化）。",
 });
 
 // Environment state the organizer's page shows while it lasts (#160), one text

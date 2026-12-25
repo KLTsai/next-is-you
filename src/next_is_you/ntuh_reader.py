@@ -934,6 +934,10 @@ class NtuhProgressReader:
         # service module took over is reported as a refusal, so the caller records it.
         if _stored_refusal(states, source, scope.visit_date):
             return SourceRefused()
+        if ClinicMemory(entry).quiet:
+            # Said again on every later read, so a visit whose end was not stored
+            # still ends.
+            return ReadSkipped("clinic_quiet")
         if ClinicMemory(entry).ended:
             return ReadSkipped("clinic_ended")
 
@@ -966,7 +970,7 @@ class NtuhProgressReader:
             read_at = now
         assert read_at is not None and result is not None
         try:
-            return self._outcome(
+            outcome = self._outcome(
                 entry,
                 scope,
                 now,
@@ -975,6 +979,10 @@ class NtuhProgressReader:
                 fetched=not reuse,
                 for_start=for_start,
             )
+            if for_start and ClinicMemory(entry).quiet:
+                # Nothing is started on a clinic this very read found ended.
+                return ReadSkipped("clinic_quiet")
+            return outcome
         finally:
             # One save per read, made even if the outcome cannot be worked out, so
             # the cadence always advances.
@@ -1250,7 +1258,7 @@ class NtuhProgressReader:
         """
         page = _progress_from_json(detail)
         facts = _page_facts(page)
-        signature = facts.key()
+        signature = _call_signature(facts)
         memory = ClinicMemory(entry)
         proves_call = False
         if fetched and not memory.called:
@@ -1303,6 +1311,7 @@ class NtuhProgressReader:
             numbers=page.numbers,
             called_in_session=called,
             before_published_start=read_at < published_start(scope),
+            clinic_quiet=memory.quiet,
         )
         if not called:
             if page.check_in_order and any(value is not None for value in signature):
@@ -1526,7 +1535,12 @@ def _same_room(page_room: str, room: str) -> bool:
 
 def _signature(page: ProgressObservation) -> list[int | None]:
     """The values that move when a clinic calls, in `_NO_BASELINE` order."""
-    return _page_facts(page).key()
+    return _call_signature(_page_facts(page))
+
+
+def _call_signature(facts: PageFacts) -> list[int | None]:
+    """The values whose movement from the frozen state shows a call of this session."""
+    return [facts.light, facts.highest_called, facts.check_in_position]
 
 
 def _page_facts(page: ProgressObservation) -> PageFacts:
@@ -1535,6 +1549,9 @@ def _page_facts(page: ProgressObservation) -> PageFacts:
         page.highest_called,
         page.check_in_position,
         proven_highest_called(page.highest_called, page.numbers),
+        flag=page.current_flag,
+        expected=page.expected,
+        numbers=page.numbers,
     )
 
 

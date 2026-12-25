@@ -132,9 +132,9 @@ def _skipped(skipped: ReadSkipped) -> ReadVerdict:
 
     `card_not_listed` is a card the hospital has not listed before the
     session's published start. `clinic_not_started`, `check_in_order` and
-    `unobserved_situation` have no number yet; `blank_after_call` and
-    `clinic_ended` have none left. Any other reason (`not_due`) records
-    nothing and leaves the stored status untouched.
+    `unobserved_situation` have no number yet; `blank_after_call`,
+    `clinic_ended` and `clinic_quiet` have none left. Any other reason
+    (`not_due`) records nothing and leaves the stored status untouched.
     """
     unavailable = SourceReadStatus.UNAVAILABLE
     if skipped.reason == "card_not_listed":
@@ -149,7 +149,7 @@ def _skipped(skipped: ReadSkipped) -> ReadVerdict:
         if skipped.reason == "clinic_not_started" and _blank_page(skipped.progress):
             return _unusable(unavailable, SourceReadReason.CLINIC_NOT_STARTED)
         return _unusable(unavailable, SourceReadReason.NO_OBSERVATION)
-    if skipped.reason in ("blank_after_call", "clinic_ended"):
+    if skipped.reason in ("blank_after_call", "clinic_ended", "clinic_quiet"):
         return _unusable(unavailable, SourceReadReason.EMPTY_RESULT)
     return ReadVerdict(False, None, None)
 

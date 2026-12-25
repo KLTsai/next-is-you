@@ -74,7 +74,10 @@ class SteppedRecheck(Protocol):
         since: datetime,
         started_at: datetime | None,
     ) -> ClinicMatch | SourceRefused:
-        """The schedule rows' answer for today, from a read fetched since `since`."""
+        """The answer for today, from a schedule read fetched since `since`.
+
+        A clinic not on the clinic schedule is asked of the live list too (#525).
+        """
         ...
 
     async def recheck_roster(
@@ -195,9 +198,10 @@ class ScheduleCheck:
         since: datetime,
         started_at: datetime | None,
     ) -> ClinicMatch:
-        """Whether a running visit's clinic still runs today, by the schedule rows (#484).
+        """Whether a running visit's clinic still runs today (#484).
 
-        Answered from a read fetched since `since`; until there is one, it is
+        Answered by the schedule rows of a read fetched since `since`, and by
+        the live list for a clinic not on them (#525); until they can say, it is
         `no_observation`. `started_at` is when the visit was last started.
         """
 

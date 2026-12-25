@@ -434,3 +434,11 @@ class ScheduleReader(Protocol):
         live, which need not say that a clinic was cancelled or moved (#484).
         """
         ...
+
+    async def match_live_list(self, query: MatchQuery) -> ClinicMatch | SourceRefused:
+        """Whether the hospital's live list of today shows the clinic (#525).
+
+        `MATCHED` when it does, `NOT_SCHEDULED` when it lists other clinics of
+        the session only, and `UNAVAILABLE` when it cannot say.
+        """
+        ...

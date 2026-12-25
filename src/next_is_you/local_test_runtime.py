@@ -165,6 +165,21 @@ class LocalTestLineTransport:
         self._started = started
         self._release = release
 
+    async def get(self, url: str, *, headers: dict[str, str]):
+        """The quota endpoints, as `set_test_line_quota` scripts them."""
+        reads = await self._storage.get("test_line_quota_reads") or []
+        await self._storage.put("test_line_quota_reads", [*reads, url])
+        value, used = await self._storage.get("test_line_quota") or ["none", 0]
+        if value == "failed":
+            return LinePushHttpResponse(status_code=500)
+        if url.endswith("/consumption"):
+            answer: dict[str, Any] = {"totalUsage": used}
+        elif value == "none":
+            answer = {"type": "none"}
+        else:
+            answer = {"type": "limited", "value": value}
+        return LinePushHttpResponse(status_code=200, body=json.dumps(answer))
+
     async def post(self, url: str, *, headers: dict[str, str], body: str):
         store = CloudflareD1Store(self._database)
         matches = await store.fetch_all(

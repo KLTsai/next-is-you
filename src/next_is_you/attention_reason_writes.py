@@ -24,10 +24,8 @@ from next_is_you.refusal_catalog import (
     reasons_cleared_by,
     reasons_of,
 )
-from next_is_you.reminder_decision import ORGANIZER_NOTICE_KINDS
 from next_is_you.storage import OUTSIDE_SEND_RECORD, Statement, iso_utc
 
-NOTICE_KINDS = ", ".join(f"'{kind}'" for kind in ORGANIZER_NOTICE_KINDS)
 # Who an organizer notice was for, in the reason's detail: the role, not a name.
 ORGANIZER_ROLE = "organizer"
 
@@ -170,7 +168,7 @@ def may_not_have_delivered(
     `condition` reads the message as `e` and its visit as `v`. A visit that may
     no longer send the message gets no reason: ending it would have cleared it.
     """
-    who = f"""CASE WHEN e.event_kind IN ({NOTICE_KINDS})
+    who = f"""CASE WHEN e.event_kind IN ({visit_lifecycle.NOTICE_KINDS})
         THEN '{ORGANIZER_ROLE}' ELSE e.recipient_id END"""
     picked = f"""FROM outbound_events AS e
         JOIN visits AS v ON v.id = e.visit_id

@@ -26,6 +26,7 @@ from next_is_you.hospital_registry import (
     published_start_of,
 )
 from next_is_you.line_messaging import LinePushResult
+from next_is_you.organizer_notice import NoticeSettings
 from next_is_you.paused_service import PausedService, ReadEntry
 from next_is_you.schedule_check import ScheduleCheck
 from next_is_you.persistence import (
@@ -37,11 +38,9 @@ from next_is_you.persistence import (
 from next_is_you.read_verdict import judged_read
 from next_is_you.refusal_catalog import CLINIC_TO_BE_CHOSEN, ReasonClass
 from next_is_you.reminder_decision import decide_reminders
-from next_is_you.storage import TAIPEI
+from next_is_you.storage import LINE_RETRY_WINDOW, TAIPEI
 from next_is_you.visit_lifecycle import ACTIVE, DRAFT, visit_cutoff
 
-# LINE forgets a retry key after a day; a later request could send a second copy.
-LINE_RETRY_WINDOW = timedelta(hours=24)
 # The Taipei hours in which visits are rechecked: from the first, up to but not
 # including the second.
 RECHECK_FROM = time(6)
@@ -61,6 +60,8 @@ class LineSender(Protocol):
     async def push_text(
         self, recipient_id: str, text: str, *, retry_key: str
     ) -> LinePushResult: ...
+
+    async def remaining_messages(self) -> float | None: ...
 
 
 Clock = Callable[[], datetime]
@@ -110,9 +111,11 @@ class OutboxScheduler:
         clock: Clock,
         paused: PausedService,
         schedule: ScheduleCheck | None = None,
+        notice_settings: NoticeSettings = NoticeSettings(),
     ) -> None:
         self._paused = paused
         self._schedule = schedule
+        self._notice_settings = notice_settings
         self._visits = repository
         self._hospital = hospital_reader
         self._line = line_sender
@@ -140,8 +143,14 @@ class OutboxScheduler:
             visits_deleted=await self._visits.lifecycle.delete_expired_visits(now),
         )
 
-    async def prepare_tick(self, now: datetime) -> TickPlan:
-        """Read hospitals and queue reminders. Call `run_lifecycle` first."""
+    async def prepare_tick(
+        self, now: datetime, *, monthly_limit: bool = False
+    ) -> TickPlan:
+        """Read hospitals and queue messages. Call `run_lifecycle` first.
+
+        `monthly_limit` says LINE's allowance for this month is known to be used
+        up.
+        """
         if now.tzinfo is None:
             raise ValueError("scheduler time must be timezone-aware")
 
@@ -218,6 +227,18 @@ class OutboxScheduler:
             )
             if judged.skip_reason is None:
                 evaluated += 1
+
+        # After the reads, so a reason one of them found or cleared is seen, and
+        # after the reminders in the order of requests.
+        queued = await self._visits.organizer_notices.queue(
+            now,
+            self._notice_settings,
+            monthly_limit=monthly_limit,
+            other_requests=len(event_ids),
+            remaining_messages=self._remaining_messages,
+        )
+        created += queued.created
+        event_ids.extend(queued.event_ids)
 
         return TickPlan(
             visits_evaluated=evaluated,
@@ -390,6 +411,9 @@ class OutboxScheduler:
             )
         await self._visits.mark_preflight_checked(draft_id, today)
         return True
+
+    async def _remaining_messages(self) -> float | None:
+        return None if self._line is None else await self._line.remaining_messages()
 
     async def send_event(
         self,

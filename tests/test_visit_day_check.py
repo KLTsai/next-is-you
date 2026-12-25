@@ -9,7 +9,6 @@ process, and none of it is evidence about the real hospital.
 
 from __future__ import annotations
 
-from dataclasses import replace
 from datetime import datetime, time, timedelta
 
 import pytest
@@ -23,11 +22,10 @@ from running_visit_support import (
     a_running_visit,
     a_send_gate,
     row,
+    session_starts_at_nine,
 )
 from send_gate_support import a_paused_service
-from synthetic_hospital import FULL_SCHEDULE_ID
 
-from next_is_you import hospital_registry
 from next_is_you.attention_reasons import AttentionReason
 from next_is_you.domain import ClinicMatch, ClinicSession, MatchQuery
 from next_is_you.ntuh_reader import FetchedPage
@@ -53,21 +51,6 @@ TYPHOON = todays_card_edited(_CARD_OF_RUNS + '<div class="first-reg">颱風停�
 
 def on_the_day(hour: int, minute: int = 0) -> datetime:
     return datetime.combine(CAPTURE_DAY, time(hour, minute), tzinfo=TAIPEI)
-
-
-def session_starts_at_nine(monkeypatch) -> None:
-    """Give the synthetic hospital a published start, which arms its check."""
-    entry = hospital_registry.HOSPITAL_REGISTRY[FULL_SCHEDULE_ID]
-    monkeypatch.setitem(
-        hospital_registry.HOSPITAL_REGISTRY,
-        FULL_SCHEDULE_ID,
-        replace(
-            entry,
-            published_start=lambda scope: datetime.combine(
-                scope.visit_date, time(9), tzinfo=TAIPEI
-            ),
-        ),
-    )
 
 
 def schedule_page(body: bytes | None = None) -> FakeSource:

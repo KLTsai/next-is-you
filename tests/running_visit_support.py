@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import date, datetime
+from dataclasses import replace
+from datetime import date, datetime, time
 from typing import Any
 
 from local_d1 import LocalD1
 from reader_alarm_support import (
     CAPTURE_NOW,
+    TAIPEI,
 )
 from scripted_reader_support import ScriptedReaderNamespace
 from send_gate_support import (
@@ -154,3 +156,18 @@ class Gate:
 
     async def line_requests(self) -> list[Any]:
         return json.loads(await self.storage.get("test_line_requests") or "[]")
+
+
+def session_starts_at_nine(monkeypatch) -> None:
+    """Give the synthetic hospital a published start, which arms its check."""
+    entry = hospital_registry.HOSPITAL_REGISTRY[FULL_SCHEDULE_ID]
+    monkeypatch.setitem(
+        hospital_registry.HOSPITAL_REGISTRY,
+        FULL_SCHEDULE_ID,
+        replace(
+            entry,
+            published_start=lambda scope: datetime.combine(
+                scope.visit_date, time(9), tzinfo=TAIPEI
+            ),
+        ),
+    )

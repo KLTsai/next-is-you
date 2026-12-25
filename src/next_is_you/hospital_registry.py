@@ -195,15 +195,30 @@ def has_schedule_reader(hospital: HospitalId) -> bool:
 
 def clinic_name(scope: ClinicScope) -> str:
     """The clinic as a reminder names it, for example `台大內科 07診`."""
-    entry = HOSPITAL_REGISTRY.get(scope.hospital)
-    if entry is None:
-        return f"{scope.department_code} {scope.clinic_code}"
-    department = next(
-        (d.display_name for d in entry.departments if d.code == scope.department_code),
-        scope.department_code,
+    place, room = clinic_name_parts(
+        scope.hospital, scope.department_code, scope.clinic_code
     )
-    room = entry.room_label(scope.clinic_code) if entry.room_label else None
-    return f"{entry.short_name or entry.display_name}{department} {room or scope.clinic_code}"
+    return f"{place} {room}"
+
+
+def clinic_name_parts(
+    hospital: HospitalId, department_code: str, clinic_code: str | None
+) -> tuple[str, str | None]:
+    """The hospital and department, `台大內科`, and the room, `07診`.
+
+    The room is None while the clinic is still to be chosen.
+    """
+    entry = HOSPITAL_REGISTRY.get(hospital)
+    if entry is None:
+        return department_code, clinic_code
+    department = next(
+        (d.display_name for d in entry.departments if d.code == department_code),
+        department_code,
+    )
+    room = clinic_code
+    if clinic_code is not None and entry.room_label:
+        room = entry.room_label(clinic_code) or clinic_code
+    return f"{entry.short_name or entry.display_name}{department}", room
 
 
 def picker_clinic_name(hospital: HospitalId, clinic_code: str) -> str:

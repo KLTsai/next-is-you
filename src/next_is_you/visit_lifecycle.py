@@ -18,7 +18,11 @@ from enum import StrEnum
 
 from next_is_you.recipient_lifecycle import may_receive
 from next_is_you.refusal_catalog import ClearedBy, EndReason, reasons_cleared_by
-from next_is_you.reminder_decision import LEFT_LIST, LEFT_LIST_NOT_CHECKED_IN
+from next_is_you.reminder_decision import (
+    LEFT_LIST,
+    LEFT_LIST_NOT_CHECKED_IN,
+    ORGANIZER_NOTICE_KINDS,
+)
 from next_is_you.storage import TAIPEI, SqlStore, Statement, iso_utc
 
 DRAFT = "draft"
@@ -38,6 +42,9 @@ CLINIC_QUIET = EndReason.CLINIC_QUIET.value
 # and they are retried until their last try (#137) or the visit day's cutoff (#169).
 FINAL_MESSAGE_KINDS = (LEFT_LIST, LEFT_LIST_NOT_CHECKED_IN)
 _FINAL_KINDS = "(" + ", ".join(f"'{kind}'" for kind in FINAL_MESSAGE_KINDS) + ")"
+
+# SQL: the organizer notice kinds, for an `event_kind IN`.
+NOTICE_KINDS = ", ".join(f"'{kind}'" for kind in ORGANIZER_NOTICE_KINDS)
 
 # The one cancel cause that is neither an end reason nor a confirmed mismatch: a
 # running visit's unsent message that the latest usable read no longer supports
@@ -107,11 +114,13 @@ _NO_SEND_IN_FLIGHT = """NOT EXISTS (
 def may_still_send(event: str, visit: str) -> str:
     """SQL: whether the visit's state lets the message `event` still be sent.
 
-    A running visit's messages, and the final message of an ended one.
+    A running visit's messages, the final message of an ended one, and a draft's
+    organizer notices.
     """
     return (
         f"({visit}.state = '{ACTIVE}' OR ({visit}.state = '{ENDED}'"
-        f" AND {event}.event_kind IN {_FINAL_KINDS}))"
+        f" AND {event}.event_kind IN {_FINAL_KINDS})"
+        f" OR ({visit}.state = '{DRAFT}' AND {event}.event_kind IN ({NOTICE_KINDS})))"
     )
 
 
@@ -276,8 +285,9 @@ class VisitLifecycle:
         its draft expiry back, is no longer frozen so a correction can be saved,
         forgets the old clinic's progress and moves its version (#151). Its
         `pending` and `unknown` reminders are cancelled for `cause`, the
-        confirmed-mismatch code. A visit that is not active, or whose day is
-        over, is left alone.
+        confirmed-mismatch code. Its organizer notices are left to
+        `organizer_notice`, which cancels those whose reason is gone. A visit
+        that is not active, or whose day is over, is left alone.
 
         Returned, not run: it commits in one batch with the attention reason.
         """
@@ -291,6 +301,7 @@ class VisitLifecycle:
             f"""UPDATE outbound_events
             SET outcome = 'cancelled', cancel_cause = ?, cancelled_at = ?
             WHERE visit_id = ? AND outcome IN ('pending', 'unknown')
+            AND event_kind NOT IN ({NOTICE_KINDS})
             AND EXISTS (SELECT 1 FROM visits WHERE {still_running})""",
             (cause, cancelled_at, visit_id, *running),
         )

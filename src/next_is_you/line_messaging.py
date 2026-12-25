@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import math
 import re
 import uuid
 from dataclasses import dataclass
@@ -11,6 +13,10 @@ from typing import Protocol
 
 LINE_PUSH_URL = "https://api.line.me/v2/bot/message/push"
 LINE_BOT_INFO_URL = "https://api.line.me/v2/bot/info"
+LINE_QUOTA_URL = "https://api.line.me/v2/bot/message/quota"
+LINE_CONSUMPTION_URL = f"{LINE_QUOTA_URL}/consumption"
+# A read of the month's messages that hangs must not hold the tick.
+_QUOTA_TIMEOUT_SECONDS = 10
 LINE_USER_ID_PATTERN = re.compile(r"^U[0-9a-f]{32}$")
 # LINE's `message` in the 429 it answers once the month's messages are used up.
 # A 429 without it is an ordinary rate limit.
@@ -22,7 +28,8 @@ class LinePushHttpResponse:
     status_code: int
     request_id: str | None = None
     accepted_request_id: str | None = None
-    # Read for a 429 only, the one status whose body says anything we act on.
+    # A push reads it for a 429 only, the one status whose body says anything
+    # we act on; a quota read reads it always.
     body: str = ""
 
 
@@ -33,6 +40,13 @@ class LinePushTransport(Protocol):
         *,
         headers: dict[str, str],
         body: str,
+    ) -> LinePushHttpResponse: ...
+
+    async def get(
+        self,
+        url: str,
+        *,
+        headers: dict[str, str],
     ) -> LinePushHttpResponse: ...
 
 
@@ -161,6 +175,19 @@ class WorkersLinePushTransport:
             accepted_request_id=_read_header(response, "x-line-accepted-request-id"),
         )
 
+    async def get(
+        self,
+        url: str,
+        *,
+        headers: dict[str, str],
+    ) -> LinePushHttpResponse:
+        response = await _workers_fetch(
+            None, url, {"method": "GET", "headers": headers}
+        )
+        return LinePushHttpResponse(
+            status_code=int(response.status), body=str(await response.text())
+        )
+
 
 class LinePushClient:
     """Build one deterministic push request and report only API acceptance."""
@@ -174,6 +201,35 @@ class LinePushClient:
             raise ValueError("LINE channel access token is required")
         self._channel_access_token = channel_access_token
         self._transport = transport or WorkersLinePushTransport()
+
+    async def remaining_messages(self) -> float | None:
+        """How many messages the account may still send this month.
+
+        The quota minus the consumption, `inf` for an account with no quota,
+        None when LINE does not say.
+        """
+        try:
+            return await asyncio.wait_for(
+                self._read_remaining(), _QUOTA_TIMEOUT_SECONDS
+            )
+        except Exception:
+            return None
+
+    async def _read_remaining(self) -> float:
+        """Raises on an answer that does not hold the numbers."""
+        quota = await self._get_json(LINE_QUOTA_URL)
+        if quota["type"] == "none":
+            return math.inf
+        used = await self._get_json(LINE_CONSUMPTION_URL)
+        return int(quota["value"]) - int(used["totalUsage"])
+
+    async def _get_json(self, url: str) -> dict:
+        response = await self._transport.get(
+            url, headers={"Authorization": f"Bearer {self._channel_access_token}"}
+        )
+        if response.status_code != 200:
+            raise ValueError("LINE did not answer the quota read")
+        return json.loads(response.body)
 
     async def push_text(
         self,

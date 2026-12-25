@@ -29,6 +29,8 @@ import pytest
 
 from counting_d1_support import CountingD1 as LimitedD1
 from next_is_you import hospital_registry
+from next_is_you.attention_reason_writes import Guard
+from next_is_you.attention_reasons import AttentionReason
 from next_is_you.domain import NumberStatus, QueueObservation
 from next_is_you.hospital_registry import ReaderDeps
 from next_is_you.line_messaging import LinePushHttpResponse
@@ -85,7 +87,17 @@ class ScriptedLine:
     def __init__(self) -> None:
         self.status = 200
         self.requests = 0
+        self.quota_reads = 0
         self.during_first: Callable[[], Awaitable[None]] | None = None
+
+    async def get(self, url: str, *, headers: dict[str, str]):
+        self.quota_reads += 1
+        answer = (
+            '{"totalUsage":0}'
+            if url.endswith("/consumption")
+            else ('{"type":"limited","value":200}')
+        )
+        return LinePushHttpResponse(status_code=200, body=answer)
 
     async def post(self, url: str, *, headers: dict[str, str], body: str):
         self.requests += 1
@@ -283,3 +295,94 @@ async def test_rechecking_a_draft_with_nothing_to_report_costs_no_send_record_re
         return count.queries
 
     assert await queries_to_recheck(3) - await queries_to_recheck(1) == 4
+
+
+def add_organizers(home: Household, count: int) -> None:
+    """Organizers who are on no visit, and this environment's list of them."""
+    subjects = [f"U{number:032d}" for number in range(101, 101 + count)]
+    for number, subject in enumerate(subjects):
+        home.database.connection.execute(
+            """INSERT INTO recipients (id, line_subject, display_name, consented_at,
+            friendship_checked_at, active, created_at, is_organizer)
+            VALUES (?, ?, '', ?, ?, 1, ?, 1)""",
+            (f"o{number}", subject, *(NOW.isoformat(),) * 3),
+        )
+    home.gate.env["ORGANIZER_LINE_SUBJECTS"] = ",".join(subjects)
+
+
+async def cancelled_drafts(database: CountingD1, count: int) -> None:
+    visits = VisitRepository(CloudflareD1Store(database))
+    for number in range(count):
+        await visits.create_draft(
+            visit_id=f"d{number}",
+            hospital="ntuh-main",
+            visit_day=date(2026, 9, 29),
+            department_code="SYN",
+            clinic_code="SYN-1",
+            clinic_session="afternoon",
+            patient_number=10 + number,
+            now=NOW,
+        )
+        await visits.raise_attention_reason(
+            f"d{number}",
+            AttentionReason("clinic_cancelled"),
+            guard=Guard("1", ()),
+            now=NOW,
+        )
+
+
+@pytest.mark.asyncio
+async def test_many_organizer_notices_are_sent_over_ticks_within_the_limit() -> None:
+    """Three drafts and two organizers: six notices, three requests a tick."""
+    database = CountingD1()
+    home = Household(database, current=None)
+    add_organizers(home, 2)
+    await cancelled_drafts(database, 3)
+
+    first = await home.tick(0)
+    second = await home.tick(5)
+
+    assert (first["accepted"], second["accepted"]) == (3, 3)
+    # One read for the six notices of the first tick, none for the later ones,
+    # and every LINE request of that tick well inside the 50 subrequests.
+    assert home.line.quota_reads == 2
+    assert home.line.requests == 6
+    assert (await home.tick(10))["requests_started"] == 0
+    await home.assert_still_sending()
+
+
+@pytest.mark.asyncio
+async def test_notices_wait_for_the_room_a_reminder_leaves_within_the_limit() -> None:
+    """A running visit's reminder is never held back by the organizers' notices."""
+    home = await household(1)
+    add_organizers(home, 3)
+    await cancelled_drafts(home.database, 1)
+
+    first = await home.tick(0)
+    second = await home.tick(1)
+
+    # The reminder and one notice, then the two notices still waiting.
+    assert (first["accepted"], second["accepted"]) == (2, 2)
+    assert (await home.tick(2))["requests_started"] == 0
+    await home.assert_still_sending()
+
+
+@pytest.mark.asyncio
+async def test_final_notices_and_their_quota_read_stay_within_the_limit() -> None:
+    """Three drafts and two organizers, past the eve's 20:00: six final notices."""
+    database = CountingD1()
+    home = Household(database, current=None)
+    add_organizers(home, 2)
+    await cancelled_drafts(database, 3)
+    await home.tick(0)
+    await home.tick(5)
+    reads, pushes = home.line.quota_reads, home.line.requests
+
+    # 20:00 in Taipei on 9/28, the eve of the drafts' day.
+    first = await database.invoke(home.gate.alarm_tick("2026-09-28T12:00:00Z"))
+    subrequests = home.line.quota_reads - reads + home.line.requests - pushes
+    second = await database.invoke(home.gate.alarm_tick("2026-09-28T12:05:00Z"))
+
+    assert (first["events_created"], first["accepted"]) == (6, 3)
+    assert (second["events_created"], second["accepted"]) == (0, 3)
+    assert subrequests == 5

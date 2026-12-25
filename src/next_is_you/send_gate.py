@@ -10,6 +10,7 @@ from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 
+from next_is_you.access import organizer_subjects
 from next_is_you.captain_alert import send_captain_alert
 from next_is_you.line_messaging import (
     LineBotInfoClient,
@@ -17,6 +18,8 @@ from next_is_you.line_messaging import (
     LinePushTransport,
     WorkersLineBotInfoClient,
 )
+from next_is_you.organizer_link import callback_origin
+from next_is_you.organizer_notice import NoticeSettings
 from next_is_you.persistence import (
     CloudflareD1Store,
     DuplicateVisit,
@@ -212,7 +215,10 @@ class SystemSendGate(_DurableObjectBase):
                 # Account: nothing below may read a hospital or call LINE.
                 return {**_held_result(cleaned), "line_unavailable_reason": unavailable}
             scheduler = self._scheduler(clock, line)
-            plan = await scheduler.prepare_tick(tick_time)
+            limit_month = await self.ctx.storage.get(_LINE_LIMIT_MONTH_KEY)
+            plan = await scheduler.prepare_tick(
+                tick_time, monthly_limit=limit_month == _taipei_month(tick_time)
+            )
 
         result = {**_plan_result(plan), **asdict(cleaned)}
         for event_id in plan.event_ids:
@@ -1236,6 +1242,16 @@ class SystemSendGate(_DurableObjectBase):
             clock,
             self._paused(),
             self._schedule_check(reader),
+            self._notice_settings(),
+        )
+
+    def _notice_settings(self) -> NoticeSettings:
+        origin = callback_origin(
+            str(env_field(self.env, "LINE_LOGIN_REDIRECT_URI", "") or "")
+        )
+        return NoticeSettings(
+            organizer_subjects(env_field(self.env, "ORGANIZER_LINE_SUBJECTS", "")),
+            None if origin is None else f"{origin}/",
         )
 
     def _schedule_check(self, reader: HospitalReader | None) -> ScheduleCheck | None:

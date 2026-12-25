@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping, Protocol, Sequence
 from zoneinfo import ZoneInfo
 
 TAIPEI = ZoneInfo("Asia/Taipei")
 UTC = timezone.utc
+# LINE forgets a retry key after a day; a later request could send a second copy.
+LINE_RETRY_WINDOW = timedelta(hours=24)
 
 
 # `Statement.operation` of the writes the send gate does not save straight to its
@@ -35,6 +38,11 @@ class SqlStore(Protocol):
     async def fetch_batch(
         self, statements: Sequence[Statement]
     ) -> list[list[Mapping[str, Any]]]: ...
+
+
+def outbox_payload(text: str) -> str:
+    """An outbox message's `payload_json`."""
+    return json.dumps({"text": text}, ensure_ascii=False, separators=(",", ":"))
 
 
 def iso_utc(value: datetime) -> str:

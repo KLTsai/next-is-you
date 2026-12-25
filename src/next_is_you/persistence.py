@@ -10,7 +10,6 @@ from typing import Any, Collection, Mapping, Sequence
 
 from next_is_you import visit_lifecycle
 from next_is_you.attention_reason_writes import (
-    NOTICE_KINDS,
     Guard,
     acknowledge_statements,
     bump_version_if_carrying,
@@ -23,6 +22,7 @@ from next_is_you.attention_reason_writes import (
 )
 from next_is_you.attention_reasons import AttentionReason
 from next_is_you.domain import MatchQuery
+from next_is_you.organizer_notice import OrganizerNotices, still_addressed
 from next_is_you.recipient_lifecycle import RecipientLifecycle, may_receive
 from next_is_you.refusal_catalog import (
     EndReason,
@@ -51,13 +51,14 @@ from next_is_you.storage import (
     SqlStore,
     Statement,
     iso_utc,
+    outbox_payload,
 )
 
 # What counts toward the cap: every reminder but the skipped and the cancelled
 # that were never requested from LINE (#294), and no organizer notice.
 _REMINDER_COUNT = f"""SELECT COUNT(*) FROM outbound_events
                     WHERE visit_id = ? AND recipient_id = ?
-                        AND event_kind NOT IN ({NOTICE_KINDS})
+                        AND event_kind NOT IN ({visit_lifecycle.NOTICE_KINDS})
                         AND outcome != 'skipped'
                         AND NOT (outcome = 'cancelled' AND attempt_count = 0)"""
 
@@ -121,11 +122,6 @@ class CloudflareD1Store:
         return list(results)
 
 
-def _payload(text: str) -> str:
-    """A reminder's `payload_json`."""
-    return json.dumps({"text": text}, ensure_ascii=False, separators=(",", ":"))
-
-
 def _property(value: Any, key: str, default: Any = None) -> Any:
     if isinstance(value, Mapping):
         return value.get(key, default)
@@ -158,6 +154,7 @@ class VisitRepository:
         self._store = store
         self.lifecycle = visit_lifecycle.VisitLifecycle(store)
         self.recipients = RecipientLifecycle(store)
+        self.notices = OrganizerNotices(store)
 
     async def get_visit(self, visit_id: str) -> Mapping[str, Any] | None:
         rows = await self._store.fetch_all(
@@ -215,6 +212,7 @@ class VisitRepository:
                 LEFT JOIN visit_recipients AS vr ON vr.visit_id = v.id
                 LEFT JOIN recipients AS r ON r.id = vr.recipient_id
                 LEFT JOIN outbound_events AS e ON e.visit_id = v.id AND e.recipient_id = vr.recipient_id
+                    AND e.event_kind NOT IN ({visit_lifecycle.NOTICE_KINDS})
                 GROUP BY v.id, vr.recipient_id ORDER BY v.created_at DESC, v.id"""
             )
         )
@@ -612,6 +610,7 @@ class VisitRepository:
         return [str(row["id"]) for row in rows]
 
     async def retryable_events(self, visit_id: str) -> list[Mapping[str, Any]]:
+        """The reminders still owed; `notices.queue` lists the organizer notices."""
         return await self._store.fetch_all(
             Statement(
                 f"""SELECT e.*, r.line_subject
@@ -621,6 +620,7 @@ class VisitRepository:
                     ON vr.visit_id = e.visit_id AND vr.recipient_id = e.recipient_id
                 JOIN visits AS v ON v.id = e.visit_id
                 WHERE e.visit_id = ? AND e.outcome IN ('pending', 'unknown')
+                    AND e.event_kind NOT IN ({visit_lifecycle.NOTICE_KINDS})
                     AND {visit_lifecycle.may_still_send("e", "v")}
                     AND {may_receive("r")}
                 ORDER BY e.created_at, e.id""",
@@ -634,10 +634,9 @@ class VisitRepository:
                 f"""SELECT e.*, r.line_subject, v.visit_date, v.state AS visit_state
                 FROM outbound_events AS e
                 JOIN recipients AS r ON r.id = e.recipient_id
-                JOIN visit_recipients AS vr
-                    ON vr.visit_id = e.visit_id AND vr.recipient_id = e.recipient_id
                 JOIN visits AS v ON v.id = e.visit_id
                 WHERE e.id = ? AND e.outcome IN ('pending', 'unknown')
+                    AND {still_addressed("e", "r")}
                     AND {visit_lifecycle.may_still_send("e", "v")}
                     AND {may_receive("r")}""",
                 (event_id,),
@@ -691,7 +690,7 @@ class VisitRepository:
                 """UPDATE outbound_events SET payload_json = ?
                 WHERE id = ? AND visit_id = ? AND outcome = 'pending'
                     AND attempt_count = 0 AND payload_json != ?""",
-                (_payload(text), event_id, visit_id, _payload(text)),
+                (outbox_payload(text), event_id, visit_id, outbox_payload(text)),
             )
             for event_id, text in decision.reworded
         )
@@ -719,7 +718,7 @@ class VisitRepository:
                         reminder.recipient_id,
                         reminder.kind,
                         str(uuid.uuid4()),
-                        _payload(reminder.text),
+                        outbox_payload(reminder.text),
                         "skipped" if reminder.skipped else "pending",
                         created_at,
                         visit_id,
@@ -819,11 +818,10 @@ class VisitRepository:
                     AND attempt_count < ?
                     AND EXISTS (
                         SELECT 1 FROM visits AS v
-                        JOIN visit_recipients AS vr ON vr.visit_id = v.id
-                        JOIN recipients AS r ON r.id = vr.recipient_id
+                        JOIN recipients AS r ON r.id = outbound_events.recipient_id
                         WHERE v.id = outbound_events.visit_id
                             AND {visit_lifecycle.may_still_send("outbound_events", "v")}
-                            AND vr.recipient_id = outbound_events.recipient_id
+                            AND {still_addressed("outbound_events", "r")}
                             AND {may_receive("r")}
                     )""",
                 (iso_utc(now), iso_utc(now), event_id, MAX_LINE_ATTEMPTS),
@@ -945,7 +943,9 @@ class VisitRepository:
             return False
         await self._store.execute(
             Statement(
-                "DELETE FROM outbound_events WHERE visit_id = ? AND recipient_id = ?",
+                # An organizer's notices are theirs on the visit or off it.
+                f"""DELETE FROM outbound_events WHERE visit_id = ? AND recipient_id = ?
+                AND event_kind NOT IN ({visit_lifecycle.NOTICE_KINDS})""",
                 (visit_id, recipient_id),
             )
         )

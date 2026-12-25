@@ -14,7 +14,14 @@ from datetime import datetime, timedelta
 import pytest
 from local_d1 import MIGRATIONS, LocalD1
 from reader_alarm_support import TAIPEI
-from running_visit_support import CLINIC, NOW, VISIT_DAY, Gate, a_running_visit
+from running_visit_support import (
+    CLINIC,
+    NOW,
+    VISIT_DAY,
+    Gate,
+    a_running_visit,
+    send_record,
+)
 from send_gate_support import accept_database_edits
 from synthetic_hospital import FULL_SCHEDULE_ID
 from visit_states import store_reminder
@@ -26,15 +33,6 @@ from next_is_you.refusal_catalog import CONFIRMED_MISMATCHES, EndReason
 
 NEW_CLINIC = "10/合成醫師甲/角膜"
 ON_THE_VISIT_DAY = datetime(2026, 11, 27, 14, 0, tzinfo=TAIPEI)
-
-
-def stored(database: LocalD1) -> list[dict]:
-    return [
-        dict(row)
-        for row in database.connection.execute(
-            "SELECT * FROM outbound_events ORDER BY rowid"
-        )
-    ]
 
 
 async def request_texts(gate: Gate) -> list[str]:
@@ -78,7 +76,7 @@ async def test_a_cancelled_kind_is_sent_once_for_the_corrected_clinic(monkeypatc
     await gate.gate.set_test_line_mode("unknown")
     await gate.tick(ON_THE_VISIT_DAY)
     await correct_and_start(gate, repository)
-    (cancelled,) = stored(gate.database)
+    (cancelled,) = send_record(gate.database.connection)
     assert (cancelled["outcome"], cancelled["cancel_cause"]) == (
         "cancelled",
         "doctor_moved",
@@ -91,7 +89,7 @@ async def test_a_cancelled_kind_is_sent_once_for_the_corrected_clinic(monkeypatc
     first, again = await request_texts(gate)
     assert f"{CLINIC}：" in first
     assert f"{NEW_CLINIC}：" in again
-    kept, resent = stored(gate.database)
+    kept, resent = send_record(gate.database.connection)
     assert kept == cancelled
     assert (resent["event_kind"], resent["outcome"]) == (
         cancelled["event_kind"],
@@ -109,7 +107,9 @@ async def test_a_kind_accepted_before_the_return_is_not_sent_again(monkeypatch):
     await gate.tick(ON_THE_VISIT_DAY + timedelta(minutes=5))
 
     assert len(await request_texts(gate)) == 1
-    assert [row["outcome"] for row in stored(gate.database)] == ["accepted"]
+    assert [row["outcome"] for row in send_record(gate.database.connection)] == [
+        "accepted"
+    ]
 
 
 def insert(
@@ -195,6 +195,7 @@ async def test_the_cap_still_counts_a_requested_reminder_cancelled_by_the_return
 def test_the_migration_keeps_every_reminder_and_recreates_the_index():
     """Local integration: 0022 over sent, skipped and cancelled reminders."""
     connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     migration = next(m for m in MIGRATIONS if m.name.startswith("0022_"))
     for earlier in MIGRATIONS:
@@ -215,15 +216,10 @@ def test_the_migration_keeps_every_reminder_and_recreates_the_index():
     insert(connection, "getting_close", "cancelled", 1, "day_over", key="ended")
     insert(connection, "almost_turn", "cancelled", 1, key="no-cause")
 
-    def rows():
-        return connection.execute(
-            "SELECT * FROM outbound_events ORDER BY id"
-        ).fetchall()
-
-    before = rows()
+    before = send_record(connection)
     connection.executescript(migration.read_text(encoding="utf-8"))
 
-    assert rows() == before
+    assert send_record(connection) == before
     for kind in ("unavailable", "checked_in"):
         insert(connection, kind, "pending", key=f"again-{kind}")
     for kind in ("check_in_soon", "passed", "getting_close", "almost_turn"):

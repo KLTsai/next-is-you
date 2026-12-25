@@ -32,8 +32,8 @@ UNAVAILABLE = "unavailable"
 LEFT_LIST, LEFT_LIST_NOT_CHECKED_IN = "left_list", "left_list_not_checked_in"
 # The reminder kinds of #136, in its letter order (a) to (h). Each is stored at most
 # once per recipient and visit, unless it stops holding its kind
-# (`StoredReminder.holds_its_kind`); `passed` also covers "being seen while not checked in"
-# and "may have been called" (#487).
+# (`StoredReminder.holds_its_kind`). `passed` also covers "being seen while not
+# checked in" and "may have been called" (#487).
 REMINDER_KINDS = (
     "check_in_soon",
     "passed",

@@ -70,7 +70,9 @@ class ReaderWorkerSchedule:
     ) -> ClinicMatch | SourceRefused:
         """The visit-day check's match, asked as `recheck_clinic` is (#484).
 
-        A reader Worker that does not know the operation yet is no observation.
+        Unlike that call, the reader awaits the hospital's live list in this one
+        when the clinic is not on the clinic schedule (#525). A reader Worker
+        that does not know the operation yet is no observation.
         """
         return await self._recheck_match(
             wire.MATCH_TODAY, query, now, since, started_at

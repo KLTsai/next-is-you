@@ -47,7 +47,9 @@ REMINDER_KINDS = (
 )
 # Organizer notices are stored beside the reminders but are not reminders: they
 # never count toward the cap (#152 writes them).
-ORGANIZER_NOTICE_KINDS = ("first_notice", "final_notice", "recovery_notice")
+FIRST_NOTICE = "first_notice"
+FINAL_NOTICE = "final_notice"
+ORGANIZER_NOTICE_KINDS = (FIRST_NOTICE, FINAL_NOTICE, "recovery_notice")
 # Reminders of these kinds and the unavailable message together, per recipient and
 # visit. It counts reminders, never LINE retries, and not the skipped ones or the
 # cancelled ones never requested from LINE. The database enforces it too.

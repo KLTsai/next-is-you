@@ -1400,7 +1400,7 @@ class SystemSendGate(_DurableObjectBase):
             Statement(
                 """SELECT id, visit_id, recipient_id, event_kind, retry_key,
                     payload_json, outcome, attempt_count, first_request_at,
-                    cancel_cause
+                    cancel_cause, cancelled_at
                 FROM outbound_events ORDER BY created_at, id"""
             )
         )

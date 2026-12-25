@@ -24,7 +24,7 @@ class FakeResponse:
 
 
 class RecordingLineTransport:
-    """LINE's push API: records each request and answers as the test says."""
+    """LINE's push and quota APIs: records each request, answers as the test says."""
 
     def __init__(self) -> None:
         self.requests: list[dict[str, Any]] = []
@@ -33,6 +33,9 @@ class RecordingLineTransport:
         )
         # Runs once, inside the next request, before LINE answers it.
         self.on_push: Callable[[], Awaitable[None] | None] | None = None
+        # By URL; an account with no monthly quota unless the test says.
+        self.quota_answers: dict[str, LinePushHttpResponse | Exception] = {}
+        self.quota_requests: list[tuple[str, dict[str, str]]] = []
 
     async def post(
         self, url: str, *, headers: dict[str, str], body: str
@@ -48,8 +51,13 @@ class RecordingLineTransport:
         return self.answer
 
     async def get(self, url: str, *, headers: dict[str, str]) -> LinePushHttpResponse:
-        """An account with no monthly quota."""
-        return LinePushHttpResponse(status_code=200, body='{"type":"none"}')
+        self.quota_requests.append((url, headers))
+        answer = self.quota_answers.get(
+            url, LinePushHttpResponse(status_code=200, body='{"type":"none"}')
+        )
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
     def pushes(self) -> list[dict[str, Any]]:
         return [json.loads(request["body"]) for request in self.requests]

@@ -111,11 +111,11 @@ class OutboxScheduler:
         clock: Clock,
         paused: PausedService,
         schedule: ScheduleCheck | None = None,
-        notices: NoticeSettings = NoticeSettings(),
+        notice_settings: NoticeSettings = NoticeSettings(),
     ) -> None:
         self._paused = paused
         self._schedule = schedule
-        self._notices = notices
+        self._notice_settings = notice_settings
         self._visits = repository
         self._hospital = hospital_reader
         self._line = line_sender
@@ -230,15 +230,15 @@ class OutboxScheduler:
 
         # After the reads, so a reason one of them found or cleared is seen, and
         # after the reminders in the order of requests.
-        notices = await self._visits.notices.queue(
+        queued = await self._visits.organizer_notices.queue(
             now,
-            self._notices,
+            self._notice_settings,
             monthly_limit=monthly_limit,
             other_requests=len(event_ids),
             remaining_messages=self._remaining_messages,
         )
-        created += notices.created
-        event_ids.extend(notices.event_ids)
+        created += queued.created
+        event_ids.extend(queued.event_ids)
 
         return TickPlan(
             visits_evaluated=evaluated,

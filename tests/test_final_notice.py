@@ -11,18 +11,20 @@ from datetime import timedelta
 
 import pytest
 
-from next_is_you.organizer_notice import FINAL_NOTICE, line_width, notice_text
+from next_is_you.organizer_notice import notice_text
 from next_is_you.refusal_catalog import ReasonClass
+from next_is_you.reminder_decision import FINAL_NOTICE
 from organizer_notice_support import (
     NOON,
     ORGANIZER,
     SECOND,
-    SENT_REASONS,
+    MOVED,
     Household,
     at,
     card,
     queue_without_sending,
     stored,
+    width,
 )
 
 # The visit day is Friday 11/27; its eve is 11/26.
@@ -191,7 +193,7 @@ async def test_with_nothing_left_not_even_the_final_notice_is_created() -> None:
     await home.tick(at(26, 20))
 
     assert await home.requests() == []
-    assert stored(home) == []
+    assert await stored(home) == []
 
 
 @pytest.mark.asyncio
@@ -224,7 +226,7 @@ async def test_the_quota_is_read_once_a_tick_and_only_to_create_a_notice() -> No
     await home.tick(NOON + timedelta(minutes=5))
     await home.tick(NOON + timedelta(minutes=10))
 
-    assert len(stored(home)) == 4
+    assert len(await stored(home)) == 4
     assert await quota_reads(home) == [
         "https://api.line.me/v2/bot/message/quota",
         "https://api.line.me/v2/bot/message/quota/consumption",
@@ -314,7 +316,7 @@ async def test_a_final_notice_due_during_an_interruption_waits_for_resume(
     assert await home.gate.hold_for_reconciliation()
 
     await home.tick(at(26, 20))
-    assert len(stored(home)) == 1
+    assert len(await stored(home)) == 1
 
     assert await home.gate.resume_after_reconciliation(True)
     await home.tick(resumed)
@@ -360,9 +362,21 @@ async def test_final_notices_go_ahead_of_waiting_first_notices() -> None:
     assert await headings(home) == ["🩺"] * 3 + ["⏳"] * 3
 
 
-@pytest.mark.parametrize(("code", "detail"), SENT_REASONS)
+@pytest.mark.parametrize(
+    ("code", "detail", "reason_lines"),
+    [
+        (
+            "clinic_not_scheduled",
+            None,
+            ["院方門診表上，", "這天沒有這位醫師的此診"],
+        ),
+        ("clinic_cancelled", None, ["院方公告此診停診，", "請改約其他日期。"]),
+        ("doctor_moved", MOVED, ["這位醫師這天改到午診 09 診"]),
+        ("clinic_to_be_chosen", None, ["門診表已公布，", "請選擇醫師"]),
+    ],
+)
 def test_the_final_notice_is_the_first_notices_format_under_its_own_heading(
-    code: str, detail: dict | None
+    code: str, detail: dict | None, reason_lines: list[str]
 ) -> None:
     visit = {
         "hospital": "ntuh-main",
@@ -372,10 +386,14 @@ def test_the_final_notice_is_the_first_notices_format_under_its_own_heading(
         "clinic_session": "morning",
         "patient_number": 135,
     }
-    url = "https://family.example/"
 
-    first = notice_text(code, detail, visit, url).splitlines()
-    final = notice_text(code, detail, visit, url, FINAL_NOTICE).splitlines()
+    text = notice_text(code, detail, visit, "https://family.example/", FINAL_NOTICE)
 
-    assert final == ["⏳ 還沒處理｜11/28（六）", *first[1:]]
-    assert all(line_width(line) <= 13 for line in final[:-1])
+    assert text.splitlines() == [
+        "⏳ 還沒處理｜11/28（六）",
+        "台大眼科・上午 07診",
+        "135 號",
+        *reason_lines,
+        "https://family.example/",
+    ]
+    assert all(width(line) <= 13 for line in text.splitlines()[:-1])

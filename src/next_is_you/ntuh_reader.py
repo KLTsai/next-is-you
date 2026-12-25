@@ -45,6 +45,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 from next_is_you.clinic_memory import ClinicMemory, PageFacts
 from next_is_you.domain import (
+    SESSION_NAMES,
     ClinicOption,
     ExpectedCall,
     NumberStatus,
@@ -215,13 +216,6 @@ class ListRow:
     # `ServiceIDSE` of the card's detail-page link: one per card per day. Kept
     # only in the reader's transient state for that day, never in the database.
     service_id: str = ""
-
-
-_SESSION_NAMES = {
-    ClinicSession.MORNING: "早診",
-    ClinicSession.AFTERNOON: "午診",
-    ClinicSession.EVENING: "晚診",
-}
 
 
 def _details(*pairs: tuple[str, str]) -> tuple[tuple[str, str], ...]:
@@ -783,12 +777,12 @@ class NtuhProgressReader:
                     doctor=row.doctor,
                     clinic_type=row.clinic_type,
                     clinic_code=f"{row.room}/{row.doctor}/{row.clinic_type}",
-                    label=clinic_label(row.room, row.doctor, _SESSION_NAMES[session]),
+                    label=clinic_label(row.room, row.doctor, SESSION_NAMES[session]),
                     details=_details(
                         ("診間", row.room),
                         ("醫師", row.doctor),
                         ("診別", row.clinic_type),
-                        ("時段", _SESSION_NAMES[session]),
+                        ("時段", SESSION_NAMES[session]),
                     ),
                 )
                 for row in rows
@@ -828,13 +822,13 @@ class NtuhProgressReader:
                 doctor=row.doctor,
                 clinic_type=row.clinic_type,
                 clinic_code=f"{row.room}/{row.doctor}/{row.clinic_type}",
-                label=clinic_label(row.room, row.doctor, _SESSION_NAMES[row.session]),
+                label=clinic_label(row.room, row.doctor, SESSION_NAMES[row.session]),
                 details=_details(
                     ("診間", row.room),
                     ("醫師", row.doctor),
                     ("科別", row.department),
                     ("診別", row.clinic_type),
-                    ("時段", _SESSION_NAMES[row.session]),
+                    ("時段", SESSION_NAMES[row.session]),
                     ("狀態", row.status),
                 ),
             )

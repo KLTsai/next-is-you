@@ -15,8 +15,8 @@ import pytest
 
 from next_is_you.attention_reasons import AttentionReason
 from next_is_you.domain import ClinicMatch, ClinicSession, MatchKind, MatchQuery
-from next_is_you.organizer_notice import line_width, notice_text
-from next_is_you.persistence import CloudflareD1Store
+from next_is_you.organizer_notice import notice_text
+from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.refusal_catalog import ATTENTION_RULES, ReasonClass
 from organizer_notice_support import (
     CANCELLED,
@@ -33,11 +33,11 @@ from organizer_notice_support import (
     card,
     queue_without_sending,
     stored,
+    width,
 )
 from running_visit_support import (
     Gate,
     a_running_visit,
-    row,
     session_starts_at_nine,
 )
 from send_gate_support import accept_database_edits, checked_in
@@ -148,7 +148,9 @@ async def test_an_organizer_off_the_visit_gets_the_notice_and_no_reminder() -> N
     assert not any("需要處理" in text for text in await to(home, FAMILY))
     organizer = await organizer_record(home)
     assert [
-        item["event_kind"] for item in stored(home) if item["recipient_id"] == organizer
+        item["event_kind"]
+        for item in await stored(home)
+        if item["recipient_id"] == organizer
     ] == ["first_notice"]
 
 
@@ -174,7 +176,7 @@ async def test_an_organizer_who_cannot_be_sent_to_reads_it_on_the_page_only(
     await home.tick(NOON)
 
     assert await home.requests() == []
-    assert stored(home) == []
+    assert await stored(home) == []
     assert [reason["code"] for reason in (await card(home))["attention_reasons"]] == [
         CANCELLED
     ]
@@ -191,7 +193,7 @@ async def test_a_reason_found_at_2300_is_sent_at_0730(code: str) -> None:
     await home.tick(at(25, 23))
     await home.tick(at(26, 7, 29))
     assert await home.requests() == []
-    assert stored(home) == []
+    assert await stored(home) == []
 
     await home.tick(at(26, 7, 30))
     assert len(await home.requests()) == 1
@@ -242,7 +244,8 @@ async def test_a_cancellation_the_visit_day_check_finds_at_0700_is_sent_at_0700(
     (request,) = await home.line_requests()
     assert "院方公告此診停診，" in request["body"]
     assert request["body"].count(ORGANIZER) == 1
-    assert row(home.database)["state"] == "draft"
+    visits = VisitRepository(CloudflareD1Store(home.database))
+    assert (await visits.get_visit("v1"))["state"] == "draft"
 
 
 @pytest.mark.asyncio
@@ -256,20 +259,20 @@ async def test_nothing_is_queued_while_sending_is_interrupted_and_resume_catches
     await home.find(NOON)
 
     await home.tick(NOON)
-    assert stored(home) == []
+    assert await stored(home) == []
 
     assert await home.gate.resume_after_reconciliation(True)
     await home.tick(at(25, 22, 30))
-    assert stored(home) == []
+    assert await stored(home) == []
     await home.tick(at(26, 7, 30))
 
     assert len(await home.requests()) == 1
 
 
-def outcomes(home: Household) -> list[tuple]:
+async def outcomes(home: Household) -> list[tuple]:
     return [
         (item["visit_id"], item["outcome"], item["cancel_cause"], item["cancelled_at"])
-        for item in stored(home)
+        for item in await stored(home)
     ]
 
 
@@ -300,7 +303,7 @@ async def test_a_queued_notice_of_a_corrected_draft_is_cancelled_and_never_reque
 
     (text,) = await to(home, ORGANIZER)
     assert "36 號" in text
-    assert sorted(outcomes(home)) == [
+    assert sorted(await outcomes(home)) == [
         ("v1", "cancelled", "read_no_longer_supports", "2026-11-25T04:05:00Z"),
         ("v2", "accepted", None, None),
     ]
@@ -319,7 +322,7 @@ async def test_a_notice_still_being_retried_stops_once_the_reason_is_gone() -> N
     await home.tick(NOON + timedelta(minutes=5))
 
     assert len(await home.requests()) == 1
-    assert [item[1:3] for item in outcomes(home)] == [
+    assert [item[1:3] for item in await outcomes(home)] == [
         ("cancelled", "read_no_longer_supports")
     ]
 
@@ -338,7 +341,7 @@ async def test_a_notice_unknown_after_five_tries_marks_the_draft_by_role() -> No
         await home.tick(NOON + timedelta(minutes=minutes))
 
     assert len(await home.requests()) == 5
-    assert [item[1] for item in outcomes(home)] == ["failed"]
+    assert [item[1] for item in await outcomes(home)] == ["failed"]
     assert (await card(home))["attention_reasons"][0] == {
         "code": CANCELLED,
         "detail": None,
@@ -362,7 +365,7 @@ async def test_a_delivery_problem_is_never_sent_as_a_notice(code: str) -> None:
     await home.tick(NOON)
 
     assert await home.requests() == []
-    assert stored(home) == []
+    assert await stored(home) == []
 
 
 @pytest.mark.asyncio
@@ -379,14 +382,14 @@ async def test_no_notice_is_created_while_the_monthly_limit_is_used_up() -> None
     await home.find(NOON, visit_id="v2")
     await home.tick(NOON + timedelta(minutes=5))
 
-    assert [item[:2] for item in outcomes(home)] == [("v1", "failed")]
+    assert [item[:2] for item in await outcomes(home)] == [("v1", "failed")]
     # A new month, a new allowance.
     home.database.connection.execute(
         """UPDATE visits SET visit_date = '2026-12-04',
             draft_expires_at = '2026-12-06T15:59:00Z'"""
     )
     await home.tick(datetime(2026, 12, 1, 12, tzinfo=TAIPEI))
-    assert ("v2", "accepted") in [item[:2] for item in outcomes(home)]
+    assert ("v2", "accepted") in [item[:2] for item in await outcomes(home)]
 
 
 @pytest.mark.asyncio
@@ -447,7 +450,7 @@ async def test_a_return_to_draft_leaves_a_notice_whose_reason_is_still_there() -
     )
     await home.visits.return_to_draft("v1", query, AttentionReason(CANCELLED), NOON)
 
-    assert [item[1] for item in outcomes(home)] == ["pending"]
+    assert [item[1] for item in await outcomes(home)] == ["pending"]
 
 
 @pytest.mark.asyncio
@@ -471,17 +474,19 @@ async def test_the_module_says_whether_a_notice_was_accepted_by_line() -> None:
     await home.sign_in()
     await home.draft()
     await home.find(NOON)
-    assert not await home.visits.notices.was_accepted("v1", CANCELLED)
+    assert not await home.visits.organizer_notices.was_accepted("v1", CANCELLED)
 
     await home.gate.set_test_line_mode("unknown")
     await home.tick(NOON)
-    assert not await home.visits.notices.was_accepted("v1", CANCELLED)
+    assert not await home.visits.organizer_notices.was_accepted("v1", CANCELLED)
 
     await home.gate.set_test_line_mode("accepted")
     await home.tick(NOON + timedelta(minutes=5))
 
-    assert await home.visits.notices.was_accepted("v1", CANCELLED)
-    assert not await home.visits.notices.was_accepted("v1", "clinic_to_be_chosen")
+    assert await home.visits.organizer_notices.was_accepted("v1", CANCELLED)
+    assert not await home.visits.organizer_notices.was_accepted(
+        "v1", "clinic_to_be_chosen"
+    )
 
 
 def page_text(code: str) -> str:
@@ -564,7 +569,7 @@ def test_the_text_fits_the_format_for_every_reason(
         *lines,
         "https://family.example/",
     ]
-    assert all(line_width(line) <= 13 for line in text.splitlines()[:-1])
+    assert all(width(line) <= 13 for line in text.splitlines()[:-1])
     assert "這一診" not in text
 
 

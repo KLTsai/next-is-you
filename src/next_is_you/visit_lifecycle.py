@@ -286,8 +286,8 @@ class VisitLifecycle:
         forgets the old clinic's progress and moves its version (#151). Its
         `pending` and `unknown` reminders are cancelled for `cause`, the
         confirmed-mismatch code. Its organizer notices are left to
-        `organizer_notice`, which cancels those whose reason is gone. A visit that is not active, or whose day is
-        over, is left alone.
+        `organizer_notice`, which cancels those whose reason is gone. A visit
+        that is not active, or whose day is over, is left alone.
 
         Returned, not run: it commits in one batch with the attention reason.
         """

@@ -49,6 +49,14 @@ class ClinicSession(StrEnum):
     EVENING = "evening"
 
 
+# As the organizer's page and the clinic picker name each session.
+SESSION_NAMES = {
+    ClinicSession.MORNING: "早診",
+    ClinicSession.AFTERNOON: "午診",
+    ClinicSession.EVENING: "晚診",
+}
+
+
 _CALL_TYPE_ALIASES = {
     "regular": "regular",
     "順號": "regular",

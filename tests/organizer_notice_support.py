@@ -13,7 +13,6 @@ from next_is_you.organizer_notice import NoticeSettings
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.send_gate import SystemSendGate
 from next_is_you.visit_view import organizer_visit_view
-from running_visit_support import send_record
 from send_gate_support import LocalContext, accept_database_edits
 from taipei_time import TAIPEI
 
@@ -122,9 +121,14 @@ SENT_REASONS = [
 ]
 
 
-def stored(home: Household) -> list[dict]:
-    """The stored messages, oldest first."""
-    return send_record(home.database.connection)
+async def stored(home: Household) -> list[dict]:
+    """The stored messages as the send gate lists them, oldest first."""
+    return (await home.gate.test_snapshot())["events"]
+
+
+def width(line: str) -> float:
+    """A line's width as the captain counts it: a half for each ASCII character."""
+    return sum(0.5 if char.isascii() else 1 for char in line)
 
 
 async def card(home: Household, visit_id: str = "v1") -> dict:
@@ -146,7 +150,7 @@ async def unlimited() -> float:
 
 async def queue_without_sending(home: Household, when: datetime) -> None:
     """A tick cut short after its commit: the notice is stored and not requested."""
-    queued = await home.visits.notices.queue(
+    queued = await home.visits.organizer_notices.queue(
         when,
         NoticeSettings(frozenset((ORGANIZER,)), f"{ORIGIN}/"),
         monthly_limit=False,

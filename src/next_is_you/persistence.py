@@ -154,7 +154,7 @@ class VisitRepository:
         self._store = store
         self.lifecycle = visit_lifecycle.VisitLifecycle(store)
         self.recipients = RecipientLifecycle(store)
-        self.notices = OrganizerNotices(store)
+        self.organizer_notices = OrganizerNotices(store)
 
     async def get_visit(self, visit_id: str) -> Mapping[str, Any] | None:
         rows = await self._store.fetch_all(
@@ -610,7 +610,7 @@ class VisitRepository:
         return [str(row["id"]) for row in rows]
 
     async def retryable_events(self, visit_id: str) -> list[Mapping[str, Any]]:
-        """The reminders still owed; `notices.queue` lists the organizer notices."""
+        """The reminders still owed; `organizer_notices.queue` lists the organizer notices."""
         return await self._store.fetch_all(
             Statement(
                 f"""SELECT e.*, r.line_subject

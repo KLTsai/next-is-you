@@ -4,6 +4,7 @@ import math
 
 import pytest
 
+from line_http_support import RecordingLineTransport
 from next_is_you.line_messaging import (
     LINE_CONSUMPTION_URL,
     LINE_PUSH_URL,
@@ -174,21 +175,6 @@ def test_push_rejects_group_or_room_ids_before_transport_call():
     asyncio.run(scenario())
 
 
-class QuotaTransport:
-    """LINE's two quota endpoints."""
-
-    def __init__(self, quota, consumption) -> None:
-        self.answers = {LINE_QUOTA_URL: quota, LINE_CONSUMPTION_URL: consumption}
-        self.requests = []
-
-    async def get(self, url, *, headers):
-        self.requests.append((url, headers))
-        answer = self.answers[url]
-        if isinstance(answer, Exception):
-            raise answer
-        return answer
-
-
 def answer(body: str, status_code: int = 200) -> LinePushHttpResponse:
     return LinePushHttpResponse(status_code=status_code, body=body)
 
@@ -212,15 +198,19 @@ USED = answer('{"totalUsage":188}')
 def test_what_is_left_this_month_is_the_quota_minus_the_consumption(
     quota, consumption, remaining, requests
 ):
-    transport = QuotaTransport(quota, consumption)
+    transport = RecordingLineTransport()
+    transport.quota_answers = {
+        LINE_QUOTA_URL: quota,
+        LINE_CONSUMPTION_URL: consumption,
+    }
     client = LinePushClient("server-only-token", transport)
 
     assert asyncio.run(client.remaining_messages()) == remaining
-    assert [url for url, _ in transport.requests] == [
+    assert [url for url, _ in transport.quota_requests] == [
         LINE_QUOTA_URL,
         LINE_CONSUMPTION_URL,
     ][:requests]
     assert all(
         headers == {"Authorization": "Bearer server-only-token"}
-        for _, headers in transport.requests
+        for _, headers in transport.quota_requests
     )

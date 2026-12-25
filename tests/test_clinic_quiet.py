@@ -1,4 +1,5 @@
-"""A visit ends once its clinic's page has not changed for 60 minutes (#507).
+"""A visit ends once its clinic's page has not changed for 60 minutes (#507), and
+keeps the longest time that page stood still before it moved (#509).
 
 Fixture/mock: real captured pages served by `TwoPageSource`, the send gate's
 scheduled tick on a fixed clock, and the visit and its reminders read back
@@ -16,6 +17,7 @@ from next_is_you.domain import ClinicScope, ClinicSession, ReadSkipped
 from next_is_you.ntuh_reader import FetchedPage
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.reminder_decision import Reminder, ReminderDecision, ReminderMemory
+from no_change_support import no_change_records
 from ntuh_captures_support import before_the_call, capture, detail
 from ntuh_reader_support import (
     DAY,
@@ -326,3 +328,85 @@ async def test_start_on_a_blank_clinic_not_yet_decided_as_ended_is_accepted():
     result = await gate.start_visit("w", taipei(14, 40).isoformat())
 
     assert result == {"state": "active"}
+
+
+async def moved_after_40_minutes():
+    """Called at 14:02, unchanged until the page moves at 14:42."""
+    source, gate, repository = await called_at_14_02()
+    await tick_every_minute(gate, taipei(14, 3), taipei(14, 41))
+    source.detail = page_of(current_light=16)
+    await tick_every_minute(gate, taipei(14, 42), taipei(14, 42))
+    return source, gate, repository
+
+
+def record(minutes: int, end_reason: str) -> dict:
+    return {
+        "visit_date": "2026-10-22",
+        "department_code": "OPH",
+        "clinic_session": "afternoon",
+        "longest_minutes": minutes,
+        "end_reason": end_reason,
+    }
+
+
+async def test_a_page_that_stood_still_for_40_minutes_and_moved_records_40():
+    source, gate, repository = await moved_after_40_minutes()
+
+    # The hour with no change that ends the visit is not one the page moved after.
+    await tick_every_minute(gate, taipei(14, 43), taipei(15, 42))
+
+    assert await ending(repository) == QUIET
+    assert no_change_records(gate.env["DB"]) == [record(40, "clinic_quiet")]
+
+
+async def test_time_the_page_could_not_be_read_is_not_counted_as_standing_still():
+    source, gate, repository = await called_at_14_02()
+    await down_from_14_10_to_15_29(gate, source)
+    source.detail = page_of(current_light=16)
+    await tick_every_minute(gate, taipei(15, 30), taipei(15, 33))
+
+    assert await repository.lifecycle.stop("v", taipei(15, 34)) == "ended"
+
+    # Read unchanged from 14:02 to 14:08; the next readable page had moved.
+    assert no_change_records(gate.env["DB"]) == [record(6, "organizer_stopped")]
+
+
+async def test_the_record_outlives_the_visit_and_names_no_one():
+    source, gate, repository = await moved_after_40_minutes()
+    assert await repository.lifecycle.stop("v", taipei(14, 43)) == "ended"
+    # A second Stop at the same moment changes nothing.
+    assert await repository.lifecycle.stop("v", taipei(14, 43)) == "ended"
+    await accept_database_edits(gate)
+
+    await gate.scheduled_tick((taipei(14, 43) + timedelta(hours=48)).isoformat())
+
+    assert await repository.get_visit("v") is None
+    assert no_change_records(gate.env["DB"]) == [record(40, "organizer_stopped")]
+
+
+async def test_a_visit_ended_at_its_days_cutoff_keeps_its_record():
+    source, gate, repository = await moved_after_40_minutes()
+
+    await gate.scheduled_tick(taipei(23, 59).isoformat())
+
+    assert no_change_records(gate.env["DB"]) == [record(40, "day_over")]
+
+
+async def test_a_visit_whose_clinic_never_called_records_nothing():
+    source, gate, repository = await running(before_the_call(PAGE))
+    await tick_every_minute(gate, taipei(14, 0), taipei(15, 0))
+
+    assert await repository.lifecycle.stop("v", taipei(15, 1)) == "ended"
+
+    assert no_change_records(gate.env["DB"]) == []
+
+
+async def test_writing_the_record_causes_no_send_interruption_on_the_next_tick():
+    source, gate, repository = await moved_after_40_minutes()
+    await tick_every_minute(gate, taipei(14, 43), taipei(15, 42))
+    assert no_change_records(gate.env["DB"]) == [record(40, "clinic_quiet")]
+
+    result = await gate.scheduled_tick(taipei(15, 43).isoformat())
+
+    assert result["held"] is False
+    assert (await gate.test_snapshot())["held"] is False

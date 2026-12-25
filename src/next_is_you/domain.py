@@ -166,6 +166,10 @@ class QueueObservation:
     # has called and its page has shown nothing new for an hour. Later reads
     # answer `ReadSkipped("clinic_quiet")`.
     clinic_quiet: bool = False
+    # The longest the clinic's page stood still and then moved, while calling,
+    # in whole minutes (`clinic_memory.py`). None before the clinic has called and
+    # for a source read that is not of its page.
+    longest_no_change_minutes: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

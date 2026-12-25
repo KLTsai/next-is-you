@@ -21,7 +21,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from next_is_you import schedule_wire as wire
-from next_is_you.domain import MatchKind, SourceRefused
+from next_is_you.domain import ClinicMatch, MatchKind, SourceRefused
 from next_is_you.hospital_registry import HOSPITAL_REGISTRY, require_registered
 from next_is_you.ntuh_reader import Fetcher, WorkersFetcher
 from next_is_you.ntuh_clinic_schedule import ClinicSchedule

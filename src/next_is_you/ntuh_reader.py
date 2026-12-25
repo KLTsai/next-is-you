@@ -644,9 +644,10 @@ class NtuhProgressReader:
     async def match_live_list(self, query: MatchQuery) -> ClinicMatch | SourceRefused:
         """Whether today's live list shows the visit's card, as Start would find it (#525).
 
-        The schedule leaves some clinics out, so its "not scheduled" is not
-        enough on the day. A list that cannot be read, or lists no card for the
-        session, cannot say.
+        The clinic schedule leaves some clinics out, so its "not scheduled" is
+        not enough on the day. A list that cannot be read, or lists no card for
+        the session, cannot say. Several cards that fit still show the clinic
+        runs, so they match, though Start would call them ambiguous.
         """
         key = parse_clinic_key(query.clinic_code)
         if query.hospital != HOSPITAL_ID or key is None:

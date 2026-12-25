@@ -267,19 +267,17 @@ class ClinicScheduleReader(_DurableObjectBase):
     async def recheck_rpc(self, request_json: str) -> str:
         """The daily recheck's call: answer from today's read, or start one and return.
 
-        A visit-day clinic list is the one call that reads at once
-        (`_visit_day_roster`).
+        Two calls ask the hospital at once, neither for the clinic schedule
+        page: a visit-day clinic list (`_visit_day_roster`), and the live list
+        behind a visit-day check (`_ask_live_list`).
 
         With a complete read of the same Taipei day, fetched since the time the
         request names if it names one (#484), answers as `answer_rpc`.
         Without, starts a read job if none is running and the day's retry
         schedule allows one (`schedule_recheck`), and answers `no_read` at once:
-        this call never awaits the hospital. The alarm steps the read
+        this call never awaits the schedule page. The alarm steps the read
         (`alarm`), and a later call answers from it. A read the source refused
         answers as a refusal once, so the main Worker records the stop.
-
-        The visit-day check's "not scheduled" or "moved" reads the live list
-        at once (`_ask_live_list`).
         """
         try:
             operation, query, now = wire.decode_request(request_json)
@@ -302,7 +300,7 @@ class ClinicScheduleReader(_DurableObjectBase):
             if (
                 since is not None
                 and operation == wire.MATCH_TODAY
-                and _off_the_schedule(answer)
+                and _not_on_clinic_schedule(answer)
             ):
                 return await self._ask_live_list(
                     hospital,
@@ -375,7 +373,7 @@ class ClinicScheduleReader(_DurableObjectBase):
         started_at: datetime | None,
         at: datetime,
     ) -> str:
-        """The schedule's `answer`, unless the day's live list shows the card (#525).
+        """The clinic schedule's `answer`, unless the live list shows the card (#525).
 
         A list that cannot say answers `no_read`, so the visit stays unchecked,
         and it is asked again on the check's retry times.
@@ -386,13 +384,14 @@ class ClinicScheduleReader(_DurableObjectBase):
         entry = HOSPITAL_REGISTRY[hospital]
         assert entry.schedule_reader_type is not None  # `answer` came from one
         reader = entry.schedule_reader_type(self.ctx.storage, self.fetcher)
+        jobs.live_list_asking(since, at)
         match = await reader.match_live_list(query)
         if isinstance(match, SourceRefused):
-            jobs.live_list_failed(since, at)
+            jobs.live_list_refused(since)
             return _dump(wire.REFUSED)
         if match.kind is MatchKind.UNAVAILABLE:
-            jobs.live_list_failed(since, at)
             return _dump(wire.NO_READ)
+        jobs.live_list_answered()
         if match.kind is MatchKind.MATCHED:
             return wire.encode_timed(at, wire.encode_answer(match), None)
         return answer
@@ -555,29 +554,32 @@ class _NoStoredRead(Exception):
     """The operation needs the schedule and the object holds no read to answer from."""
 
 
-def _cannot_say(answer: str) -> bool:
-    """Whether a complete read's answer to a match is that it cannot tell."""
+def _decoded_match(answer: str) -> ClinicMatch | None:
+    """The match in an answer, or `None` when it holds none or a refusal."""
     timed = None if wire.is_unsupported(answer) else wire.decode_timed(answer)
     if timed is None:
-        return False
+        return None
     match = wire.decode_match(timed[1])
-    if isinstance(match, SourceRefused):
-        return False
-    return match.kind is MatchKind.UNAVAILABLE and match.reason in (
-        "schema_drift",
-        "no_observation",
+    return None if isinstance(match, SourceRefused) else match
+
+
+def _cannot_say(answer: str) -> bool:
+    """Whether a complete read's answer to a match is that it cannot tell."""
+    match = _decoded_match(answer)
+    return (
+        match is not None
+        and match.kind is MatchKind.UNAVAILABLE
+        and match.reason in ("schema_drift", "no_observation")
     )
 
 
-def _off_the_schedule(answer: str) -> bool:
-    """Whether a match's answer is that the schedule has no such clinic."""
-    timed = None if wire.is_unsupported(answer) else wire.decode_timed(answer)
-    if timed is None:
-        return False
-    match = wire.decode_match(timed[1])
-    return not isinstance(match, SourceRefused) and match.kind in (
+def _not_on_clinic_schedule(answer: str) -> bool:
+    """Whether a match's answer is that the clinic schedule has no such clinic."""
+    match = _decoded_match(answer)
+    return match is not None and match.kind in (
         MatchKind.NOT_SCHEDULED,
         MatchKind.MOVED,
+        MatchKind.SESSION_NOT_OFFERED,
     )
 
 

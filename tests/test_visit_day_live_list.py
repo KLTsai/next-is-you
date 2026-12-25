@@ -9,6 +9,7 @@ the test process, and none of it is evidence about the real hospital.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from datetime import datetime, time, timedelta
 from urllib.parse import parse_qsl
@@ -55,12 +56,15 @@ class DaysSource(FakeSource):
         super().__init__(None, schedule=streamed(capture_body(department)))
         self.department, self.listed = department, listed
         self.list_requests = 0
+        self.hold: asyncio.Event | None = None
 
     async def __call__(self, request: PageRequest) -> FetchedPage:
         if request.method != "POST":
             return await super().__call__(request)
         self.requests.append(request)
         self.list_requests += 1
+        if self.hold is not None:
+            await self.hold.wait()
         if self.listed is not None:
             return self.listed
         session = dict(parse_qsl(request.body or ""))["AmpmCode"]
@@ -329,3 +333,84 @@ async def test_a_refused_list_records_a_reading_stop_and_keeps_the_visit() -> No
         )
         is not None
     )
+
+
+@pytest.mark.asyncio
+async def test_a_refused_list_is_not_asked_again_that_day() -> None:
+    database = LocalD1()
+    repository = await a_running(
+        database, "v1", "morning", OFF_THE_SCHEDULE, on_the_day(6)
+    )
+    source = DaysSource(listed=FetchedPage(403, ""))
+    harness = RecheckHarness(source)
+    await list_asked(repository, harness, source, on_the_day(7), on_the_day(7, 2))
+    await a_running(database, "v2", "morning", "98/合成醫師乙/角膜", on_the_day(7, 5))
+
+    asked = await list_asked(
+        repository, harness, source, on_the_day(7, 5), on_the_day(8, 59)
+    )
+
+    assert asked == []
+
+
+@pytest.mark.asyncio
+async def test_two_visits_checked_in_one_tick_are_each_answered() -> None:
+    database = LocalD1()
+    await a_running(database, "v1", "morning", OFF_THE_SCHEDULE, on_the_day(6))
+    repository = await a_running(
+        database, "v2", "morning", "98/合成醫師乙/角膜", on_the_day(6)
+    )
+    source = DaysSource()
+
+    await ticks_from(repository, RecheckHarness(source), on_the_day(7))
+
+    assert source.list_requests == 2
+    assert {row(database, v)["state"] for v in ("v1", "v2")} == {"draft"}
+
+
+@pytest.mark.asyncio
+async def test_a_try_is_counted_before_the_list_answers() -> None:
+    """A second call while the first still waits asks the hospital nothing."""
+    database = LocalD1()
+    repository = await a_running(
+        database, "v1", "morning", OFF_THE_SCHEDULE, on_the_day(6)
+    )
+    source = DaysSource()
+    harness = RecheckHarness(source)
+    await tick(repository, harness, on_the_day(7))
+    held = asyncio.Event()
+    source.hold = held
+    first = asyncio.create_task(tick(repository, harness, on_the_day(7, 1)))
+    while source.list_requests == 0:
+        await asyncio.sleep(0)
+
+    await tick(repository, harness, on_the_day(7, 2))
+    held.set()
+    await first
+
+    assert source.list_requests == 1
+
+
+@pytest.mark.asyncio
+async def test_an_evening_the_schedule_does_not_list_is_asked_of_the_live_list() -> (
+    None
+):
+    database = LocalD1()
+    card_of_the_day = cards("list_oph_am_2026-11-25_1015.html")[0]
+    repository = await a_running(
+        database,
+        "v1",
+        "evening",
+        f"{card_of_the_day.room}/{card_of_the_day.doctor}/{card_of_the_day.clinic_type}",
+        on_the_day(6),
+    )
+    # Synthetic: no capture has an evening list, so the morning's stands in.
+    source = DaysSource(
+        listed=FetchedPage(200, capture("list_oph_am_2026-11-25_1015.html"))
+    )
+
+    await ticks_from(repository, RecheckHarness(source), on_the_day(16))
+
+    assert source.list_requests == 1
+    assert row(database)["state"] == "active"
+    assert row(database)["visit_day_checked"] == 1

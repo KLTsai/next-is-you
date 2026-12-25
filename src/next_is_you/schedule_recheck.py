@@ -25,9 +25,10 @@ published start. A read that completes but cannot answer for the visit is retrie
 on the same times. One exception to the wait: a visit started after the last of
 these reads began gets one more, so each Start adds at most one read.
 
-When the schedule alone says a visit is not scheduled or moved, the check asks
-the day's live list (#525). A list that cannot say is retried on the same
-times, with the same exception.
+When the clinic schedule alone says a visit's clinic is not on it, the check
+asks the day's live list (#525). A list that cannot say is retried on the same
+times, with the same exception. A refused list is not asked again for that
+check's time.
 
 No read starts from 21:50 Taipei time on, and a start held back this way is not
 counted. The main Worker stops calling at 22:00 and learns of a refusal only by
@@ -83,10 +84,10 @@ _CHECK_SCHEMA = (
     " reads INTEGER NOT NULL, retry_at TEXT NOT NULL, read_at TEXT NOT NULL)"
 )
 
-# The visit-day check's failed tries at the live list (#525), for the check's
-# time `since`.
+# The visit-day check's unanswered tries at the live list (#525), for the
+# check's time `since`.
 _LIVE_LIST_SCHEMA = (
-    "CREATE TABLE IF NOT EXISTS live_list_failures ("
+    "CREATE TABLE IF NOT EXISTS live_list_tries ("
     " id INTEGER PRIMARY KEY CHECK (id = 1), since TEXT NOT NULL,"
     " tries INTEGER NOT NULL, retry_at TEXT NOT NULL, tried_at TEXT NOT NULL)"
 )
@@ -238,7 +239,7 @@ class RecheckJobs:
     ) -> bool:
         """Whether the visit-day check of `since` may ask for the live list now."""
         rows = self._sql.execute(
-            "SELECT since, retry_at, tried_at FROM live_list_failures WHERE id = 1"
+            "SELECT since, retry_at, tried_at FROM live_list_tries WHERE id = 1"
         )
         if not rows or datetime.fromisoformat(rows[0][0]) != since:
             return True
@@ -246,22 +247,36 @@ class RecheckJobs:
             started_at is not None and started_at > datetime.fromisoformat(rows[0][2])
         )
 
-    def live_list_failed(self, since: datetime, now: datetime) -> None:
-        """Record that the live list could not say, or was refused."""
+    def live_list_asking(self, since: datetime, now: datetime) -> None:
+        """Count a try before its request is out, so no other call repeats it."""
         rows = self._sql.execute(
-            "SELECT since, tries FROM live_list_failures WHERE id = 1"
+            "SELECT since, tries FROM live_list_tries WHERE id = 1"
         )
         tries = 0
         if rows and datetime.fromisoformat(rows[0][0]) == since:
             tries = int(rows[0][1])
         wait = FIRST_RETRY_AFTER if tries == 0 else LATER_RETRY_AFTER
+        self._put_live_list(since, tries + 1, now + wait, now)
+
+    def live_list_answered(self) -> None:
+        """The list answered, so the next visit to ask is not held back."""
+        self._sql.execute("DELETE FROM live_list_tries WHERE id = 1")
+
+    def live_list_refused(self, since: datetime) -> None:
+        """The source refused the list: the check of `since` asks no more."""
+        never = datetime.max.replace(tzinfo=TAIPEI)
+        self._put_live_list(since, 1, never, never)
+
+    def _put_live_list(
+        self, since: datetime, tries: int, retry_at: datetime, tried_at: datetime
+    ) -> None:
         self._sql.execute(
-            "INSERT OR REPLACE INTO live_list_failures"
+            "INSERT OR REPLACE INTO live_list_tries"
             " (id, since, tries, retry_at, tried_at) VALUES (1, ?, ?, ?, ?)",
             since.isoformat(),
-            tries + 1,
-            (now + wait).isoformat(),
-            now.isoformat(),
+            tries,
+            retry_at.isoformat(),
+            tried_at.isoformat(),
         )
 
     def _roster_failures(self, today: date) -> tuple[int, datetime | None]:

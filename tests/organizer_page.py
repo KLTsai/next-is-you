@@ -730,6 +730,10 @@ class OrganizerPage:
         "stopping" comes last: the rehearsal adds no visit while a send is held.
         """
         self.backend.open(self.page)
+        # The page's first load is done once its buttons are drawn. A visit added
+        # sooner can be in that load's answer, and the refresh below would then
+        # repaint under the test's next steps.
+        expect(self.button("重新整理")).to_be_visible()
         ids = [self.backend.add_visit(state) for state in states]
         self.press(self.button("重新整理"))
         for visit_id in ids:

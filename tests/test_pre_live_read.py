@@ -21,9 +21,6 @@ from next_is_you.ntuh_reader import (
 )
 from next_is_you.paused_service import (
     PausedService,
-    ReadEntry,
-    ReadingStop,
-    ReadSource,
 )
 from next_is_you.send_gate import SystemSendGate
 from ntuh_reader_support import taipei
@@ -100,7 +97,7 @@ async def test_one_start_reads_the_three_pages_once_and_opens_nothing_else():
         "ntuh-main", "OPH", "2026-10-22", NOW.isoformat()
     )
     assert clinics["available"] is False
-    assert await site.gate.may_read_hospital() is False
+    assert await site.gate.may_read_hospital("ntuh-main") is False
     assert site.urls == ONE_READ
 
     await site.read()
@@ -190,25 +187,22 @@ async def test_a_read_the_runtime_cut_off_is_shown_as_failed():
 
 
 @pytest.mark.asyncio
-async def test_a_refusal_stops_that_source_for_the_day_and_records_nothing_more():
+async def test_a_refusal_stops_the_hospital_and_records_nothing_more():
     site = Site(hospital(listed=FetchedPage(403, "")))
     await site.read()
     paused = PausedService(site.storage, site.gate.env)
-    source = ReadSource("ntuh-main", "MED", ClinicSession.MORNING)
-    stop = await paused.reading_stop(ReadEntry.SCHEDULED_PROGRESS, source, NOW.date())
-    assert stop == ReadingStop("access_denied")
+    stop = await paused.reading_stop("ntuh-main", NOW)
+    assert stop is not None and stop.reason == "refused"
     assert await paused.send_interruption() is None
-    assert (
-        await paused.reading_stop(ReadEntry.CLINIC_PICKER, source, NOW.date()) is None
-    )
+
     requested = len(site.source.requests)
 
     # The stop holds this source back, as after any refused read.
     assert (await site.read()).json() == outcome_of("refused")
     assert len(site.source.requests) == requested
-    # Another session is another source.
-    await site.read(session="afternoon")
-    assert len(site.source.requests) > requested
+    # The stop is the hospital's, so another session is not asked either.
+    assert (await site.read(session="afternoon")).json()["outcome"] == "refused"
+    assert len(site.source.requests) == requested
 
 
 @pytest.mark.asyncio
@@ -216,7 +210,12 @@ async def test_every_log_line_of_the_read_carries_the_marker(capsys):
     site = Site(hospital(detail=FetchedPage(403, "")))
     capsys.readouterr()
     await site.read()
-    lines = capsys.readouterr().out.splitlines()
+    # The captain alert's own line is the paused service module's, not the read's.
+    lines = [
+        line
+        for line in capsys.readouterr().out.splitlines()
+        if "captain_alert" not in line
+    ]
     assert lines == [
         json.dumps(
             {

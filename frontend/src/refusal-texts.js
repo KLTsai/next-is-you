@@ -194,6 +194,14 @@ export const REFUSAL_TEXTS = Object.freeze({
     text: "院方目前查不到此診。如果還沒開診，請開診後再試；否則請核對診間代碼。",
     action: "check_clinic_code",
   },
+  hospital_reading_stopped: {
+    text: "院方拒絕讀取，已停止讀取這家醫院。請聯絡服務負責人。",
+    action: "contact_captain",
+  },
+  hospital_reading_paused_today: {
+    text: "院方網頁轉到別的網址，今天暫停讀取這家醫院。明天再試。",
+    action: "retry_later",
+  },
   hospital_page_unreachable: {
     text: "暫時讀不到院方資料，請稍後再試。",
     action: "retry_later",

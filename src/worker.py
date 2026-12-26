@@ -41,6 +41,7 @@ from next_is_you.auth import (
 )
 from next_is_you.identity import IdentityRepository, hash_invitation
 from next_is_you.domain import (
+    SourceRefused,
     SESSIONS_REFUSED_WHEN_UNLISTED,
     ClinicSession,
     SourceCapability,
@@ -523,7 +524,7 @@ def create_app(
             {
                 "visits": organizer_visit_view(rows, attention),
                 "is_captain": actor.is_captain,
-                # Hospital reading stops join the send interruption with #179.
+                # Hospital reading stops join the send interruption with #530.
                 "paused_services": _paused_services(interruption, actor),
             }
         )
@@ -758,7 +759,12 @@ def create_app(
             return api_error(RequestError.SERVICE_UNAVAILABLE)
 
         async def may_read_hospital() -> bool:
-            return bool(await gate.may_read_hospital())
+            return bool(await gate.may_read_hospital(hospital, iso_utc(_now(request))))
+
+        async def record_refusal(refused: SourceRefused) -> None:
+            await gate.record_reading_refusal(
+                hospital, refused.code(), iso_utc(_now(request))
+            )
 
         if pre_live:
             log_step(department)
@@ -775,6 +781,7 @@ def create_app(
             since,
             purpose == FOR_PICKER,
             pre_live=pre_live,
+            on_refused=record_refusal,
         )
         return JSONResponse({"read": step})
 
@@ -937,6 +944,25 @@ def create_app(
             return api_error(RequestError.SERVICE_UNAVAILABLE)
         if not await gate.resume_after_reconciliation(True):
             return api_error(RequestError.SEND_RESUME_REFUSED)
+        return Response(status_code=204)
+
+    @app.post("/api/organizer/hospitals/{hospital}/reading-stop/clear", status_code=204)
+    async def clear_reading_stop(hospital: str, request: Request) -> Response:
+        actor, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
+        if denied:
+            return denied
+        assert actor is not None  # `_authorized` refused nothing
+        if (not_captain := _captain_only_denial(request, actor)) is not None:
+            return not_captain
+        try:
+            require_registered(hospital)
+        except ValueError:
+            return api_error(RequestError.INVALID_REQUEST)
+        gate = _send_gate(request)
+        if gate is None:
+            return api_error(RequestError.SERVICE_UNAVAILABLE)
+        if not await gate.clear_reading_stop(hospital, iso_utc(_now(request))):
+            return api_error(RequestError.SERVICE_UNAVAILABLE)
         return Response(status_code=204)
 
     @app.post("/api/organizer/pre-live-read")

@@ -27,18 +27,11 @@ from next_is_you.hospital_registry import (
     pre_live_schedule_target,
 )
 from next_is_you.ntuh_reader import Fetcher
-from next_is_you.paused_service import (
-    PausedService,
-    ReadEntry,
-    ReadingStopReason,
-    ReadSource,
-    env_field,
-)
+from next_is_you.paused_service import PausedService, env_field
 from next_is_you.refusal_catalog import PreLiveReadOutcome
 from next_is_you.request_errors import RequestError
 from next_is_you.schedule_reader_client import BINDING, ReaderWorkerSchedule
 from next_is_you import schedule_wire as wire
-from next_is_you.storage import TAIPEI
 
 # How the captain's last read went, for the status endpoint.
 _LAST_KEY = "pre_live_read"
@@ -63,10 +56,10 @@ _SCHEDULE_OUTCOMES = {
 class PreLiveRead:
     """One per send gate: it knows whether a read is running in this object."""
 
-    def __init__(self, storage: Any, env: Any) -> None:
+    def __init__(self, storage: Any, env: Any, paused: PausedService) -> None:
         self._storage = storage
         self._env = env
-        self._paused = PausedService(storage, env)
+        self._paused = paused
         self._reading = False
         # One change of the schedule run at a time: its end awaits the reader.
         self._schedule_lock = asyncio.Lock()
@@ -108,8 +101,8 @@ class PreLiveRead:
     async def start_schedule(self, *, now: datetime) -> dict[str, Any]:
         """Start the stepped schedule read and answer the page to step.
 
-        `error` says why it did not start. A source that refused earlier today
-        is not asked again: the answer is that refusal.
+        `error` says why it did not start. A hospital whose reading is stopped
+        is not asked: the answer is that refusal.
         """
         if not self._paused.may_pre_live_read:
             return {"error": RequestError.PRE_LIVE_READ_UNAVAILABLE.value}
@@ -129,12 +122,7 @@ class PreLiveRead:
                 "session": None,
                 "started_at": since,
             }
-            stopped = await self._paused.reading_stop(
-                ReadEntry.PRE_LIVE_SCHEDULE,
-                _schedule_source(),
-                now.astimezone(TAIPEI).date(),
-            )
-            if stopped is not None:
+            if await self._paused.reading_stop(hospital, now) is not None:
                 record["outcome"] = PreLiveReadOutcome.REFUSED.value
                 await self._storage.put(_LAST_KEY, json.dumps(record))
                 return record
@@ -166,12 +154,8 @@ class PreLiveRead:
             return False
         if not self._paused.may_pre_live_read:
             return False
-        stopped = await self._paused.reading_stop(
-            ReadEntry.PRE_LIVE_SCHEDULE,
-            _schedule_source(),
-            now.astimezone(TAIPEI).date(),
-        )
-        return stopped is None
+        hospital, _ = pre_live_schedule_target()
+        return await self._paused.reading_stop(hospital, now) is None
 
     async def finish_schedule(
         self, since: str, figures: dict[str, int], now: datetime
@@ -236,26 +220,23 @@ class PreLiveRead:
     ) -> dict[str, Any]:
         hospital, department = pre_live_schedule_target()
         reader = self._schedule_reader()
-        read = None
+        ended_read = None
         if reader is not None:
-            read = await reader.end_pre_live(
+            ended_read = await reader.end_pre_live(
                 hospital, department.code, record["started_at"]
             )
-        if read is None:
+        if ended_read is None:
             # Still running: a later tick or status request tries again, so a
             # refusal is not lost and what was read does not stay.
             if not _older_than(record, now, _END_RETRY_SECONDS):
                 await self._storage.put(_LAST_KEY, json.dumps(record))
                 return record
-            read = wire.PRE_LIVE_FAILED
+            ended_read = wire.PRE_LIVE_FAILED, None
+        read, refused = ended_read
         ended = datetime.fromisoformat(record.pop("finished_at", now.isoformat()))
         outcome = _SCHEDULE_OUTCOMES.get(read, PreLiveReadOutcome.FAILED)
         if outcome is PreLiveReadOutcome.REFUSED:
-            await self._paused.stop_reading(
-                _schedule_source(),
-                now.astimezone(TAIPEI).date(),
-                ReadingStopReason.ACCESS_DENIED,
-            )
+            await self._paused.stop_reading(hospital, refused or SourceRefused(), now)
         elif _older_than(record, ended, SCHEDULE_SECONDS):
             outcome = PreLiveReadOutcome.TIMED_OUT
         record["outcome"] = outcome.value
@@ -295,10 +276,9 @@ class PreLiveRead:
         reader = RegistryHospitalReader(ReaderDeps(self._storage, fetch))
         try:
             answer = await asyncio.wait_for(
-                self._paused.read_source(
-                    ReadEntry.PRE_LIVE_DETAIL,
-                    ReadSource(hospital, department_code, session),
-                    now.astimezone(TAIPEI).date(),
+                self._paused.read_hospital(
+                    hospital,
+                    now,
                     lambda: reader.read_pre_live_detail(department_code, session),
                 ),
                 seconds,
@@ -335,11 +315,6 @@ def _running_schedule(record: dict[str, Any] | None) -> bool:
         and record.get("page") == _SCHEDULE_PAGE
         and record["outcome"] == PreLiveReadOutcome.RUNNING
     )
-
-
-def _schedule_source() -> ReadSource:
-    hospital, department = pre_live_schedule_target()
-    return ReadSource(hospital, department.code, None)
 
 
 def _older_than(record: dict[str, Any], now: datetime, seconds: int) -> bool:

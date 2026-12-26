@@ -34,6 +34,7 @@ from next_is_you.ntuh_reader import (
     clinic_picker_name,
     clinic_room_label,
     forget_other_days as ntuh_forget_other_days,
+    forget_reads as ntuh_forget_reads,
     published_start as ntuh_published_start,
 )
 from next_is_you.refusal_catalog import PreLiveReadOutcome
@@ -97,6 +98,9 @@ class HospitalEntry:
     # Taipei day. Called with the storage alone, so it runs while reading is off
     # or held and after the reader is retired. `None` when a reader keeps nothing.
     forget_other_days: Callable[[Any, date], Awaitable[None]] | None = None
+    # Drops what the reader's last reads said, so the read after a cleared
+    # reading stop asks the hospital. `None` when a reader keeps nothing.
+    forget_reads: Callable[[Any], Awaitable[None]] | None = None
     # How families call the hospital in a reminder (`台大`), and how its clinic code
     # reads as a room (`07診`). Both fall back to the full name and the raw code.
     short_name: str = ""
@@ -143,6 +147,7 @@ HOSPITAL_REGISTRY: Mapping[HospitalId, HospitalEntry] = {
         pre_live_departments=(SupportedDepartment("MED", "內科"),),
         clinic_code_labels=("診間", "醫師", "門診別"),
         forget_other_days=ntuh_forget_other_days,
+        forget_reads=ntuh_forget_reads,
         short_name="台大",
         room_label=clinic_room_label,
         picker_name=clinic_picker_name,

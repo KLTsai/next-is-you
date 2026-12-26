@@ -50,6 +50,8 @@ from next_is_you.domain import (
     SourceCapability,
 )
 from next_is_you.hospital_registry import (
+    HOSPITAL_REGISTRY,
+    has_schedule_reader,
     ReaderDeps,
     RegistryHospitalReader,
     capability_of,
@@ -70,7 +72,6 @@ from next_is_you.paused_service import (
     ALERT_TIMEOUT_SECONDS,
     PausedService,
     reason_text,
-    ReadEntry,
     env_field,
     SendInterruptionReason,
 )
@@ -90,6 +91,7 @@ from next_is_you.schedule_check import PickerAnswer, ScheduleCheck
 from next_is_you.schedule_reader_client import (
     BINDING as SCHEDULE_READER_BINDING,
     ReaderWorkerReaders,
+    ReaderWorkerSchedule,
 )
 from next_is_you.scheduler import (
     LifecycleCounts,
@@ -144,7 +146,7 @@ class SystemSendGate(_DurableObjectBase):
         self._stop_transition_lock = asyncio.Lock()
         # A stop during a send and the tick can both enter an interruption.
         self._interruption_claim = asyncio.Lock()
-        self._pre_live_read = PreLiveRead(ctx.storage, env)
+        self._pre_live_read = PreLiveRead(ctx.storage, env, self._paused())
         self._test_request_started = asyncio.Event()
         self._test_request_release = asyncio.Event()
 
@@ -457,6 +459,12 @@ class SystemSendGate(_DurableObjectBase):
                 return {"error": RequestError.VISIT_ACTION_NOT_ALLOWED}
             if visit["clinic_code"] is None:
                 return {"error": RefusalCode.CLINIC_NOT_CHOSEN}
+            hospital = str(visit["hospital"])
+            if stopped := await self._paused().reading_stop(hospital, timestamp):
+                await repository.set_source_read(
+                    visit_id, "unavailable", "access_denied"
+                )
+                return {"error": stopped.refusal_code}
             # A send interruption does not refuse Start (#160). The check stays
             # so that a send record changed from outside starts one.
             await self._check_ledger()
@@ -534,9 +542,9 @@ class SystemSendGate(_DurableObjectBase):
             except (ValueError, TypeError, KeyError):
                 await repository.set_source_read(visit_id, "invalid", "invalid_data")
                 return {"error": RefusalCode.OBSERVATION_INVALID}
-            observation = await self._paused().read_progress(
-                ReadEntry.START_PROGRESS,
-                scope,
+            observation = await self._paused().read_hospital(
+                scope.hospital,
+                timestamp,
                 lambda: reader.observe_for_start(scope, timestamp),
             )
             verdict = judge_read(observation, scope, timestamp)
@@ -579,6 +587,8 @@ class SystemSendGate(_DurableObjectBase):
                 return {"state": "active"}
             if not verdict.usable:
                 await repository.set_source_read(visit_id, status, reason)
+                if isinstance(observation, SourceRefused):
+                    return {"error": await self._stop_code(scope.hospital, timestamp)}
                 if reason is SourceReadReason.AMBIGUOUS_MATCH:
                     return {"error": RefusalCode.CLINIC_AMBIGUOUS}
                 # Said of any hospital: a clinic decided ended is not one that
@@ -589,7 +599,7 @@ class SystemSendGate(_DurableObjectBase):
                 ):
                     return {"error": RefusalCode.CLINIC_LOOKS_ENDED}
                 if current_number_only and isinstance(
-                    observation, (ReadSkipped, ReadFailed, SourceRefused)
+                    observation, (ReadSkipped, ReadFailed)
                 ):
                     return {"error": _current_number_only_error(observation)}
                 if current_number_only and observation is None:
@@ -621,13 +631,55 @@ class SystemSendGate(_DurableObjectBase):
         await repository.set_source_read(visit_id, "unavailable", "no_observation")
         return {"error": RefusalCode.SCHEDULE_READ_UNFINISHED}
 
-    async def may_read_hospital(self) -> bool:
-        """Whether this environment may request a hospital's schedule page now.
+    async def may_read_hospital(self, hospital: str, now: str | None = None) -> bool:
+        """Whether this environment may request the hospital's schedule page now.
 
         The main Worker asks before the store step of a page-driven read (#368).
         It takes no gate lock, so a running visit's tick is never held for it.
         """
+        if await self._paused().reading_stop(hospital, _datetime(now)) is not None:
+            return False
         return isinstance(await self._reader(), RegistryHospitalReader)
+
+    async def record_reading_refusal(
+        self, hospital: str, code: str, now: str | None = None
+    ) -> None:
+        """Stop the hospital for what a page-driven step met (`SourceRefused.code`).
+
+        No gate lock, as `may_read_hospital`.
+        """
+        refused = SourceRefused.from_code(code)
+        if refused is not None:
+            await self._paused().stop_reading(hospital, refused, _datetime(now))
+
+    async def clear_reading_stop(self, hospital: str, now: str | None = None) -> bool:
+        """The captain's end of a hospital's reading stop. Sending is not touched.
+
+        What was read of the hospital is dropped first, so the next read is a
+        fresh one. False, with the stop left in force, when the reader Worker
+        could not do that. A hospital that is not stopped is left alone.
+        """
+        async with self._lock:
+            if await self._paused().reading_stop(hospital, _datetime(now)) is None:
+                return True
+            entry = HOSPITAL_REGISTRY[hospital]
+            namespace = env_field(self.env, SCHEDULE_READER_BINDING)
+            if namespace is not None and has_schedule_reader(hospital):
+                reader = ReaderWorkerSchedule(namespace)
+                for department in (*entry.departments, *entry.pre_live_departments):
+                    if not await reader.forget(hospital, department.code):
+                        return False
+            if entry.forget_reads is not None:
+                await entry.forget_reads(self.ctx.storage)
+            await self._paused().clear_reading_stop(hospital)
+            return True
+
+    async def _stop_code(self, hospital: str, now: datetime) -> RefusalCode:
+        """What Start answers for a read the hospital refused."""
+        stopped = await self._paused().reading_stop(hospital, now)
+        if stopped is None:
+            return RefusalCode.HOSPITAL_PAGE_UNREACHABLE
+        return stopped.refusal_code
 
     async def _preflight_validate(
         self,
@@ -737,6 +789,8 @@ class SystemSendGate(_DurableObjectBase):
             }
             source_reason = source_reason_map.get(match.reason, "no_observation")
             await repository.set_source_read(visit_id, "unavailable", source_reason)
+            if stopped := await self._paused().reading_stop(hospital_enum, timestamp):
+                return {"error": stopped.refusal_code}
             return {"error": RefusalCode.SCHEDULE_UNAVAILABLE}
 
         if (
@@ -907,6 +961,10 @@ class SystemSendGate(_DurableObjectBase):
             # Why LINE messages cannot be sent, or None when they can.
             "line_unavailable_reason": unavailable,
             "pre_live_read": await self._pre_live_read.status(_datetime(now)),
+            "reading_stops": [
+                asdict(stop)
+                for stop in (await paused.reading_stops(_datetime(now))).values()
+            ],
         }
 
     async def _delete_expired_drafts(self, now: datetime) -> LifecycleCounts:
@@ -923,8 +981,8 @@ class SystemSendGate(_DurableObjectBase):
             alert_seconds=self.alert_seconds,
         )
 
-    async def _alert_captain(self, reason: SendInterruptionReason) -> str | None:
-        return await send_captain_alert(self.env, self._alert_sender, reason)
+    async def _alert_captain(self, text: str) -> str | None:
+        return await send_captain_alert(self.env, self._alert_sender, text)
 
     @asynccontextmanager
     async def _send_record_write(

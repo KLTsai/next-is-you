@@ -25,7 +25,6 @@ from next_is_you.domain import (
     SourceRefused,
 )
 from next_is_you.ntuh_reader import SCHEDULE_PATH, FetchedPage, NtuhProgressReader
-from next_is_you.paused_service import ReadEntry, ReadSource
 from next_is_you.schedule_check import ScheduleCheck
 from next_is_you.schedule_reader_client import (
     ReaderWorkerReaders,
@@ -170,16 +169,13 @@ async def test_the_main_worker_records_the_stop_from_the_readers_refusal() -> No
     query = capture_match("oph")
 
     # The tick that finds no read starts one and leaves the draft unchecked.
-    first = await check.match_clinic(query, CAPTURE_NOW, ReadEntry.DAILY_RECHECK)
+    first = await check.match_clinic(query, CAPTURE_NOW)
     assert first == ClinicMatch(MatchKind.UNAVAILABLE, reason="no_observation")
     await _step_the_read(namespace.stub)
-    match = await check.match_clinic(query, CAPTURE_NOW, ReadEntry.DAILY_RECHECK)
+    match = await check.match_clinic(query, CAPTURE_NOW)
 
     assert match == ClinicMatch(MatchKind.UNAVAILABLE, reason="access_denied")
-    source = ReadSource("ntuh-main", "OPH", query.session)
-    assert await paused.reading_stop(
-        ReadEntry.SCHEDULED_PROGRESS, source, CAPTURE_NOW.date()
-    )
+    assert await paused.reading_stop("ntuh-main", CAPTURE_NOW)
 
 
 @pytest.mark.asyncio
@@ -540,10 +536,7 @@ async def test_a_refusal_over_the_binding_leaves_the_draft_and_stops_the_reading
     assert plan.confirmed_mismatches == 0
     assert _source_read(database, "v-held") == before
     assert await repository.attention_reasons() == {}
-    source = ReadSource("ntuh-main", "OPH", ClinicSession.MORNING)
-    assert await paused.reading_stop(
-        ReadEntry.SCHEDULED_PROGRESS, source, CAPTURE_NOW.date()
-    )
+    assert await paused.reading_stop("ntuh-main", CAPTURE_NOW)
 
 
 @pytest.mark.asyncio

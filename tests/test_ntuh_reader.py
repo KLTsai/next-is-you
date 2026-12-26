@@ -484,8 +484,9 @@ async def test_a_challenge_or_denial_is_reported_as_a_source_refusal(page) -> No
     r = reader(FakeSource(page, PAGE))
     refused = await r.observe(scope(), taipei(15, 0))
     # Its own result, apart from an ordinary failed read, such as a 503.
-    assert refused == SourceRefused()
-    assert not isinstance(refused, ReadFailed)
+    assert isinstance(refused, SourceRefused)
+    redirected = isinstance(page, FetchedPage) and page.status == 302
+    assert (refused.redirect is not None) == redirected
 
 
 @pytest.mark.asyncio
@@ -824,7 +825,7 @@ async def test_start_activates_on_fresh_exact_positive_read() -> None:
         ),
         (
             FetchedPage(403, ""),
-            "schedule_unavailable",
+            "hospital_reading_stopped",
             "unavailable",
             "access_denied",
         ),

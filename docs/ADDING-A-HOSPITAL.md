@@ -213,9 +213,11 @@ Also (decided in #129, 2026-11-20):
 - On a challenge, block or error page, stop reading that hospital and do not
   retry around it. A clear refusal (401, 403, 451 or a challenge) ends reading the
   whole hospital until the captain clears it; a redirect ends it for the day. Start
-  and the clinic picker follow the same stop. (Captain, 2026-11-22. Today the
-  paused service module stops one department and session for the day, and only
-  the scheduled and Start progress reads follow it; #179 builds this.)
+  and the clinic picker follow the same stop. (Captain, 2026-11-22.) The paused
+  service module keeps one stop per hospital and every read asks it first
+  (`docs/NTUH-READER.md`, "Reading stop"), so a new reader only has to report a
+  refusal or redirect as `SourceRefused` and register `forget_reads` if it keeps
+  results between reads.
 - Hospitals are not contacted before reading their public pages.
 - A patient number chosen for a Staging test may belong to a real patient. Only
   the public queue is read. The number is deleted with its visit 48 hours after the visit ends;

@@ -7,6 +7,7 @@ schedule page is the committed 眼科 capture (ADR 0006).
 
 from __future__ import annotations
 
+from functools import partial
 from datetime import date, datetime, timedelta
 
 import pytest
@@ -14,7 +15,7 @@ import pytest
 from next_is_you import schedule_wire as wire
 from next_is_you.domain import RosterQuery
 from next_is_you.ntuh_reader import SCHEDULE_PATH, FetchedPage
-from next_is_you.paused_service import PausedService, ReadEntry, ReadSource
+from next_is_you.paused_service import PausedService
 from next_is_you.schedule_reader_client import ReaderWorkerSchedule
 from reader_alarm_support import streamed
 from reader_alarm_support import capture_body
@@ -53,22 +54,18 @@ async def load(
 async def step(harness: SteppedStartHarness, since: str = "") -> str:
     """One step request for the picker, as the main Worker sends it."""
     return await ReaderWorkerSchedule(harness.namespace).advance(
-        "ntuh-main", "OPH", harness.gate.may_read_hospital, since, for_picker=True
+        "ntuh-main",
+        "OPH",
+        partial(harness.gate.may_read_hospital, "ntuh-main"),
+        since,
+        for_picker=True,
     )
 
 
 async def picker_stop(harness: SteppedStartHarness) -> str | None:
-    """The reason of the reading stop recorded for the picker today, if any."""
-    paused = PausedService(
-        harness.gate.ctx.storage,
-        harness.gate.env,
-        held=frozenset((ReadEntry.CLINIC_PICKER,)),
-    )
-    stop = await paused.reading_stop(
-        ReadEntry.CLINIC_PICKER,
-        ReadSource("ntuh-main", "OPH", None),
-        harness.clock.now.date(),
-    )
+    """The reason of the hospital's reading stop, if any."""
+    paused = PausedService(harness.gate.ctx.storage, harness.gate.env)
+    stop = await paused.reading_stop("ntuh-main", harness.clock.now)
     return None if stop is None else stop.reason
 
 
@@ -172,7 +169,9 @@ async def test_a_page_the_hospital_refused_is_an_unavailable_roster():
 
     roster = await load(harness, "done")
 
-    assert roster["available"] is False and roster["reason"] == "access_denied"
+    assert (
+        roster["available"] is False and roster["reason"] == "hospital_reading_stopped"
+    )
     assert schedule_requests(harness) == 1
 
 
@@ -230,9 +229,9 @@ async def test_a_refused_sessions_read_on_the_visit_day_records_a_reading_stop()
     roster = await load(harness, "done", day=CAPTURE_DAY)
 
     # The picker's answer is as before: the live roster, with no offered sessions.
-    assert roster["reason"] != "access_denied"
+    assert roster["reason"] != "hospital_reading_stopped"
     assert "offered_sessions" not in roster
-    assert await picker_stop(harness) == "access_denied"
+    assert await picker_stop(harness) == "refused"
 
 
 @pytest.mark.asyncio
@@ -382,8 +381,10 @@ async def test_a_refusal_is_heard_by_a_page_that_slept_before_asking_again(endin
 
     roster = await load(harness, ending)
 
-    assert roster["available"] is False and roster["reason"] == "access_denied"
-    assert await picker_stop(harness) == "access_denied"
+    assert (
+        roster["available"] is False and roster["reason"] == "hospital_reading_stopped"
+    )
+    assert await picker_stop(harness) == "refused"
 
 
 @pytest.mark.asyncio
@@ -411,8 +412,10 @@ async def test_a_refusal_just_before_midnight_is_not_replaced_after_it():
 
     roster = await load(harness, "done", CAPTURE_DAY + timedelta(days=2))
 
-    assert roster["available"] is False and roster["reason"] == "access_denied"
-    assert await picker_stop(harness) == "access_denied"
+    assert (
+        roster["available"] is False and roster["reason"] == "hospital_reading_stopped"
+    )
+    assert await picker_stop(harness) == "refused"
 
 
 @pytest.mark.asyncio

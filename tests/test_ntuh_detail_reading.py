@@ -1200,9 +1200,6 @@ async def test_a_refusal_of_today_survives_the_cleanup():
         f"T0|OPH|afternoon|blocked|{DAY}",
         f"T0|OPH|morning|{DAY}",
     ]
-    source = TwoPageSource(PAGE, progress())
-    refused = await reader(source, storage).observe(scope(), taipei(13, 0))
-    assert refused == SourceRefused() and not source.requests
 
 
 # The local synthetic observation hook

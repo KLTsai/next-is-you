@@ -11,10 +11,11 @@ after the gate's own writes stays in the gated store; neither is a transition
 here. It also says whether the pre-live read, the one exception to "not live
 reads no hospital", may run (#426).
 
-The module also owns the reading stop: a hospital source that refused a read is
-left alone for the rest of that Taipei day. A reader reports the refusal as a
-`SourceRefused` result and keeps no stop of its own; the module records it,
-and every read entry asks it before reading.
+The module also owns the reading stop, which covers one hospital whole in this
+environment. A clear refusal holds until the captain clears it, a redirect until
+the Taipei day ends. A reader reports either as a `SourceRefused` result and
+keeps no stop of its own; the module records it, tells the captain, and every
+read asks it first.
 """
 
 from __future__ import annotations
@@ -27,7 +28,10 @@ from enum import StrEnum
 from typing import Any, Awaitable, Callable, Mapping, Protocol, TypeVar
 
 from next_is_you.access import Actor
-from next_is_you.domain import ClinicScope, ClinicSession, SourceRefused
+from next_is_you.domain import Redirect, SourceRefused
+from next_is_you.hospital_registry import HOSPITAL_REGISTRY
+from next_is_you.refusal_catalog import RefusalCode
+from next_is_you.storage import TAIPEI
 
 # Storage keys. A deployed environment already holds the first two, so they
 # keep their names (no migration).
@@ -36,7 +40,7 @@ _REASON_KEY = "recovery_hold_reason"
 _STARTED_AT_KEY = "recovery_hold_started_at"
 _ALERT_FAILURE_KEY = "recovery_hold_alert_failure"
 _RECONCILED_AT_KEY = "reconciled_at"
-_READING_STOPS_KEY = "reading_stops"
+_READING_STOPS_KEY = "hospital_reading_stops"
 
 
 class DurableStorage(Protocol):
@@ -115,63 +119,51 @@ class SendInterruption:
     alert_failure: str | None = None
 
 
-class ReadEntry(StrEnum):
-    """Each way the main Worker reads a hospital, so each asks the module by name."""
-
-    SCHEDULED_PROGRESS = "scheduled_progress"
-    START_PROGRESS = "start_progress"
-    CLINIC_PICKER = "clinic_picker"
-    START_SCHEDULE = "start_schedule"
-    DAILY_RECHECK = "daily_recheck"
-    PRE_LIVE_DETAIL = "pre_live_detail"
-    PRE_LIVE_SCHEDULE = "pre_live_schedule"
-
-
-# Today's answer (#179 widens it): a reading stop holds back the progress reads
-# only, and the captain's pre-live reads of either page. The schedule reads for
-# organizers (picker, Start's schedule check, the daily recheck) still go ahead.
-_HELD_BY_READING_STOP = frozenset(
-    (
-        ReadEntry.SCHEDULED_PROGRESS,
-        ReadEntry.START_PROGRESS,
-        ReadEntry.PRE_LIVE_DETAIL,
-        ReadEntry.PRE_LIVE_SCHEDULE,
-    )
-)
-
-
 class ReadingStopReason(StrEnum):
-    """Why reading stopped. Today a refused read is the only cause."""
+    """Why a hospital's reading stopped."""
 
-    ACCESS_DENIED = "access_denied"
-
-
-@dataclass(frozen=True, slots=True)
-class ReadSource:
-    """The part of a hospital one reading stop covers: a department's session."""
-
-    hospital: str
-    department_code: str
-    session: ClinicSession | None
-
-    @classmethod
-    def of(cls, scope: ClinicScope) -> "ReadSource":
-        return cls(scope.hospital, scope.department_code, scope.session)
-
-    def stop_key(self, day: date) -> str:
-        session = self.session.value if self.session is not None else "*"
-        return f"{self.hospital}|{self.department_code}|{session}|{day}"
+    REFUSED = "refused"
+    REDIRECTED = "redirected"
 
 
 @dataclass(frozen=True, slots=True)
 class ReadingStop:
-    reason: str
+    """A reading stop in force for one hospital.
+
+    `redirect` is set for a redirect stop. `alert_failure` says why the captain's
+    alert did not go out, and is None when LINE accepted it.
+    """
+
+    hospital: str
+    reason: ReadingStopReason
+    started_at: str
+    redirect: Redirect | None = None
+    alert_failure: str | None = None
+
+    @property
+    def refusal_code(self) -> RefusalCode:
+        """What Start and the clinic picker answer while this stop holds."""
+        if self.reason is ReadingStopReason.REDIRECTED:
+            return RefusalCode.HOSPITAL_READING_PAUSED_TODAY
+        return RefusalCode.HOSPITAL_READING_STOPPED
+
+    def alert_text(self) -> str:
+        """The captain's alert, which holds no patient data."""
+        entry = HOSPITAL_REGISTRY.get(self.hospital)
+        name = self.hospital if entry is None else entry.display_name
+        if self.reason is ReadingStopReason.REDIRECTED:
+            return f"今天暫停讀取{name}。\n原因：院方網頁轉到別的網址。明天會自動恢復。"
+        return f"已停止讀取{name}。\n原因：院方拒絕讀取。在你清除之前不會再讀。"
 
 
 _Read = TypeVar("_Read")
 
-# Sends the captain's alert for a cause: None, or why it did not go out.
-CaptainAlert = Callable[[SendInterruptionReason], Awaitable[str | None]]
+# Sends the captain one alert with this wording: None, or why it did not go out.
+CaptainAlert = Callable[[str], Awaitable[str | None]]
+
+
+def interruption_alert_text(reason: SendInterruptionReason) -> str:
+    return f"LINE 通知已暫停發送。\n原因：{reason.text}"
 
 
 def committed_live(env: Any) -> bool:
@@ -204,20 +196,17 @@ class PausedService:
         self,
         storage: DurableStorage,
         env: Any,
-        held: frozenset[ReadEntry] = _HELD_BY_READING_STOP,
         alert: CaptainAlert | None = None,
         claim: asyncio.Lock | None = None,
         alert_seconds: float = ALERT_TIMEOUT_SECONDS,
     ) -> None:
         self._storage = storage
         self._env = env
-        # The read entries a reading stop holds back; today's rule by default.
-        self._held = held
-        # Tells the captain that an interruption started (`captain_alert.py`).
-        # Only the send gate, which alone enters one, passes it.
+        # Tells the captain that an interruption or a reading stop started
+        # (`captain_alert.py`). The send gate, which alone enters either, passes it.
         self._alert = alert
         self._alert_seconds = alert_seconds
-        # Makes looking for an interruption and entering one a single step.
+        # Makes looking for an interruption or a stop and entering one a single step.
         # Callers that build a module per call pass one lock to all of them.
         self._claim = claim or asyncio.Lock()
 
@@ -285,24 +274,29 @@ class PausedService:
             await self._storage.put(_REASON_KEY, reason.value)
             await self._storage.put(_STARTED_AT_KEY, now.isoformat())
         if self._alert is not None:
-            await self._alert_captain(self._alert, reason)
+            sent, failure = await self._alert_captain(
+                self._alert, interruption_alert_text(reason)
+            )
+            if sent:
+                await self._record_alert(failure)
         return True
 
     async def _alert_captain(
-        self, alert: CaptainAlert, reason: SendInterruptionReason
-    ) -> None:
+        self, alert: CaptainAlert, text: str
+    ) -> tuple[bool, str | None]:
+        """Whether the alert came to an answer, and why it did not go out."""
         try:
-            failure = await asyncio.wait_for(alert(reason), self._alert_seconds)
+            failure = await asyncio.wait_for(alert(text), self._alert_seconds)
         except Exception as error:
             print(
                 json.dumps(
                     {"event": "captain_alert_failed", "error": type(error).__name__}
                 )
             )
-            return
-        await self._record_alert(failure)
+            return False, None
         if failure:
             print(json.dumps({"event": "captain_alert_failed", "reason": failure}))
+        return True, failure
 
     async def _record_alert(self, failure: str | None) -> None:
         """Keep how the alert went. A failed write never stops an interruption."""
@@ -329,70 +323,134 @@ class PausedService:
         await self._storage.put(_ALERT_FAILURE_KEY, "")
         await self._storage.put(_RECONCILED_AT_KEY, now.isoformat())
 
-    async def reading_stop(
-        self, entry: ReadEntry, source: ReadSource, day: date
-    ) -> ReadingStop | None:
-        """The reading stop that holds back this read entry, or None to read."""
-        if entry not in self._held:
-            return None
-        recorded = (await self._reading_stops()).get(source.stop_key(day))
-        if recorded is None:
-            return None
-        return ReadingStop(str(recorded.get("reason", "")))
+    async def reading_stop(self, hospital: str, now: datetime) -> ReadingStop | None:
+        """The reading stop in force for the hospital, or None to read."""
+        return (await self.reading_stops(now)).get(hospital)
+
+    async def reading_stops(self, now: datetime) -> dict[str, ReadingStop]:
+        """Every stop in force, by hospital. A redirect stop ends with its day."""
+        today = now.astimezone(TAIPEI).date()
+        return {
+            hospital: _stop_from(hospital, stored)
+            for hospital, stored in (await self._stored_stops()).items()
+            if _in_force(stored, today)
+        }
 
     async def stop_reading(
-        self, source: ReadSource, day: date, reason: ReadingStopReason
+        self, hospital: str, refused: SourceRefused, now: datetime
     ) -> bool:
-        """Enter a reading stop for the day. Refused, and nothing written, when in force."""
-        stops = await self._reading_stops()
-        key = source.stop_key(day)
-        if key in stops:
-            return False
-        stops[key] = {"reason": reason.value}
-        await self._storage.put(_READING_STOPS_KEY, json.dumps(stops))
+        """Stop reading the hospital and tell the captain.
+
+        A stop in force stays as it is and nothing is written, except that a
+        clear refusal replaces a redirect stop, which would otherwise end.
+        """
+        reason = (
+            ReadingStopReason.REFUSED
+            if refused.redirect is None
+            else ReadingStopReason.REDIRECTED
+        )
+        stop = ReadingStop(hospital, reason, now.isoformat(), refused.redirect)
+        async with self._claim:
+            current = await self.reading_stop(hospital, now)
+            if current is not None and (
+                current.reason is ReadingStopReason.REFUSED
+                or reason is ReadingStopReason.REDIRECTED
+            ):
+                return False
+            # Stored as unconfirmed, so a Worker cut short while alerting does
+            # not leave a stop that reads as alerted.
+            await self._put_stop(
+                stop, AlertFailure.UNCONFIRMED if self._alert else None
+            )
+        if self._alert is not None:
+            sent, failure = await self._alert_captain(self._alert, stop.alert_text())
+            if sent:
+                async with self._claim:
+                    # The captain may have cleared it while LINE was answering.
+                    if (await self.reading_stop(hospital, now)) is not None:
+                        await self._put_stop(stop, failure)
         return True
 
+    async def clear_reading_stop(self, hospital: str) -> None:
+        """End the hospital's stop, if one is stored. Sending is not touched."""
+        async with self._claim:
+            stops = await self._stored_stops()
+            if stops.pop(hospital, None) is not None:
+                await self._storage.put(_READING_STOPS_KEY, json.dumps(stops))
+
     async def end_reading_stops_before(self, today: date) -> bool:
-        """Leave the stops of days that are over. Nothing is written when none is."""
-        stops = await self._reading_stops()
-        kept = {key: stop for key, stop in stops.items() if key.endswith(f"|{today}")}
+        """Drop the redirect stops of days that are over. Nothing is written when none is."""
+        stops = await self._stored_stops()
+        kept = {
+            hospital: stop for hospital, stop in stops.items() if _in_force(stop, today)
+        }
         if kept == stops:
             return False
         await self._storage.put(_READING_STOPS_KEY, json.dumps(kept))
         return True
 
-    async def read_progress(
+    async def read_hospital(
         self,
-        entry: ReadEntry,
-        scope: ClinicScope,
+        hospital: str,
+        now: datetime,
         read: Callable[[], Awaitable[_Read]],
     ) -> _Read | SourceRefused:
-        """Run a progress read unless a stop holds it, and record a refusal it reports."""
-        return await self.read_source(
-            entry, ReadSource.of(scope), scope.visit_date, read
-        )
-
-    async def read_source(
-        self,
-        entry: ReadEntry,
-        source: ReadSource,
-        day: date,
-        read: Callable[[], Awaitable[_Read]],
-    ) -> _Read | SourceRefused:
-        """Run a read of a source unless a stop holds it, and record a refusal it reports."""
-        if await self.reading_stop(entry, source, day) is not None:
-            return SourceRefused()
+        """Run a read of the hospital unless a stop holds it, and record a refusal."""
+        stop = await self.reading_stop(hospital, now)
+        if stop is not None:
+            return SourceRefused(stop.redirect)
         result = await read()
         if isinstance(result, SourceRefused):
-            await self.stop_reading(source, day, ReadingStopReason.ACCESS_DENIED)
+            await self.stop_reading(hospital, result, now)
         return result
 
-    async def _reading_stops(self) -> dict[str, Any]:
+    async def _put_stop(self, stop: ReadingStop, alert_failure: str | None) -> None:
+        stops = await self._stored_stops()
+        redirect = stop.redirect
+        stops[stop.hospital] = {
+            "reason": stop.reason.value,
+            "started_at": stop.started_at,
+            "alert_failure": str(alert_failure) if alert_failure else "",
+        } | (
+            {}
+            if redirect is None
+            else {
+                "status": redirect.status,
+                "same_host": redirect.same_host,
+                "same_path": redirect.same_path,
+            }
+        )
+        await self._storage.put(_READING_STOPS_KEY, json.dumps(stops))
+
+    async def _stored_stops(self) -> dict[str, Any]:
         try:
             loaded = json.loads(await self._storage.get(_READING_STOPS_KEY) or "{}")
         except (TypeError, ValueError):
             return {}
         return loaded if isinstance(loaded, dict) else {}
+
+
+def _in_force(stored: Mapping[str, Any], today: date) -> bool:
+    if stored.get("reason") != ReadingStopReason.REDIRECTED:
+        return True
+    started = datetime.fromisoformat(str(stored["started_at"]))
+    return started.astimezone(TAIPEI).date() == today
+
+
+def _stop_from(hospital: str, stored: Mapping[str, Any]) -> ReadingStop:
+    reason = ReadingStopReason(stored["reason"])
+    redirect = (
+        Redirect(stored["status"], stored["same_host"], stored["same_path"])
+        if reason is ReadingStopReason.REDIRECTED
+        else None
+    )
+    return ReadingStop(
+        hospital,
+        reason,
+        str(stored["started_at"]),
+        redirect,
+        stored.get("alert_failure") or None,
+    )
 
 
 def env_field(value: Any, key: str, default: Any = None) -> Any:

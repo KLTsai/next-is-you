@@ -48,6 +48,9 @@ class RefusalCode(StrEnum):
     CLINIC_LOOKS_ENDED = "clinic_looks_ended"
     HOSPITAL_CANNOT_FIND_CLINIC = "hospital_cannot_find_clinic"
     HOSPITAL_PAGE_UNREACHABLE = "hospital_page_unreachable"
+    # A reading stop holds the hospital: a refusal, or a redirect until midnight.
+    HOSPITAL_READING_STOPPED = "hospital_reading_stopped"
+    HOSPITAL_READING_PAUSED_TODAY = "hospital_reading_paused_today"
 
 
 START_REFUSAL_CODES = MappingProxyType(
@@ -73,6 +76,8 @@ START_REFUSAL_CODES = MappingProxyType(
         RefusalCode.CLINIC_LOOKS_ENDED: 409,
         RefusalCode.HOSPITAL_CANNOT_FIND_CLINIC: 409,
         RefusalCode.HOSPITAL_PAGE_UNREACHABLE: 503,
+        RefusalCode.HOSPITAL_READING_STOPPED: 503,
+        RefusalCode.HOSPITAL_READING_PAUSED_TODAY: 503,
     }
 )
 

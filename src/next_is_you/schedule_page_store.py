@@ -23,8 +23,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, NamedTuple, Protocol
 
+from next_is_you.domain import Redirect
 from next_is_you.ntuh_clinic_schedule import MAX_CLINIC_SCHEDULE_BYTES
-from next_is_you.ntuh_reader import Fetcher, schedule_page_request
+from next_is_you.ntuh_reader import Fetcher, schedule_page_request, redirect_of
 
 # A row stays well under the SQLite row limit (8 MB).
 ROW_BYTES = 1_048_576
@@ -97,6 +98,8 @@ class PageRead:
     chunk_sizes: tuple[int, ...] = ()
     encoding: str | None = None
     http_status: int | None = None
+    # Set for a refused read the source redirected.
+    redirect: Redirect | None = None
 
     def figures(self) -> dict[str, Any]:
         sizes = self.chunk_sizes
@@ -338,15 +341,18 @@ class PageReader:
             stop()
 
     async def _stream_into_rows(self, read_id: str, department_code: str) -> PageRead:
-        page = await self.fetch(schedule_page_request(department_code))
+        request = schedule_page_request(department_code)
+        page = await self.fetch(request)
         if page.status != 200 or page.stream is None:
             self.store.abandon(read_id)
-            refused = page.status in _DENIED_STATUSES or 300 <= page.status < 400
+            redirect = redirect_of(page, request.url)
+            refused = page.status in _DENIED_STATUSES or redirect is not None
             return PageRead(
                 read_id,
                 REFUSED if refused else FAILED,
                 http_status=page.status,
                 encoding=page.encoding,
+                redirect=redirect,
             )
         buffer = bytearray()
         sizes: list[int] = []

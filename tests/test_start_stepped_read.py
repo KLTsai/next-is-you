@@ -94,17 +94,18 @@ async def test_a_read_that_did_not_finish_refuses_with_its_own_code(reported):
 
 
 @pytest.mark.asyncio
-async def test_a_page_the_hospital_refused_is_schedule_unavailable_and_a_new_press_reads_again():
+async def test_a_page_the_hospital_refused_stops_reading_and_a_new_press_asks_nothing():
     harness = await SteppedStartHarness.with_draft(
         schedule_source(FetchedPage(403, ""))
     )
 
     await harness.read_to_the_end()
-    assert await harness.start("done") == {"error": "schedule_unavailable"}
+    assert await harness.start("done") == {"error": "hospital_reading_stopped"}
     assert await harness.visit() == ("draft", "unavailable", "access_denied")
 
-    # A failed read is not reused: the next press asks for a new one.
-    assert await harness.start() == READ_NEEDED
+    requested = len(harness.source.requests)
+    assert await harness.start() == {"error": "hospital_reading_stopped"}
+    assert len(harness.source.requests) == requested
 
 
 @pytest.mark.asyncio

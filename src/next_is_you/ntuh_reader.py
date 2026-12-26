@@ -41,7 +41,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from typing import Any, AsyncGenerator, Awaitable, Callable, Mapping, Protocol
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import parse_qs, urlencode, urljoin, urlparse
 
 from next_is_you.clinic_memory import ClinicMemory, PageFacts
 from next_is_you.domain import (
@@ -60,6 +60,8 @@ from next_is_you.domain import (
     QueueObservation,
     ReadFailed,
     ReadSkipped,
+    Redirect,
+    RefusedRead,
     SourceRefused,
     RosterQuery,
     SESSIONS_REFUSED_WHEN_UNLISTED,
@@ -151,8 +153,6 @@ _VOID_ELEMENTS = frozenset(
 _TOKEN_FIELD = "__RequestVerificationToken"
 _TRANSIENT_STATUSES = {408, 429}
 _DENIED_STATUSES = {401, 403, 451}
-# A list read's status when the source turned the reader away.
-_REFUSED_PAGES = ("access_denied", "challenge", "denied")
 
 # A doctor-tag whose status marker is one of these means the clinic will not
 # run on that day. Other markers (`額滿`, `已逾當日掛號時間`, `代診不續掛`,
@@ -186,6 +186,8 @@ class FetchedPage:
     # decodes the body before the stream gives it, so this says what crossed the
     # wire, not what the stream's bytes are.
     encoding: str | None = None
+    # The response's `Location`, read only to say where a redirect points.
+    location: str | None = None
 
 
 Fetcher = Callable[[PageRequest], Awaitable[FetchedPage]]
@@ -526,9 +528,10 @@ class NtuhProgressReader:
         card that links to one. It belongs to no visit, so it reads and keeps no
         reader state and no clinic.
         """
-        status, rows = await self._session_rows(department_code, session)
-        if status in _REFUSED_PAGES:
-            return SourceRefused()
+        try:
+            status, rows = await self._session_rows(department_code, session)
+        except RefusedRead as refusal:
+            return refusal.refused
         if status != "ok":
             return PreLiveReadOutcome.FAILED
         row = next((row for row in rows if row.service_id), None)
@@ -538,7 +541,7 @@ class NtuhProgressReader:
             row.service_id, ClinicKey(row.room, row.doctor, row.clinic_type)
         )
         if detail.get("blocked"):
-            return SourceRefused()
+            return _refusal_of(detail)
         if "failure" in detail:
             return PreLiveReadOutcome.FAILED
         return PreLiveReadOutcome.READ
@@ -565,8 +568,10 @@ class NtuhProgressReader:
             return ClinicRoster(False, (), "visit_date_past")
         days_ahead = (query.visit_date - today).days
         if days_ahead == 0:
-            roster = await self._list_today_roster(query.department_code)
-            return SourceRefused() if _is_refusal(roster.reason) else roster
+            try:
+                return await self._list_today_roster(query.department_code)
+            except RefusedRead as refusal:
+                return refusal.refused
         if days_ahead > SCHEDULE_LOOKAHEAD_DAYS:
             # NTUH states its rule: schedule from midnight 14 days before
             # consultation, so a day opens at 00:00 Taipei 14 days earlier.
@@ -578,11 +583,16 @@ class NtuhProgressReader:
                 schedule_end=schedule_end,
                 release_time=release_time,
             )
-        roster = await self._list_future_schedule(query, today, now)
-        return SourceRefused() if _is_refusal(roster.reason) else roster
+        try:
+            return await self._list_future_schedule(query, today, now)
+        except RefusedRead as refusal:
+            return refusal.refused
 
     async def _future_schedule(self) -> tuple[str, ClinicSchedule]:
-        """The department's stored schedule read, or the status the read failed with."""
+        """The department's stored schedule read, or the status the read failed with.
+
+        A read the source refused or redirected raises `RefusedRead`.
+        """
         if self._stored_schedule is None:
             raise RuntimeError("this reader holds no stored schedule read")
         return self._stored_schedule()
@@ -601,9 +611,10 @@ class NtuhProgressReader:
         today = now.astimezone(TAIPEI).date()
         if not 0 <= (query.visit_date - today).days <= SCHEDULE_LOOKAHEAD_DAYS:
             return None
-        status, schedule = await self._future_schedule()
-        if _is_refusal(status):
-            return SourceRefused()
+        try:
+            status, schedule = await self._future_schedule()
+        except RefusedRead as refusal:
+            return refusal.refused
         return _listed_sessions(schedule, query.visit_date) if status == "ok" else None
 
     async def match_clinic(
@@ -620,7 +631,10 @@ class NtuhProgressReader:
         exactly one running row of that day answers as moved, with that room and
         session, unless the draft's doctor is a role title.
         """
-        return await self._match_schedule(query, now, today_from_rows=False)
+        try:
+            return await self._match_schedule(query, now, today_from_rows=False)
+        except RefusedRead as refusal:
+            return refusal.refused
 
     async def match_today(
         self, query: MatchQuery, now: datetime
@@ -633,7 +647,10 @@ class NtuhProgressReader:
         itself names a substitute card, picked from the live cards, is matched by
         its room: the rows may name the booked doctor instead.
         """
-        return await self._match_schedule(query, now, today_from_rows=True)
+        try:
+            return await self._match_schedule(query, now, today_from_rows=True)
+        except RefusedRead as refusal:
+            return refusal.refused
 
     async def match_live_list(self, query: MatchQuery) -> ClinicMatch | SourceRefused:
         """Whether today's live list shows the visit's card, as Start would find it (#525).
@@ -646,11 +663,12 @@ class NtuhProgressReader:
         key = parse_clinic_key(query.clinic_code)
         if query.hospital != HOSPITAL_ID or key is None:
             return ClinicMatch(MatchKind.UNAVAILABLE, reason="invalid_data")
-        status, rows = await self._fetch_session_rows(
-            query.department_code, query.session
-        )
-        if status in _REFUSED_PAGES:
-            return SourceRefused()
+        try:
+            status, rows = await self._fetch_session_rows(
+                query.department_code, query.session
+            )
+        except RefusedRead as refusal:
+            return refusal.refused
         if status != "ok" or not rows:
             return ClinicMatch(MatchKind.UNAVAILABLE, reason="no_observation")
         if _identify(rows, key)[0]:
@@ -686,8 +704,6 @@ class NtuhProgressReader:
         light_table = days_ahead == 0 and not today_from_rows
         if not light_table or query.session in SESSIONS_REFUSED_WHEN_UNLISTED:
             status, schedule = await self._future_schedule()
-            if _is_refusal(status):
-                return SourceRefused()
         offered = (
             _listed_sessions(schedule, query.visit_date) if status == "ok" else None
         )
@@ -707,8 +723,6 @@ class NtuhProgressReader:
 
         if light_table:
             roster = await self._list_today_roster(query.department_code)
-            if _is_refusal(roster.reason):
-                return SourceRefused()
             if not roster.available:
                 return ClinicMatch(MatchKind.UNAVAILABLE, reason=roster.reason)
             # The same identification the visit-day read uses, so Start and the
@@ -866,6 +880,8 @@ class NtuhProgressReader:
             return await asyncio.wait_for(
                 self._session_rows(department_code, session), REQUEST_TIMEOUT_SECONDS
             )
+        except RefusedRead:
+            raise
         except TimeoutError:
             return "timeout", []
         except Exception:
@@ -880,7 +896,8 @@ class NtuhProgressReader:
                 headers=_headers({"Cookie": f"{LANGUAGE_COOKIE}={UI_LANGUAGE}"}),
             )
         )
-        failure = _transport_failure(selector)
+        failure = _transport_failure(selector, selector_page_url())
+        _raise_if_refused(failure)
         if failure is not None:
             return failure["failure"][1], []
         token = parse_request_token(selector.body)
@@ -911,10 +928,13 @@ class NtuhProgressReader:
                 ),
             )
         )
-        failure = _transport_failure(page)
+        failure = _transport_failure(page, LIGHT_TABLE_URL)
+        _raise_if_refused(failure)
         if failure is not None:
             return failure["failure"][1], []
         status, rows = parse_light_table(page.body)
+        if status in {"challenge", "denied"}:
+            raise RefusedRead(SourceRefused())
         return status, rows
 
     async def _read(
@@ -944,10 +964,6 @@ class NtuhProgressReader:
         entry_key = f"{source}|clinic|{clinic_id}|{day}"
         states = await self._load()
         entry = states.setdefault(entry_key, {})
-        # This reader keeps no stop of its own. A stop it stored before the paused
-        # service module took over is reported as a refusal, so the caller records it.
-        if _stored_refusal(states, source, scope.visit_date):
-            return SourceRefused()
         if ClinicMemory(entry).quiet:
             # Said again on every later read, so a visit whose end was not stored
             # still ends.
@@ -977,7 +993,7 @@ class NtuhProgressReader:
             result = await self._fetch_result(key, scope, entry, now)
             if result.get("blocked"):
                 # A refusal is the paused service module's to remember, not ours.
-                return SourceRefused()
+                return _refusal_of(result)
             self._record(entry, result, now)
             if "detail" not in result:
                 ClinicMemory(entry).page_unread()
@@ -1207,13 +1223,14 @@ class NtuhProgressReader:
 
         `bad_link` marks a page that answers but is not this clinic's page.
         """
+        url = detail_page_url(service_id)
         page = await self._fetch(
             PageRequest(
-                detail_page_url(service_id),
+                url,
                 headers=_headers({"Cookie": f"{LANGUAGE_COOKIE}={UI_LANGUAGE}"}),
             )
         )
-        failure = _transport_failure(page)
+        failure = _transport_failure(page, url)
         if failure is not None:
             if failure["failure"][1] == "schema_drift":
                 failure["bad_link"] = True
@@ -1390,7 +1407,7 @@ class NtuhProgressReader:
                 headers=_headers({"Cookie": f"{LANGUAGE_COOKIE}={UI_LANGUAGE}"}),
             )
         )
-        failure = _transport_failure(selector)
+        failure = _transport_failure(selector, selector_page_url())
         if failure is not None:
             return failure
         token = parse_request_token(selector.body)
@@ -1422,7 +1439,7 @@ class NtuhProgressReader:
                 ),
             )
         )
-        failure = _transport_failure(page)
+        failure = _transport_failure(page, LIGHT_TABLE_URL)
         if failure is not None:
             return failure
         status, rows = parse_light_table(page.body)
@@ -1485,6 +1502,15 @@ class NtuhProgressReader:
 
 # A page read after the clinic had called has no frozen values to set aside.
 _NO_BASELINE = (None, None, None)
+
+
+async def forget_reads(storage: ReaderState) -> None:
+    """Drop what each clinic's last read said, so the next read asks the hospital."""
+    states = _decode_states(await storage.get(STATE_KEY))
+    for entry in states.values():
+        for key in ("read_at", "result", "due_at"):
+            entry.pop(key, None)
+    await storage.put(STATE_KEY, json.dumps(states))
 
 
 async def forget_other_days(storage: ReaderState, today: date) -> None:
@@ -1612,12 +1638,34 @@ def _cookie_header(cookies: tuple[str, ...]) -> str:
     return "; ".join(pairs)
 
 
+def redirect_of(page: FetchedPage, url: str) -> Redirect | None:
+    """What to keep of a redirect answer to `url`, or `None` for any other page.
+
+    Only the status and whether the target is on the same host and path: the
+    target may carry a link ID, so it is never kept.
+    """
+    if not 300 <= page.status < 400:
+        return None
+    if not page.location:
+        return Redirect(page.status, False, False)
+    asked, target = urlparse(url), urlparse(urljoin(url, page.location))
+    return Redirect(
+        page.status,
+        target.netloc.casefold() == asked.netloc.casefold(),
+        target.path == asked.path,
+    )
+
+
 def _transport_failure(
-    page: FetchedPage, *, max_body_chars: int | None = MAX_BODY_CHARS
+    page: FetchedPage, url: str, *, max_body_chars: int | None = MAX_BODY_CHARS
 ) -> dict[str, Any] | None:
     """Why a response cannot be read, or `None`. `None` as the limit: no size check."""
-    if page.status in _DENIED_STATUSES or 300 <= page.status < 400:
-        return _failed("unavailable", "access_denied", blocked=True)
+    redirect = redirect_of(page, url)
+    if page.status in _DENIED_STATUSES or redirect is not None:
+        result = _failed("unavailable", "access_denied", blocked=True)
+        if redirect is not None:
+            result["redirect"] = SourceRefused(redirect).code()
+        return result
     if page.status in _TRANSIENT_STATUSES or page.status >= 500:
         result = _failed(
             "unavailable", "timeout" if page.status == 408 else "no_observation"
@@ -1636,11 +1684,6 @@ def _transport_failure(
     return None
 
 
-def _is_refusal(reason: str) -> bool:
-    """Whether a failed schedule read's reason is the source refusing the page."""
-    return reason == "access_denied"
-
-
 def _failed(status: str, reason: str, *, blocked: bool = False) -> dict[str, Any]:
     result: dict[str, Any] = {"failure": [status, reason]}
     if blocked:
@@ -1648,20 +1691,20 @@ def _failed(status: str, reason: str, *, blocked: bool = False) -> dict[str, Any
     return result
 
 
-def _stored_refusal(
-    states: dict[str, dict[str, Any]], source: str, visit_date: date
-) -> bool:
-    """Whether the reader stored a stop for the source that day, before the module."""
-    return bool(
-        states.get(f"{source}|blocked|{visit_date}", {}).get("blocked")
-        or states.get(f"{source}|{visit_date}", {}).get("blocked")
-    )
+def _refusal_of(result: Mapping[str, Any]) -> SourceRefused:
+    """The refusal a blocked page result stands for."""
+    return SourceRefused.from_code(str(result.get("redirect", ""))) or SourceRefused()
+
+
+def _raise_if_refused(failure: Mapping[str, Any] | None) -> None:
+    if failure is not None and failure.get("blocked"):
+        raise RefusedRead(_refusal_of(failure))
 
 
 def _failure(result: dict[str, Any] | None) -> ReadFailed | SourceRefused | None:
     if result is not None and "failure" in result:
         if result.get("blocked"):
-            return SourceRefused()
+            return _refusal_of(result)
         status, reason = result["failure"]
         return ReadFailed(status, reason)
     return None
@@ -1734,11 +1777,13 @@ async def page_from_response(response: Any, *, stream: bool) -> FetchedPage:
     retry_after = parse_retry_after(response.headers.get("Retry-After"))
     status = int(response.status)
     encoding = response.headers.get("Content-Encoding")
+    location = response.headers.get("Location")
     common: dict[str, Any] = {
         "status": status,
         "retry_after": retry_after,
         "cookies": _set_cookies(response.headers),
         "encoding": str(encoding) if encoding else None,
+        "location": str(location) if location else None,
     }
     if stream:
         return FetchedPage(

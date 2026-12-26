@@ -13,9 +13,8 @@ ticks ask. The count and the retry time are kept here, per department page, and
 are taken when a read starts, so a read that ends in any way, or never ends, is
 counted. A retry is started by the next recheck call at or after its time, never
 by an alarm: only the main Worker knows whether the page may still be read (the
-environment is live, a draft still needs it, the paused service module). A reading
-stop does not hold the daily recheck today (#179), so a refused read is retried on
-this schedule too.
+environment is live, a draft still needs it, the paused service module). A hospital's
+reading stop holds those calls, so nothing here is retried while it is in force.
 
 The visit-day check (#484) asks for a read fetched since its own time. Its reads
 are counted apart, per that time: neither the day's reads above nor their retry
@@ -189,8 +188,20 @@ class RecheckJobs:
     def next_step(self, job: RecheckJob, step: int, now: datetime) -> None:
         self._put(_moved(job, SCAN, job.read_id, step, now))
 
-    def refused(self, job: RecheckJob, now: datetime) -> None:
-        self._put(_moved(job, REFUSED, "", 0, now))
+    def refused(self, job: RecheckJob, code: str, now: datetime) -> None:
+        """`code` says what the source answered; it is kept where a read id is."""
+        self._put(_moved(job, REFUSED, code, 0, now))
+
+    def forget(self) -> None:
+        """Drop the job and every count and retry time."""
+        for table in (
+            "recheck_job",
+            "recheck_attempts",
+            "recheck_visit_day",
+            "live_list_tries",
+            "roster_failures",
+        ):
+            self._sql.execute(f"DELETE FROM {table}")
 
     def clear(self) -> None:
         self._sql.execute("DELETE FROM recheck_job WHERE id = 1")

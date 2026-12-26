@@ -59,6 +59,8 @@ class Organizer:
             {
                 "id": "synthetic-visit",
                 "state": "stopping",
+                "actions": [],
+                "delete_after": None,
                 "hospital": "synthetic",
                 "date": "2099-01-04",
                 "department_code": "SYN",
@@ -222,7 +224,7 @@ def test_calendar_stays_open_when_the_visit_finishes_stopping(dist, screen):
         app.page.wait_for_timeout(600)
         assert app.calendar_is_open()
         app.page.keyboard.press("Escape")
-        expect(app.page.get_by_text("已停止").first).to_be_visible()
+        expect(app.page.get_by_role("heading", name="已結束 1")).to_be_visible()
 
 
 def test_calendar_stays_open_when_the_clinics_arrive(dist, screen):
@@ -290,8 +292,7 @@ def test_visit_that_finishes_stopping_is_shown_without_a_reload(dist, screen):
     with organizer(dist, screen) as app:
         app.add_stopping_visit()
         app.open()
-        # Exact: a stopping card's sentence starts with the same three words.
-        stopped = app.page.get_by_text("已停止", exact=True)
+        stopped = app.page.get_by_role("heading", name="已結束 1")
         expect(stopped).to_have_count(0)
         app.visits[0]["state"] = "ended"
         app.visits[0]["end_reason"] = "organizer_stopped"

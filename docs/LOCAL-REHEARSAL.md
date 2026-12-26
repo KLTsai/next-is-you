@@ -83,8 +83,8 @@ curl --fail-with-body -X POST http://127.0.0.1:8787/__niy006_test/seed \
   --data "$(uv run python -c 'import json; from datetime import datetime, timedelta, timezone; now = datetime.now(timezone.utc); taipei = timezone(timedelta(hours=8)); print(json.dumps({"visit_id": "rehearsal-setup", "recipient_id": "rehearsal-recipient", "visit_day": (now.astimezone(taipei) + timedelta(days=1)).date().isoformat(), "patient_number": 85, "now": now.isoformat()}))')"
 ```
 
-Sign in with **本機合成測試登入**, then select **停止追蹤** on the setup visit.
-Expected: **追蹤中** becomes **已停止** after confirmation, and **Synthetic recipient**
+Sign in with **本機合成測試登入**, then select **停止追蹤** and **確定停止** on the setup visit.
+Expected: the visit moves from **進行中** to **已結束** after confirmation, and **Synthetic recipient**
 is available in the form. No notification has been sent. This fixture is not real
 consent or identity enrollment. Skip preparation on subsequent starts; do not
 reseed or clear the outbox to repeat the journey.
@@ -118,7 +118,7 @@ curl --fail-with-body -X POST http://127.0.0.1:8787/__niy006_test/observation \
   --data '{"current_number":null,"trustworthy":false}'
 ```
 
-Select **重新檢查並開始**. Expected: pending recheck, then an unavailable
+Select **檢查並開始**. Expected: pending recheck, then an unavailable
 reason shown as an alert on the draft card; state remains **草稿**. The alert
 clears when Start is retried or after a draft edit is saved successfully. Restore
 the trusted observation at `70` using the first control above, then Start again.
@@ -182,7 +182,7 @@ without an additional request. Both D1 history and the DO fake-request log are
 durable; a blank/reset request counter is not deduplication evidence. UI refresh
 shows the saved lifecycle and notification summary.
 
-Select **停止追蹤**. Expected: pending stop, then **已停止** only after confirmation.
+Select **停止追蹤**, then **確定停止**. Expected: pending stop, then the visit moves to **已結束** only after confirmation.
 The ended visit card keeps the same `看診號碼` row as the saved draft.
 Further ticks cannot begin a new request for that visit. A request that began
 before Stop may settle before confirmation; Stop is not a retraction of it.

@@ -60,7 +60,21 @@ OPEN_STATES = (DRAFT, *RUNNING_STATES)
 START_FROM = (DRAFT,)
 # A Stop on an ended visit changes nothing and is answered with its state.
 STOP_ACCEPTS = (ACTIVE, STOPPING, ENDED)
-RECIPIENT_REMOVAL_FROM = STATES
+# A draft too: saving its correction takes off whoever is no longer chosen.
+RECIPIENT_REMOVAL_FROM = OPEN_STATES
+# A card offers less than the backend accepts: a repeated Stop is answered but
+# not offered, and a draft's recipients are chosen by correcting it.
+STOP_OFFERED_IN = (ACTIVE,)
+REMOVAL_OFFERED_IN = RUNNING_STATES
+
+
+class VisitAction(StrEnum):
+    """An organizer action on a visit as a whole, named to the organizer page."""
+
+    EDIT = "edit"
+    START = "start"
+    STOP = "stop"
+
 
 # How long a visit's data is kept after it ends, or a draft after its day ends.
 RETENTION = timedelta(hours=48)
@@ -163,6 +177,25 @@ def can_correct(state: str) -> bool:
     Only a draft: an ended visit is final and is never reopened (ADR 0009).
     """
     return state == DRAFT
+
+
+def offered_actions(state: str) -> list[VisitAction]:
+    """The actions the visit's card offers."""
+    offered = (
+        (VisitAction.EDIT, can_correct(state)),
+        (VisitAction.START, can_start(state)),
+        (VisitAction.STOP, state in STOP_OFFERED_IN and can_stop(state)),
+    )
+    return [action for action, is_offered in offered if is_offered]
+
+
+def offers_recipient_removal(state: str, recipient_count: int) -> bool:
+    """Whether the card offers 移除 on each recipient: never on the last one."""
+    return (
+        state in REMOVAL_OFFERED_IN
+        and can_remove_recipient(state)
+        and recipient_count > 1
+    )
 
 
 def sql_states(states: tuple[str, ...]) -> str:

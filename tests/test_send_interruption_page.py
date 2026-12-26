@@ -311,7 +311,7 @@ def test_during_an_interruption_each_card_keeps_exactly_one_sentence(
     # The stop finishes on the first tick, and the card's sentence stays.
     organizer.backend.control("tick", now=now())
     refresh(organizer)
-    expect(organizer.state(stopping)).to_have_text("已停止")
+    organizer.expect_ended(stopping)
     expect_one_sentence(organizer.card(stopping), STOPPED_SENTENCE)
 
 
@@ -350,7 +350,7 @@ def test_a_stop_during_an_interruption_says_it_has_stopped_not_that_it_waits(
 ):
     organizer = open_organizer("phone")
     running = add_visit_with_unsettled_send(organizer)
-    organizer.press(organizer.stop_button(running))
+    organizer.stop(running)
     expect(organizer.state(running)).to_have_text("停止中")
     organizer.backend.control("hold")
     # The page's own poll brings the interruption; a press would clear the outcome.

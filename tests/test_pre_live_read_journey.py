@@ -86,7 +86,7 @@ def test_an_organizer_who_is_not_the_captain_does_not_see_the_section(screen):
     site = journey(captain="someone-else")
 
     def steps(page: Page) -> None:
-        expect(page.get_by_role("heading", name="叫號追蹤清單 0")).to_be_visible()
+        expect(page.get_by_role("heading", name="進行中 0")).to_be_visible()
         expect(page.get_by_role("heading", name=HEADING)).to_have_count(0)
 
     run_in_browser(site, steps, screen)

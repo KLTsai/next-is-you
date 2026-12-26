@@ -211,6 +211,7 @@ def test_organizer_reads_eligible_roster_and_creates_draft_with_auth_and_csrf(
                         "id": "eligible",
                         "display_name": "Family Name",
                         "is_organizer": False,
+                        "actions": [],
                     }
                 ]
             assert "private-subject" not in repr(listing.json())
@@ -808,7 +809,9 @@ def test_the_visit_list_carries_a_draft_s_reasons_until_its_setup_changes():
                 (visit,) = listing.json()["visits"]
                 return visit["attention_reasons"]
 
-            assert await shown() == [{"code": "doctor_moved", "detail": moved}]
+            assert await shown() == [
+                {"code": "doctor_moved", "detail": moved, "actions": []}
+            ]
 
             updated = await http.patch(
                 f"/api/organizer/visits/{visit_id}",

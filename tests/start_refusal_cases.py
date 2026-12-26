@@ -260,7 +260,7 @@ START_REFUSAL_CASES: tuple[StartRefusalCase, ...] = (
     ),
     StartRefusalCase(
         code="schedule_read_unfinished",
-        text="門診表還沒讀完，請再按一次重新檢查並開始。",
+        text="門診表還沒讀完，請再按一次檢查並開始。",
         hospital=("ntuh-main", HOSPITAL_REGISTRY["ntuh-main"]),
         # NTUH's own clinic code form: room, doctor and clinic type.
         clinic_code="03/合成醫師甲/角膜",

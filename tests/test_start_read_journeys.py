@@ -25,7 +25,7 @@ pytestmark = pytest.mark.usefixtures("built_ui")
 
 DRAFT = "stepped-draft"
 READING = "正在確認門診表…"
-UNFINISHED = "門診表還沒讀完，請再按一次重新檢查並開始。"
+UNFINISHED = "門診表還沒讀完，請再按一次檢查並開始。"
 REFUSED = "暫時無法驗證醫師排班（院方頁回應異常），請稍後再試。"
 
 

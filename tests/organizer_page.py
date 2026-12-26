@@ -24,6 +24,8 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import expect
 
+from next_is_you.visit_lifecycle import offered_actions, offers_recipient_removal
+
 from taipei_time import TAIPEI, taipei_day
 
 RECIPIENT_ID = "synthetic-recipient"
@@ -31,6 +33,9 @@ CLINIC = "SYN-1 診/合成醫師甲/門診約診"
 # CLINIC as the picker names it, the session aside.
 CLINIC_NAME = "SYN-1 診 · 合成醫師甲"
 UNLISTED_DEPARTMENT = "GONE"
+STOPPED_TEXT = "已停止追蹤，不會再發新的 LINE 通知。"
+# Longer than the page ignores a second press for (#241).
+SECOND_PRESS_WAIT_MS = 700
 UNREADABLE_SOURCE_TEXT = "目前沒有可用的可信院方觀察，維持草稿。"
 SOURCE_URL = "https://synthetic-hospital.example/progress"
 
@@ -158,7 +163,7 @@ class FakeBackend:
             return 401, {"error": {"code": "session_expired"}}
         if (method, path) == ("GET", "/api/organizer/visits"):
             return 200, {
-                "visits": self.visits,
+                "visits": [self._shown(visit) for visit in self.visits],
                 "is_captain": self.captain,
                 "paused_services": self._paused_services(),
             }
@@ -230,6 +235,22 @@ class FakeBackend:
                 visit["end_reason"] = "organizer_stopped"
             return 200, {"state": visit["state"]}
         raise NotImplementedError(f"{method} {path}")
+
+    @staticmethod
+    def _shown(visit: dict) -> dict:
+        """The visit with what the backend adds: its card's actions and, once
+        ended, the time it will be deleted."""
+        state = visit["state"]
+        recipients = visit["recipients"]
+        removable = offers_recipient_removal(state, len(recipients))
+        return visit | {
+            "actions": [str(action) for action in offered_actions(state)],
+            "delete_after": "2026-11-28T06:30:00Z" if state == "ended" else None,
+            "recipients": [
+                item | {"actions": ["remove"] if removable else []}
+                for item in recipients
+            ],
+        }
 
     def _paused_services(self) -> list[dict]:
         if not self.sending_interrupted:
@@ -309,9 +330,17 @@ class FakeBackend:
         """The draft is started from somewhere other than this page."""
         self._find(visit_id)["state"] = "active"
 
+    def add_day_over_candidate(self) -> str:
+        """A running visit the scheduler can end as day-over."""
+        return self.add_visit("active")
+
     def end_day_over_before_stop(self, visit_id: str) -> None:
         """The scheduler ends the visit at 23:59, just before the next Stop arrives."""
         self.day_over_before_stop = visit_id
+
+    def end_day_over_now(self, visit_id: str) -> None:
+        visit = self._find(visit_id)
+        visit["state"], visit["end_reason"] = "ended", "day_over"
 
     def set_source_readable(self, readable: bool) -> None:
         self.source_readable = readable
@@ -468,6 +497,27 @@ class RehearsalBackend:
         if state != "active":
             assert self._stop(visit_id) == state
         return visit_id
+
+    def add_day_over_candidate(self) -> str:
+        """A visit of yesterday, still running because no tick has ended it."""
+        visit_id = next_id()
+        yesterday = datetime.now(timezone.utc) - timedelta(days=1)
+        self.control(
+            "seed",
+            visit_id=visit_id,
+            recipient_id=RECIPIENT_ID,
+            visit_day=taipei_day(-1).isoformat(),
+            patient_number=85,
+            now=yesterday.isoformat(),
+        )
+        return visit_id
+
+    def end_day_over_now(self, visit_id: str) -> None:
+        self.control("tick", now=now())
+
+    def end_day_over_before_stop(self, visit_id: str) -> None:
+        """The page still shows it running: nothing has asked for the list since."""
+        self.end_day_over_now(visit_id)
 
     def set_source_readable(self, readable: bool) -> None:
         self.control(
@@ -743,6 +793,15 @@ class OrganizerPage:
         self.page.evaluate("() => { window.neverReloaded = true; }")
         return ids
 
+    def open_day_over_candidate(self) -> str:
+        """Open the dashboard on a running visit the scheduler can end as day-over."""
+        self.backend.open(self.page)
+        expect(self.button("重新整理")).to_be_visible()
+        visit_id = self.backend.add_day_over_candidate()
+        self.press(self.button("重新整理"))
+        expect(self.stop_button(visit_id)).to_be_visible()
+        return visit_id
+
     def wait_for_repaints(self, count: int) -> None:
         """Wait until the page has repainted itself `count` times in the background.
 
@@ -813,6 +872,29 @@ class OrganizerPage:
 
     def stop_button(self, visit_id: str):
         return self.page.locator(f'[data-stop="{visit_id}"]')
+
+    def stop(self, visit_id: str) -> None:
+        """停止追蹤, then 確定停止."""
+        self.press(self.stop_button(visit_id))
+        self.page.wait_for_timeout(SECOND_PRESS_WAIT_MS)
+        self.press(self.confirm_stop_button(visit_id))
+
+    def confirm_stop_button(self, visit_id: str):
+        return self.page.locator(f'[data-stop-confirm="{visit_id}"]')
+
+    def cancel_stop_button(self, visit_id: str):
+        return self.page.locator(f'[data-stop-cancel="{visit_id}"]')
+
+    def ended_card(self, visit_id: str):
+        """The visit's card, only while the 已結束 section holds it."""
+        return self.page.locator("#ended-visits-list").locator(
+            f'article[aria-labelledby="visit-{visit_id}"]'
+        )
+
+    def expect_ended(self, visit_id: str, sentence: str = STOPPED_TEXT) -> None:
+        card = self.ended_card(visit_id)
+        expect(card.get_by_role("status")).to_have_text(sentence)
+        expect(card.locator(".state")).to_have_count(0)
 
     def expect_status(self, text: str) -> None:
         status = self.page.locator("#app").get_by_role("status")

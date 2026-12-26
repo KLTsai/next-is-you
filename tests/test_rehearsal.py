@@ -392,7 +392,7 @@ def test_rehearsal_ui_retains_drafts_and_deduplicates_after_process_restart(
                 page.get_by_role("button", name="儲存草稿", exact=True).click()
                 expect(
                     page.get_by_text(
-                        "草稿修改已儲存。請在已儲存草稿按「重新檢查並開始」。",
+                        "草稿修改已儲存。請在已儲存草稿按「檢查並開始」。",
                         exact=True,
                     )
                 ).to_be_visible()

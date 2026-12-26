@@ -1,12 +1,9 @@
-export function projectDashboardVisits(visits, collapsedStates = []) {
-  const drafts = visits.filter((visit) => visit.state === "draft");
-  const reminders = visits.filter((visit) => visit.state !== "draft");
-  const collapsed = new Set(collapsedStates);
-  const visibleReminders = reminders.filter((visit) => !collapsed.has(visit.state));
+// The page's three lists. An ended visit is final, so it is listed apart from
+// those still following a clinic (#252).
+export function projectDashboardVisits(visits) {
   return {
-    drafts,
-    reminders,
-    reminderCount: reminders.length,
-    visibleReminders,
+    drafts: visits.filter((visit) => visit.state === "draft"),
+    running: visits.filter((visit) => visit.state === "active" || visit.state === "stopping"),
+    ended: visits.filter((visit) => visit.state === "ended"),
   };
 }

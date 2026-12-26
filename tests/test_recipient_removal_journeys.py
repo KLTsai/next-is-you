@@ -12,6 +12,7 @@ server. It is not evidence about LINE.
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import date
 
 import pytest
@@ -118,6 +119,33 @@ def test_removing_a_recipient_from_a_visit_takes_the_name_off_the_card(
 
     run_in_browser(journey, steps, screen)
     assert journey.stored_visit(VISIT_ID)["recipients"] == [FIRST]
+
+
+def test_a_stopping_visit_offers_removal_for_every_recipient_but_the_last(
+    screen: dict,
+) -> None:
+    journey = Journey()
+    seed_two_recipients(journey)
+    seed_started_visit(journey)
+    # As a Stop leaves it while a LINE request has no recorded result.
+    journey.database.connection.execute(
+        "UPDATE visits SET state = 'stopping' WHERE id = ?", (VISIT_ID,)
+    )
+
+    def steps(page: Page) -> None:
+        card = visit_card(page)
+        expect(card.locator(".state")).to_have_text("停止中")
+        removes = card.get_by_role("button", name=re.compile("^移除通知對象 "))
+        expect(removes).to_have_count(2)
+        press(
+            page, screen, card.get_by_role("button", name="移除通知對象 Second family")
+        )
+        expect(card.locator(".recipient-summary li span")).to_have_text(
+            ["Selected family"]
+        )
+        expect(removes).to_have_count(0)
+
+    run_in_browser(journey, steps, screen)
 
 
 def test_removing_a_recipient_who_is_already_gone_from_a_visit_is_done(

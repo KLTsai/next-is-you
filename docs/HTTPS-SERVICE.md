@@ -719,7 +719,7 @@ For a local database, replace `--remote --config wrangler.production.jsonc` with
 
 For local foreground sessions Ctrl-C stops only that process; preserve its state
 directory. On the deployed service closing the browser does not stop Cron. UI
-**停止追蹤** closes an active logical reminder only after confirmation; a request
+**停止追蹤** then **確定停止** closes an active logical reminder only after the service confirms it; a request
 already started may settle first. If Stop fails, retry and inspect the saved
 state. It is not a retraction of an accepted LINE notification.
 

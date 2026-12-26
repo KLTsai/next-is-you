@@ -756,8 +756,9 @@ through.
 
 A new send interruption, whatever its cause, sends the captain one LINE alert
 with no patient data; a later cause while it is in force sends nothing. The
-alert is attempted once. An environment that is not live sends it too, and no
-other message.
+alert is attempted once. An environment that is not live sends it too. The only
+other message it sends is the captain's alert for a new reading stop
+([NTUH-READER.md](NTUH-READER.md#reading-stop)).
 `captain_alert_failure` is `null` when there is no interruption, when LINE
 accepted the alert, or when the interruption started before this alert was
 deployed (none was sent for it, and none will be). Otherwise it says why the

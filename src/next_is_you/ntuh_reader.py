@@ -1519,12 +1519,7 @@ class NtuhProgressReader:
         kept = {
             entry_key: entry
             for entry_key, entry in states.items()
-            if entry_key.endswith(f"|{today}")
-            and (
-                "|clinic|" in entry_key
-                or "|blocked|" in entry_key
-                or entry.get("blocked")
-            )
+            if entry_key.endswith(f"|{today}") and "|clinic|" in entry_key
         }
         await self._state.put(STATE_KEY, json.dumps(kept, separators=(",", ":")))
 

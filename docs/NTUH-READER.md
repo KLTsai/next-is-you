@@ -173,7 +173,7 @@ A refused or redirected read stops every read of that hospital in that environme
 
 - A clear refusal (401, 403, 451 or a challenge) holds until the captain clears it. Start answers `hospital_reading_stopped`.
 - A redirect holds until the Taipei day ends, and Start answers `hospital_reading_paused_today`. The record keeps the status and whether the target is on the same host and path, never the target or its link ID. A later clear refusal replaces it.
-- A refusal found by a page-driven step is recorded at that step. One found by the reader Worker's own alarm is recorded at the next recheck call.
+- A refusal found by a page-driven step is recorded at that step. One found by the reader Worker's own alarm is recorded at the next call that reaches that department.
 - The captain gets one LINE message when a hospital's reading stops. `GET /api/organizer/scheduler/status` lists `reading_stops`, with `alert_failure` when the message did not go out.
 - Clearing is captain-only and idempotent. It first drops what the reader Worker stored of the hospital and the last progress reads, so the next read is a fresh one, and a new refusal stops the hospital again. If the reader Worker cannot do that, the stop stays and the endpoint answers `service_unavailable`. Clearing never resumes sending, and resuming sending never clears a stop.
 - A stop is per environment: Staging's does not stop Production (captain, 2026-11-26).

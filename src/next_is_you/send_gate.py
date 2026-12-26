@@ -805,11 +805,24 @@ class SystemSendGate(_DurableObjectBase):
             return False
         async with self._lock:
             paused = self._paused()
-            if not await paused.can_resume_send():
-                return False
-            await self._save_ledger()
-            await self._clear_request_context()
-            return await paused.resume_send(datetime.now(timezone.utc))
+            try:
+                # With nothing to end, the send record must not be trusted again:
+                # an outside change no tick has seen yet would pass unnoticed.
+                if await paused.send_interruption() is None:
+                    return True
+                await self._save_ledger()
+                await self._clear_request_context()
+                await paused.resume_send(datetime.now(timezone.utc))
+                return True
+            except Exception as error:
+                print(
+                    json.dumps(
+                        {"event": "send_resume_failed", "error": type(error).__name__}
+                    )
+                )
+                # A write after the interruption ended can fail too: the answer
+                # says what is true now.
+                return await paused.send_interruption() is None
 
     async def restore_test_state(self) -> bool:
         self._require_test_mode()

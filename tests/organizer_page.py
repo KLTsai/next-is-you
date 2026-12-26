@@ -115,6 +115,7 @@ class FakeBackend:
         self.source_readable = True
         self.stop_settles = True
         self.sending_interrupted = False
+        self.interrupted_at = "2026-09-27T06:03:00+00:00"
         self.captain = False
         self.mode = "deployed"
         self.day_over_before_stop: str | None = None
@@ -162,7 +163,8 @@ class FakeBackend:
                 "paused_services": self._paused_services(),
             }
         if (method, path) == ("POST", "/api/organizer/scheduler/resume"):
-            return 409, {"error": {"code": "send_resume_refused"}}
+            self.sending_interrupted = False
+            return 204, None
         if (method, path) == ("POST", "/api/organizer/visits"):
             visit_id = next_id()
             self._add(visit_id, "draft", **body)
@@ -234,7 +236,7 @@ class FakeBackend:
             return []
         captain_only = {
             "reason_text": "手動暫停了發送。",
-            "started_at": "2026-09-27T06:03:00+00:00",
+            "started_at": self.interrupted_at,
         }
         return [
             {"notice": "send_interrupted", **(captain_only if self.captain else {})}

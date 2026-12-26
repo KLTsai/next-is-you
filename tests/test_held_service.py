@@ -42,7 +42,7 @@ def test_missing_or_invalid_auth_values_fail_closed(name, invalid):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("environment", [None, "production", "unknown"])
-async def test_non_test_environment_cannot_send_or_resume_even_with_test_flag(
+async def test_non_test_environment_cannot_send_even_with_test_flag_and_a_resume(
     environment,
 ):
     database = LocalD1()
@@ -59,7 +59,8 @@ async def test_non_test_environment_cannot_send_or_resume_even_with_test_flag(
     assert tick["held"] is True
     assert "requests_started" not in tick
     await gate.hold_for_reconciliation()
-    assert not await gate.resume_after_reconciliation(True)
+    assert await gate.resume_after_reconciliation(True)
+    await gate.hold_for_reconciliation()
     restarted = SystemSendGate(LocalContext(storage), env)
     restarted_status = await restarted.scheduler_status()
     assert restarted_status.pop("interruption_started_at")

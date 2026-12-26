@@ -75,7 +75,7 @@ async def test_a_second_cause_keeps_the_first_and_goes_to_the_log_only(capsys):
 async def test_resume_ends_the_interruption_and_clears_its_reason_and_start_time():
     paused, _ = service()
     await paused.interrupt_send(SendInterruptionReason.LEDGER_MISMATCH, NOW)
-    assert await paused.resume_send(NOW) is True
+    await paused.resume_send(NOW)
     assert await paused.send_interruption() is None
     assert await paused.may_send() is True
     await paused.interrupt_send(SendInterruptionReason.MANUAL_HOLD, NOW)
@@ -117,28 +117,47 @@ async def test_status_reports_the_reason_start_and_last_tick_and_clears_after_re
 
 
 @pytest.mark.asyncio
-async def test_resume_with_nothing_to_end_is_refused_and_writes_nothing():
+async def test_resume_with_nothing_to_end_succeeds_and_writes_nothing():
     paused, storage = service()
-    assert await paused.resume_send(NOW) is False
+    await paused.resume_send(NOW)
     assert storage.values == {}
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("environment", [None, "production", "staging"])
-async def test_resume_outside_the_local_test_environment_is_refused_and_writes_nothing(
-    environment,
-):
-    env = {"NIY006_LOCAL_TEST_MODE": "1"}
-    if environment:
-        env["NIY_ENVIRONMENT"] = environment
-    paused, storage = service(env=env)
+async def test_resume_ends_the_interruption_on_a_deployed_environment(environment):
+    env = {"NIY_ENVIRONMENT": environment} if environment else {}
+    paused, _ = service(env=env)
     await paused.interrupt_send(SendInterruptionReason.LEDGER_MISMATCH, NOW)
-    before = dict(storage.values)
-    assert await paused.resume_send(NOW) is False
-    assert storage.values == before
-    assert await paused.send_interruption() == SendInterruption(
-        "d1_ledger_mismatch", NOW.isoformat()
-    )
+    await paused.resume_send(NOW)
+    assert await paused.send_interruption() is None
+    # Resuming never makes an environment that is not live able to send.
+    assert await paused.may_send() is False
+
+
+@pytest.mark.asyncio
+async def test_resume_with_nothing_to_end_does_not_trust_an_unseen_outside_change():
+    database = LocalD1()
+    gate = make_gate(database)
+    await seed(gate)
+    database.connection.execute("UPDATE visits SET near_last_current_number = 70")
+
+    assert await gate.resume_after_reconciliation(True) is True
+
+    assert (await tick(gate))["reason"] == "d1_ledger_mismatch"
+
+
+@pytest.mark.asyncio
+async def test_a_resume_that_fails_leaves_the_interruption_in_place():
+    database = LocalD1()
+    gate = make_gate(database)
+    await seed(gate)
+    assert await gate.hold_for_reconciliation()
+
+    database.fail_batches("FROM outbound_events")
+
+    assert await gate.resume_after_reconciliation(True) is False
+    assert (await gate.scheduler_status())["interruption_reason"] == "manual_hold"
 
 
 @pytest.mark.asyncio
@@ -229,7 +248,7 @@ async def test_with_an_interruption_entered_the_tick_sends_nothing_until_it_is_r
     assert (await gate.test_snapshot())["line_requests"] == []
     assert await gate.send_interruption_rpc() != ""
 
-    assert await paused.resume_send(NOW) is True
+    await paused.resume_send(NOW)
     assert await gate.send_interruption_rpc() == ""
     assert (await tick(gate, "2026-09-27T13:01:00Z"))["held"] is False
     assert len((await gate.test_snapshot())["line_requests"]) == 1

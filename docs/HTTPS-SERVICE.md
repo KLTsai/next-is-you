@@ -544,9 +544,9 @@ The separate startup regression rejects synthetic controls even when the test
 flag is mistakenly set with a production environment.
 
 Fixture/mock tests additionally prove missing/invalid settings fail closed,
-allowlist enforcement, production reader unavailability, refusal to resume
-production, and no outbound event creation for an already active restored
-fixture.
+allowlist enforcement, production reader unavailability, refusal to send in
+production even after a resume, and no outbound event creation for an already
+active restored fixture.
 Existing scheduler tests cover retry keys, deduplication, Stop ordering,
 withdrawal, cutoff and recovery reconciliation. This is genuine local integration
 with fixture identity plus fixture/mock evidence. It is not deployed integration,
@@ -655,8 +655,9 @@ LINE Login proves nothing about reminder delivery.
    `captain_unavailable_reason: null`. The console
    snippet is in
    [Stop, failure recovery and rollback](#stop-failure-recovery-and-rollback).
-   No production resume is allowed in this bootstrap, even with
-   `{"reconciled":true}`. Do not call resume as an operational workaround.
+   Do not resume as part of this bootstrap or as an operational workaround:
+   resuming ends the interruption on a deployed environment too (#241), though
+   nothing is sent before the environment is live.
 4. **D1 persistence.** Prove it without synthetic login or consent: create one
    unused owner invitation through the existing API, discard its private URL,
    and record only the row count in private operator evidence. In the signed-in
@@ -786,13 +787,16 @@ status API. While it is active, the organizer visits response lists it in
 **LINE 通知暫停發送**: the header status, and a summary line that opens the
 paused-service panel, also with no running visit. The panel's sending row tells
 every organizer that family members receive nothing for now; the captain also
-sees the reason and start time (in local test mode, the resume button too; #241
-makes it work on deployed environments). Running and draft cards replace their
-state sentence with one about the interruption; a stopping card says what an
-organizer-stopped one says, interrupted or not. The alert link
-(`?panel=paused-service`) opens the panel. All of it disappears after authorized
-resume. If auth is broken, keep the held version deployed and fix only its
-private settings.
+sees the reason and start time, and the resume button. Resuming takes two presses
+(**恢復發送 LINE 通知**, then **確定**) and works on every environment; resuming
+when sending is not interrupted answers success and writes nothing, and a resume
+that fails answers `send_resume_refused` with the interruption left in place.
+Running and draft cards replace their state sentence with one about the
+interruption; a stopping card says what an organizer-stopped one says,
+interrupted or not. The alert link (`?panel=paused-service`) opens the panel.
+All of it disappears after authorized resume, except that the panel the captain
+resumed from says so until it is closed. If auth is broken, keep the held version
+deployed and fix only its private settings.
 
 To take the HTTP service offline, set `workers_dev: false`, keep
 `preview_urls: false`, then deploy the same held code and config after owner

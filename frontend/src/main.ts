@@ -186,8 +186,25 @@ function formatCheckedAt(value: string | null | undefined): string {
 // drafts live on the server and are listed again after the next sign-in.
 function endSessionOnAccessError(error: unknown): boolean {
   if (!endsSession(error)) return false;
+  if (sessionLapsed(error) && pausedPanel.confirming()) {
+    endSessionDuringResume();
+    return true;
+  }
   showLoginScreen(sessionLapsed(error) ? signInNotice() : errorText(error));
   return true;
+}
+
+const RESUME_NOT_SENT = "登入已過期，恢復沒有送出，請重新登入後再按一次。";
+const RESUME_UNANSWERED = "沒有收到回應，發送可能已經恢復。再按一次是安全的。";
+
+// The login screen says the resume was not sent, and signing in again opens the
+// panel: the address asks for it, as the alert link's does (#425).
+function endSessionDuringResume(): void {
+  const address = new URL(window.location.href);
+  address.searchParams.set("panel", "paused-service");
+  window.history.replaceState(null, "", address);
+  panelAsked = true;
+  showLoginScreen(RESUME_NOT_SENT);
 }
 
 // A sign-out that failed with no catalog text: still signed in, so say to try again.
@@ -828,20 +845,32 @@ document.addEventListener("focusout", endComposition);
 
 const pausedPanel = createPausedPanel({
   resume: async () => {
+    const signOutsBefore = signOuts;
     try {
       await resumeSending();
-      return "";
+      // Signed out while it was on its way: the login screen already says so.
+      return signOuts !== signOutsBefore ? { signedOut: true } : { resumed: true };
     } catch (error) {
-      return endSessionOnAccessError(error) ? "" : errorText(error);
+      if (signOuts !== signOutsBefore) return { signedOut: true };
+      const code = error instanceof OrganizerApiError ? error.code : "request_failed";
+      // Refused before anything was done: the page or its sign-in is too old.
+      if (sessionLapsed(error) || code === "page_expired") endSessionDuringResume();
+      else if (!endSessionOnAccessError(error)) {
+        // With no answer of ours, the resume may have gone through.
+        return { failure: code === "request_failed" ? RESUME_UNANSWERED : errorText(error) };
+      }
+      renderDashboard();
+      return { signedOut: true };
     }
   },
   afterResume: () => loadDashboard(),
+  onResumeChange: () => repaintInBackground(),
   formatTime: formatCheckedAt,
   escapeHtml,
 });
 
 function paintPausedPanel(): void {
-  pausedPanel.update({ services: pausedServices, isCaptain, canResume: localTestMode });
+  pausedPanel.update({ services: pausedServices, isCaptain });
 }
 
 // Everything a refresh can change on the page.
@@ -920,7 +949,7 @@ function renderDashboard(preserveCurrentForm = true): void {
     message ? `<p class="message" role="status">${escapeHtml(message)}</p>` : "",
   ].join("");
   app.innerHTML = `<div class="dashboard-top"><h1>叫號追蹤</h1><div class="dashboard-actions"><button class="secondary-button refresh-button" id="refresh" type="button" ${loading ? "disabled" : ""}>重新整理</button><button class="secondary-button sign-out-button" id="sign-out" type="button" ${signingOut ? "disabled" : ""}>${signingOut ? "登出中…" : "登出"}</button></div></div>
-    ${pausedSummaryMarkup(pausedServices)}
+    ${pausedSummaryMarkup(pausedServices, pausedPanel.resuming())}
     ${ownRecordNotice(ownRecordView())}
     ${outcomes ? `<div class="outcomes">${outcomes}</div>` : ""}
     ${refreshWarning ? `<p class="message message-warning" role="status">${escapeHtml(refreshWarning)}</p>` : ""}

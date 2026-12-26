@@ -270,9 +270,24 @@ def test_the_resume_route_answers_service_unavailable_when_the_gate_is_missing()
     )
 
 
-def test_the_resume_route_answers_send_resume_refused_while_the_interruption_stays():
-    # Nothing was interrupted, so the gate has nothing to end and refuses.
+def test_the_resume_route_answers_success_when_sending_is_not_interrupted():
     response = asyncio.run(resume(build(bound=True), json={"reconciled": True}))
+    assert response.status_code == 204
+
+
+def test_the_resume_route_answers_send_resume_refused_while_the_interruption_stays():
+    async def resume_with_an_unreadable_send_record():
+        database = LocalD1()
+        gate = make_gate(database)
+        assert await gate.hold_for_reconciliation()
+        database.fail_batches("FROM outbound_events")
+        app = build(bound=True)
+        app.state.send_gate = gate
+        response = await resume(app, json={"reconciled": True})
+        assert await gate.send_interruption_rpc() != ""
+        return response
+
+    response = asyncio.run(resume_with_an_unreadable_send_record())
     assert (response.status_code, body(response)) == (
         409,
         {"error": {"code": "send_resume_refused"}},

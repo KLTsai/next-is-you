@@ -49,6 +49,7 @@ class LocalD1:
         self.connection.row_factory = sqlite3.Row
         self.connection.execute("PRAGMA foreign_keys = ON")
         self._interleavings: list[tuple[str, Callable[[], Awaitable[None]]]] = []
+        self._failing_batches: list[str] = []
         for migration in MIGRATIONS:
             self.connection.executescript(migration.read_text(encoding="utf-8"))
 
@@ -63,6 +64,11 @@ class LocalD1:
         not fire inside one, as on D1.
         """
         self._interleavings.append((sql_fragment, other_request))
+
+    def fail_batches(self, sql_fragment: str) -> None:
+        """Fail every later `batch` holding a matching statement, as D1 does when
+        it cannot be reached."""
+        self._failing_batches.append(sql_fragment)
 
     @property
     def pending_interleavings(self) -> int:
@@ -80,6 +86,12 @@ class LocalD1:
         return Prepared(self, sql)
 
     async def batch(self, statements: Sequence[Prepared]) -> list[dict[str, Any]]:
+        if any(
+            fragment in item.sql
+            for fragment in self._failing_batches
+            for item in statements
+        ):
+            raise RuntimeError("D1 is unavailable")
         self.connection.execute("BEGIN")
         try:
             results = []

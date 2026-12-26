@@ -1343,12 +1343,14 @@ function bindActions(): void {
   document.querySelector<HTMLAnchorElement>("[data-sign-in-again]")?.addEventListener("click", (event) => {
     if (blockNavigationWithUnsavedChanges()) event.preventDefault();
   });
-  // The visit may be a draft in the collapsed list, so the list opens first.
+  // The visit may be in a collapsed list, so that list opens first.
   document.querySelectorAll<HTMLAnchorElement>("[data-show-visit]").forEach((link) => link.addEventListener("click", (event) => {
     event.preventDefault();
     const id = link.dataset.showVisit;
-    if (visits.some((visit) => visit.id === id && visit.state === "draft")) {
-      draftsCollapsed = false;
+    const state = visits.find((visit) => visit.id === id)?.state;
+    if (state === "draft" || state === "ended") {
+      if (state === "draft") draftsCollapsed = false;
+      else endedCollapsed = false;
       renderDashboard();
     }
     document.getElementById(`visit-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });

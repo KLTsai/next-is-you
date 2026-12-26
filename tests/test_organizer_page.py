@@ -641,6 +641,31 @@ def test_every_card_offers_only_its_own_actions(organizer):
         expect(buttons(visit_id)).to_have_count(0)
 
 
+def test_the_link_to_a_visit_that_has_since_ended_opens_the_ended_list(organizer):
+    if not isinstance(organizer.backend, FakeBackend):
+        pytest.skip("only the fake backend can answer this duplicate refusal")
+    [other, draft] = organizer.open("active", "draft")
+    refusal = {"error": {"code": "duplicate_visit", "visit_id": other}}
+    organizer.page.route(
+        "**/start",
+        lambda route: route.fulfill(
+            status=409, content_type="application/json", body=json.dumps(refusal)
+        ),
+    )
+    organizer.press(organizer.button("展開草稿"))
+    organizer.press(organizer.start_button(draft))
+    link = organizer.card(draft).get_by_role("link", name="前往那一筆叫號追蹤")
+    expect(link).to_be_visible()
+
+    # It ends, and its card moves to a list the organizer then collapses.
+    organizer.backend.end_day_over_now(other)
+    organizer.press(organizer.button("重新整理"))
+    organizer.press(organizer.button("收合已結束"))
+    organizer.press(link)
+
+    expect(organizer.ended_card(other)).to_be_in_viewport()
+
+
 def test_the_deletion_time_is_shown_in_taipei_time(organizer):
     if not isinstance(organizer.backend, FakeBackend):
         pytest.skip("only the fake backend fixes the deletion time")

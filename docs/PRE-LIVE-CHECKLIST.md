@@ -170,7 +170,9 @@ the switch itself and the checks right after it (split from #129, 2026-12-08).
   Steps 3 to 7 run right after the switch (below): while Staging is not live,
   every visit stays a draft, the ledger fingerprint leaves drafts out, and a
   draft cannot be stopped, so a restore changes nothing the gate checks.
-- [ ] Only NTUH Main (`ntuh-main`) is offered.
+- [ ] Only NTUH Main (`ntuh-main`) can be chosen in the picker; 新光 may be listed
+  as a disabled option marked 「尚未支援」, which is not offered (captain,
+  2026-12-25, #526).
 
 ## Right after Staging goes live
 

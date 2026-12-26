@@ -228,8 +228,8 @@ async def test_a_refused_sessions_read_on_the_visit_day_records_a_reading_stop()
 
     roster = await load(harness, "done", day=CAPTURE_DAY)
 
-    # The picker's answer is as before: the live roster, with no offered sessions.
-    assert roster["reason"] != "hospital_reading_stopped"
+    assert roster["reason"] == "hospital_reading_stopped"
+    assert roster["clinics"] == []
     assert "offered_sessions" not in roster
     assert await picker_stop(harness) == "refused"
 

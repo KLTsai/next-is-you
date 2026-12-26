@@ -152,15 +152,13 @@ class ScheduleCheck:
         if result is None:
             return None
         roster, sessions = result.roster, result.sessions
-        # On the visit day the roster is the live light table, so the schedule
-        # page can refuse the sessions alone.
+        # On the visit day the roster is the live light table, so either part
+        # can be refused alone.
         for part in (roster, sessions):
             if isinstance(part, SourceRefused):
                 await self._paused.stop_reading(query.hospital, part, now)
-        if isinstance(roster, SourceRefused):
+        if isinstance(roster, SourceRefused) or isinstance(sessions, SourceRefused):
             return await self._stopped_picker(query.hospital, now)
-        if isinstance(sessions, SourceRefused):
-            sessions = None
         return PickerAnswer(roster, sessions, result.fetched_at)
 
     async def _stopped_picker(self, hospital: str, now: datetime) -> PickerAnswer:

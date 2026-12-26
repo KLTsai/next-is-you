@@ -16,7 +16,7 @@ from httpx import ASGITransport, AsyncClient
 
 from line_http_support import FakeBotInfo, RecordingLineTransport
 from next_is_you.auth import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME, issue_session
-from next_is_you.domain import Redirect, SourceRefused
+from next_is_you.domain import Redirect, RosterQuery, SourceRefused
 from next_is_you.ntuh_reader import (
     STATE_KEY,
     FetchedPage,
@@ -466,7 +466,7 @@ async def test_a_challenge_on_the_selector_page_stops_the_hospital():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("asked_by", ["step", "start"])
+@pytest.mark.parametrize("asked_by", ["step", "start", "picker"])
 async def test_a_refusal_the_readers_alarm_met_is_told_to_the_next_page(asked_by):
     from reader_recheck_support import RecheckHarness
     from stepped_start_support import LISTED
@@ -493,9 +493,13 @@ async def test_a_refusal_the_readers_alarm_met_is_told_to_the_next_page(asked_by
     if asked_by == "step":
         since = harness.clock.now.isoformat()
         await client.advance(HOSPITAL, "OPH", may_read, since, on_refused=record)
-    else:
+    elif asked_by == "start":
         answer = await client.start_clinic(LISTED, harness.clock.now, False)
         told += [answer] if isinstance(answer, SourceRefused) else []
+    else:
+        query = RosterQuery(HOSPITAL, "OPH", LISTED.visit_date)
+        read = await client.picker_read(query, harness.clock.now, None)
+        told += [] if read is None else [read.sessions]
 
     assert told == [REFUSAL]
     assert len(source.requests) == requested

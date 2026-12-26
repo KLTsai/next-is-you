@@ -288,9 +288,11 @@ class ReaderWorkerSchedule:
             stored = await self._picker_answer(query, now, False, None)
         except Exception:
             return answer
-        if stored is None or isinstance(stored.roster, SourceRefused):
-            return answer
-        return stored if stored.roster.available else answer
+        if stored is not None and (
+            isinstance(stored.roster, SourceRefused) or stored.roster.available
+        ):
+            return stored
+        return answer
 
     async def _picker_answer(
         self,
@@ -328,6 +330,8 @@ class ReaderWorkerSchedule:
         if timed_sessions is None:
             return None
         sessions = wire.decode_sessions(timed_sessions[1])
+        if isinstance(sessions, SourceRefused):
+            return wire.PickerRead(sessions, sessions, None)
         try:
             text = await ask(wire.LIST_CLINICS)
             timed_roster = wire.decode_timed(text)

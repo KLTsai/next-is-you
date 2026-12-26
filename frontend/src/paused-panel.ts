@@ -18,7 +18,6 @@ const RESUME_PENDING_SUMMARY = "LINE 通知恢復中…";
 const RESUMED = "已恢復發送 LINE 通知。";
 const RESUMED_HEADING = "LINE 通知";
 const STATE_CHANGED = "這項狀態已改變，請重新確認。";
-// The second press counts only after this, so a double tap cannot resume.
 
 export function sendingInterrupted(services: PausedService[]): boolean {
   return services.some((service) => service.notice === "send_interrupted");

@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import expect
 
+from next_is_you.refusal_catalog import ATTENTION_RULES
 from next_is_you.visit_lifecycle import offered_actions, offers_recipient_removal
 
 from taipei_time import TAIPEI, taipei_day
@@ -107,6 +108,13 @@ def taipei_noon() -> datetime:
     """Noon today in Taipei: far enough from both midnights for a page to jump
     through a test's repaints without leaving the day."""
     return datetime.combine(taipei_day(), time(12), TAIPEI)
+
+
+def confirm_stop(page, stop) -> None:
+    """停止追蹤, then 確定停止, on a page that keeps real time."""
+    stop.click()
+    page.wait_for_timeout(SECOND_PRESS_WAIT_MS)
+    page.get_by_role("button", name="確定停止", exact=True).click()
 
 
 class FakeBackend:
@@ -246,6 +254,15 @@ class FakeBackend:
         return visit | {
             "actions": [str(action) for action in offered_actions(state)],
             "delete_after": "2026-11-28T06:30:00Z" if state == "ended" else None,
+            "attention_reasons": [
+                reason
+                | {
+                    "actions": ["acknowledge"]
+                    if ATTENTION_RULES[reason["code"]].acknowledgeable
+                    else []
+                }
+                for reason in visit.get("attention_reasons", [])
+            ],
             "recipients": [
                 item | {"actions": ["remove"] if removable else []}
                 for item in recipients
@@ -329,6 +346,13 @@ class FakeBackend:
     def start_elsewhere(self, visit_id: str) -> None:
         """The draft is started from somewhere other than this page."""
         self._find(visit_id)["state"] = "active"
+
+    def carry_delivery_reasons(self, visit_id: str) -> None:
+        """The monthly limit and a message that may not have arrived."""
+        self._find(visit_id)["attention_reasons"] = [
+            {"code": "line_monthly_limit", "detail": None},
+            {"code": "line_may_not_have_delivered", "detail": {"recipient": "媽媽"}},
+        ]
 
     def add_day_over_candidate(self) -> str:
         """A running visit the scheduler can end as day-over."""
@@ -876,7 +900,8 @@ class OrganizerPage:
     def stop(self, visit_id: str) -> None:
         """停止追蹤, then 確定停止."""
         self.press(self.stop_button(visit_id))
-        self.page.wait_for_timeout(SECOND_PRESS_WAIT_MS)
+        # The page's clock, which a test may have paused.
+        self.page.clock.run_for(SECOND_PRESS_WAIT_MS)
         self.press(self.confirm_stop_button(visit_id))
 
     def confirm_stop_button(self, visit_id: str):

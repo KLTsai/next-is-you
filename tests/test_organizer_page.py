@@ -615,6 +615,32 @@ def test_ended_visits_sit_in_their_own_section_and_collapse_to_a_count(organizer
     expect(card).to_be_visible()
 
 
+def test_every_card_offers_only_its_own_actions(organizer):
+    if not isinstance(organizer.backend, FakeBackend):
+        pytest.skip("only the fake backend adds every end reason and its reasons")
+    reasons = ["organizer_stopped", "day_over", "number_left_list", "clinic_quiet"]
+    organizer.backend.open(organizer.page)
+    expect(organizer.button("重新整理")).to_be_visible()
+    draft = organizer.backend.add_visit("draft")
+    running = organizer.backend.add_visit("active")
+    ended = [organizer.backend.add_visit("ended", reason) for reason in reasons]
+    organizer.backend.carry_delivery_reasons(ended[0])
+    organizer.press(organizer.button("重新整理"))
+    organizer.press(organizer.button("展開草稿"))
+
+    def buttons(visit_id):
+        return organizer.card(visit_id).get_by_role("button")
+
+    expect(buttons(draft)).to_have_text(["修正草稿", "檢查並開始"])
+    expect(buttons(running)).to_have_text(["停止追蹤"])
+    # An ended card offers 知道了 for reason 13, and says nothing of the limit.
+    expect(buttons(ended[0])).to_have_text(["知道了"])
+    expect(organizer.ended_card(ended[0])).to_contain_text("可能沒有送到")
+    expect(organizer.ended_card(ended[0])).not_to_contain_text("下個月")
+    for visit_id in ended[1:]:
+        expect(buttons(visit_id)).to_have_count(0)
+
+
 def test_the_deletion_time_is_shown_in_taipei_time(organizer):
     if not isinstance(organizer.backend, FakeBackend):
         pytest.skip("only the fake backend fixes the deletion time")

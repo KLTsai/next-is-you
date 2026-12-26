@@ -626,11 +626,13 @@ function clinicName(item: OrganizerVisit): string {
 
 // What was found wrong with a visit, each reason with its next step. A draft
 // shows every reason; a visit past draft shows only the delivery problems, since
-// the others speak of a setup it can no longer correct.
+// the others speak of a setup it can no longer correct. An ended visit keeps only
+// those still waiting for 知道了: there is nothing else left to do about it.
 function attentionNotice(item: OrganizerVisit): string {
   const reasons = (item.attention_reasons ?? []).flatMap(({ code, detail, actions }) => {
     const found = visitErrorMessage(code, detail ?? {});
-    if (!found || (item.state !== "draft" && !REFUSAL_TEXTS[code].delivery)) return [];
+    if (!found || (item.state !== "draft" && !REFUSAL_TEXTS[code].delivery)
+      || (item.state === "ended" && !actions.includes("acknowledge"))) return [];
     const pending = pendingAcknowledgements.has(`${item.id}\u0000${code}`);
     const acknowledge = actions.includes("acknowledge")
       ? `<button class="secondary-button acknowledge-button" type="button" data-acknowledge-visit="${escapeHtml(item.id)}" data-acknowledge-reason="${escapeHtml(code)}" data-acknowledge-detail="${escapeHtml(JSON.stringify(detail))}" ${pending ? "disabled" : ""}>${pending ? "處理中…" : "知道了"}</button>`
@@ -688,7 +690,7 @@ function endedCard(item: OrganizerVisit): string {
       ${patientNumberMarkup(item)}
       <div><dt>通知對象</dt><dd>${recipientsSummaryMarkup(item)}</dd></div>
     </dl>
-    <p class="gate-note">${escapeHtml(formatDeletionTime(item.delete_after))}</p>
+    <p class="deletion-time">${escapeHtml(formatDeletionTime(item.delete_after))}</p>
   </article>`;
 }
 

@@ -98,7 +98,7 @@ Today, pressing Start initiates neither live hospital queue reads nor live LINE 
 
 To stop or hold:
 
-- **Stop a reminder**: in the UI, open the active reminder and press **停止追蹤**, then **確定停止**. A notification already in flight may settle before Stop confirms. See the [stop and recovery notes in the HTTPS service doc](docs/HTTPS-SERVICE.md#stop-failure-recovery-and-rollback).
+- **Stop a visit**: in the UI, open the running visit and press **停止追蹤**, then **確定停止**. A notification already in flight may settle before Stop confirms. See the [stop and recovery notes in the HTTPS service doc](docs/HTTPS-SERVICE.md#stop-failure-recovery-and-rollback).
 - **Hold the whole service** (when the system is misbehaving): the captain, signed in, sets a send interruption through the authorized status API. The exact console snippet lives in the [HTTPS service stop and recovery section](docs/HTTPS-SERVICE.md#stop-failure-recovery-and-rollback). A send interruption survives Worker restarts and must be set before any restore or code rollback.
 - **Rollback the deployment**: the captain runs **Promote** with an earlier version number, as described in the [rollback section of the CI/CD guide](docs/CI-CD.md#rollback). Rollback restores code only. If Promote itself is unusable, fall back to the native Wrangler procedure in the [stop, failure recovery and rollback section](docs/HTTPS-SERVICE.md#stop-failure-recovery-and-rollback). Either way, only roll back to a version compatible with the current schema and preserved SQLite class; rollback never reverses a D1 migration, and this README deliberately does not restate the exact commands.
 

@@ -101,6 +101,7 @@ h3 { margin-bottom: 0; font-size: 1.05rem; }
 .primary-button:disabled { color: #76847c; background: #e7ece8; cursor: not-allowed; }
 .secondary-button { border: 1px solid #bfd1c5; color: var(--green-dark); background: white; }
 .gate-note { margin: 14px 0 0; color: #6a786f; font-size: .84rem; line-height: 1.55; }
+.deletion-time { margin: 14px 0 0; color: #6a786f; font-size: .84rem; line-height: 1.55; }
 #visit-form > .gate-note { margin: 0 0 22px; }
 .visits { display: grid; gap: 15px; }
 .section-heading { padding: 0 3px; }

@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 from playwright.sync_api import expect, sync_playwright
 
 from screens import PHONE
+from organizer_page import confirm_stop
 from taipei_time import taipei_day
 from rehearsal_support import rehearsal
 
@@ -48,7 +49,7 @@ def test_rehearsal_empty_dashboard_keeps_the_running_section_visible(tmp_path, s
             with rehearsal(tmp_path) as origin:
                 page.goto(origin)
                 page.get_by_role("button", name="本機合成測試登入").click()
-                running_section = page.get_by_role("region", name="叫號追蹤清單")
+                running_section = page.get_by_role("region", name="進行中 0")
                 expect(running_section).to_be_visible()
                 expect(running_section).to_contain_text("目前沒有進行中的叫號追蹤")
         finally:
@@ -118,8 +119,8 @@ def test_rehearsal_started_reminder_keeps_its_last_recipient(tmp_path, screen):
                     '[data-remove-visit="rehearsal-remove-recipient"]'
                     '[data-remove-recipient="rehearsal-removable-recipient"]'
                 )
-                expect(remove).to_be_visible()
-                expect(remove).to_be_disabled()
+                # The sole recipient of a running visit is offered no 移除.
+                expect(remove).to_have_count(0)
                 expect(card).to_contain_text("至少保留一位通知對象")
                 visits = page.evaluate(
                     "async () => (await fetch('/api/organizer/visits')).json()"
@@ -200,7 +201,9 @@ def test_rehearsal_stop_shows_stopping_while_fake_line_request_is_in_flight(
                     card = page.locator(
                         '[aria-labelledby="visit-rehearsal-stop-in-flight"]'
                     )
-                    card.locator('[data-stop="rehearsal-stop-in-flight"]').click()
+                    confirm_stop(
+                        page, card.locator('[data-stop="rehearsal-stop-in-flight"]')
+                    )
                     expect(card.locator(".state")).to_have_text("停止中")
                     expect(card).to_contain_text("停止請求處理中")
                     expect(
@@ -225,7 +228,7 @@ def test_rehearsal_stop_shows_stopping_while_fake_line_request_is_in_flight(
                     page.evaluate("async () => (await window.scheduledRequest).status")
                     == 200
                 )
-                expect(card.locator(".state")).to_have_text("已停止")
+                expect(card.locator(".state")).to_have_count(0)
                 visits = page.evaluate(
                     "async () => (await fetch('/api/organizer/visits')).json()"
                 )["visits"]
@@ -304,7 +307,7 @@ def test_rehearsal_expired_reminder_offers_no_correction(
                 card = page.locator(
                     '[aria-labelledby="visit-rehearsal-expired-restart"]'
                 )
-                expect(card.locator(".state")).to_have_text("已結束", timeout=15000)
+                expect(card.locator(".state")).to_have_count(0, timeout=15000)
                 expect(card).to_contain_text("看診日期已過")
                 expect(card).to_contain_text("看診號碼")
                 expect(card).to_contain_text("85")
@@ -358,10 +361,12 @@ def test_rehearsal_ui_retains_drafts_and_deduplicates_after_process_restart(
                 page.goto(origin)
                 page.get_by_role("button", name="本機合成測試登入").click()
                 expect(page.locator("#visit-form")).to_be_visible()
-                page.locator('[data-stop="rehearsal-setup"]').click()
+                confirm_stop(page, page.locator('[data-stop="rehearsal-setup"]'))
                 expect(
-                    page.locator('[aria-labelledby="visit-rehearsal-setup"] .state')
-                ).to_have_text("已停止", timeout=15000)
+                    page.locator(
+                        '#ended-visits-list [aria-labelledby="visit-rehearsal-setup"]'
+                    )
+                ).to_be_visible(timeout=15000)
                 page.locator("input[name=date]").fill(day)
                 page.locator("select[name=clinic_code]").wait_for()
                 page.locator("input[name=patient_number]").fill("85")
@@ -469,11 +474,9 @@ def test_rehearsal_ui_retains_drafts_and_deduplicates_after_process_restart(
                 for _ in range(2):
                     assert page.request.post(origin + "/__niy006_test/alarm").ok
                 assert control(page, origin, "snapshot") == first
-                page.locator(f'[data-stop="{visit_id}"]').click()
+                confirm_stop(page, page.locator(f'[data-stop="{visit_id}"]'))
                 stopped_card = page.locator(f'[aria-labelledby="visit-{visit_id}"]')
-                expect(stopped_card.locator(".state")).to_have_text(
-                    "已停止", timeout=15000
-                )
+                expect(stopped_card.locator(".state")).to_have_count(0, timeout=15000)
                 expect(stopped_card).to_contain_text("看診號碼")
                 expect(stopped_card).to_contain_text("86")
                 assert page.request.post(origin + "/__niy006_test/alarm").ok
@@ -530,12 +533,14 @@ def test_rehearsal_promotes_started_drafts_to_running_reminders_and_stops_them(
                 )
                 page.goto(origin)
                 page.get_by_role("button", name="本機合成測試登入").click()
-                page.locator('[data-stop="rehearsal-transition-setup"]').click()
+                confirm_stop(
+                    page, page.locator('[data-stop="rehearsal-transition-setup"]')
+                )
                 expect(
                     page.locator(
-                        '[aria-labelledby="visit-rehearsal-transition-setup"] .state'
+                        '#ended-visits-list [aria-labelledby="visit-rehearsal-transition-setup"]'
                     )
-                ).to_have_text("已停止", timeout=15000)
+                ).to_be_visible(timeout=15000)
                 page.locator("input[name=date]").fill(day)
                 page.locator("select[name=clinic_code]").wait_for()
                 page.locator("input[name=patient_number]").fill("88")
@@ -581,9 +586,9 @@ def test_rehearsal_promotes_started_drafts_to_running_reminders_and_stops_them(
                 assert started["state"] == "active"
                 assert started["patient_number"] == 88
 
-                active_card.locator(f'[data-stop="{draft_id}"]').click()
+                confirm_stop(page, active_card.locator(f'[data-stop="{draft_id}"]'))
                 stopped = page.locator(f'[aria-labelledby="visit-{draft_id}"]')
-                expect(stopped.locator(".state")).to_have_text("已停止", timeout=15000)
+                expect(stopped.locator(".state")).to_have_count(0, timeout=15000)
                 expect(stopped.locator("[data-correct]")).to_have_count(0)
                 visits = page.evaluate(
                     "async () => (await fetch('/api/organizer/visits')).json()"
@@ -637,12 +642,14 @@ def test_rehearsal_failed_start_explains_reason_on_the_draft_card_and_aligns_fie
                 page.goto(origin)
                 page.get_by_role("button", name="本機合成測試登入").click()
                 expect(page.locator("#visit-form")).to_be_visible()
-                page.locator('[data-stop="rehearsal-failure-setup"]').click()
+                confirm_stop(
+                    page, page.locator('[data-stop="rehearsal-failure-setup"]')
+                )
                 expect(
                     page.locator(
-                        '[aria-labelledby="visit-rehearsal-failure-setup"] .state'
+                        '#ended-visits-list [aria-labelledby="visit-rehearsal-failure-setup"]'
                     )
-                ).to_have_text("已停止", timeout=15000)
+                ).to_be_visible(timeout=15000)
 
                 # Department and date share the first cascading row on a wide screen
                 # and stack on a phone; either way they stay aligned.

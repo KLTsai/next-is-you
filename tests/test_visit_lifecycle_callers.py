@@ -142,7 +142,7 @@ async def test_removing_a_recipient_at_the_organizer_path_takes_them_off_the_vis
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("state", visit_lifecycle.STATES)
+@pytest.mark.parametrize("state", visit_lifecycle.OPEN_STATES)
 async def test_removing_a_recipient_twice_answers_done_both_times(state: str) -> None:
     database, gate, repository = await visit_in(state)
     http, headers = await organizer(database, gate)
@@ -168,7 +168,7 @@ async def test_removing_someone_who_was_never_on_the_visit_answers_done() -> Non
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("state", visit_lifecycle.STATES)
+@pytest.mark.parametrize("state", visit_lifecycle.OPEN_STATES)
 async def test_removing_the_last_recipient_answers_visit_action_not_allowed(
     state: str,
 ) -> None:
@@ -480,3 +480,20 @@ async def test_every_day_over_call_site_ends_through_the_end_step(site: str) -> 
         "2026-09-29T15:59:00Z",
     )
     await assert_send_record_is_saved(database, storage, gate, AFTER_CUTOFF)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("end_reason", ["organizer_stopped", "day_over"])
+async def test_removing_a_recipient_from_an_ended_visit_is_refused_with_no_write(
+    end_reason: str,
+) -> None:
+    database, gate, repository = await visit_in("ended", end_reason=end_reason)
+    http, headers = await organizer(database, gate)
+    before = list(database.connection.iterdump())
+
+    answer = await http.delete(REMOVAL, headers=headers)
+
+    assert answer.status_code == 409
+    assert answer.json() == {"error": {"code": "visit_action_not_allowed"}}
+    assert await repository.selected_recipient_ids("v1") == {"r1", "r2"}
+    assert list(database.connection.iterdump()) == before

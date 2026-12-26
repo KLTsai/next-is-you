@@ -9,7 +9,8 @@ from next_is_you.attention_reasons import AttentionReason
 from next_is_you.hospital_registry import picker_clinic_name
 from next_is_you.attention_reason_writes import ORGANIZER_ROLE
 from next_is_you.progress_links import progress_link
-from next_is_you.refusal_catalog import LINE_MAY_NOT_HAVE_DELIVERED
+from next_is_you.refusal_catalog import ATTENTION_RULES, LINE_MAY_NOT_HAVE_DELIVERED
+from next_is_you.visit_lifecycle import offered_actions, offers_recipient_removal
 
 
 def organizer_visit_view(
@@ -42,6 +43,8 @@ def organizer_visit_view(
                 "state": state,
                 "version": int(row["version"]),
                 "end_reason": row["end_reason"],
+                "delete_after": row["delete_after"],
+                "actions": offered_actions(state),
                 "observation": {
                     "highest_called": row["near_last_current_number"],
                     "checked_at": row["latest_observed_at"],
@@ -72,6 +75,9 @@ def organizer_visit_view(
                 }
             )
     for visit_id, item in grouped.items():
+        removable = offers_recipient_removal(item["state"], len(item["recipients"]))
+        for recipient in item["recipients"]:
+            recipient["actions"] = ["remove"] if removable else []
         item["attention_reasons"] = _shown_reasons(
             item["recipients"], attention.get(visit_id, ())
         )
@@ -100,7 +106,9 @@ def _shown_reasons(
             if not told:
                 continue
             detail = {"recipient": "、".join(told)}
-        shown.append({"code": reason.code, "detail": detail})
+        rule = ATTENTION_RULES[reason.code]
+        actions = ["acknowledge"] if rule.acknowledgeable else []
+        shown.append({"code": reason.code, "detail": detail, "actions": actions})
     return shown
 
 

@@ -181,7 +181,7 @@ export const REFUSAL_TEXTS = Object.freeze({
     action: "retry_later",
   },
   schedule_read_unfinished: {
-    text: "門診表還沒讀完，請再按一次重新檢查並開始。",
+    text: "門診表還沒讀完，請再按一次檢查並開始。",
     action: "retry_later",
   },
   visit_date_out_of_schedule_window: { text: unpublishedDayText, action: "wait_for_schedule" },
@@ -216,7 +216,6 @@ export const REFUSAL_TEXTS = Object.freeze({
     action: "acknowledge",
     nextStep: "請直接向對方確認，再按「知道了」。",
     delivery: true,
-    acknowledge: true,
   },
   clinic_not_scheduled: {
     text: "院方門診表上，這天沒有這位醫師的此診",

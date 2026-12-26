@@ -337,7 +337,7 @@ def test_only_a_draft_can_be_corrected(state: str) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize("state", visit_lifecycle.OPEN_STATES)
 async def test_a_recipient_can_be_removed_while_another_remains(state: str) -> None:
     _, repository = await visit_in(state, recipient_ids=("r1", "r2"))
 

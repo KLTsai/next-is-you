@@ -270,8 +270,9 @@ async def a_visit_with_both_reasons() -> tuple[LocalD1, SystemSendGate]:
 NAMED = {
     "code": MAY_NOT_HAVE_ARRIVED,
     "detail": {"recipient": "Synthetic recipient"},
+    "actions": ["acknowledge"],
 }
-LIMIT = {"code": MONTHLY_LIMIT, "detail": None}
+LIMIT = {"code": MONTHLY_LIMIT, "detail": None, "actions": []}
 
 
 @pytest.mark.asyncio

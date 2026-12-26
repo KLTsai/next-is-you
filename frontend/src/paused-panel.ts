@@ -6,6 +6,7 @@
 
 import type { PausedService } from "./organizer-api.js";
 import { NOTICE_TEXTS } from "./refusal-texts.js";
+import { createTwoPress } from "./two-press.js";
 
 const HEADING = "暫停中的服務";
 const NOTHING_PAUSED = "目前沒有暫停中的服務";
@@ -17,8 +18,6 @@ const RESUME_PENDING_SUMMARY = "LINE 通知恢復中…";
 const RESUMED = "已恢復發送 LINE 通知。";
 const RESUMED_HEADING = "LINE 通知";
 const STATE_CHANGED = "這項狀態已改變，請重新確認。";
-// The second press counts only after this, so a double tap cannot resume.
-const SECOND_PRESS_AFTER_MS = 600;
 
 export function sendingInterrupted(services: PausedService[]): boolean {
   return services.some((service) => service.notice === "send_interrupted");
@@ -72,7 +71,7 @@ export function createPausedPanel({ resume, afterResume, onResumeChange, formatT
   // The sending row the captain pressed on: its interruption's row while the
   // resume is pending, and how a later interruption is told apart from it.
   let pressed: PausedService | undefined;
-  let pressedAt = 0;
+  const twoPress = createTwoPress();
   let failure = "";
   let changed = false;
   const dialog = document.createElement("dialog");
@@ -101,7 +100,7 @@ export function createPausedPanel({ resume, afterResume, onResumeChange, formatT
   body.addEventListener("click", (event) => {
     const button = (event.target as HTMLElement).closest("button");
     if (button?.id === "paused-resume") askToConfirm();
-    else if (performance.now() - pressedAt < SECOND_PRESS_AFTER_MS) return;
+    else if (twoPress.tooSoon()) return;
     else if (button?.id === "paused-confirm") void pressConfirm();
     else if (button?.id === "paused-cancel") {
       step = "idle";
@@ -173,7 +172,7 @@ export function createPausedPanel({ resume, afterResume, onResumeChange, formatT
     if (step !== "idle") return;
     step = "confirm";
     pressed = sendingService();
-    pressedAt = performance.now();
+    twoPress.arm();
     failure = "";
     changed = false;
     paint();

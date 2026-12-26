@@ -120,7 +120,7 @@ def test_an_unreadable_clinic_list_saves_a_draft_with_its_clinic_to_be_chosen(
         page.get_by_role("button", name="展開草稿").click()
         card = page.locator("article", has_text=failed_day)
         expect(card.get_by_role("heading")).to_contain_text("待選門診")
-        card.get_by_role("button", name="重新檢查並開始").click()
+        card.get_by_role("button", name="檢查並開始").click()
         expect(card.get_by_role("alert")).to_have_text(
             "還沒選擇門診，所以沒有開始追蹤。請按「修正草稿」選擇醫師。"
         )
@@ -134,7 +134,7 @@ def test_an_unreadable_clinic_list_saves_a_draft_with_its_clinic_to_be_chosen(
         )
         page.get_by_role("button", name="儲存草稿").click()
         expect(card.get_by_role("heading")).to_contain_text(listed.clinic_code)
-        card.get_by_role("button", name="重新檢查並開始").click()
+        card.get_by_role("button", name="檢查並開始").click()
         expect(card.locator(".state")).to_contain_text("追蹤中")
 
     run_in_browser(journey, steps, screen)

@@ -120,13 +120,13 @@ def test_an_open_page_with_a_stuck_stopping_visit_makes_at_most_1500_requests_in
 def test_pressing_stop_starts_the_waits_again_at_2_seconds(organizer):
     first, second = open_page(organizer, "active", "active")
     organizer.backend.hold_stop()
-    organizer.press(organizer.stop_button(first))
+    organizer.stop(first)
     expect(organizer.state(first)).to_have_text("停止中")
     organizer.page.wait_for_timeout(200)
     for wait in (2, 4, 8):
         expect_next_poll_after(organizer, wait * 1000)
     # The next wait would be 16 seconds. Stopping the other visit starts over.
-    organizer.press(organizer.stop_button(second))
+    organizer.stop(second)
     expect(organizer.state(second)).to_have_text("停止中")
     organizer.page.wait_for_timeout(200)
     expect_next_poll_after(organizer, 2000)
@@ -177,7 +177,7 @@ def test_a_hidden_page_sends_nothing_and_polls_at_once_when_shown_again(organize
     organizer.backend.visits[0]["state"] = "ended"
     organizer.backend.visits[0]["end_reason"] = "organizer_stopped"
     hide_the_page(organizer, False)
-    expect(organizer.state(visit)).to_have_text("已停止")
+    organizer.expect_ended(visit)
     assert polls(organizer) >= 1
     assert organizer.sent[before:] == [("GET", "/api/organizer/visits")]
 
@@ -196,7 +196,7 @@ def test_a_failed_poll_shows_the_notice_the_waits_go_on_and_the_next_success_cle
     organizer.backend.visits[0]["end_reason"] = "organizer_stopped"
     expect_next_poll_after(organizer, 8000)
     organizer.expect_status_gone(OUT_OF_DATE_TEXT)
-    expect(organizer.state(visit)).to_have_text("已停止")
+    organizer.expect_ended(visit)
     # Nothing is stopping any more: the page goes quiet.
     before = len(organizer.sent)
     jump(organizer, 10 * 60_000)
@@ -246,7 +246,7 @@ def test_shown_again_while_typing_chinese_keeps_the_text_and_the_caret(organizer
         """() => document.querySelector("#member-label").dispatchEvent(new Event("compositionend", { bubbles: true }))"""
     )
     jump(organizer, 1)
-    expect(organizer.state(visit)).to_have_text("已停止")
+    organizer.expect_ended(visit)
     expect(label).to_have_value("媽媽")
     expect(label).to_be_focused()
     assert label.evaluate("field => field.selectionStart") == 1

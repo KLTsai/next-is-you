@@ -157,7 +157,7 @@ def test_a_running_visit_returned_to_draft_is_corrected_and_started_again(
     def steps(page: Page) -> None:
         card = page.locator(f'article[aria-labelledby="visit-{DRAFT_ID}"]')
         reasons = card.get_by_role("group", name="需要處理")
-        start = card.get_by_role("button", name="重新檢查並開始")
+        start = card.get_by_role("button", name="檢查並開始")
         stop = card.get_by_role("button", name="停止追蹤")
         page.get_by_role("button", name="展開草稿").click()
         start.click()

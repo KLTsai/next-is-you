@@ -124,7 +124,7 @@ def test_an_out_of_date_draft_shows_why_and_is_not_overwritten(
             page.get_by_role("button", name="展開草稿").click()
             expect(card).to_be_visible()
             recheck_finds_it_cancelled()
-            name = "重新檢查並開始" if action == "start" else "修正草稿"
+            name = "檢查並開始" if action == "start" else "修正草稿"
             card.get_by_role("button", name=name).click()
         alert = page.get_by_role("alert").filter(has_text=OUT_OF_DATE)
         expect(alert).to_be_visible()

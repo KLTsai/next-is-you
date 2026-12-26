@@ -25,6 +25,23 @@ export function endReasonText(visit) {
   return visit?.state === "ended" ? endReasonSentence(visit.end_reason) : null;
 }
 
+// When an ended visit is deleted, in Taipei time: 「11/28 14:30 清除」.
+export function formatDeletionTime(deleteAfter) {
+  const at = new Date(deleteAfter ?? "");
+  if (Number.isNaN(at.getTime())) return "";
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("zh-TW", {
+    timeZone: "Asia/Taipei",
+    calendar: "gregory",
+    numberingSystem: "latn",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(at).map((part) => [part.type, part.value]));
+  return `${parts.month}/${parts.day} ${parts.hour}:${parts.minute} 清除`;
+}
+
 export function formatVisitState(state) {
   return STATE_LABELS[state] ?? "狀態未知";
 }
@@ -41,13 +58,12 @@ export function formatSourceRead(status, reason) {
 }
 
 export function visitStatusKey(visit) {
-  if (visit?.state === "draft" && visit.source_read?.status !== "usable") return "source-unavailable";
-  if (visit?.state === "ended") return "terminal";
-  return visit?.state ?? "terminal";
+  if (visit.state === "draft" && visit.source_read?.status !== "usable") return "source-unavailable";
+  return visit.state;
 }
 
 export function canRequestStart(visit) {
-  if (!visit || visit.state !== "draft") return false;
+  if (!visit?.actions?.includes("start")) return false;
   if (!Array.isArray(visit.recipients) || visit.recipients.length === 0) return false;
   if (!visit.hospital || !visit.date || !visit.department_code || !visit.session) return false;
   // A null clinic is one to be chosen (#150): Start is offered and answers why not.

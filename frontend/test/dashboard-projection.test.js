@@ -17,13 +17,10 @@ const visits = states.map((state, index) => ({
   recipients: [],
 }));
 
-test("reminder list count includes retained states, excludes drafts, and stays total when states collapse", () => {
-  const expanded = projectDashboardVisits(visits);
-  const collapsed = projectDashboardVisits(visits, ["active", "stopping", "ended"]);
+test("running and ended visits are listed apart, drafts in neither", () => {
+  const { drafts, running, ended } = projectDashboardVisits(visits);
 
-  assert.equal(expanded.drafts.length, 1);
-  assert.equal(expanded.reminderCount, 3);
-  assert.deepEqual(expanded.reminders.map(({ state }) => state), ["active", "stopping", "ended"]);
-  assert.equal(collapsed.visibleReminders.length, 0);
-  assert.equal(collapsed.reminderCount, 3);
+  assert.deepEqual(drafts.map(({ state }) => state), ["draft"]);
+  assert.deepEqual(running.map(({ state }) => state), ["active", "stopping"]);
+  assert.deepEqual(ended.map(({ state }) => state), ["ended"]);
 });

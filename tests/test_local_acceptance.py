@@ -12,6 +12,7 @@ from playwright.sync_api import expect, sync_playwright
 import uvicorn
 
 from local_d1 import LocalD1, LocalStore
+from organizer_page import confirm_stop
 from local_worker import loopback_listener
 from next_is_you.auth import CSRF_COOKIE_NAME
 from next_is_you.identity import IdentityRepository
@@ -396,7 +397,7 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
                 page.get_by_role("button", name="清除未儲存草稿").click()
                 assert page.locator('input[name="patient_number"]').input_value() == ""
 
-                first_draft.get_by_role("button", name="重新檢查並開始").click()
+                first_draft.get_by_role("button", name="檢查並開始").click()
                 page.get_by_text(
                     "目前沒有可用的可信院方觀察，維持草稿。"
                 ).first.wait_for()
@@ -450,7 +451,7 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
                 )
                 page.get_by_role("button", name="儲存草稿").click()
                 page.get_by_text(
-                    "草稿修改已儲存。請在已儲存草稿按「重新檢查並開始」。", exact=True
+                    "草稿修改已儲存。請在已儲存草稿按「檢查並開始」。", exact=True
                 ).wait_for()
                 # The saved message renders before the list reload completes, so
                 # wait for the card to reflect the new session rather than asserting
@@ -471,7 +472,7 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
                     data=CHECKED_IN_OBSERVATION,
                 )
                 assert configured.status == 200
-                first_draft.get_by_role("button", name="重新檢查並開始").click()
+                first_draft.get_by_role("button", name="檢查並開始").click()
                 page.get_by_text("追蹤中", exact=True).wait_for()
                 assert (
                     page.locator("#saved-drafts-list article.visit-card").count() == 1
@@ -577,13 +578,13 @@ def test_local_browser_acceptance_journey(screen: dict) -> None:
 
                 stop_route = "**/api/organizer/visits/*/stop"
                 page.route(stop_route, lambda route: route.abort())
-                first_visit.get_by_role("button", name="停止追蹤").click()
+                confirm_stop(page, first_visit.get_by_role("button", name="停止追蹤"))
                 page.get_by_text("連線失敗，請確認服務後重試。", exact=True).wait_for()
                 assert first_visit.locator(".state").inner_text() == "追蹤中"
                 assert first_visit.get_by_role("button", name="停止追蹤").is_visible()
                 page.unroute(stop_route)
 
-                first_visit.get_by_role("button", name="停止追蹤").click()
+                confirm_stop(page, first_visit.get_by_role("button", name="停止追蹤"))
                 first_visit.locator(".inline-state").filter(
                     has_text="已停止"
                 ).wait_for()

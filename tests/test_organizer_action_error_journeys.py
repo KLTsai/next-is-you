@@ -15,6 +15,7 @@ from playwright.sync_api import Page, expect
 
 from browser_journey_support import Journey, run_in_browser
 from local_acceptance_support import NOW
+from organizer_page import confirm_stop
 from next_is_you.persistence import VisitRepository
 
 pytestmark = pytest.mark.usefixtures("built_ui")
@@ -67,7 +68,7 @@ def test_a_stop_on_a_visit_whose_state_changed_reads_the_state_changed_text(
             and not response.ok
         )
         with page.expect_response(refused) as sent:
-            stop.tap() if screen.get("has_touch") else stop.click()
+            confirm_stop(page, stop)
         assert sent.value.status == 409
         assert sent.value.json() == {"error": {"code": "visit_action_not_allowed"}}
         expect(page.get_by_text(VISIT_ACTION_NOT_ALLOWED)).to_be_visible()

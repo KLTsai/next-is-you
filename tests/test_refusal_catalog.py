@@ -23,7 +23,6 @@ from attention_reason_cases import ATTENTION_REASON_CASES, DELIVERY_REASON_CODES
 from next_is_you.recipient_lifecycle import OwnRecordProblem
 from next_is_you.refusal_catalog import (
     ATTENTION_REASONS,
-    ATTENTION_RULES,
     ReasonClass,
     reasons_of,
     CONFIRMED_MISMATCHES,
@@ -122,14 +121,14 @@ def test_every_confirmed_mismatch_is_an_attention_reason():
     assert CONFIRMED_MISMATCHES <= ATTENTION_REASONS
 
 
-def test_the_page_knows_which_reasons_are_delivery_problems_and_acknowledgeable():
+def test_the_page_knows_which_reasons_are_delivery_problems():
     node = shutil.which("node")
     assert node, "node is required to read the frontend text map"
     script = (
         "import { REFUSAL_TEXTS } from './frontend/src/refusal-texts.js';"
         "const marked = (key) => Object.keys(REFUSAL_TEXTS)"
         ".filter((code) => REFUSAL_TEXTS[code][key]);"
-        "console.log(JSON.stringify([marked('delivery'), marked('acknowledge')]));"
+        "console.log(JSON.stringify(marked('delivery')));"
     )
     result = subprocess.run(
         [node, "--input-type=module", "-e", script],
@@ -138,12 +137,10 @@ def test_the_page_knows_which_reasons_are_delivery_problems_and_acknowledgeable(
         text=True,
         check=True,
     )
-    delivery, acknowledge = map(set, json.loads(result.stdout))
 
-    assert delivery == set(reasons_of(ReasonClass.DELIVERY_PROBLEM))
-    assert acknowledge == {
-        code for code, rule in ATTENTION_RULES.items() if rule.acknowledgeable
-    }
+    assert set(json.loads(result.stdout)) == set(
+        reasons_of(ReasonClass.DELIVERY_PROBLEM)
+    )
 
 
 def test_catalog_has_no_overlap_between_refusals_and_attention_reasons():

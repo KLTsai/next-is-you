@@ -67,6 +67,9 @@ export interface Recipient {
   // The recipient record of a signed-in organizer (#257). It has no name; the
   // entry is found by this role, so a family member called 設定者 is never it.
   is_organizer?: boolean;
+  // What a visit's card offers for them, decided by the backend (#252). The
+  // recipient list has none.
+  actions?: "remove"[];
 }
 
 export type OwnRecordProblem = "check_failed" | "not_friend" | "never_verified" | "withdrawn";
@@ -78,6 +81,8 @@ export interface AttentionReason {
   code: string;
   // What the reason's text names, for a reason whose text names anything.
   detail: { room?: string; session?: string; recipient?: string } | null;
+  // What the organizer can do about it, as the backend says.
+  actions: "acknowledge"[];
 }
 
 export interface OrganizerVisit {
@@ -94,6 +99,10 @@ export interface OrganizerVisit {
   state: VisitState;
   // Moves when the draft changes, so an action on an older one is refused.
   version: number;
+  // When an ended visit will be deleted; null before it ends.
+  delete_after: string | null;
+  // What the card offers, decided by the backend (#252).
+  actions: ("edit" | "start" | "stop")[];
   end_reason?: EndReason | null;
   patient_number?: number;
   observation: { highest_called: number | null; checked_at: string | null };

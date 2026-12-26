@@ -805,7 +805,10 @@ def create_app(
         stored = (await repository.attention_reasons()).get(visit_id, ())
         shown = await _current_reasons(repository, visit_id)
         seen = {"code": code, "detail": body["detail"]} if "detail" in body else None
-        if seen is None or seen in shown:
+        # The page sends back what it showed, not the actions that came with it.
+        if seen is None or seen in [
+            {"code": item["code"], "detail": item["detail"]} for item in shown
+        ]:
             for reason in stored:
                 if reason.code == code:
                     await repository.acknowledge_attention_reason(visit_id, reason)

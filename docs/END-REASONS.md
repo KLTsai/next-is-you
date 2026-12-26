@@ -24,8 +24,8 @@ The sentences on screen come from `END_REASON_TEXTS` in
 [`frontend/src/refusal-texts.js`](../frontend/src/refusal-texts.js), and the
 codes with a sentence from `EndReason` in
 [`src/next_is_you/refusal_catalog.py`](../src/next_is_you/refusal_catalog.py).
-The card's badge reads 已停止 for `organizer_stopped` and 已結束 for every other
-reason. That is on-screen text; the state is `ended` either way.
+An ended visit is listed in the page's 已結束 section, with its sentence and the
+time it will be deleted. Its card has no state badge.
 
 A draft never ends. It has no end reason, and is deleted 48 hours after 23:59
 Taipei time on its date.

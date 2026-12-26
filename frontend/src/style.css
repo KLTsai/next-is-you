@@ -101,10 +101,11 @@ h3 { margin-bottom: 0; font-size: 1.05rem; }
 .primary-button:disabled { color: #76847c; background: #e7ece8; cursor: not-allowed; }
 .secondary-button { border: 1px solid #bfd1c5; color: var(--green-dark); background: white; }
 .gate-note { margin: 14px 0 0; color: #6a786f; font-size: .84rem; line-height: 1.55; }
+.deletion-time { margin: 14px 0 0; color: #6a786f; font-size: .84rem; line-height: 1.55; }
 #visit-form > .gate-note { margin: 0 0 22px; }
 .visits { display: grid; gap: 15px; }
 .section-heading { padding: 0 3px; }
-.saved-drafts .section-heading { min-height: 48px; }
+.saved-drafts .section-heading, .ended-visits .section-heading { min-height: 48px; }
 .draft-count { display: inline-grid; min-width: 1.65em; height: 1.65em; place-items: center; margin-left: 4px; border-radius: 999px; color: #52675c; background: #edf2ee; font-size: .68em; vertical-align: .12em; }
 .drafts-toggle { flex: 0 0 auto; min-height: 44px; }
 .draft-list { display: grid; gap: 15px; }
@@ -118,7 +119,6 @@ h3 { margin-bottom: 0; font-size: 1.05rem; }
 .state-draft { color: #72551d; background: #fff1cf; }
 .state-active { color: #205c43; background: #e0f2e6; }
 .state-stopping { color: #7b4e16; background: #fff0dc; }
-.state-terminal { color: #58645d; background: #ecf0ed; }
 .details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 25px; margin: 22px 0 0; }
 .details > div { min-width: 0; border-top: 1px solid #edf1ee; padding: 13px 0; }
 .details dt { margin-bottom: 5px; color: #718077; font-size: .78rem; font-weight: 700; }
@@ -133,6 +133,8 @@ h3 { margin-bottom: 0; font-size: 1.05rem; }
 .stop-row small { display: block; margin-top: 5px; color: #78675f; font-size: .77rem; line-height: 1.45; }
 .stop-action { display: grid; justify-items: end; max-width: 15rem; text-align: right; }
 .stop-button { border: 1px solid #bf5440; color: #8a2f22; background: white; }
+.stop-action small { text-wrap: balance; }
+.stop-action small + .stop-button, .stop-action .stop-button + .secondary-button { margin-top: 8px; }
 .inline-state { margin-top: 16px; }
 /* A card's sentence that wraps does not leave one character on its last line. */
 .visit-card .gate-note, .visit-card .inline-state { text-wrap: balance; }

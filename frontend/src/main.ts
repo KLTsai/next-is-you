@@ -32,7 +32,7 @@ import type {
   Recipient, OwnRecordProblem, WithdrawnOrganizer,
   VisitInput,
 } from "./organizer-api.js";
-import { canRequestStart, endReasonSentence, endReasonText, formatSourceRead, formatVisitState, visitStatusKey } from "./visit-state.js";
+import { canRequestStart, endReasonSentence, endReasonText, formatDeletionTime, formatSourceRead, formatVisitState, visitStatusKey } from "./visit-state.js";
 import { sourceLinkMarkup } from "./source-link.js";
 import { taipeiDay } from "./taipei-day.js";
 import { clinicChoice, clinicCodePreview, hasUnsavedChanges, NO_CLINIC_LISTED, SETUP_FIELDS, setupFormErrors, type ClinicChoice } from "./setup-form.js";
@@ -50,12 +50,12 @@ import { endsSession, errorText, pickerFailure, sessionLapsed } from "./organize
 import { PLAIN_NOTICES, rememberSignIn, signInNotice, SIGNED_OUT_TEXT } from "./sign-in-notice.js";
 import { withScheduleRead } from "./schedule-read.js";
 import { runPreLiveScheduleRead } from "./pre-live-schedule.js";
+import { createTwoPress } from "./two-press.js";
 import { createPausedPanel, focusPausedSummary, paintServiceStatus, pausedSummaryMarkup, sendingInterrupted } from "./paused-panel.js";
 import { ownRecordNotice, withdrawnOrganizerRows, type OwnRecordView } from "./own-record.js";
 
 const app = document.querySelector<HTMLElement>("#app");
 const serviceStatus = document.querySelector<HTMLSpanElement>("#service-status");
-const canRemoveRecipientsOf = (item: OrganizerVisit) => ["active", "ended"].includes(item.state);
 
 let recipients: Recipient[] = [];
 // Why the signed-in organizer's own record needs attention, or null (#488).
@@ -90,6 +90,11 @@ let discardFormOnNextRender = false;
 // the text lives here and is written back into it.
 let memberLabelDraft = "";
 const pendingStops = new Set<string>();
+// Running visits whose 停止追蹤 was pressed once and waits for 確定停止.
+const confirmingStops = new Set<string>();
+const stopPresses = createTwoPress();
+// Why a Stop did not happen, on the card that still offers it.
+const stopFailures = new Map<string, string>();
 const pendingStarts = new Set<string>();
 // Pending Starts that are waiting for the clinic schedule read (#368).
 const readingClinicSchedules = new Set<string>();
@@ -106,6 +111,7 @@ let backgroundRepaintTimer: number | null = null;
 let paintedServerState = "";
 let lastDateKeyAt = Number.NEGATIVE_INFINITY;
 let draftsCollapsed = true;
+let endedCollapsed = false;
 let invitationUrl: string | null = null;
 let invitationCreating = false;
 let invitationError = "";
@@ -257,6 +263,8 @@ function showLoginScreen(reason: string): void {
   invitationError = "";
   actionError = "";
   actionErrorDuplicate = "";
+  confirmingStops.clear();
+  stopFailures.clear();
   recipients = [];
   ownRecord = null;
   withdrawnOrganizers = [];
@@ -587,7 +595,7 @@ function formMarkup(): string {
 
   return `<section class="panel" aria-labelledby="setup-heading">
     <div class="panel-heading"><div><p class="eyebrow">草稿設定</p><h2 id="setup-heading">${formTitle}</h2></div><span class="step-count">${item ? formatVisitState(item.state) : "新草稿"}</span></div>
-    ${item ? `<p class="edit-notice" role="status">你正在修改已儲存的草稿。畫面上的變更尚未儲存；取消會捨棄這次編輯，儲存後仍須重新檢查才能開始追蹤。</p>` : `<p class="intro">先建立草稿，再在已儲存草稿檢查並開始。建立或儲存草稿不會開始追蹤，也不會傳送通知。</p>`}
+    ${item ? `<p class="edit-notice" role="status">你正在修改已儲存的草稿。畫面上的變更尚未儲存；取消會捨棄這次編輯，儲存後仍須檢查才能開始追蹤。</p>` : `<p class="intro">先建立草稿，再在已儲存草稿檢查並開始。建立或儲存草稿不會開始追蹤，也不會傳送通知。</p>`}
     <form id="visit-form" novalidate>
       <fieldset class="hospital-options"><legend>醫院</legend>${hospitalRadios}</fieldset>
       ${body}
@@ -618,13 +626,15 @@ function clinicName(item: OrganizerVisit): string {
 
 // What was found wrong with a visit, each reason with its next step. A draft
 // shows every reason; a visit past draft shows only the delivery problems, since
-// the others speak of a setup it can no longer correct.
+// the others speak of a setup it can no longer correct. An ended visit keeps only
+// those still waiting for 知道了: there is nothing else left to do about it.
 function attentionNotice(item: OrganizerVisit): string {
-  const reasons = (item.attention_reasons ?? []).flatMap(({ code, detail }) => {
+  const reasons = (item.attention_reasons ?? []).flatMap(({ code, detail, actions }) => {
     const found = visitErrorMessage(code, detail ?? {});
-    if (!found || (item.state !== "draft" && !REFUSAL_TEXTS[code].delivery)) return [];
+    if (!found || (item.state !== "draft" && !REFUSAL_TEXTS[code].delivery)
+      || (item.state === "ended" && !actions.includes("acknowledge"))) return [];
     const pending = pendingAcknowledgements.has(`${item.id}\u0000${code}`);
-    const acknowledge = REFUSAL_TEXTS[code].acknowledge
+    const acknowledge = actions.includes("acknowledge")
       ? `<button class="secondary-button acknowledge-button" type="button" data-acknowledge-visit="${escapeHtml(item.id)}" data-acknowledge-reason="${escapeHtml(code)}" data-acknowledge-detail="${escapeHtml(JSON.stringify(detail))}" ${pending ? "disabled" : ""}>${pending ? "處理中…" : "知道了"}</button>`
       : "";
     return [`<li><strong>${escapeHtml(found)}</strong><span>${escapeHtml(REFUSAL_TEXTS[code].nextStep ?? "")}</span>${acknowledge}</li>`];
@@ -639,11 +649,65 @@ function clearActionOutcome(): void {
   actionError = "";
   actionErrorDuplicate = "";
   departedStartFailure = null;
+  stopFailures.clear();
+}
+
+// The heading every card shares; a running or draft card adds its state.
+function visitHeading(item: OrganizerVisit, badge = ""): string {
+  return `<div class="visit-heading"><div><p class="eyebrow">${escapeHtml(hospitalDisplayName(item.hospital))}</p><h3 id="visit-${escapeHtml(item.id)}">${escapeHtml(item.date)} · ${escapeHtml(departmentName(item))} · <span class="heading-clinic">${escapeHtml(clinicName(item))}</span></h3><p class="visit-session">${escapeHtml(sessionNames[item.session])}</p></div>${badge}</div>`;
+}
+
+// The recipients, each with 移除 where the backend offers it.
+function recipientsSummaryMarkup(item: OrganizerVisit): string {
+  if (!item.recipients.length) return "沒有選取通知對象";
+  // The sole recipient of a running visit is offered no 移除: say why.
+  const lastRecipientNote = item.actions.includes("stop") && item.recipients.length === 1
+    ? `<p class="gate-note">至少保留一位通知對象，才能繼續追蹤。</p>` : "";
+  return `<div><ul class="recipient-summary">${item.recipients.map((recipient) => {
+    const pendingRemoval = pendingRecipientRemovals.has(`${item.id}\u0000${recipient.id}`);
+    const label = recipientLabel(recipient);
+    const remove = recipient.actions?.includes("remove")
+      ? `<button class="recipient-remove-button" type="button" data-remove-visit="${escapeHtml(item.id)}" data-remove-recipient="${escapeHtml(recipient.id)}" aria-label="移除通知對象 ${escapeHtml(label)}" ${pendingStops.has(item.id) || pendingRemoval ? "disabled" : ""}>${pendingRemoval ? "移除中…" : "移除"}</button>`
+      : "";
+    return `<li><span>${escapeHtml(label)}</span>${remove}</li>`;
+  }).join("")}</ul>${lastRecipientNote}</div>`;
+}
+
+function patientNumberMarkup(item: OrganizerVisit): string {
+  return typeof item.patient_number === "number"
+    ? `<div><dt>看診號碼</dt><dd>${escapeHtml(String(item.patient_number))}</dd></div>`
+    : "";
+}
+
+// An ended visit is final: what it was, why it ended and when it is deleted.
+// 知道了, when a reason still offers it, comes with the attention notice.
+function endedCard(item: OrganizerVisit): string {
+  return `<article class="visit-card" aria-labelledby="visit-${escapeHtml(item.id)}">
+    ${visitHeading(item)}
+    <p class="inline-state" role="status">${escapeHtml(endReasonText(item) ?? "")}</p>
+    ${attentionNotice(item)}
+    <dl class="details">
+      ${patientNumberMarkup(item)}
+      <div><dt>通知對象</dt><dd>${recipientsSummaryMarkup(item)}</dd></div>
+    </dl>
+    <p class="deletion-time">${escapeHtml(formatDeletionTime(item.delete_after))}</p>
+  </article>`;
+}
+
+// 停止追蹤 and, once pressed, the step that confirms it.
+function stopRowMarkup(item: OrganizerVisit, sentence: string, note: string): string {
+  const id = escapeHtml(item.id);
+  const pendingStop = pendingStops.has(item.id);
+  const action = confirmingStops.has(item.id)
+    ? `<small id="stop-hint-${id}">停止後無法恢復，要再追蹤得重新設定一筆。</small><button class="stop-button" type="button" id="stop-confirm-${id}" data-stop-confirm="${id}" data-keep-focus aria-describedby="stop-hint-${id}">確定停止</button><button class="secondary-button" type="button" id="stop-cancel-${id}" data-stop-cancel="${id}" data-keep-focus>取消</button>`
+    : `<button class="stop-button" type="button" data-stop="${id}" aria-describedby="stop-hint-${id}" ${pendingStop ? "disabled" : ""}>${pendingStop ? "停止中" : "停止追蹤"}</button><small id="stop-hint-${id}">看完診或不需要時按，停止後無法恢復。</small>`;
+  const failure = stopFailures.get(item.id);
+  return `<div class="stop-row"><div><p>${sentence}</p><small>${note}</small></div><div class="stop-action">${action}</div></div>
+    ${failure ? `<p class="inline-state inline-error" role="alert">${escapeHtml(failure)}</p>` : ""}`;
 }
 
 function visitCard(item: OrganizerVisit): string {
   const stateKey = visitStatusKey(item);
-  const active = item.state === "active";
   const pendingStop = pendingStops.has(item.id);
   const displayStateKey = pendingStop ? "stopping" : stateKey;
   const pendingStart = pendingStarts.has(item.id);
@@ -652,45 +716,32 @@ function visitCard(item: OrganizerVisit): string {
   const stopSentence = pendingStop ? "停止請求處理中…" : paused?.active_card.text ?? "追蹤中。停止確認後，系統會停止後續檢查與通知。";
   const stopNote = (!pendingStop && paused?.active_card.note) || "停止完成前，狀態仍以服務回覆為準。";
   const draftSentence = item.state !== "draft" ? ""
-    : editing?.visit.id === item.id ? "清單仍顯示已儲存的草稿。先儲存或取消修正，再重新檢查並開始。"
+    : editing?.visit.id === item.id ? "清單仍顯示已儲存的草稿。先儲存或取消修正，再檢查並開始。"
     : !canRequestStart(item) ? "開始前請填妥醫院、日期、科別、診間、診次，並選擇至少一位通知對象。"
     : !paused ? "服務會重新檢查來源資料。只有取得新鮮、可信且完全符合診次的觀察後，服務才會回覆啟動成功；失敗時維持草稿。"
     : pendingStart || startFailures.has(item.id) ? "" : paused.draft_card.text;
-  const canRemoveRecipients = canRemoveRecipientsOf(item);
-  const cannotRemoveLastRecipient = canRemoveRecipients && item.recipients.length === 1;
-  const recipientsSummary = item.recipients.length
-    ? `<div><ul class="recipient-summary">${item.recipients.map((recipient) => {
-      const removalKey = `${item.id}\u0000${recipient.id}`;
-      const pendingRemoval = pendingRecipientRemovals.has(removalKey);
-      const label = recipientLabel(recipient);
-      return `<li><span>${escapeHtml(label)}</span>${canRemoveRecipients ? `<button class="recipient-remove-button" type="button" data-remove-visit="${escapeHtml(item.id)}" data-remove-recipient="${escapeHtml(recipient.id)}" aria-label="移除通知對象 ${escapeHtml(label)}" ${pendingStop || pendingRemoval || cannotRemoveLastRecipient ? "disabled" : ""}>${pendingRemoval ? "移除中…" : "移除"}</button>` : ""}</li>`;
-    }).join("")}</ul>${cannotRemoveLastRecipient && active ? `<p class="gate-note">至少保留一位通知對象，才能繼續追蹤。</p>` : ""}</div>`
-    : "沒有選取通知對象";
   const notification = item.notification;
   const sourceStatus = item.source_read?.status ?? "unavailable";
-  const patientNumberRow = typeof item.patient_number === "number"
-    ? `<div><dt>看診號碼</dt><dd>${escapeHtml(String(item.patient_number))}</dd></div>`
-    : "";
   return `<article class="visit-card" aria-labelledby="visit-${escapeHtml(item.id)}">
-    <div class="visit-heading"><div><p class="eyebrow">${escapeHtml(hospitalDisplayName(item.hospital))}</p><h3 id="visit-${escapeHtml(item.id)}">${escapeHtml(item.date)} · ${escapeHtml(departmentName(item))} · <span class="heading-clinic">${escapeHtml(clinicName(item))}</span></h3><p class="visit-session">${escapeHtml(sessionNames[item.session])}</p></div><span class="state state-${displayStateKey}">${pendingStop ? "停止中" : stateKey === "source-unavailable" ? "來源暫不可用 · 草稿" : stateKey === "terminal" ? (item.end_reason === "organizer_stopped" ? "已停止" : "已結束") : formatVisitState(item.state)}</span></div>
+    ${visitHeading(item, `<span class="state state-${displayStateKey}">${pendingStop ? "停止中" : stateKey === "source-unavailable" ? "來源暫不可用 · 草稿" : formatVisitState(item.state)}</span>`)}
     ${attentionNotice(item)}
     <dl class="details">
       <div><dt>科別・診間・診次</dt><dd>${escapeHtml(departmentName(item))}・${escapeHtml(clinicName(item))}・${escapeHtml(sessionNames[item.session])}</dd></div>
-      ${patientNumberRow}
+      ${patientNumberMarkup(item)}
       <div><dt>院方資料來源</dt><dd>${sourceLinkMarkup(item.source_url)}</dd></div>
-      <div><dt>通知對象</dt><dd>${recipientsSummary}</dd></div>
+      <div><dt>通知對象</dt><dd>${recipientsSummaryMarkup(item)}</dd></div>
       <div><dt>最近檢查</dt><dd>${escapeHtml(formatCheckedAt(item.observation?.checked_at))}</dd></div>
       <div><dt>院方觀察</dt><dd>${item.observation?.highest_called ? `已叫最大號 ${escapeHtml(String(item.observation.highest_called))}` : "尚無可用的號碼觀察"}</dd></div>
       <div><dt>來源狀態</dt><dd>${escapeHtml(formatSourceRead(sourceStatus, item.source_read?.reason))}</dd></div>
       <div><dt>訊息傳送結果</dt><dd>共 ${notification.count} 則；已接受 ${notification.accepted} 則；需留意 ${notification.issues} 則</dd></div>
     </dl>
-    ${active ? `<div class="stop-row"><div><p>${stopSentence}</p><small>${stopNote}</small></div><div class="stop-action"><button class="stop-button" type="button" data-stop="${escapeHtml(item.id)}" aria-describedby="stop-hint-${escapeHtml(item.id)}" ${pendingStop ? "disabled" : ""}>${pendingStop ? "停止中" : "停止追蹤"}</button><small id="stop-hint-${escapeHtml(item.id)}">看完診或不需要時按，停止後無法恢復。</small></div></div>` : ""}
+    ${item.actions.includes("stop") ? stopRowMarkup(item, stopSentence, stopNote) : ""}
     ${item.state === "stopping" ? `<p class="inline-state" role="status">${END_REASON_TEXTS.organizer_stopped}</p>` : ""}
-    ${item.state === "ended" ? `<p class="inline-state" role="status">${escapeHtml(endReasonText(item) ?? "")}</p>` : ""}
     ${pendingStart ? `<p class="inline-state" role="status">${readingClinicSchedules.has(item.id) ? "正在確認門診表…" : "正在檢查可信院方觀察…"}</p>` : ""}
     ${startFailures.has(item.id) && !pendingStart && item.state === "draft" ? `<p class="inline-state inline-error" role="alert">${escapeHtml(startFailures.get(item.id)?.text ?? "")}${runningVisitLink(item)}${existingVisitLink(startFailures.get(item.id)?.duplicateId ?? "")}</p>` : ""}
     <div class="visit-actions">
-      ${item.state === "draft" ? `<button class="secondary-button" type="button" data-edit="${escapeHtml(item.id)}" ${formSaving ? "disabled" : ""}>修正草稿</button><button class="primary-button" type="button" data-start="${escapeHtml(item.id)}" ${canRequestStart(item) && !pendingStart && !formSaving && editing?.visit.id !== item.id ? "" : "disabled"}>${pendingStart ? "重新檢查中…" : "重新檢查並開始"}</button>` : ""}
+      ${item.actions.includes("edit") ? `<button class="secondary-button" type="button" data-edit="${escapeHtml(item.id)}" ${formSaving ? "disabled" : ""}>修正草稿</button>` : ""}
+      ${item.actions.includes("start") ? `<button class="primary-button" type="button" data-start="${escapeHtml(item.id)}" ${canRequestStart(item) && !pendingStart && !formSaving && editing?.visit.id !== item.id ? "" : "disabled"}>${pendingStart ? "檢查中…" : "檢查並開始"}</button>` : ""}
     </div>
     ${draftSentence ? `<p class="gate-note">${draftSentence}</p>` : ""}
   </article>`;
@@ -788,8 +839,10 @@ type FieldFocus = { selector: string; start: number | null; end: number | null }
 // drops the focused field. Remember it and put the cursor back after the paint
 // so typing or keyboard navigation is not interrupted.
 function captureFieldFocus(): FieldFocus | null {
-  const active = document.activeElement;
-  if (!(active instanceof HTMLInputElement || active instanceof HTMLSelectElement) || !app?.contains(active)) return null;
+  const active = document.activeElement as HTMLInputElement | HTMLSelectElement | HTMLButtonElement | null;
+  const keeps = active instanceof HTMLInputElement || active instanceof HTMLSelectElement
+    || (active instanceof HTMLButtonElement && active.dataset.keepFocus !== undefined);
+  if (!keeps || !app?.contains(active)) return null;
   let selector = "";
   if (active.id) selector = `#${CSS.escape(active.id)}`;
   else if (active.name) {
@@ -917,6 +970,11 @@ function repaintInBackground(): void {
   }, 250);
 }
 
+function endedSectionMarkup(ended: OrganizerVisit[]): string {
+  if (!ended.length) return "";
+  return `<section class="visits ended-visits" aria-labelledby="ended-heading"><div class="section-heading"><h2 id="ended-heading">已結束 <span class="draft-count">${ended.length}</span></h2><button class="secondary-button drafts-toggle" type="button" data-ended-toggle aria-expanded="${!endedCollapsed}" aria-controls="ended-visits-list">${endedCollapsed ? "展開已結束" : "收合已結束"}</button></div><div id="ended-visits-list" class="draft-list" ${endedCollapsed ? "hidden" : ""}>${ended.map(endedCard).join("")}</div></section>`;
+}
+
 function renderDashboard(preserveCurrentForm = true): void {
   if (!app) return;
   // First, so that nothing is marked as painted while the repaint waits.
@@ -940,7 +998,7 @@ function renderDashboard(preserveCurrentForm = true): void {
     document.querySelector<HTMLButtonElement>("#synthetic-login")?.addEventListener("click", voidSyntheticLogin);
     return;
   }
-  const { drafts, reminders, reminderCount } = projectDashboardVisits(visits);
+  const { drafts, running, ended } = projectDashboardVisits(visits);
   const fieldFocus = captureFieldFocus();
   const summaryFocused = document.activeElement?.id === "paused-summary";
   // One box for both, so that neither covers the other where they stick.
@@ -956,7 +1014,8 @@ function renderDashboard(preserveCurrentForm = true): void {
     ${membersPanel()}
     ${formMarkup()}
     <section class="visits saved-drafts" aria-labelledby="drafts-heading"><div class="section-heading"><div><p class="eyebrow">草稿設定</p><h2 id="drafts-heading">已儲存草稿 <span class="draft-count">${drafts.length}</span></h2></div><button class="secondary-button drafts-toggle" type="button" data-drafts-toggle aria-expanded="${!draftsCollapsed}" aria-controls="saved-drafts-list">${draftsCollapsed ? "展開草稿" : "收合草稿"}</button></div>${departedStartFailure ? `<p class="inline-state inline-error departed-start-failure" role="alert">${escapeHtml(departedStartFailure.visit)}<br>${escapeHtml(departedStartFailure.text)}</p>` : ""}<div id="saved-drafts-list" class="draft-list" ${draftsCollapsed ? "hidden" : ""}>${drafts.length ? drafts.map(visitCard).join("") : `<div class="empty-state"><h3>尚無已儲存草稿</h3><p>建立草稿後，會顯示在這裡。</p></div>`}</div></section>
-    <section class="visits" aria-labelledby="visits-heading"><div class="section-heading"><div><p class="eyebrow">狀態與控制</p><h2 id="visits-heading">叫號追蹤清單 <span class="draft-count">${reminderCount}</span></h2></div></div>${reminders.length ? reminders.map(visitCard).join("") : `<div class="empty-state"><h3>目前沒有進行中的叫號追蹤</h3><p>開始追蹤後會顯示在這裡。</p></div>`}</section>
+    <section class="visits" aria-labelledby="visits-heading"><div class="section-heading"><div><p class="eyebrow">狀態與控制</p><h2 id="visits-heading">進行中 <span class="draft-count">${running.length}</span></h2></div></div>${running.length ? running.map(visitCard).join("") : `<div class="empty-state"><h3>目前沒有進行中的叫號追蹤</h3><p>開始追蹤後會顯示在這裡。</p></div>`}</section>
+    ${endedSectionMarkup(ended)}
     ${preLivePanel()}`;
   bindActions();
   restoreFieldFocus(fieldFocus);
@@ -983,6 +1042,13 @@ function takeVisits(projection: Awaited<ReturnType<typeof listVisits>>): void {
   visits = projection.visits;
   pausedServices = projection.paused_services ?? [];
   isCaptain = projection.is_captain === true;
+  for (const id of confirmingStops) {
+    if (!offersStop(id)) confirmingStops.delete(id);
+  }
+}
+
+function offersStop(id: string): boolean {
+  return visits.some((visit) => visit.id === id && visit.actions.includes("stop"));
 }
 
 // One poll is one request: the visits list. The recipient list, the hospital
@@ -1277,16 +1343,23 @@ function bindActions(): void {
   document.querySelector<HTMLAnchorElement>("[data-sign-in-again]")?.addEventListener("click", (event) => {
     if (blockNavigationWithUnsavedChanges()) event.preventDefault();
   });
-  // The visit may be a draft in the collapsed list, so the list opens first.
+  // The visit may be in a collapsed list, so that list opens first.
   document.querySelectorAll<HTMLAnchorElement>("[data-show-visit]").forEach((link) => link.addEventListener("click", (event) => {
     event.preventDefault();
     const id = link.dataset.showVisit;
-    if (visits.some((visit) => visit.id === id && visit.state === "draft")) {
-      draftsCollapsed = false;
+    const state = visits.find((visit) => visit.id === id)?.state;
+    if (state === "draft" || state === "ended") {
+      if (state === "draft") draftsCollapsed = false;
+      else endedCollapsed = false;
       renderDashboard();
     }
     document.getElementById(`visit-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
   }));
+  document.querySelector<HTMLButtonElement>("[data-ended-toggle]")?.addEventListener("click", () => {
+    endedCollapsed = !endedCollapsed;
+    renderDashboard();
+    document.querySelector<HTMLButtonElement>("[data-ended-toggle]")?.focus();
+  });
   document.querySelector<HTMLButtonElement>("[data-drafts-toggle]")?.addEventListener("click", () => {
     draftsCollapsed = !draftsCollapsed;
     renderDashboard();
@@ -1402,7 +1475,7 @@ function bindActions(): void {
       formValues = null;
       initialPatientNumber = null;
       discardFormOnNextRender = true;
-      message = previous ? "草稿修改已儲存。請在已儲存草稿按「重新檢查並開始」。"
+      message = previous ? "草稿修改已儲存。請在已儲存草稿按「檢查並開始」。"
         : "草稿已建立。建立草稿不會開始追蹤或傳送通知。";
       renderDashboard(false);
       await loadDashboard(true);
@@ -1515,27 +1588,58 @@ function bindActions(): void {
       await loadDashboard();
     }
   }));
-  document.querySelectorAll<HTMLButtonElement>("[data-stop]").forEach((button) => button.addEventListener("click", async () => {
+  document.querySelectorAll<HTMLButtonElement>("[data-stop]").forEach((button) => button.addEventListener("click", () => {
     const id = button.dataset.stop;
     if (!id || pendingStops.has(id)) return;
+    clearActionOutcome();
+    confirmingStops.add(id);
+    stopPresses.arm();
+    renderDashboard();
+    // A held Enter key repeats: it must land on 取消, never on 確定停止.
+    document.getElementById(`stop-cancel-${id}`)?.focus({ preventScroll: true });
+  }));
+  document.querySelectorAll<HTMLButtonElement>("[data-stop-cancel]").forEach((button) => button.addEventListener("click", () => {
+    const id = button.dataset.stopCancel;
+    if (!id || stopPresses.tooSoon()) return;
+    confirmingStops.delete(id);
+    renderDashboard();
+    document.querySelector<HTMLButtonElement>(`[data-stop="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+  }));
+  document.querySelectorAll<HTMLButtonElement>("[data-stop-confirm]").forEach((button) => button.addEventListener("click", async () => {
+    const id = button.dataset.stopConfirm;
+    if (!id || pendingStops.has(id) || stopPresses.tooSoon()) return;
+    confirmingStops.delete(id);
     pendingStops.add(id);
     clearActionOutcome();
     renderDashboard();
     let ended = false;
+    let failure = "";
     try {
       const result = await stopVisit(id);
+      // Until the list is read again, the card offers nothing it may no longer allow.
       visits = visits.map((visit) => visit.id === id
-        ? { ...visit, state: result.state }
+        ? {
+          ...visit,
+          state: result.state,
+          actions: [],
+          recipients: result.state === "ended" ? visit.recipients.map((recipient) => ({ ...recipient, actions: [] })) : visit.recipients,
+        }
         : visit);
       ended = result.state === "ended";
       // Stopping and stopped by the organizer read the same (#160).
       if (!ended) message = END_REASON_TEXTS.organizer_stopped;
     } catch (error) {
-      reportFailure(error);
+      if (!endSessionOnAccessError(error)) failure = errorText(error);
     } finally {
       pendingStops.delete(id);
       visitsPoller.stopPressed();
       await loadDashboard();
+    }
+    if (failure && authorized) {
+      // On the card while it can still be pressed again, else where its outcome is read.
+      if (offersStop(id)) stopFailures.set(id, failure);
+      else actionError = failure;
+      renderDashboard();
     }
     if (ended && authorized) {
       message = endReasonSentence(visits.find((visit) => visit.id === id)?.end_reason);
@@ -1547,8 +1651,8 @@ function bindActions(): void {
     const visitId = button.dataset.removeVisit;
     const recipientId = button.dataset.removeRecipient;
     const item = visits.find((visit) => visit.id === visitId);
-    if (!visitId || !recipientId || !item || !canRemoveRecipientsOf(item)
-      || item.recipients.length <= 1) return;
+    if (!visitId || !recipientId || !item
+      || !item.recipients.some((recipient) => recipient.id === recipientId && recipient.actions?.includes("remove"))) return;
     if (blockNavigationWithUnsavedChanges()) return;
     const removalKey = `${visitId}\u0000${recipientId}`;
     if (pendingRecipientRemovals.has(removalKey)) return;

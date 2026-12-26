@@ -21,8 +21,6 @@ export interface RefusalText {
   nextStep?: string;
   // A delivery problem: shown on a visit in any state, not only on a draft.
   delivery?: boolean;
-  // The organizer may clear it with 知道了.
-  acknowledge?: boolean;
 }
 
 export const REFUSAL_TEXTS: Readonly<Record<string, RefusalText>>;

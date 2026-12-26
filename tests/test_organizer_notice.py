@@ -345,10 +345,12 @@ async def test_a_notice_unknown_after_five_tries_marks_the_draft_by_role() -> No
     assert (await card(home))["attention_reasons"][0] == {
         "code": CANCELLED,
         "detail": None,
+        "actions": [],
     }
     assert {
         "code": "line_may_not_have_delivered",
         "detail": {"recipient": "設定者"},
+        "actions": ["acknowledge"],
     } in (await card(home))["attention_reasons"]
     assert (await home.gate.scheduled_tick(at(25, 13).isoformat()))["held"] is False
 

@@ -226,7 +226,11 @@ STALE_AFTER_MOVE = {
     "error": {
         "code": "visit_action_not_allowed",
         "attention_reasons": [
-            {"code": "doctor_moved", "detail": {"room": "09", "session": "morning"}}
+            {
+                "code": "doctor_moved",
+                "detail": {"room": "09", "session": "morning"},
+                "actions": [],
+            }
         ],
     }
 }

@@ -1,11 +1,7 @@
 import type { OrganizerVisit } from "./organizer-api.js";
 
-export function projectDashboardVisits(
-  visits: OrganizerVisit[],
-  collapsedStates?: OrganizerVisit["state"][],
-): {
+export function projectDashboardVisits(visits: OrganizerVisit[]): {
   drafts: OrganizerVisit[];
-  reminders: OrganizerVisit[];
-  reminderCount: number;
-  visibleReminders: OrganizerVisit[];
+  running: OrganizerVisit[];
+  ended: OrganizerVisit[];
 };

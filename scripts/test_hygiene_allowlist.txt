@@ -22,7 +22,7 @@ tests/test_daily_recheck.py::sql-in-_state
 tests/test_held_cleanup.py::sql-in-test_recovery_hold_tick_deletes_only_expired_drafts
 tests/test_held_cleanup.py::sql-in-test_send_hold_tick_deletes_expired_draft_and_stopped_visit
 tests/test_held_cleanup.py::sql-in-visit_ids
-tests/test_held_service.py::sql-in-test_non_test_environment_cannot_send_or_resume_even_with_test_flag
+tests/test_held_service.py::sql-in-test_non_test_environment_cannot_send_even_with_test_flag_and_a_resume
 tests/test_held_service.py::sql-in-test_production_missing_reader_cannot_start_existing_draft
 tests/test_held_service_runtime.py::sql-in-test_held_native_configuration_and_recovery_hold_persist_across_restart
 tests/test_hospital_migration.py::sql-in-_rows

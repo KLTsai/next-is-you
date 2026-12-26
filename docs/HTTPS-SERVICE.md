@@ -545,8 +545,8 @@ flag is mistakenly set with a production environment.
 
 Fixture/mock tests additionally prove missing/invalid settings fail closed,
 allowlist enforcement, production reader unavailability, refusal to send in
-production even after a resume, and no outbound event creation for an already active restored
-fixture.
+production even after a resume, and no outbound event creation for an already
+active restored fixture.
 Existing scheduler tests cover retry keys, deduplication, Stop ordering,
 withdrawal, cutoff and recovery reconciliation. This is genuine local integration
 with fixture identity plus fixture/mock evidence. It is not deployed integration,
@@ -791,12 +791,12 @@ sees the reason and start time, and the resume button. Resuming takes two presse
 (**恢復發送 LINE 通知**, then **確定**) and works on every environment; resuming
 when sending is not interrupted answers success and writes nothing, and a resume
 that fails answers `send_resume_refused` with the interruption left in place.
-Running and draft cards replace their
-state sentence with one about the interruption; a stopping card says what an
-organizer-stopped one says, interrupted or not. The alert link
-(`?panel=paused-service`) opens the panel. All of it disappears after authorized
-resume. If auth is broken, keep the held version deployed and fix only its
-private settings.
+Running and draft cards replace their state sentence with one about the
+interruption; a stopping card says what an organizer-stopped one says,
+interrupted or not. The alert link (`?panel=paused-service`) opens the panel.
+All of it disappears after authorized resume, except that the panel the captain
+resumed from says so until it is closed. If auth is broken, keep the held version
+deployed and fix only its private settings.
 
 To take the HTTP service offline, set `workers_dev: false`, keep
 `preview_urls: false`, then deploy the same held code and config after owner

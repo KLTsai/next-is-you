@@ -719,8 +719,7 @@ only while production holds no non-draft visit (`0013`, `0015`, `0016` and `0017
 only add columns, but the digest reads them). `0012` also fails to apply if two
 draft or running visits share
 a hospital, date, session, clinic and patient number. If sending is held with a ledger mismatch anyway, the captain checks the
-visits and releases the hold with the existing reconciliation resume
-(`POST /api/organizer/scheduler/resume` with `{"reconciled":true}`, see
+visits and resumes sending from the paused-service panel (see
 [Stop, failure recovery and rollback](HTTPS-SERVICE.md#stop-failure-recovery-and-rollback)).
 
 ### Staging rehearsal
@@ -790,8 +789,8 @@ An agent asks once per phase. Every command that writes names
    next seed deletes them before it inserts its own, so they need no manual
    delete between rehearsals.
 7. **Record.** Post the comparison output, the undo bookmark and the run link on
-   the migration's issue. Staging stays in its send interruption until a release
-   path exists (issue #129).
+   the migration's issue. Staging stays in its send interruption until the
+   captain resumes sending.
 8. **Clean up before live.** The `rehearsal-` rows stay on Staging after a
    rehearsal. Before Staging is made live (#399), delete them under a send
    interruption and after recording a restore point, so a live Staging never

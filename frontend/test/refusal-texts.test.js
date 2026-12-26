@@ -175,7 +175,7 @@ test("a visit whose state changed reads the reload text, and a refused resume ha
     "這筆追蹤的狀態已經變了，請重新載入看最新狀態。",
   );
   assert.equal(visitErrorMessage("invalid_lifecycle_state"), "");
-  assert.equal(visitErrorMessage("send_resume_refused"), "還不能恢復發送，暫停的原因仍然存在。");
+  assert.equal(visitErrorMessage("send_resume_refused"), "恢復發送沒有成功，發送仍然暫停，請稍後再試。");
 });
 
 test("an unreachable service has its own text and is not a backend refusal", () => {

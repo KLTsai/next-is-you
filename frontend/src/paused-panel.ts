@@ -11,7 +11,14 @@ const HEADING = "暫停中的服務";
 const NOTHING_PAUSED = "目前沒有暫停中的服務";
 const CAPTAIN_HANDLES = "需要恢復時，由服務負責人處理。";
 const RESUME = "恢復發送 LINE 通知";
+const RESUME_CONSEQUENCE = "恢復後會開始發送 LINE 通知。按錯了無法在手機上撤回；要再暫停，需要用電腦操作。";
 const RESUME_PENDING = "恢復中…";
+const RESUME_PENDING_SUMMARY = "LINE 通知恢復中…";
+const RESUMED = "已恢復發送 LINE 通知。";
+const RESUMED_HEADING = "LINE 通知";
+const STATE_CHANGED = "這項狀態已改變，請重新確認。";
+// The second press counts only after this, so a double tap cannot resume.
+const SECOND_PRESS_AFTER_MS = 600;
 
 export function sendingInterrupted(services: PausedService[]): boolean {
   return services.some((service) => service.notice === "send_interrupted");
@@ -30,9 +37,10 @@ export function paintServiceStatus(element: HTMLElement | null, healthy: boolean
 }
 
 // The one line naming what is paused; it opens the panel.
-export function pausedSummaryMarkup(services: PausedService[]): string {
-  if (!sendingInterrupted(services)) return "";
-  return `<button class="paused-summary" id="paused-summary" type="button" aria-haspopup="dialog">${NOTICE_TEXTS.send_interrupted.summary.text}</button>`;
+export function pausedSummaryMarkup(services: PausedService[], resuming: boolean): string {
+  if (!resuming && !sendingInterrupted(services)) return "";
+  const label = resuming ? RESUME_PENDING_SUMMARY : NOTICE_TEXTS.send_interrupted.summary.text;
+  return `<button class="paused-summary" id="paused-summary" type="button" aria-haspopup="dialog">${label}</button>`;
 }
 
 export function focusPausedSummary(): void {
@@ -42,23 +50,31 @@ export function focusPausedSummary(): void {
 export interface PausedPanelView {
   services: PausedService[];
   isCaptain: boolean;
-  // Resuming from the page works in local test mode only until #241.
-  canResume: boolean;
 }
 
+// How a resume ended. `signedOut` leaves the page, which says so itself.
+export type ResumeOutcome = { resumed: true } | { failure: string } | { signedOut: true };
+
 export interface PausedPanelOptions {
-  // Asks the service to resume sending; answers the text of a refusal, or "".
-  resume: () => Promise<string>;
+  // Asks the service to resume sending; never rejects.
+  resume: () => Promise<ResumeOutcome>;
   // Reads the page again, which updates the panel with what is still paused.
   afterResume: () => Promise<void>;
+  // A resume started or ended, which the summary line says.
+  onResumeChange: () => void;
   formatTime: (value: string) => string;
   escapeHtml: (value: string) => string;
 }
 
-export function createPausedPanel({ resume, afterResume, formatTime, escapeHtml }: PausedPanelOptions) {
-  let view: PausedPanelView = { services: [], isCaptain: false, canResume: false };
-  let resuming = false;
-  let resumeError = "";
+export function createPausedPanel({ resume, afterResume, onResumeChange, formatTime, escapeHtml }: PausedPanelOptions) {
+  let view: PausedPanelView = { services: [], isCaptain: false };
+  let step: "idle" | "confirm" | "pending" | "done" = "idle";
+  // The sending row the captain pressed on: its interruption's row while the
+  // resume is pending, and how a later interruption is told apart from it.
+  let pressed: PausedService | undefined;
+  let pressedAt = 0;
+  let failure = "";
+  let changed = false;
   const dialog = document.createElement("dialog");
   dialog.id = "paused-panel";
   dialog.className = "paused-panel";
@@ -69,13 +85,25 @@ export function createPausedPanel({ resume, afterResume, formatTime, escapeHtml 
   const closeButton = dialog.querySelector<HTMLButtonElement>("#paused-panel-close")!;
   let painted = "";
 
+  const sendingService = () => view.services.find((service) => service.notice === "send_interrupted");
+
   closeButton.addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => {
-    resumeError = "";
+    if (step !== "pending") step = "idle";
+    failure = "";
+    changed = false;
+    paint();
     focusPausedSummary();
   });
   body.addEventListener("click", (event) => {
-    if ((event.target as HTMLElement).closest("#paused-resume")) void pressResume();
+    const button = (event.target as HTMLElement).closest("button");
+    if (button?.id === "paused-resume") askToConfirm();
+    else if (performance.now() - pressedAt < SECOND_PRESS_AFTER_MS) return;
+    else if (button?.id === "paused-confirm") void pressConfirm();
+    else if (button?.id === "paused-cancel") {
+      step = "idle";
+      paint();
+    }
   });
   // A modal dialog still lets Tab leave for the browser's own controls.
   dialog.addEventListener("keydown", (event) => {
@@ -87,6 +115,22 @@ export function createPausedPanel({ resume, afterResume, formatTime, escapeHtml 
     (event.shiftKey ? stops[stops.length - 1] : stops[0])?.focus();
   });
 
+  function resumeControls(): string {
+    if (step === "pending") {
+      return `<button class="primary-button" id="paused-resume" type="button" disabled>${RESUME_PENDING}</button>`;
+    }
+    if (step === "confirm") {
+      return `<p class="paused-consequence">${RESUME_CONSEQUENCE}</p><button class="primary-button" id="paused-confirm" type="button">確定</button><button class="secondary-button" id="paused-cancel" type="button">取消</button>`;
+    }
+    return `<button class="primary-button" id="paused-resume" type="button">${RESUME}</button>`;
+  }
+
+  // What the last press came to, when it was not success.
+  function pressResult(): string {
+    if (failure) return `<p class="inline-state inline-error" role="alert">${escapeHtml(failure)}</p>`;
+    return changed ? `<p class="inline-state" role="status">${STATE_CHANGED}</p>` : "";
+  }
+
   function sendingRow(service: PausedService): string {
     const texts = NOTICE_TEXTS[service.notice];
     let forCaptain = `<p class="paused-note">${CAPTAIN_HANDLES}</p>`;
@@ -94,21 +138,26 @@ export function createPausedPanel({ resume, afterResume, formatTime, escapeHtml 
       const since = service.started_at
         ? `<span class="paused-since">開始時間：${escapeHtml(formatTime(service.started_at))}</span>`
         : "";
-      const button = view.canResume
-        ? `<button class="primary-button" id="paused-resume" type="button" ${resuming ? "disabled" : ""}>${resuming ? RESUME_PENDING : RESUME}</button>`
-        : "";
-      forCaptain = `<p class="paused-reason">${escapeHtml(service.reason_text ?? "")}${since}</p>${button}`;
+      forCaptain = `<p class="paused-reason">${escapeHtml(service.reason_text ?? "")}${since}</p>${resumeControls()}`;
     }
-    const error = resumeError
-      ? `<p class="inline-state inline-error" role="alert">${escapeHtml(resumeError)}</p>`
-      : "";
-    return `<li><h3>${texts.summary.text}</h3><p>${texts.panel_row.text}</p>${forCaptain}${error}</li>`;
+    return `<li><h3>${texts.summary.text}</h3><p>${texts.panel_row.text}</p>${forCaptain}${pressResult()}</li>`;
+  }
+
+  function rows(): string[] {
+    const others = view.services.filter((service) => service.notice !== "send_interrupted");
+    if (step === "done") {
+      return [`<li class="paused-done"><h3>${RESUMED_HEADING}</h3><p role="status">${RESUMED}</p></li>`, ...others.map(sendingRow)];
+    }
+    // The row stays while the resume is pending, even once a poll finds it ended.
+    const sending = sendingService() ?? (step === "pending" ? pressed : undefined);
+    return (sending ? [sending, ...others] : others).map(sendingRow);
   }
 
   function paint(): void {
-    const markup = view.services.length
-      ? `<ul class="paused-rows">${view.services.map(sendingRow).join("")}</ul>`
-      : `<p class="paused-nothing">${NOTHING_PAUSED}</p>`;
+    const listed = rows();
+    const markup = listed.length
+      ? `<ul class="paused-rows">${listed.join("")}</ul>`
+      : `<p class="paused-nothing">${NOTHING_PAUSED}</p>${pressResult()}`;
     if (markup === painted) return;
     painted = markup;
     const held = body.contains(document.activeElement);
@@ -117,17 +166,31 @@ export function createPausedPanel({ resume, afterResume, formatTime, escapeHtml 
     if (held) (body.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? closeButton).focus({ preventScroll: true });
   }
 
-  async function pressResume(): Promise<void> {
-    if (resuming) return;
-    resuming = true;
-    resumeError = "";
+  function askToConfirm(): void {
+    if (step !== "idle") return;
+    step = "confirm";
+    pressed = sendingService();
+    pressedAt = performance.now();
+    failure = "";
+    changed = false;
     paint();
-    try {
-      resumeError = await resume();
-    } finally {
-      resuming = false;
-      await afterResume();
+  }
+
+  async function pressConfirm(): Promise<void> {
+    if (step !== "confirm") return;
+    step = "pending";
+    paint();
+    onResumeChange();
+    const outcome = await resume();
+    if ("signedOut" in outcome) {
+      step = "idle";
+      return;
     }
+    await afterResume();
+    step = "resumed" in outcome && dialog.open ? "done" : "idle";
+    if ("failure" in outcome) failure = outcome.failure;
+    paint();
+    onResumeChange();
   }
 
   return {
@@ -137,8 +200,17 @@ export function createPausedPanel({ resume, afterResume, formatTime, escapeHtml 
     close(): void {
       if (dialog.open) dialog.close();
     },
+    confirming: (): boolean => step === "confirm",
+    resuming: (): boolean => step === "pending",
     update(next: PausedPanelView): void {
       view = next;
+      const sending = sendingService();
+      if (step === "confirm" && (!sending || sending.started_at !== pressed?.started_at)) {
+        step = "idle";
+        changed = true;
+      }
+      // A new interruption is not the one this panel saw resumed.
+      if (step === "done" && sending && sending.started_at !== pressed?.started_at) step = "idle";
       paint();
     },
   };

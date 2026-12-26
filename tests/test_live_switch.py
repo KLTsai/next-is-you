@@ -245,3 +245,26 @@ async def test_start_and_the_picker_read_the_hospital_once_live_with_its_own_tok
     )
     assert roster["available"] is True
     assert source.urls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stopped", [False, True], ids=["running", "ended"])
+async def test_resume_on_a_live_environment_carries_on_only_running_visits(
+    stopped,
+) -> None:
+    gate, source, line, _ = await live_gate(reminder_due=True)
+    assert await gate.hold_for_reconciliation()
+    held = await gate.scheduled_tick(taipei(15, 2).isoformat())
+    assert held["held"] is True
+    assert source.urls == [] and line.requests == []
+    if stopped:
+        assert await gate.stop_visit("d1", taipei(15, 2).isoformat()) == "ended"
+
+    assert await gate.resume_after_reconciliation(True)
+    result = await gate.scheduled_tick(taipei(15, 3).isoformat())
+
+    assert result["held"] is False
+    assert len(line.requests) == (0 if stopped else 1)
+    assert bool(source.urls) is not stopped
+    visit = await VisitRepository(CloudflareD1Store(gate.env["DB"])).get_visit("d1")
+    assert visit["state"] == ("ended" if stopped else "active")

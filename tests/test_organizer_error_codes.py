@@ -270,9 +270,19 @@ def test_the_resume_route_answers_service_unavailable_when_the_gate_is_missing()
     )
 
 
-def test_the_resume_route_answers_send_resume_refused_while_the_interruption_stays():
-    # Nothing was interrupted, so the gate has nothing to end and refuses.
+def test_the_resume_route_answers_success_when_sending_is_not_interrupted():
     response = asyncio.run(resume(build(bound=True), json={"reconciled": True}))
+    assert response.status_code == 204
+
+
+def test_the_resume_route_answers_send_resume_refused_while_the_interruption_stays():
+    class FailingGate:
+        async def resume_after_reconciliation(self, reconciled: bool) -> bool:
+            return False
+
+    app = build(bound=True)
+    app.state.send_gate = FailingGate()
+    response = asyncio.run(resume(app, json={"reconciled": True}))
     assert (response.status_code, body(response)) == (
         409,
         {"error": {"code": "send_resume_refused"}},

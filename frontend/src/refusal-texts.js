@@ -119,9 +119,9 @@ export const REFUSAL_TEXTS = Object.freeze({
     text: "這筆追蹤的狀態已經變了，請重新載入看最新狀態。",
     action: "reload",
   },
-  // Invented wording (#429); #241 shows it when resuming sending fails.
+  // The panel's sending row shows it when resuming sending fails (#241).
   send_resume_refused: {
-    text: "還不能恢復發送，暫停的原因仍然存在。",
+    text: "恢復發送沒有成功，發送仍然暫停，請稍後再試。",
     action: "retry_later",
   },
   pre_live_read_unavailable: {

@@ -162,7 +162,8 @@ class FakeBackend:
                 "paused_services": self._paused_services(),
             }
         if (method, path) == ("POST", "/api/organizer/scheduler/resume"):
-            return 409, {"error": {"code": "send_resume_refused"}}
+            self.sending_interrupted = False
+            return 204, None
         if (method, path) == ("POST", "/api/organizer/visits"):
             visit_id = next_id()
             self._add(visit_id, "draft", **body)

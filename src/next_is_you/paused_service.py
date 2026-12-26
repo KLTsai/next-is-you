@@ -319,12 +319,13 @@ class PausedService:
             )
 
     async def can_resume_send(self) -> bool:
-        return self.local_test and await self.send_interruption() is not None
+        """Whether there is an interruption to end, in any environment (#241)."""
+        return await self.send_interruption() is not None
 
     async def resume_send(self, now: datetime) -> bool:
-        """End the interruption. Refused, and nothing written, when it cannot end."""
+        """End the interruption. With none in force it succeeds and writes nothing."""
         if not await self.can_resume_send():
-            return False
+            return True
         await self._storage.put(_HOLD_KEY, False)
         await self._storage.put(_REASON_KEY, "")
         await self._storage.put(_STARTED_AT_KEY, "")

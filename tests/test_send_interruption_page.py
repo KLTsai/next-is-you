@@ -38,6 +38,13 @@ CAPTAIN_HANDLES = "需要恢復時，由服務負責人處理。"
 NOTHING_PAUSED = "目前沒有暫停中的服務"
 MANUAL_HOLD_REASON = "手動暫停了發送。"
 RESUME = "恢復發送 LINE 通知"
+RESUME_PATH = "/api/organizer/scheduler/resume"
+RESUMED = "已恢復發送 LINE 通知。"
+CONSEQUENCE = "按錯了無法在手機上撤回"
+REFUSED = "恢復發送沒有成功，發送仍然暫停，請稍後再試。"
+UNANSWERED = "沒有收到回應，發送可能已經恢復。再按一次是安全的。"
+CHANGED = "這項狀態已改變，請重新確認。"
+NOT_SENT = "登入已過期，恢復沒有送出，請重新登入後再按一次。"
 
 WIDTHS = {
     "narrow": {**SCREENS["phone"], "viewport": {"width": 360, "height": 780}},
@@ -111,8 +118,19 @@ def resume_as_captain(organizer: OrganizerPage) -> None:
     sign_in(organizer, captain=True)
     refresh(organizer)
     organizer.press(summary(organizer))
+    press_resume_twice(organizer)
+    expect(panel(organizer)).to_contain_text(RESUMED)
+
+
+def press_resume_twice(organizer: OrganizerPage) -> None:
     organizer.press(panel(organizer).get_by_role("button", name=RESUME))
-    expect(panel(organizer)).to_contain_text(NOTHING_PAUSED)
+    wait_out_the_double_tap(organizer)
+    organizer.press(panel(organizer).get_by_role("button", name="確定"))
+
+
+def wait_out_the_double_tap(organizer: OrganizerPage) -> None:
+    """A second press within 600 ms of the first is ignored."""
+    organizer.page.wait_for_timeout(700)
 
 
 def refresh(organizer: OrganizerPage) -> None:
@@ -176,12 +194,18 @@ def test_with_no_running_visit_the_whole_page_says_sending_is_paused_until_resum
     expect_fits_the_width(organizer)
 
     organizer.press(panel(organizer).get_by_role("button", name=RESUME))
+    expect(panel(organizer)).to_contain_text(CONSEQUENCE)
+    expect_fits_the_width(organizer)
+    wait_out_the_double_tap(organizer)
+    organizer.press(panel(organizer).get_by_role("button", name="確定"))
 
-    expect(panel(organizer)).to_contain_text(NOTHING_PAUSED)
+    expect(panel(organizer)).to_contain_text(RESUMED)
+    expect(panel(organizer).get_by_role("button")).to_have_text(["關閉"])
     expect(header(organizer)).to_have_text(HEALTHY)
     expect(summary(organizer)).to_have_count(0)
     organizer.press(panel(organizer).get_by_role("button", name="關閉"))
     expect(panel(organizer)).to_be_hidden()
+    assert organizer.count_sent("POST", RESUME_PATH) == 1
 
 
 DRAFT_NUMBERS = itertools.count(200)
@@ -479,23 +503,134 @@ def fake_captain(browser_and_worker, built_page):
         organizer.close()
 
 
-def test_the_resume_button_is_not_offered_outside_local_test_mode(fake_captain):
-    organizer = fake_captain("deployed")
+def resume_button(organizer: OrganizerPage):
+    return panel(organizer).get_by_role("button", name=RESUME)
 
+
+def confirm_button(organizer: OrganizerPage):
+    return panel(organizer).get_by_role("button", name="確定")
+
+
+def show_page_again(organizer: OrganizerPage) -> None:
+    """The captain comes back to the tab, which reads the visits once (#192)."""
+    organizer.page.evaluate(
+        "() => document.dispatchEvent(new Event('visibilitychange'))"
+    )
+
+
+def test_the_first_press_does_not_send_and_cancel_returns_to_the_row(fake_captain):
+    organizer = fake_captain("deployed")
     expect(panel(organizer).locator(".paused-reason")).to_contain_text(
         f"{MANUAL_HOLD_REASON}開始時間：2026/09/27 14:03"
     )
-    expect(panel(organizer).get_by_role("button")).to_have_text(["關閉"])
+
+    organizer.press(resume_button(organizer))
+
+    expect(panel(organizer)).to_contain_text(CONSEQUENCE)
+    wait_out_the_double_tap(organizer)
+    organizer.press(panel(organizer).get_by_role("button", name="取消"))
+    expect(resume_button(organizer)).to_be_enabled()
+    expect(panel(organizer)).not_to_contain_text(CONSEQUENCE)
+    assert organizer.count_sent("POST", RESUME_PATH) == 0
 
 
-def test_a_refused_resume_says_so_in_the_panel(fake_captain):
-    organizer = fake_captain("local-test")
-    resume = panel(organizer).get_by_role("button", name=RESUME)
+def test_a_quick_second_press_is_ignored_and_the_resume_is_sent_once(fake_captain):
+    organizer = fake_captain("deployed")
+    organizer.press(resume_button(organizer))
 
-    organizer.press(resume)
+    organizer.press(confirm_button(organizer))
 
-    expect(panel(organizer).get_by_role("alert")).to_have_text(
-        "還不能恢復發送，暫停的原因仍然存在。"
+    expect(panel(organizer)).to_contain_text(CONSEQUENCE)
+    assert organizer.count_sent("POST", RESUME_PATH) == 0
+
+    wait_out_the_double_tap(organizer)
+    with organizer.holding("POST", RESUME_PATH):
+        confirm_button(organizer).dblclick()
+        pending = panel(organizer).get_by_role("button", name="恢復中…")
+        organizer.expect_repeat_presses_ignored(pending, "POST", RESUME_PATH)
+        organizer.press(panel(organizer).get_by_role("button", name="關閉"))
+        expect(summary(organizer)).to_have_text("LINE 通知恢復中…")
+        organizer.press(summary(organizer))
+        expect(pending).to_be_disabled()
+
+    expect(panel(organizer)).to_contain_text(RESUMED)
+    expect(summary(organizer)).to_have_count(0)
+    organizer.press(panel(organizer).get_by_role("button", name="關閉"))
+    expect(panel(organizer)).to_be_hidden()
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "said"),
+    [
+        (409, "send_resume_refused", REFUSED),
+        (None, None, UNANSWERED),
+        (502, None, UNANSWERED),
+    ],
+    ids=["refused", "no-answer", "answer-of-another-server"],
+)
+def test_a_failed_resume_keeps_the_row_and_says_so(fake_captain, status, code, said):
+    organizer = fake_captain("deployed")
+    failing = (
+        organizer.unreachable("POST", RESUME_PATH)
+        if status is None
+        else organizer.failing("POST", RESUME_PATH, status, code)
     )
-    expect(resume).to_be_enabled()
-    expect(panel(organizer)).to_be_visible()
+
+    with failing:
+        press_resume_twice(organizer)
+        expect(panel(organizer).get_by_role("alert")).to_have_text(said)
+
+    expect(panel(organizer).locator(".paused-reason")).to_contain_text(
+        MANUAL_HOLD_REASON
+    )
+    expect(resume_button(organizer)).to_be_enabled()
+    press_resume_twice(organizer)
+    expect(panel(organizer)).to_contain_text(RESUMED)
+
+
+def test_an_interruption_ending_during_the_confirm_step_cancels_it(fake_captain):
+    organizer = fake_captain("deployed")
+    organizer.press(resume_button(organizer))
+    organizer.backend.sending_interrupted = False
+
+    show_page_again(organizer)
+
+    expect(panel(organizer).get_by_role("status")).to_have_text(CHANGED)
+    expect(panel(organizer)).to_contain_text(NOTHING_PAUSED)
+    expect(confirm_button(organizer)).to_have_count(0)
+    assert organizer.count_sent("POST", RESUME_PATH) == 0
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "status", "code"),
+    [
+        ("GET", "/api/organizer/visits", 401, "session_expired"),
+        ("POST", RESUME_PATH, 401, "session_expired"),
+        ("POST", RESUME_PATH, 403, "page_expired"),
+    ],
+    ids=["a-poll-during-confirm", "the-resume", "a-stale-page"],
+)
+def test_signed_out_during_a_resume_says_it_was_not_sent_and_reopens_the_panel(
+    open_organizer, method, path, status, code
+):
+    organizer = open_organizer("phone")
+    organizer.backend.control("hold")
+    sign_in(organizer, captain=True)
+    refresh(organizer)
+    organizer.press(summary(organizer))
+    organizer.press(resume_button(organizer))
+
+    with organizer.failing(method, path, status, code):
+        if method == "GET":
+            show_page_again(organizer)
+        else:
+            wait_out_the_double_tap(organizer)
+            organizer.press(confirm_button(organizer))
+        expect(organizer.page.locator(".login-panel")).to_contain_text(NOT_SENT)
+
+    expect(panel(organizer)).to_be_hidden()
+    expect(
+        organizer.page.get_by_role("link", name="使用 LINE Login")
+    ).to_have_attribute("href", "/auth/line?panel=paused-service")
+    organizer.press(organizer.button("本機合成測試登入"))
+    expect(panel(organizer)).to_contain_text(PANEL_ROW)

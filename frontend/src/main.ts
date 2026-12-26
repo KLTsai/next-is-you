@@ -848,7 +848,8 @@ const pausedPanel = createPausedPanel({
     const signOutsBefore = signOuts;
     try {
       await resumeSending();
-      return { resumed: true };
+      // Signed out while it was on its way: the login screen already says so.
+      return signOuts !== signOutsBefore ? { signedOut: true } : { resumed: true };
     } catch (error) {
       if (signOuts !== signOutsBefore) return { signedOut: true };
       const code = error instanceof OrganizerApiError ? error.code : "request_failed";

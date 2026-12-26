@@ -176,16 +176,22 @@ def test_held_native_configuration_and_recovery_hold_persist_across_restart(
             )[0]
             == 204
         )
-        assert (
-            request(
-                origin,
-                "/api/organizer/scheduler/resume",
-                session=session,
-                body={"reconciled": True},
-                method="POST",
-            )[0]
-            == 409
-        )
+        # Resume works on a deployed configuration (#241). Interrupted again, so
+        # the restart below has an interruption to keep.
+        for path, body in (
+            ("resume", {"reconciled": True}),
+            ("recovery-hold", None),
+        ):
+            assert (
+                request(
+                    origin,
+                    f"/api/organizer/scheduler/{path}",
+                    session=session,
+                    body=body,
+                    method="POST",
+                )[0]
+                == 204
+            )
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             context = browser.new_context(**screen, ignore_https_errors=True)

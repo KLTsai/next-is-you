@@ -85,7 +85,10 @@ export function createPausedPanel({ resume, afterResume, onResumeChange, formatT
   const closeButton = dialog.querySelector<HTMLButtonElement>("#paused-panel-close")!;
   let painted = "";
 
-  const sendingService = () => view.services.find((service) => service.notice === "send_interrupted");
+  const isSending = (service: PausedService) => service.notice === "send_interrupted";
+  const sendingService = () => view.services.find(isSending);
+  // Whether this is an interruption other than the one the captain pressed on.
+  const isAnother = (service: PausedService) => service.started_at !== pressed?.started_at;
 
   closeButton.addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => {
@@ -144,7 +147,7 @@ export function createPausedPanel({ resume, afterResume, onResumeChange, formatT
   }
 
   function rows(): string[] {
-    const others = view.services.filter((service) => service.notice !== "send_interrupted");
+    const others = view.services.filter((service) => !isSending(service));
     if (step === "done") {
       return [`<li class="paused-done"><h3>${RESUMED_HEADING}</h3><p role="status">${RESUMED}</p></li>`, ...others.map(sendingRow)];
     }
@@ -174,6 +177,8 @@ export function createPausedPanel({ resume, afterResume, onResumeChange, formatT
     failure = "";
     changed = false;
     paint();
+    // A held Enter key repeats: it must land on 取消, never on 確定.
+    body.querySelector<HTMLButtonElement>("#paused-cancel")?.focus({ preventScroll: true });
   }
 
   async function pressConfirm(): Promise<void> {
@@ -187,8 +192,11 @@ export function createPausedPanel({ resume, afterResume, onResumeChange, formatT
       return;
     }
     await afterResume();
-    step = "resumed" in outcome && dialog.open ? "done" : "idle";
-    if ("failure" in outcome) failure = outcome.failure;
+    // An answer lost on the way still resumed when the page now shows no
+    // interruption.
+    const resumed = "resumed" in outcome || !sendingService();
+    step = resumed && dialog.open ? "done" : "idle";
+    if (!resumed && "failure" in outcome) failure = outcome.failure;
     paint();
     onResumeChange();
   }
@@ -205,12 +213,12 @@ export function createPausedPanel({ resume, afterResume, onResumeChange, formatT
     update(next: PausedPanelView): void {
       view = next;
       const sending = sendingService();
-      if (step === "confirm" && (!sending || sending.started_at !== pressed?.started_at)) {
+      if (step === "confirm" && (!sending || isAnother(sending))) {
         step = "idle";
         changed = true;
       }
       // A new interruption is not the one this panel saw resumed.
-      if (step === "done" && sending && sending.started_at !== pressed?.started_at) step = "idle";
+      if (step === "done" && sending && isAnother(sending)) step = "idle";
       paint();
     },
   };

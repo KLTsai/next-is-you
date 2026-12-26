@@ -75,7 +75,7 @@ async def test_a_second_cause_keeps_the_first_and_goes_to_the_log_only(capsys):
 async def test_resume_ends_the_interruption_and_clears_its_reason_and_start_time():
     paused, _ = service()
     await paused.interrupt_send(SendInterruptionReason.LEDGER_MISMATCH, NOW)
-    assert await paused.resume_send(NOW) is True
+    await paused.resume_send(NOW)
     assert await paused.send_interruption() is None
     assert await paused.may_send() is True
     await paused.interrupt_send(SendInterruptionReason.MANUAL_HOLD, NOW)
@@ -119,7 +119,7 @@ async def test_status_reports_the_reason_start_and_last_tick_and_clears_after_re
 @pytest.mark.asyncio
 async def test_resume_with_nothing_to_end_succeeds_and_writes_nothing():
     paused, storage = service()
-    assert await paused.resume_send(NOW) is True
+    await paused.resume_send(NOW)
     assert storage.values == {}
 
 
@@ -129,7 +129,7 @@ async def test_resume_ends_the_interruption_on_a_deployed_environment(environmen
     env = {"NIY_ENVIRONMENT": environment} if environment else {}
     paused, _ = service(env=env)
     await paused.interrupt_send(SendInterruptionReason.LEDGER_MISMATCH, NOW)
-    assert await paused.resume_send(NOW) is True
+    await paused.resume_send(NOW)
     assert await paused.send_interruption() is None
     # Resuming never makes an environment that is not live able to send.
     assert await paused.may_send() is False
@@ -148,16 +148,13 @@ async def test_resume_with_nothing_to_end_does_not_trust_an_unseen_outside_chang
 
 
 @pytest.mark.asyncio
-async def test_a_resume_that_fails_leaves_the_interruption_in_place(monkeypatch):
+async def test_a_resume_that_fails_leaves_the_interruption_in_place():
     database = LocalD1()
     gate = make_gate(database)
     await seed(gate)
     assert await gate.hold_for_reconciliation()
 
-    async def unreadable(*_args, **_kwargs):
-        raise RuntimeError("D1 is unavailable")
-
-    monkeypatch.setattr(VisitRepository, "scheduler_ledger_digest", unreadable)
+    database.fail_batches("FROM outbound_events")
 
     assert await gate.resume_after_reconciliation(True) is False
     assert (await gate.scheduler_status())["interruption_reason"] == "manual_hold"
@@ -251,7 +248,7 @@ async def test_with_an_interruption_entered_the_tick_sends_nothing_until_it_is_r
     assert (await gate.test_snapshot())["line_requests"] == []
     assert await gate.send_interruption_rpc() != ""
 
-    assert await paused.resume_send(NOW) is True
+    await paused.resume_send(NOW)
     assert await gate.send_interruption_rpc() == ""
     assert (await tick(gate, "2026-09-27T13:01:00Z"))["held"] is False
     assert len((await gate.test_snapshot())["line_requests"]) == 1

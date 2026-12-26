@@ -588,6 +588,25 @@ def test_a_failed_resume_keeps_the_row_and_says_so(fake_captain, status, code, s
     expect(panel(organizer)).to_contain_text(RESUMED)
 
 
+def test_an_unanswered_resume_that_went_through_shows_as_resumed(fake_captain):
+    organizer = fake_captain("deployed")
+
+    with organizer.unreachable("POST", RESUME_PATH):
+        organizer.backend.sending_interrupted = False
+        press_resume_twice(organizer)
+        expect(panel(organizer)).to_contain_text(RESUMED)
+
+    expect(panel(organizer)).not_to_contain_text(UNANSWERED)
+
+
+def test_the_confirm_step_puts_focus_on_cancel(fake_captain):
+    organizer = fake_captain("deployed")
+
+    organizer.press(resume_button(organizer))
+
+    expect(panel(organizer).get_by_role("button", name="取消")).to_be_focused()
+
+
 def test_an_interruption_ending_during_the_confirm_step_cancels_it(fake_captain):
     organizer = fake_captain("deployed")
     organizer.press(resume_button(organizer))

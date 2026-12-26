@@ -599,6 +599,53 @@ def test_an_unanswered_resume_that_went_through_shows_as_resumed(fake_captain):
     expect(panel(organizer)).not_to_contain_text(UNANSWERED)
 
 
+@pytest.mark.parametrize(
+    ("status", "code", "said"),
+    [(None, None, UNANSWERED), (409, "send_resume_refused", REFUSED)],
+    ids=["no-answer", "refused"],
+)
+def test_a_failed_resume_shows_as_resumed_once_a_later_read_finds_it_ended(
+    fake_captain, status, code, said
+):
+    organizer = fake_captain("deployed")
+    failing = (
+        organizer.unreachable("POST", RESUME_PATH)
+        if status is None
+        else organizer.failing("POST", RESUME_PATH, status, code)
+    )
+    with failing, organizer.unreachable("GET", "/api/organizer/visits"):
+        press_resume_twice(organizer)
+        expect(panel(organizer).get_by_role("alert")).to_have_text(said)
+    organizer.backend.sending_interrupted = False
+
+    show_page_again(organizer)
+
+    expect(panel(organizer)).to_contain_text(RESUMED)
+    expect(panel(organizer)).not_to_contain_text(NOTHING_PAUSED)
+    expect(panel(organizer).get_by_role("alert")).to_have_count(0)
+
+
+@pytest.mark.parametrize("read", ["the-reload", "a-later-read"])
+def test_a_failed_resume_is_not_said_of_the_interruption_that_replaced_it(
+    fake_captain, read
+):
+    organizer = fake_captain("deployed")
+    later = "2026-09-27T07:10:00+00:00"
+    with organizer.unreachable("POST", RESUME_PATH):
+        if read == "the-reload":
+            organizer.backend.interrupted_at = later
+        press_resume_twice(organizer)
+        if read == "a-later-read":
+            expect(panel(organizer).get_by_role("alert")).to_have_text(UNANSWERED)
+            organizer.backend.interrupted_at = later
+            show_page_again(organizer)
+
+    expect(panel(organizer).get_by_role("status")).to_have_text(CHANGED)
+    expect(panel(organizer).locator(".paused-since")).to_contain_text("15:10")
+    expect(panel(organizer).get_by_role("alert")).to_have_count(0)
+    expect(resume_button(organizer)).to_be_enabled()
+
+
 def test_the_confirm_step_puts_focus_on_cancel(fake_captain):
     organizer = fake_captain("deployed")
 

@@ -181,6 +181,21 @@ export function createPausedPanel({ resume, afterResume, onResumeChange, formatT
     body.querySelector<HTMLButtonElement>("#paused-cancel")?.focus({ preventScroll: true });
   }
 
+  // What a press came to holds only for the interruption it was pressed on. A
+  // failed resume whose interruption is gone shows as resumed: its answer may
+  // have been lost on the way.
+  function matchPressToView(): void {
+    const sending = sendingService();
+    if (sending && !isAnother(sending)) return;
+    if (step === "confirm" || (sending && (step === "done" || failure))) {
+      step = "idle";
+      changed = true;
+    } else if (failure && dialog.open) {
+      step = "done";
+    }
+    failure = "";
+  }
+
   async function pressConfirm(): Promise<void> {
     if (step !== "confirm") return;
     step = "pending";
@@ -192,11 +207,9 @@ export function createPausedPanel({ resume, afterResume, onResumeChange, formatT
       return;
     }
     await afterResume();
-    // An answer lost on the way still resumed when the page now shows no
-    // interruption.
-    const resumed = "resumed" in outcome || !sendingService();
-    step = resumed && dialog.open ? "done" : "idle";
-    if (!resumed && "failure" in outcome) failure = outcome.failure;
+    step = "resumed" in outcome && dialog.open ? "done" : "idle";
+    if ("failure" in outcome) failure = outcome.failure;
+    matchPressToView();
     paint();
     onResumeChange();
   }
@@ -212,13 +225,7 @@ export function createPausedPanel({ resume, afterResume, onResumeChange, formatT
     resuming: (): boolean => step === "pending",
     update(next: PausedPanelView): void {
       view = next;
-      const sending = sendingService();
-      if (step === "confirm" && (!sending || isAnother(sending))) {
-        step = "idle";
-        changed = true;
-      }
-      // A new interruption is not the one this panel saw resumed.
-      if (step === "done" && sending && isAnother(sending)) step = "idle";
+      matchPressToView();
       paint();
     },
   };

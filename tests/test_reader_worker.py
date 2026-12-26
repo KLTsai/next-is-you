@@ -250,16 +250,16 @@ async def test_a_visit_day_list_that_fails_is_not_asked_for_again() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_refusal_is_kept_when_the_list_call_after_it_fails() -> None:
+async def test_a_refusal_of_the_sessions_asks_the_reader_for_nothing_more() -> None:
     refused = wire.encode_timed(NOW, wire.encode_answer(SourceRefused()), None)
-    reader = _ScriptedAnswers(refused, RuntimeError("a deploy in progress"))
+    reader = _ScriptedAnswers(refused)
 
     picked = await ReaderWorkerSchedule(_Namespace(reader)).picker_read(
         _roster(), NOW, NOW
     )
 
     assert picked is not None and isinstance(picked.sessions, SourceRefused)
-    assert len(reader.sent) == 2
+    assert [request["operation"] for request in reader.sent] == ["offered_sessions"]
 
 
 @pytest.mark.asyncio

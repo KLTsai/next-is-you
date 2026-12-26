@@ -27,7 +27,7 @@ from next_is_you.hospital_registry import (
 )
 from next_is_you.line_messaging import LinePushResult
 from next_is_you.organizer_notice import NoticeSettings
-from next_is_you.paused_service import PausedService, ReadEntry
+from next_is_you.paused_service import PausedService
 from next_is_you.schedule_check import ScheduleCheck
 from next_is_you.persistence import (
     MAX_LINE_ATTEMPTS,
@@ -254,8 +254,8 @@ class OutboxScheduler:
         """The scheduled progress read, which the paused service module may hold back."""
         assert self._hospital is not None
         hospital = self._hospital
-        return await self._paused.read_progress(
-            ReadEntry.SCHEDULED_PROGRESS, scope, lambda: hospital.observe(scope, now)
+        return await self._paused.read_hospital(
+            scope.hospital, now, lambda: hospital.observe(scope, now)
         )
 
     async def _daily_recheck(self, now: datetime) -> tuple[int, int]:
@@ -318,9 +318,7 @@ class OutboxScheduler:
                 check_from = start - VISIT_DAY_CHECK_LEAD
             try:
                 if check_from is None:
-                    match = await self._schedule.match_clinic(
-                        query, now, ReadEntry.DAILY_RECHECK
-                    )
+                    match = await self._schedule.match_clinic(query, now)
                 else:
                     started = visit["last_started_at"]
                     match = await self._schedule.match_today(

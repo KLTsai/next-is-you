@@ -75,6 +75,7 @@ async def test_non_test_environment_cannot_send_even_with_test_flag_and_a_resume
         "hospital_reader_available": False,
         "line_unavailable_reason": "not_live",
         "line_monthly_limit": False,
+        "reading_stops": [],
         "pre_live_read": {
             "available": True,
             "departments": [

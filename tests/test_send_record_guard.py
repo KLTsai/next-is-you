@@ -75,6 +75,8 @@ NOT_GUARDED = {
     "update_draft",
     "update_draft_rpc",
     "may_read_hospital",
+    "record_reading_refusal",
+    "clear_reading_stop",
     "resume_after_reconciliation",
     "recovery_held",
     "send_interruption_rpc",

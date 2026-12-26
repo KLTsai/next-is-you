@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 from collections.abc import AsyncIterator, Callable, Iterable
 from typing import Any
 from dataclasses import replace
@@ -364,7 +365,7 @@ class DrivenSendGate(SystemSendGate):
             step = await client.advance(
                 target["hospital"],
                 target["department_code"],
-                self.may_read_hospital,
+                partial(self.may_read_hospital, target["hospital"]),
                 target["since"],
                 target.get("for") == FOR_PICKER,
             )

@@ -16,6 +16,8 @@ _CHALLENGE_MARKERS = (
     "機器人驗證",
 )
 _DENIAL_MARKERS = ("access denied", "forbidden", "拒絕存取", "無權限")
+# What `page_status` names a page that turned the reader away.
+REFUSING_STATUSES = ("challenge", "denied")
 
 
 def page_status(text: str) -> Literal["challenge", "denied"] | None:

@@ -33,6 +33,7 @@ from next_is_you.domain import (
     MatchKind,
     MatchQuery,
     MovedTo,
+    Redirect,
     RosterQuery,
     ScheduleReader,
     SourceRefused,
@@ -214,6 +215,21 @@ def started_at(text: str) -> datetime | None:
     return _datetime(json.loads(text).get("started_at"))
 
 
+def encode_refusal(refused: SourceRefused) -> dict[str, Any]:
+    """A refusal as the wire says it; a reader that predates redirects sends none."""
+    redirect = refused.redirect
+    if redirect is None:
+        return dict(REFUSED)
+    return REFUSED | {
+        "redirect": [redirect.status, redirect.same_host, redirect.same_path]
+    }
+
+
+def decode_refusal(body: dict[str, Any]) -> SourceRefused:
+    redirect = body.get("redirect")
+    return SourceRefused(None if redirect is None else Redirect(*redirect))
+
+
 def encode_answer(
     result: ClinicRoster
     | ClinicMatch
@@ -222,7 +238,7 @@ def encode_answer(
     | None,
 ) -> str:
     if isinstance(result, SourceRefused):
-        return json.dumps(REFUSED)
+        return json.dumps(encode_refusal(result))
     if isinstance(result, ClinicRoster):
         body: dict[str, Any] = {
             "available": result.available,
@@ -266,7 +282,7 @@ def encode_answer(
 def decode_roster(text: str) -> ClinicRoster | SourceRefused:
     body = json.loads(text)
     if body.get("refused"):
-        return SourceRefused()
+        return decode_refusal(body)
     return ClinicRoster(
         available=bool(body["available"]),
         clinics=tuple(
@@ -291,7 +307,7 @@ def decode_roster(text: str) -> ClinicRoster | SourceRefused:
 def decode_match(text: str) -> ClinicMatch | SourceRefused:
     body = json.loads(text)
     if body.get("refused"):
-        return SourceRefused()
+        return decode_refusal(body)
     session = body.get("moved_session")
     return ClinicMatch(
         kind=MatchKind(body["kind"]) if session is None else MatchKind.MOVED,
@@ -309,7 +325,7 @@ def decode_match(text: str) -> ClinicMatch | SourceRefused:
 def decode_sessions(text: str) -> frozenset[ClinicSession] | SourceRefused | None:
     body = json.loads(text)
     if body.get("refused"):
-        return SourceRefused()
+        return decode_refusal(body)
     sessions = body.get("sessions")
     if sessions is None:
         return None

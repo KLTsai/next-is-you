@@ -16,7 +16,7 @@ import pytest
 
 from next_is_you.domain import RosterQuery
 from next_is_you.ntuh_reader import SCHEDULE_PATH, FetchedPage
-from next_is_you.paused_service import PausedService, ReadEntry, ReadSource
+from next_is_you.paused_service import PausedService
 from next_is_you.schedule_reader_client import BINDING, ReaderWorkerSchedule
 from ntuh_reader_support import FakeSource
 from pre_live_read_support import MARKER, ROUTE, Site, hospital
@@ -153,7 +153,7 @@ async def test_the_captain_reads_the_internal_medicine_schedule_in_steps():
         json={"hospital": "ntuh-main", "department_code": "MED", "since": ""},
     )
     assert refused.status_code == 400
-    assert await site.gate.may_read_hospital() is False
+    assert await site.gate.may_read_hospital("ntuh-main") is False
 
 
 @pytest.mark.asyncio
@@ -219,11 +219,7 @@ async def test_a_refused_read_stops_the_next_one_for_the_day():
     assert again == shown("refused")
     assert site.schedule_requests == requested
     paused = PausedService(site.storage, site.gate.env)
-    source = ReadSource("ntuh-main", "MED", None)
-    day = CAPTURE_NOW.date()
-    # The picker, Start and the recheck read the schedule as before.
-    for entry in (ReadEntry.CLINIC_PICKER, ReadEntry.DAILY_RECHECK):
-        assert await paused.reading_stop(entry, source, day) is None
+    assert await paused.reading_stop("ntuh-main", CAPTURE_NOW) is not None
 
 
 @pytest.mark.asyncio

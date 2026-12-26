@@ -66,7 +66,7 @@ def _drafts() -> list[MatchQuery]:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("source", [_failing, _cut_off, _refusing])
+@pytest.mark.parametrize("source", [_failing, _cut_off])
 async def test_a_failing_page_is_asked_at_most_six_times_a_day(source) -> None:
     harness = RecheckHarness(source())
     end = START.replace(hour=23, minute=59)
@@ -74,6 +74,15 @@ async def test_a_failing_page_is_asked_at_most_six_times_a_day(source) -> None:
     asked = await _tick_until(harness, end, _drafts())
 
     assert [round((at - START) / MINUTE) for at in asked] == DUE_MINUTES
+
+
+@pytest.mark.asyncio
+async def test_a_refused_page_is_asked_once_and_the_stop_holds_every_retry() -> None:
+    harness = RecheckHarness(_refusing())
+
+    asked = await _tick_until(harness, START.replace(hour=23, minute=59), _drafts())
+
+    assert asked == [START]
 
 
 @pytest.mark.asyncio

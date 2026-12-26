@@ -26,9 +26,8 @@ from visit_states import add_recipient_account
 
 from next_is_you import hospital_registry
 from next_is_you.attention_reasons import AttentionReason
-from next_is_you.domain import ClinicSession, SupportedDepartment
+from next_is_you.domain import SupportedDepartment
 from next_is_you.ntuh_reader import FetchedPage, PageRequest
-from next_is_you.paused_service import ReadEntry, ReadSource
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.schedule_check import ScheduleCheck
 from next_is_you.schedule_reader_client import ReaderWorkerReaders
@@ -325,14 +324,7 @@ async def test_a_refused_list_records_a_reading_stop_and_keeps_the_visit() -> No
 
     assert asked == ["07:01"]
     assert row(database)["state"] == "active"
-    assert (
-        await paused.reading_stop(
-            ReadEntry.SCHEDULED_PROGRESS,
-            ReadSource("ntuh-main", "OPH", ClinicSession.MORNING),
-            CAPTURE_DAY,
-        )
-        is not None
-    )
+    assert await paused.reading_stop("ntuh-main", on_the_day(8, 0)) is not None
 
 
 @pytest.mark.asyncio

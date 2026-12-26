@@ -10,6 +10,7 @@ import pytest
 from local_d1 import LocalD1
 from next_is_you.attention_reasons import AttentionReason
 from next_is_you.domain import (
+    SourceRefused,
     ClinicMatch,
     ClinicOption,
     ClinicRoster,
@@ -20,8 +21,6 @@ from next_is_you.domain import (
 )
 from next_is_you.paused_service import (
     PausedService,
-    ReadingStopReason,
-    ReadSource,
 )
 from next_is_you.scheduler import OutboxScheduler
 from send_gate_support import LocalDurableStorage, a_paused_service, a_schedule_check
@@ -213,7 +212,7 @@ async def test_sweep_keeps_a_draft_whose_doctor_is_still_scheduled() -> None:
 
 
 @pytest.mark.asyncio
-async def test_sweep_still_reads_the_schedule_under_a_reading_stop() -> None:
+async def test_sweep_leaves_a_draft_unchanged_under_a_reading_stop() -> None:
     database = LocalD1()
     repository = await _repo(database)
     now = taipei(2026, 11, 9, 14)
@@ -221,11 +220,7 @@ async def test_sweep_still_reads_the_schedule_under_a_reading_stop() -> None:
         repository, visit_id="v-ok", visit_day=date(2026, 11, 10), now=now
     )
     paused = PausedService(LocalDurableStorage(), LOCAL)
-    await paused.stop_reading(
-        ReadSource("ntuh-main", "OPH", ClinicSession.MORNING),
-        date(2026, 11, 9),
-        ReadingStopReason.ACCESS_DENIED,
-    )
+    await paused.stop_reading("ntuh-main", SourceRefused(), now)
     reader = FakeRosterReader(
         {
             ("ntuh-main", "OPH", "2026-11-10"): _draft_match(
@@ -234,8 +229,9 @@ async def test_sweep_still_reads_the_schedule_under_a_reading_stop() -> None:
         }
     )
     plan = await _scheduler(repository, reader, paused).prepare_tick(now)
-    assert plan.rechecked == 1
-    assert await _preflight_date(database, "v-ok") == "2026-11-09"
+    assert plan.rechecked == 0
+    assert await _preflight_date(database, "v-ok") is None
+    assert await _state(database, "v-ok") == "draft"
 
 
 @pytest.mark.asyncio

@@ -23,6 +23,7 @@ repository (`test_d1_query_budget.py` holds that one).
 
 from __future__ import annotations
 
+from functools import partial
 from dataclasses import dataclass, replace
 from datetime import timedelta, timezone
 
@@ -270,7 +271,11 @@ async def test_one_picker_load_stays_within_the_free_plan() -> None:
     for _ in range(100):
         step, subrequests, queries = await deployment.invoke(
             reader.advance(
-                "ntuh-main", "OPH", deployment.gate.may_read_hospital, "", True
+                "ntuh-main",
+                "OPH",
+                partial(deployment.gate.may_read_hospital, "ntuh-main"),
+                "",
+                True,
             )
         )
         assert subrequests < SUBREQUEST_LIMIT
@@ -333,7 +338,11 @@ async def test_a_start_before_the_visit_day_stays_within_the_free_plan() -> None
     reader = ReaderWorkerSchedule(deployment.binding)
     for _ in range(100):
         step, subrequests, queries = await deployment.invoke(
-            reader.advance("ntuh-main", "OPH", deployment.gate.may_read_hospital)
+            reader.advance(
+                "ntuh-main",
+                "OPH",
+                partial(deployment.gate.may_read_hospital, "ntuh-main"),
+            )
         )
         assert subrequests < SUBREQUEST_LIMIT
         assert queries == 0

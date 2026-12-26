@@ -63,6 +63,8 @@ export function rosterClinicError(roster, clinic, isToday) {
 const DEGRADE_MESSAGES = Object.freeze({
   no_observation: "目前無法取得當日門診名單。",
   access_denied: "院方暫時拒絕讀取當日名單。",
+  hospital_reading_stopped: "院方拒絕讀取，已停止讀取這家醫院。",
+  hospital_reading_paused_today: "院方網頁轉到別的網址，今天暫停讀取這家醫院，明天自動恢復。",
   timeout: "讀取院方名單逾時。",
   schema_drift: "院方頁面格式無法辨識。",
   scope_mismatch: "此科別不在支援範圍。",

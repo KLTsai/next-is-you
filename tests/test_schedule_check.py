@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta
 import pytest
 
 from next_is_you.domain import (
+    SourceRefused,
     ClinicMatch,
     ClinicSession,
     MatchKind,
@@ -21,9 +22,6 @@ from next_is_you.domain import (
 from next_is_you.ntuh_reader import SCHEDULE_PATH, FetchedPage
 from next_is_you.paused_service import (
     PausedService,
-    ReadEntry,
-    ReadingStopReason,
-    ReadSource,
 )
 from next_is_you.schedule_check import PickerAnswer, ScheduleCheck
 from next_is_you.schedule_reader_client import ReaderWorkerReaders, ReaderWorkerSchedule
@@ -37,7 +35,7 @@ from ntuh_reader_support import (
 )
 from ntuh_reads import schedule
 from reader_alarm_support import CAPTURE_NOW, FakeClock, fire_alarms
-from send_gate_support import LocalDurableStorage, a_paused_service
+from send_gate_support import a_paused_service
 from stepped_start_support import ReaderNamespace
 
 # This module serves NTUH reader values (#205).
@@ -97,21 +95,10 @@ class Harness:
     async def recheck(self, query: MatchQuery, at: datetime) -> ClinicMatch:
         """The daily recheck: a tick starts the read, the object's alarm steps it, a later tick answers."""
         self.clock.now = at
-        await self.check.match_clinic(query, at, ReadEntry.DAILY_RECHECK)
+        await self.check.match_clinic(query, at)
         worker = self.namespace.worker
         await fire_alarms(worker, worker.ctx.storage, self.clock)
-        return await self.check.match_clinic(
-            query, self.clock.now, ReadEntry.DAILY_RECHECK
-        )
-
-
-def _holding(*entries: ReadEntry) -> PausedService:
-    """The real paused service, told to hold these entries as #179 will."""
-    return PausedService(
-        LocalDurableStorage(),
-        {"NIY006_LOCAL_TEST_MODE": "1", "NIY_ENVIRONMENT": "local-test"},
-        held=frozenset(entries),
-    )
+        return await self.check.match_clinic(query, self.clock.now)
 
 
 def _schedule_requests(source: FakeSource) -> list:
@@ -143,9 +130,7 @@ REFUSED_PAGES = TRANSPORT_REFUSALS | {
 
 
 async def _a_reading_stop_is_recorded(paused: PausedService) -> bool:
-    source = ReadSource("ntuh-main", "OPH", ClinicSession.MORNING)
-    stop = await paused.reading_stop(ReadEntry.SCHEDULED_PROGRESS, source, NOW.date())
-    return stop is not None
+    return await paused.reading_stop("ntuh-main", NOW) is not None
 
 
 @pytest.mark.asyncio
@@ -185,52 +170,36 @@ async def test_a_refusal_of_the_picker_read_records_a_stop_and_stops_the_next_re
     None
 ):
     source = FakeSource(schedule=FetchedPage(403, ""))
-    harness = Harness(source, _holding(ReadEntry.CLINIC_PICKER))
+    harness = Harness(source)
 
     first = (await harness.pick(_roster(SCHEDULE_FIRST_VISIT), NOW)).roster
     again = (await harness.pick(_roster(SCHEDULE_FIRST_VISIT), NOW)).roster
 
-    assert not first.available and first.reason == "access_denied"
-    assert not again.available and again.reason == "access_denied"
+    assert not first.available and first.reason == "hospital_reading_stopped"
+    assert not again.available and again.reason == "hospital_reading_stopped"
     assert len(_schedule_requests(source)) == 1
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "entry",
-    [
-        ReadEntry.CLINIC_PICKER,
-        ReadEntry.START_SCHEDULE,
-        ReadEntry.DAILY_RECHECK,
-    ],
-)
-async def test_a_held_entry_gets_no_schedule_request_and_asks_with_its_own_entry(
-    entry: ReadEntry,
-) -> None:
+@pytest.mark.parametrize("entry", ["picker", "start", "recheck", "roster"])
+async def test_a_stopped_hospital_gets_no_schedule_request(entry: str) -> None:
     source = FakeSource(schedule=SCHEDULE_FIXTURE)
-    paused = _holding(entry)
-    # Only this entry is held, so the read is stopped only if the module asks
-    # the paused service with this very entry.
+    harness = Harness(source)
     day = SCHEDULE_FIRST_VISIT
-    # The module holds only what it is told to hold: record the stop for the
-    # source the entry reads, which is how #179 will hold these entries.
-    source_of = {
-        ReadEntry.CLINIC_PICKER: ReadSource("ntuh-main", "OPH", None),
-        ReadEntry.START_SCHEDULE: ReadSource("ntuh-main", "OPH", ClinicSession.MORNING),
-        ReadEntry.DAILY_RECHECK: ReadSource("ntuh-main", "OPH", ClinicSession.MORNING),
-    }[entry]
-    await paused.stop_reading(source_of, NOW.date(), ReadingStopReason.ACCESS_DENIED)
-    harness = Harness(source, paused)
+    await harness.paused.stop_reading("ntuh-main", SourceRefused(), NOW)
 
-    if entry is ReadEntry.CLINIC_PICKER:
+    if entry == "picker":
         answer = await harness.check.picker(_roster(day), NOW)
-        assert answer is not None and answer.roster.reason == "access_denied"
-    elif entry is ReadEntry.START_SCHEDULE:
+        assert answer is not None
+        assert answer.roster.reason == "hospital_reading_stopped"
+    elif entry == "start":
         await harness.check.start_clinic(
             _match(ClinicSession.MORNING, day), NOW, after_read=False
         )
+    elif entry == "recheck":
+        await harness.check.match_clinic(_match(ClinicSession.MORNING, day), NOW)
     else:
-        await harness.check.match_clinic(_match(ClinicSession.MORNING, day), NOW, entry)
+        await harness.check.recheck_roster(_roster(day), NOW)
 
     assert source.requests == []
 

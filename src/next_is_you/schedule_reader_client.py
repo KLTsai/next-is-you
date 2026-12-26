@@ -104,8 +104,9 @@ class ReaderWorkerSchedule:
             )
             if wire.is_unsupported(text):
                 return no_read
-            if json.loads(text).get("refused"):
-                return SourceRefused()
+            body = json.loads(text)
+            if body.get("refused"):
+                return wire.decode_refusal(body)
             timed = wire.decode_timed(text)
             return no_read if timed is None else wire.decode_match(timed[1])
         except Exception:
@@ -129,8 +130,9 @@ class ReaderWorkerSchedule:
             )
             if wire.is_unsupported(text):
                 return None
-            if json.loads(text).get("refused"):
-                return SourceRefused()
+            body = json.loads(text)
+            if body.get("refused"):
+                return wire.decode_refusal(body)
             timed = wire.decode_timed(text)
             return None if timed is None else wire.decode_roster(timed[1])
         except Exception:
@@ -180,6 +182,7 @@ class ReaderWorkerSchedule:
         since: str = "",
         for_picker: bool = False,
         pre_live: bool = False,
+        on_refused: Callable[[SourceRefused], Awaitable[None]] | None = None,
     ) -> str:
         """One step of a department page's read: `reading`, `waiting` or `done`.
 
@@ -188,8 +191,9 @@ class ReaderWorkerSchedule:
 
         `since` is when the page pressed Start: a read that failed after it is
         `done` for this page too. `may_read_hospital` is asked only before the
-        step that requests the hospital. A reader that fails is `waiting`: the page asks again until its
-        own limit.
+        step that requests the hospital, and `on_refused` is told of a refusal the
+        step meets. A reader that fails is `waiting`: the page asks again until
+        its own limit.
         """
 
         async def ask(may_fetch: bool) -> str:
@@ -203,6 +207,8 @@ class ReaderWorkerSchedule:
                 **({"pre_live": True} if pre_live else {}),
             }
             answer = json.loads(str(await stub.advance_rpc(json.dumps(body))))
+            if answer.get("refused") and on_refused is not None:
+                await on_refused(wire.decode_refusal(answer))
             return str(answer["read"])
 
         try:
@@ -215,9 +221,17 @@ class ReaderWorkerSchedule:
         except Exception:
             return wire.WAITING
 
+    async def forget(self, hospital: HospitalId, department_code: str) -> bool:
+        """Have a department page's reader drop all it read. False where it could not."""
+        try:
+            stub = self._namespace.getByName(reader_name(hospital, department_code))
+            return bool(json.loads(str(await stub.forget_rpc())).get("forgotten"))
+        except Exception:
+            return False
+
     async def end_pre_live(
         self, hospital: HospitalId, department_code: str, since: str
-    ) -> str | None:
+    ) -> tuple[str, SourceRefused | None] | None:
         """End the pre-live read begun at `since`; what it came to (#427).
 
         None where the reader could not do it, one deployed before this call
@@ -226,7 +240,9 @@ class ReaderWorkerSchedule:
         try:
             stub = self._namespace.getByName(reader_name(hospital, department_code))
             text = str(await stub.end_pre_live_rpc(json.dumps({"since": since})))
-            return str(json.loads(text)["read"])
+            body = json.loads(text)
+            refused = wire.decode_refusal(body) if body.get("refused") else None
+            return str(body["read"]), refused
         except Exception:
             return None
 
@@ -272,9 +288,11 @@ class ReaderWorkerSchedule:
             stored = await self._picker_answer(query, now, False, None)
         except Exception:
             return answer
-        if stored is None or isinstance(stored.roster, SourceRefused):
-            return answer
-        return stored if stored.roster.available else answer
+        if stored is not None and (
+            isinstance(stored.roster, SourceRefused) or stored.roster.available
+        ):
+            return stored
+        return answer
 
     async def _picker_answer(
         self,
@@ -312,6 +330,8 @@ class ReaderWorkerSchedule:
         if timed_sessions is None:
             return None
         sessions = wire.decode_sessions(timed_sessions[1])
+        if isinstance(sessions, SourceRefused):
+            return wire.PickerRead(sessions, sessions, None)
         try:
             text = await ask(wire.LIST_CLINICS)
             timed_roster = wire.decode_timed(text)

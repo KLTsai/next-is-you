@@ -129,6 +129,7 @@ async def test_not_live_environment_neither_reads_nor_sends_even_with_a_token(
         "hospital_reader_available": False,
         "line_unavailable_reason": "not_live",
         "line_monthly_limit": False,
+        "reading_stops": [],
         "pre_live_read": {
             "available": True,
             "departments": [

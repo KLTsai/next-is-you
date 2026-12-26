@@ -217,13 +217,55 @@ class ReadFailed:
 
 
 @dataclass(frozen=True, slots=True)
-class SourceRefused:
-    """A reader outcome: the hospital's source refused the read.
+class Redirect:
+    """What is kept of a redirect: never its target, which may hold a link ID."""
 
-    A clear refusal (401, 403, a redirect, a challenge page) is not an ordinary
-    failed read. The reader keeps no stop of its own; the caller records a
-    reading stop in the paused service module from this result.
+    status: int
+    same_host: bool
+    same_path: bool
+
+
+@dataclass(frozen=True, slots=True)
+class SourceRefused:
+    """A reader outcome: the hospital's source refused the read or redirected it.
+
+    A clear refusal (401, 403, 451, a challenge page) or a redirect is not an
+    ordinary failed read. The reader keeps no stop of its own; the caller records
+    a reading stop in the paused service module from this result. `redirect` is
+    set for a redirect and absent for a clear refusal.
     """
+
+    redirect: Redirect | None = None
+
+    def code(self) -> str:
+        """This outcome as the short text the reader object stores."""
+        if self.redirect is None:
+            return _REFUSED_CODE
+        r = self.redirect
+        return f"{_REDIRECT_CODE}:{r.status}:{int(r.same_host)}:{int(r.same_path)}"
+
+    @classmethod
+    def from_code(cls, code: str) -> "SourceRefused | None":
+        """The outcome `code` names, or `None` for any other failure's text."""
+        if code == _REFUSED_CODE:
+            return cls()
+        name, _, rest = code.partition(":")
+        if name != _REDIRECT_CODE:
+            return None
+        status, same_host, same_path = rest.split(":")
+        return cls(Redirect(int(status), same_host == "1", same_path == "1"))
+
+
+_REFUSED_CODE = "access_denied"
+_REDIRECT_CODE = "redirected"
+
+
+class RefusedRead(Exception):
+    """A schedule or list read that was refused, raised up to the reader's answer."""
+
+    def __init__(self, refused: SourceRefused) -> None:
+        super().__init__(refused.code())
+        self.refused = refused
 
 
 @dataclass(frozen=True, slots=True)

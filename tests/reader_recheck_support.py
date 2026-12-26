@@ -5,7 +5,6 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from next_is_you.domain import ClinicMatch, MatchQuery
-from next_is_you.paused_service import ReadEntry
 from next_is_you.schedule_check import ScheduleCheck
 from next_is_you.schedule_reader_client import ReaderWorkerReaders
 from next_is_you.schedule_reader_worker import ClinicScheduleReader
@@ -70,9 +69,7 @@ class RecheckHarness:
         return self._asked_before + asked
 
     async def tick(self, query: MatchQuery) -> ClinicMatch:
-        return await self.check.match_clinic(
-            query, self.clock.now, ReadEntry.DAILY_RECHECK
-        )
+        return await self.check.match_clinic(query, self.clock.now)
 
     async def fire_alarms(self, late: timedelta = timedelta(0)) -> int:
         return await fire_alarms(

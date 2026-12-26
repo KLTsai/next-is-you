@@ -28,8 +28,11 @@ from next_is_you.domain import (
     QueueObservation,
     ReadFailed,
     ReadSkipped,
+    Redirect,
+    SourceRefused,
 )
 from next_is_you.hospital_registry import HOSPITAL_REGISTRY, HospitalEntry
+from next_is_you.paused_service import PausedService
 from next_is_you.persistence import VisitRepository
 from reader_alarm_support import FakeClock
 from stepped_start_support import ReaderNamespace, schedule_source
@@ -128,6 +131,16 @@ def reader_that_answers_moved(journey: Any, case: StartRefusalCase) -> None:
     """The reader object says the drafted clinic's doctor is now in room 09, in the morning."""
     moved = ClinicMatch(MatchKind.MOVED, moved_to=MovedTo("09", ClinicSession.MORNING))
     journey.bind_scripted_schedule(scripted_schedule_entry(moved, usable_read))
+
+
+def hospital_reading_is_stopped(refused: SourceRefused) -> Any:
+    """The hospital refused or redirected an earlier read today."""
+
+    def arrange(journey: Any, case: StartRefusalCase) -> None:
+        paused = PausedService(journey.gate.ctx.storage, journey.gate.env)
+        asyncio.run(paused.stop_reading(case.hospital[0], refused, case.now))
+
+    return arrange
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -265,6 +278,18 @@ START_REFUSAL_CASES: tuple[StartRefusalCase, ...] = (
         # NTUH's own clinic code form: room, doctor and clinic type.
         clinic_code="03/合成醫師甲/角膜",
         arrange=reader_whose_reads_are_too_old,
+    ),
+    StartRefusalCase(
+        code="hospital_reading_stopped",
+        text="院方拒絕讀取，已停止讀取這家醫院。請聯絡服務負責人。",
+        arrange=hospital_reading_is_stopped(SourceRefused()),
+    ),
+    StartRefusalCase(
+        code="hospital_reading_paused_today",
+        text="院方網頁轉到別的網址，今天暫停讀取這家醫院。明天再試。",
+        arrange=hospital_reading_is_stopped(
+            SourceRefused(Redirect(302, same_host=True, same_path=False))
+        ),
     ),
     # The visit-day clinic read of a full-schedule hospital.
     StartRefusalCase(

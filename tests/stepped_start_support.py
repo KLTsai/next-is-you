@@ -6,6 +6,7 @@ taken, since the stepped scan reads real page bytes.
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Any
 
 from next_is_you.domain import ClinicSession, MatchQuery
@@ -107,7 +108,7 @@ class SteppedStartHarness:
     async def step(self, since: str = "") -> str:
         """One step request, as the main Worker sends it for the page."""
         return await ReaderWorkerSchedule(self.namespace).advance(
-            "ntuh-main", "OPH", self.gate.may_read_hospital, since
+            "ntuh-main", "OPH", partial(self.gate.may_read_hospital, "ntuh-main"), since
         )
 
     async def read_to_the_end(self) -> int:

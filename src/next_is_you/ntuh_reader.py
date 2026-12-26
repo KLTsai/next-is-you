@@ -33,6 +33,7 @@ this ticket and may be considered as a future optimization.
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import math
 import re
@@ -40,7 +41,17 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
-from typing import Any, AsyncGenerator, Awaitable, Callable, Mapping, Protocol
+from typing import (
+    Any,
+    AsyncGenerator,
+    Awaitable,
+    Callable,
+    Coroutine,
+    Mapping,
+    ParamSpec,
+    Protocol,
+    TypeVar,
+)
 from urllib.parse import parse_qs, urlencode, urljoin, urlparse
 
 from next_is_you.clinic_memory import ClinicMemory, PageFacts
@@ -72,7 +83,7 @@ from next_is_you.ntuh_detail import (
     ProgressObservation,
     parse_detail_page,
 )
-from next_is_you.page_markers import page_status
+from next_is_you.page_markers import REFUSING_STATUSES, page_status
 from next_is_you.ntuh_clinic_schedule import ClinicSchedule, ScheduleRow
 from next_is_you.read_verdict import FRESH_MAX_AGE
 from next_is_you.refusal_catalog import PreLiveReadOutcome
@@ -382,6 +393,14 @@ def parse_light_table(html: str) -> tuple[str, list[ListRow]]:
     return "ok", rows
 
 
+def _turned_away(html: str) -> bool:
+    """Whether a page without what was asked of it is a challenge or a denial."""
+    collector = _LightTableCollector()
+    collector.feed(html)
+    collector.close()
+    return page_status(" ".join(collector.text).casefold()) in REFUSING_STATUSES
+
+
 class _TokenCollector(HTMLParser):
     """Read the first anti-forgery token the selector page renders."""
 
@@ -493,6 +512,27 @@ def _listed_sessions(
     return sessions or None
 
 
+_Args = ParamSpec("_Args")
+_Answer = TypeVar("_Answer")
+
+
+def _answering_refusals(
+    read: Callable[_Args, Coroutine[Any, Any, _Answer]],
+) -> Callable[_Args, Coroutine[Any, Any, _Answer | SourceRefused]]:
+    """Answer a read a page refused, at any depth, with that refusal."""
+
+    @functools.wraps(read)
+    async def answer(
+        *args: _Args.args, **kwargs: _Args.kwargs
+    ) -> _Answer | SourceRefused:
+        try:
+            return await read(*args, **kwargs)
+        except RefusedRead as refusal:
+            return refusal.refused
+
+    return answer
+
+
 class NtuhProgressReader:
     """Reads the official progress list under the owner-approved cadence."""
 
@@ -519,6 +559,7 @@ class NtuhProgressReader:
     ) -> QueueObservation | ReadSkipped | ReadFailed | SourceRefused:
         return await self._read(scope, now, for_start=True)
 
+    @_answering_refusals
     async def read_first_linked_detail(
         self, department_code: str, session: ClinicSession
     ) -> PreLiveReadOutcome | SourceRefused:
@@ -528,10 +569,7 @@ class NtuhProgressReader:
         card that links to one. It belongs to no visit, so it reads and keeps no
         reader state and no clinic.
         """
-        try:
-            status, rows = await self._session_rows(department_code, session)
-        except RefusedRead as refusal:
-            return refusal.refused
+        status, rows = await self._session_rows(department_code, session)
         if status != "ok":
             return PreLiveReadOutcome.FAILED
         row = next((row for row in rows if row.service_id), None)
@@ -546,6 +584,7 @@ class NtuhProgressReader:
             return PreLiveReadOutcome.FAILED
         return PreLiveReadOutcome.READ
 
+    @_answering_refusals
     async def list_clinics(
         self, query: RosterQuery, now: datetime
     ) -> ClinicRoster | SourceRefused:
@@ -568,10 +607,7 @@ class NtuhProgressReader:
             return ClinicRoster(False, (), "visit_date_past")
         days_ahead = (query.visit_date - today).days
         if days_ahead == 0:
-            try:
-                return await self._list_today_roster(query.department_code)
-            except RefusedRead as refusal:
-                return refusal.refused
+            return await self._list_today_roster(query.department_code)
         if days_ahead > SCHEDULE_LOOKAHEAD_DAYS:
             # NTUH states its rule: schedule from midnight 14 days before
             # consultation, so a day opens at 00:00 Taipei 14 days earlier.
@@ -583,10 +619,7 @@ class NtuhProgressReader:
                 schedule_end=schedule_end,
                 release_time=release_time,
             )
-        try:
-            return await self._list_future_schedule(query, today, now)
-        except RefusedRead as refusal:
-            return refusal.refused
+        return await self._list_future_schedule(query, today, now)
 
     async def _future_schedule(self) -> tuple[str, ClinicSchedule]:
         """The department's stored schedule read, or the status the read failed with.
@@ -597,6 +630,7 @@ class NtuhProgressReader:
             raise RuntimeError("this reader holds no stored schedule read")
         return self._stored_schedule()
 
+    @_answering_refusals
     async def offered_sessions(
         self, query: RosterQuery, now: datetime
     ) -> frozenset[ClinicSession] | SourceRefused | None:
@@ -611,12 +645,10 @@ class NtuhProgressReader:
         today = now.astimezone(TAIPEI).date()
         if not 0 <= (query.visit_date - today).days <= SCHEDULE_LOOKAHEAD_DAYS:
             return None
-        try:
-            status, schedule = await self._future_schedule()
-        except RefusedRead as refusal:
-            return refusal.refused
+        status, schedule = await self._future_schedule()
         return _listed_sessions(schedule, query.visit_date) if status == "ok" else None
 
+    @_answering_refusals
     async def match_clinic(
         self, query: MatchQuery, now: datetime
     ) -> ClinicMatch | SourceRefused:
@@ -631,11 +663,9 @@ class NtuhProgressReader:
         exactly one running row of that day answers as moved, with that room and
         session, unless the draft's doctor is a role title.
         """
-        try:
-            return await self._match_schedule(query, now, today_from_rows=False)
-        except RefusedRead as refusal:
-            return refusal.refused
+        return await self._match_schedule(query, now, today_from_rows=False)
 
+    @_answering_refusals
     async def match_today(
         self, query: MatchQuery, now: datetime
     ) -> ClinicMatch | SourceRefused:
@@ -647,11 +677,9 @@ class NtuhProgressReader:
         itself names a substitute card, picked from the live cards, is matched by
         its room: the rows may name the booked doctor instead.
         """
-        try:
-            return await self._match_schedule(query, now, today_from_rows=True)
-        except RefusedRead as refusal:
-            return refusal.refused
+        return await self._match_schedule(query, now, today_from_rows=True)
 
+    @_answering_refusals
     async def match_live_list(self, query: MatchQuery) -> ClinicMatch | SourceRefused:
         """Whether today's live list shows the visit's card, as Start would find it (#525).
 
@@ -663,12 +691,9 @@ class NtuhProgressReader:
         key = parse_clinic_key(query.clinic_code)
         if query.hospital != HOSPITAL_ID or key is None:
             return ClinicMatch(MatchKind.UNAVAILABLE, reason="invalid_data")
-        try:
-            status, rows = await self._fetch_session_rows(
-                query.department_code, query.session
-            )
-        except RefusedRead as refusal:
-            return refusal.refused
+        status, rows = await self._fetch_session_rows(
+            query.department_code, query.session
+        )
         if status != "ok" or not rows:
             return ClinicMatch(MatchKind.UNAVAILABLE, reason="no_observation")
         if _identify(rows, key)[0]:
@@ -902,6 +927,8 @@ class NtuhProgressReader:
             return failure["failure"][1], []
         token = parse_request_token(selector.body)
         if token is None:
+            if _turned_away(selector.body):
+                raise RefusedRead(SourceRefused())
             return "schema_drift", []
         page = await self._fetch(
             PageRequest(
@@ -933,7 +960,7 @@ class NtuhProgressReader:
         if failure is not None:
             return failure["failure"][1], []
         status, rows = parse_light_table(page.body)
-        if status in {"challenge", "denied"}:
+        if status in REFUSING_STATUSES:
             raise RefusedRead(SourceRefused())
         return status, rows
 
@@ -1236,7 +1263,7 @@ class NtuhProgressReader:
                 failure["bad_link"] = True
             return failure
         status, progress = parse_detail_page(page.body)
-        if status in {"challenge", "denied"}:
+        if status in REFUSING_STATUSES:
             return _failed("unavailable", "access_denied", blocked=True)
         if status == "invalid":
             return _failed("invalid", "invalid_data")
@@ -1412,6 +1439,8 @@ class NtuhProgressReader:
             return failure
         token = parse_request_token(selector.body)
         if token is None:
+            if _turned_away(selector.body):
+                return _failed("unavailable", "access_denied", blocked=True)
             return _failed("invalid", "schema_drift")
 
         page = await self._fetch(
@@ -1443,7 +1472,7 @@ class NtuhProgressReader:
         if failure is not None:
             return failure
         status, rows = parse_light_table(page.body)
-        if status in {"challenge", "denied"}:
+        if status in REFUSING_STATUSES:
             return _failed("unavailable", "access_denied", blocked=True)
         if status != "ok":
             return _failed("invalid", "schema_drift")

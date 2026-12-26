@@ -7,6 +7,7 @@ tests are local integration. No network.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 from functools import partial
 
@@ -27,7 +28,7 @@ from next_is_you.paused_service import (
     SendInterruptionReason,
 )
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
-from next_is_you.schedule_reader_client import BINDING
+from next_is_you.schedule_reader_client import BINDING, ReaderWorkerSchedule
 from ntuh_detail_support import running_visit, tick_at
 from ntuh_reader_support import (
     DAY,
@@ -227,7 +228,6 @@ async def test_a_redirect_stops_the_day_and_records_no_link_id(page):
 @pytest.mark.asyncio
 async def test_a_refusal_a_page_driven_step_meets_is_recorded_without_the_page():
     from stepped_start_support import SteppedStartHarness
-    from next_is_you.schedule_reader_client import ReaderWorkerSchedule
 
     harness = await SteppedStartHarness.with_draft(
         schedule_source(FetchedPage(403, ""))
@@ -432,3 +432,70 @@ async def test_clearing_and_resuming_sending_leave_each_other_alone():
 
     assert await stop_of(gate) is None
     assert await paused.send_interruption() is not None
+
+
+@pytest.mark.asyncio
+async def test_a_late_alert_answer_never_turns_a_refusal_back_into_a_redirect():
+    release = asyncio.Event()
+
+    async def alert(text: str) -> str | None:
+        if "今天" in text:
+            await release.wait()
+        return None
+
+    paused, _ = service(alert)
+    redirected = asyncio.create_task(paused.stop_reading(HOSPITAL, REDIRECT, NOW))
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    await paused.stop_reading(HOSPITAL, REFUSAL, NOW)
+    release.set()
+    await redirected
+
+    stop = await paused.reading_stop(HOSPITAL, TOMORROW)
+    assert stop is not None and stop.reason is ReadingStopReason.REFUSED
+
+
+@pytest.mark.asyncio
+async def test_a_challenge_on_the_selector_page_stops_the_hospital():
+    source = FakeSource(PAGE, selector="<p>請輸入驗證碼</p>")
+    _, gate = await running_visit(source)
+    await tick_at(gate, 14, 0)
+
+    stop = await stop_of(gate)
+    assert stop is not None and stop.reason is ReadingStopReason.REFUSED
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asked_by", ["step", "start"])
+async def test_a_refusal_the_readers_alarm_met_is_told_to_the_next_page(asked_by):
+    from reader_recheck_support import RecheckHarness
+    from stepped_start_support import LISTED
+
+    source = schedule_source(FetchedPage(403, ""))
+    harness = RecheckHarness(source)
+    await harness.tick(LISTED)  # arms the read job
+    await harness.fire_alarms()  # the alarm meets the refusal
+
+    class Namespace:
+        def getByName(self, name: str):
+            return harness.worker
+
+    client = ReaderWorkerSchedule(Namespace())
+    requested = len(source.requests)
+    told: list[SourceRefused] = []
+
+    async def may_read() -> bool:
+        return True
+
+    async def record(refused: SourceRefused) -> None:
+        told.append(refused)
+
+    if asked_by == "step":
+        since = harness.clock.now.isoformat()
+        await client.advance(HOSPITAL, "OPH", may_read, since, on_refused=record)
+    else:
+        answer = await client.start_clinic(LISTED, harness.clock.now, False)
+        told += [answer] if isinstance(answer, SourceRefused) else []
+
+    assert told == [REFUSAL]
+    assert len(source.requests) == requested

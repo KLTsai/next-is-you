@@ -232,9 +232,9 @@ class PreLiveRead:
                 await self._storage.put(_LAST_KEY, json.dumps(record))
                 return record
             ended_read = wire.PRE_LIVE_FAILED, None
-        read, refused = ended_read
+        outcome_read, refused = ended_read
         ended = datetime.fromisoformat(record.pop("finished_at", now.isoformat()))
-        outcome = _SCHEDULE_OUTCOMES.get(read, PreLiveReadOutcome.FAILED)
+        outcome = _SCHEDULE_OUTCOMES.get(outcome_read, PreLiveReadOutcome.FAILED)
         if outcome is PreLiveReadOutcome.REFUSED:
             await self._paused.stop_reading(hospital, refused or SourceRefused(), now)
         elif _older_than(record, ended, SCHEDULE_SECONDS):
@@ -275,13 +275,13 @@ class PreLiveRead:
         await self._storage.put(_LAST_KEY, json.dumps(record))
         reader = RegistryHospitalReader(ReaderDeps(self._storage, fetch))
         try:
-            answer = await asyncio.wait_for(
-                self._paused.read_hospital(
-                    hospital,
-                    now,
-                    lambda: reader.read_pre_live_detail(department_code, session),
+            # The time box is the read's alone: recording a stop alerts the captain.
+            answer = await self._paused.read_hospital(
+                hospital,
+                now,
+                lambda: asyncio.wait_for(
+                    reader.read_pre_live_detail(department_code, session), seconds
                 ),
-                seconds,
             )
             outcome = (
                 PreLiveReadOutcome.REFUSED

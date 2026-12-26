@@ -269,8 +269,8 @@ by the platform at about 49 drafts (50 subrequests), and nothing in the code
 caps it: the refused calls read as no observation, the drafts left over stay
 unchecked, and the next tick takes them. D1 queries are not the limit there, at
 about two a draft (`tests/test_reader_worker_free_plan.py`). Saving or editing a
-draft calls the reader none (#370). A refusal's reading stop does not hold the
-recheck today (#179), so those calls go on.
+draft calls the reader none (#370). A hospital's reading stop holds
+these calls.
 
 ### Detail-page reader CPU check (Issue #162, 2026-11-21)
 

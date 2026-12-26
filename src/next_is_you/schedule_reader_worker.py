@@ -25,6 +25,7 @@ from next_is_you.domain import ClinicMatch, MatchKind, RefusedRead, SourceRefuse
 from next_is_you.hospital_registry import HOSPITAL_REGISTRY, require_registered
 from next_is_you.ntuh_reader import Fetcher, WorkersFetcher
 from next_is_you.ntuh_clinic_schedule import ClinicSchedule
+from next_is_you.page_markers import REFUSING_STATUSES
 from next_is_you.schedule_page_scan import (
     ADVANCED,
     DONE,
@@ -71,10 +72,6 @@ except ModuleNotFoundError as error:
         def __init__(self, ctx: Any, env: Any) -> None:
             self.ctx = ctx
             self.env = env
-
-
-# A page's own words that turn the reader away.
-_REFUSAL_PAGES = ("challenge", "denied")
 
 
 class ClinicScheduleReader(_DurableObjectBase):
@@ -130,6 +127,8 @@ class ClinicScheduleReader(_DurableObjectBase):
             pre_live = body.get("pre_live") is True
         except Exception:
             return _dump(wire.UNSUPPORTED)
+        if not pre_live and (untold := self._untold_refusal()):
+            return _dump({"read": wire.DONE} | wire.encode_refusal(untold))
         if pre_live and since and self._page_store().pre_live_ended(since):
             # A step still on its way when the read ended asks nothing more.
             return _dump({"read": wire.DONE})
@@ -271,7 +270,7 @@ class ClinicScheduleReader(_DurableObjectBase):
 
     def _note_scan_failure(self, step: StepResult, at: datetime) -> None:
         if step.outcome == UNREADABLE:
-            refused = step.status in _REFUSAL_PAGES
+            refused = step.status in REFUSING_STATUSES
             self._note_failure(
                 SourceRefused().code() if refused else str(step.status), at
             )
@@ -298,6 +297,9 @@ class ClinicScheduleReader(_DurableObjectBase):
             oldest = wire.fetched_since(request_json)
         except Exception:
             return _dump(wire.UNSUPPORTED)
+        if refused := self._untold_refusal():
+            answer = wire.encode_answer(refused)
+            return wire.encode_timed(now, answer, None)
         read = self._complete_read()
         failure = self._page_store().failure() if after_read else None
         if oldest is not None:
@@ -327,14 +329,9 @@ class ClinicScheduleReader(_DurableObjectBase):
             return _dump(wire.UNSUPPORTED)
         at = self.clock()
         today = at.astimezone(TAIPEI).date()
+        if refused := self._untold_refusal():
+            return _dump(wire.encode_refusal(refused))
         jobs = self._job_table()
-        job = jobs.get()
-        if job is not None and job.phase == REFUSED:
-            jobs.clear()
-            refused = SourceRefused.from_code(job.read_id) or SourceRefused()
-            # A redirect is over with its day, told or not.
-            if refused.redirect is None or job.today == today:
-                return _dump(wire.encode_refusal(refused))
         if operation == wire.LIST_CLINICS and query.visit_date == today:
             return await self._visit_day_roster(hospital, query, now, at)
         since = wire.fetched_since(request_json)
@@ -384,6 +381,23 @@ class ClinicScheduleReader(_DurableObjectBase):
             ):
                 await self._arm()
         return answer or _dump(wire.NO_READ)
+
+    def _untold_refusal(self) -> SourceRefused | None:
+        """A refusal the alarm met that the main Worker has not been told of.
+
+        It is told once, to whichever call comes first, and recorded there.
+        """
+        jobs = self._job_table()
+        job = jobs.get()
+        if job is None or job.phase != REFUSED:
+            return None
+        jobs.clear()
+        refused = SourceRefused.from_code(job.read_id) or SourceRefused()
+        # A redirect is over with its day, told or not.
+        today = self.clock().astimezone(TAIPEI).date()
+        if refused.redirect is not None and job.today != today:
+            return None
+        return refused
 
     async def _visit_day_roster(
         self, hospital: str, query: Any, now: datetime, at: datetime
@@ -482,7 +496,7 @@ class ClinicScheduleReader(_DurableObjectBase):
                 # `STALE` with a next step: a page-driven Start took this one.
                 if step.outcome in (ADVANCED, STALE) and step.next_step is not None:
                     jobs.next_step(job, step.next_step, at)
-                elif step.outcome == UNREADABLE and step.status in _REFUSAL_PAGES:
+                elif step.outcome == UNREADABLE and step.status in REFUSING_STATUSES:
                     jobs.refused(job, SourceRefused().code(), at)
                 else:
                     jobs.clear()

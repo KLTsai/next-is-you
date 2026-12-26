@@ -152,7 +152,7 @@ the switch itself and the checks right after it (split from #129, 2026-12-08).
 - [x] Hospital access rules are written in
   [ADDING-A-HOSPITAL.md](ADDING-A-HOSPITAL.md#source-access-rules). The
   hospital is not contacted. Evidence: that section, as amended by #181
-  (2026-11-23); what the rules require of the reader is built by #179.
+  (2026-11-23); what the rules require of the reader is built by #529.
 - [ ] Staging has its own LINE provider, Official Account, Login channel (in
   Developing mode, with the captain as a tester) and Messaging API channel
   ([ADR 0004](adr/0004-staging-has-its-own-line-provider.md)). Its organizer

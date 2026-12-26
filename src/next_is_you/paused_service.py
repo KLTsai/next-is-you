@@ -366,8 +366,13 @@ class PausedService:
             sent, failure = await self._alert_captain(self._alert, stop.alert_text())
             if sent:
                 async with self._claim:
-                    # The captain may have cleared it while LINE was answering.
-                    if (await self.reading_stop(hospital, now)) is not None:
+                    # While LINE was answering the captain may have cleared
+                    # it, or a refusal replaced this redirect.
+                    current = await self.reading_stop(hospital, now)
+                    if current is not None and (
+                        current.reason,
+                        current.started_at,
+                    ) == (stop.reason, stop.started_at):
                         await self._put_stop(stop, failure)
         return True
 

@@ -85,7 +85,8 @@ the switch itself and the checks right after it (split from #129, 2026-12-08).
   The detail page read is started from the captain's 上線前試讀 section of the
   organizer page (#426); filter `wrangler tail` or Workers Logs for
   `niy_pre_live_read` to find its invocation.
-- [ ] #179: a refusal stops the whole hospital, and Start and the picker follow it.
+- [x] #179: a refusal stops the whole hospital, and Start and the picker follow it.
+  Evidence: PR #538, fixture/mock (#529).
 - [x] #181: scheduled reads begin one hour before the session's published start.
   Evidence: PR #194, fixture/mock (#181).
 - [ ] #188: a clinic schedule read stays within the Free plan's 10 ms and the reader's

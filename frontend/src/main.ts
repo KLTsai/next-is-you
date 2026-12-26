@@ -735,7 +735,7 @@ function visitCard(item: OrganizerVisit): string {
       <div><dt>來源狀態</dt><dd>${escapeHtml(formatSourceRead(sourceStatus, item.source_read?.reason))}</dd></div>
       <div><dt>訊息傳送結果</dt><dd>共 ${notification.count} 則；已接受 ${notification.accepted} 則；需留意 ${notification.issues} 則</dd></div>
     </dl>
-    ${item.actions.includes("stop") || (pendingStop && item.state === "active") ? stopRowMarkup(item, stopSentence, stopNote) : ""}
+    ${item.actions.includes("stop") ? stopRowMarkup(item, stopSentence, stopNote) : ""}
     ${item.state === "stopping" ? `<p class="inline-state" role="status">${END_REASON_TEXTS.organizer_stopped}</p>` : ""}
     ${pendingStart ? `<p class="inline-state" role="status">${readingClinicSchedules.has(item.id) ? "正在確認門診表…" : "正在檢查可信院方觀察…"}</p>` : ""}
     ${startFailures.has(item.id) && !pendingStart && item.state === "draft" ? `<p class="inline-state inline-error" role="alert">${escapeHtml(startFailures.get(item.id)?.text ?? "")}${runningVisitLink(item)}${existingVisitLink(startFailures.get(item.id)?.duplicateId ?? "")}</p>` : ""}

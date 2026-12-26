@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.11.0](https://github.com/KLTsai/next-is-you/compare/v0.10.0...v0.11.0) (2026-12-26)
+
+
+### Features
+
+* let the captain resume LINE sending from the paused-service panel on every environment ([#535](https://github.com/KLTsai/next-is-you/issues/535)) ([7f816bf](https://github.com/KLTsai/next-is-you/commit/7f816bfd32c0c52aabe2d80e124db17f815e967e))
+* list ended visits separately and let the backend choose card actions ([#537](https://github.com/KLTsai/next-is-you/issues/537)) ([6a814c4](https://github.com/KLTsai/next-is-you/commit/6a814c4e4daca2bc17910577f49817d627b966b8))
+* send a cancelled reminder kind again for the corrected clinic ([#523](https://github.com/KLTsai/next-is-you/issues/523)) ([8a3aa96](https://github.com/KLTsai/next-is-you/commit/8a3aa96ab6fc6843b4d5ce29ae604c0597a28f92))
+* stop every read of a hospital that refuses, until the captain clears it ([#538](https://github.com/KLTsai/next-is-you/issues/538)) ([be90f30](https://github.com/KLTsai/next-is-you/commit/be90f30f97009b012051e189421d08c46a73de9e))
+* tell the organizer about a visit problem on LINE, with one final notice ([#532](https://github.com/KLTsai/next-is-you/issues/532)) ([959d723](https://github.com/KLTsai/next-is-you/commit/959d72304f3f32a4d52346b2e127238e8c8557c2))
+
+
+### Bug Fixes
+
+* keep a clinic picked on the visit day running when the schedule leaves it out ([#533](https://github.com/KLTsai/next-is-you/issues/533)) ([bfa8efb](https://github.com/KLTsai/next-is-you/commit/bfa8efb165f23ca6f7b24191c2f32837bfeb2ff6))
+
 ## [0.10.0](https://github.com/KLTsai/next-is-you/compare/v0.9.0...v0.10.0) (2026-12-25)
 
 

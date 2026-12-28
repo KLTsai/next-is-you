@@ -72,29 +72,37 @@ the switch itself and the checks right after it (split from #129, 2026-12-08).
 - [x] #135: a visit started before its day sends on the visit day. Evidence: PR
   #158, fixture/mock; migration 0008 rehearsed on Staging, deployed, 2026-11-21
   (#135). Its organizer-page criterion moved to #154.
+**CPU rule** (captain, 2026-12-28, #546), for every hospital read, scheduler tick
+and request on the Free plan: an invocation passes when it ends with outcome `ok`
+and no `exceededCpu`, and its CPU figure is recorded, over 10 ms or not. This is an
+accepted risk, not proof of fit: Cloudflare may terminate a Worker that is
+consistently over its limit. #543 makes the usage check report a stopped
+invocation; one reopens the choice of splitting the reads and ticks.
+
 - [ ] #136's sub-issues closed except #180 (#399): the new reminder rules, with the
   clinic and patient number in every message. #180, more departments than
   ophthalmology, is for #22's pilot and is not a Staging gate. Its first step, the CPU measurements, is done (#162,
   #170). #136's own live-provider criterion is checked in #22, after the switch,
   so it is not part of this gate.
-- [ ] The held tick's CPU on Staging, measured again after #163 is deployed (it adds
-  a cleanup of reader state to every tick): every Durable Object invocation stays
-  at or below 10 ms under `wrangler tail`. #242 owns this gate and measures it.
-  Last measured 5 to 9 ms (#162, #170), before PR #333 made a list read that finds
-  a card also read its detail page (up to 3 requests). Evidence label deployed.
+- [x] The held tick's CPU on Staging, measured again after #163 is deployed (it adds
+  a cleanup of reader state to every tick): every Durable Object invocation passes the
+  CPU rule above under `wrangler tail`. #242 owns this gate and measures it.
+  Evidence label deployed.
   The detail page read is started from the captain's 上線前試讀 section of the
   organizer page (#426); filter `wrangler tail` or Workers Logs for
   `niy_pre_live_read` to find its invocation.
+  Evidence (deployed, 2026-12-28, #242): 52 `SystemSendGate` alarm invocations at
+  `be90f30`, 5 to 17 ms CPU (8 over 10 ms), every one `ok`, none `exceededCpu`.
 - [x] #179: a refusal stops the whole hospital, and Start and the picker follow it.
   Evidence: PR #538, fixture/mock (#529).
 - [x] #181: scheduled reads begin one hour before the session's published start.
   Evidence: PR #194, fixture/mock (#181).
-- [ ] #188: a clinic schedule read stays within the Free plan's 10 ms and the reader's
-  size limit, for the picker, Start and the daily recheck. The reader runs in its
+- [ ] #188: a clinic schedule read passes the CPU rule above and stays within the
+  reader's size limit, for the picker, Start and the daily recheck. The reader runs in its
   own Worker ([ADR 0008](adr/0008-clinic-schedule-reader-runs-in-its-own-worker.md)).
   Evidence label live provider: the captain's pre-live read (#242) of the internal
   medicine (`MED`) clinic schedule page, with every reader invocation recorded
-  against the 10 ms figure and the accepted exceptions below. `MED` is the heaviest
+  against the CPU rule above. `MED` is the heaviest
   page the pre-live read measures, though not offered (captain, 2026-12-24).
   A reader forced over its memory limit leaves a running tick untouched: fixture/mock
   (#342, #355). Its deployed check was waived by the captain on 2026-12-04, because
@@ -104,14 +112,9 @@ the switch itself and the checks right after it (split from #129, 2026-12-08).
   #340 (local workerd) measured the single streamed read at 25 to 48.5 ms on 眼科
   and 81.1 to 152.5 ms on 內科, so the read needs bounded steps (#346, decided
   2026-12-03: the organizer page drives each step for Start and the picker, an
-  alarm drives the daily recheck), and the 10 ms check applies to each bounded step
-  and to the main Worker's request for one page-driven step. Accepted exceptions
-  (captain, 2026-12-07, recorded in #346): the store step runs over 10 ms
-  (65 to 194 ms on Staging; #380 found a Durable Object RPC on the Free plan
-  not stopped up to about 4.6 s of CPU), some 128 KiB scan steps run slightly
-  over 10 ms (median about 11 ms on Staging), and a main-Worker request passes
-  when every measured invocation ends with outcome `ok` and no `exceededCpu`;
-  the figures are still recorded. A page-driven 內科 read completes within
+  alarm drives the daily recheck). The CPU rule applies to each bounded step and to
+  the main Worker's request for one page-driven step (#380 found a Durable Object
+  RPC on the Free plan not stopped up to about 4.6 s of CPU). A page-driven 內科 read completes within
   Start's 30 s, measured end to end (#368 local, #242 Staging).
 - [x] #365: before Staging goes live, the deployed Staging has neither the copy
   source nor the reader's cron, because otherwise Start would check against a
@@ -128,7 +131,7 @@ the switch itself and the checks right after it (split from #129, 2026-12-08).
 - [ ] #163's CPU condition ([HTTPS-SERVICE.md](HTTPS-SERVICE.md), #170 verdict),
   evidence label live provider: before Staging's reading is turned on for use, one
   synthetic visit reads a real NTUH detail page under `wrangler tail`, and every
-  Durable Object invocation stays at or below 10 ms, including the one that finds
+  Durable Object invocation passes the CPU rule above, including the one that finds
   the card on the list and the 30-minute list check. If one does not, stop and
   bring the choice to the captain. Staging reads no hospital until it is live, so
   the captain allows this one read before Staging is live: run by the captain,
@@ -261,8 +264,7 @@ recipient, and #399 closes when they pass (captain, 2026-12-08).
     Start, daily recheck; a visit-day morning or afternoon Start reads no schedule
     since #339) and of
     the scheduled reads (selector, list and detail page in one read) is read from
-    Workers Logs and stays at or below 10 ms, or, for a main-Worker request, ends
-    with outcome `ok` and no `exceededCpu` (captain, 2026-12-07, #346); external
+    Workers Logs and passes the CPU rule above; external
     subrequests per invocation
     stay under 50 and D1 queries under 1,000; the day's total requests stay under
     the Free plan's 100,000.

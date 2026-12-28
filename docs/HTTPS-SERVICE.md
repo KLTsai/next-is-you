@@ -426,7 +426,7 @@ has not been measured since. #242 re-measures it.
 - Before #163 turns reading on, Staging measures one synthetic visit reading a
   real NTUH detail page with `wrangler tail`. Each Durable Object invocation must
   stay at or below 10 ms. If one does not, stop and bring the choice to the
-  captain.
+  captain. (Superseded 2026-12-28 by the CPU rule of #546, in [`PRE-LIVE-CHECKLIST.md`](PRE-LIVE-CHECKLIST.md).)
 - The Staging check in #170 confirms the alarm and watchdog invocations after
   this merges. Staging is not live yet, so its ticks read no hospital, and that
   check cannot measure a read.

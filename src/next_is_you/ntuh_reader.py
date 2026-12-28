@@ -37,10 +37,12 @@ import functools
 import json
 import math
 import re
+from contextlib import aclosing
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
+from time import monotonic
 from typing import (
     Any,
     AsyncGenerator,
@@ -98,6 +100,13 @@ SELECTOR_PATH = f"{WEBREG_BASE}/ClinicCurrentLightNo"
 LIGHT_TABLE_URL = f"{WEBREG_BASE}/DeptLightTable"
 DETAIL_PATH = f"{WEBREG_BASE}/ClinicCurrentLightNoDetail"
 SCHEDULE_PATH = f"{WEBREG_BASE}/RegDeptSchedule"
+# How a failed request is named in the Worker log.
+_REQUEST_KINDS = {
+    SELECTOR_PATH: "selector",
+    LIGHT_TABLE_URL: "list",
+    DETAIL_PATH: "detail_page",
+    SCHEDULE_PATH: "schedule_page",
+}
 HOSPITAL_ID = "ntuh-main"
 BRANCH_CODE = "T0"
 # RegDeptSchedule publishes the next two weekdays-filled calendar weeks; dates
@@ -1777,23 +1786,82 @@ def parse_retry_after(value: str | None, *, now: datetime | None = None) -> int 
 
 
 class WorkersFetcher:
-    """One request through the Workers runtime; never follows redirects."""
+    """One request through the Workers runtime; never follows redirects.
+
+    A request that fails is logged as one `hospital_request_failed` line (#540):
+    which request it was, the HTTP status or the error type, and how long it
+    took. The URL is never logged, because a detail page's query string carries
+    its link ID. Both Workers ask the hospital through here.
+    """
+
+    def __init__(
+        self,
+        send: Fetcher | None = None,
+        clock: Callable[[], float] = monotonic,
+    ) -> None:
+        self._send = send or _send
+        self._clock = clock
 
     async def __call__(self, request: PageRequest) -> FetchedPage:
-        from js import Object, fetch
-        from pyodide.ffi import to_js
+        started = self._clock()
 
-        options: dict[str, Any] = {
-            "method": request.method,
-            "redirect": "manual",
-            "headers": dict(request.headers),
-        }
-        if request.body is not None:
-            options["body"] = request.body
-        response = await fetch(
-            request.url, to_js(options, dict_converter=Object.fromEntries)
-        )
-        return await page_from_response(response, stream=request.stream)
+        def failed(**how: int | str) -> None:
+            print(
+                json.dumps(
+                    {
+                        "event": "hospital_request_failed",
+                        "request": _request_kind(request.url),
+                        **how,
+                        "elapsed_ms": round((self._clock() - started) * 1000),
+                    }
+                )
+            )
+
+        try:
+            page = await self._send(request)
+        except (Exception, asyncio.CancelledError) as error:
+            # A read that runs out of its time box is cancelled, not answered.
+            failed(error=type(error).__name__)
+            raise
+        if page.status != 200:
+            failed(http_status=page.status)
+        if page.stream is not None:
+            return replace(page, stream=_logged_stream(page.stream, failed))
+        return page
+
+
+def _request_kind(url: str) -> str:
+    return _REQUEST_KINDS.get(url.partition("?")[0], "other")
+
+
+async def _logged_stream(
+    chunks: AsyncGenerator[bytes, None], failed: Callable[..., None]
+) -> AsyncGenerator[bytes, None]:
+    """A streamed body, logging one that breaks off after the response arrived."""
+    async with aclosing(chunks):
+        try:
+            async for chunk in chunks:
+                yield chunk
+        except (Exception, asyncio.CancelledError) as error:
+            failed(error=type(error).__name__)
+            raise
+
+
+async def _send(request: PageRequest) -> FetchedPage:
+    from js import Object, fetch
+    from pyodide.ffi import to_js
+
+    options: dict[str, Any] = {
+        "method": request.method,
+        "redirect": "manual",
+        "headers": dict(request.headers),
+    }
+    if request.body is not None:
+        options["body"] = request.body
+    response = await fetch(
+        request.url, to_js(options, dict_converter=Object.fromEntries)
+    )
+    return await page_from_response(response, stream=request.stream)
 
 
 async def page_from_response(response: Any, *, stream: bool) -> FetchedPage:

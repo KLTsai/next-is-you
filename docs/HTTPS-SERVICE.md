@@ -500,7 +500,10 @@ in rows of about 1 MiB, then scans it in steps of at most 128 KiB, one invocatio
 (#366, [ADR 0008](adr/0008-clinic-schedule-reader-runs-in-its-own-worker.md)). Each store
 prints one `schedule_page_read` line with the bytes, rows, chunk count and sizes, and
 `Content-Encoding`; open the reader Worker's logs or `npx wrangler tail` on that Worker,
-where the CPU is on the invocation. Local workerd (2026-12-06, local integration, not the
+where the CPU is on the invocation. A request to the hospital that fails, from either
+Worker, also prints one `hospital_request_failed` line with `request` (`selector`,
+`list`, `detail_page` or `schedule_page`), `http_status` or the `error` type, and
+`elapsed_ms`, never the URL (#540). Local workerd (2026-12-06, local integration, not the
 Free plan's limit): the 內科 capture costs about 27 ms of `workerd` CPU per store (22.6 to
 52.6 ms raw), net of an empty request, with the stream read in 64 KiB BYOB reads (121
 chunks of 39,180 to 65,536 bytes, no `Content-Encoding`), stored as 8 rows of 7,903,500

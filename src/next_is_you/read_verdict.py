@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 
 from next_is_you.domain import (
     ClinicScope,
+    MovedTo,
     QueueObservation,
     ReadFailed,
     ReadSkipped,
@@ -56,6 +57,8 @@ class JudgedRead:
     # A failed read whose list still showed the visit's one card.
     card_found: bool = False
     substitute_doctor: bool = False
+    # Where the visit's doctor moved, when the list makes it certain.
+    moved_to: MovedTo | None = None
 
 
 def reads_current_number(
@@ -101,7 +104,13 @@ def judged_read(
     if isinstance(read, QueueObservation):
         return JudgedRead(verdict, read)
     if isinstance(read, ReadSkipped):
-        return JudgedRead(verdict, read.progress, read.reason, read.card_absent)
+        return JudgedRead(
+            verdict,
+            read.progress,
+            read.reason,
+            read.card_absent,
+            moved_to=read.moved_to,
+        )
     if isinstance(read, ReadFailed):
         return JudgedRead(
             verdict,
@@ -109,6 +118,7 @@ def judged_read(
             card_absent=read.card_absent,
             card_found=read.card_found,
             substitute_doctor=read.substitute_doctor,
+            moved_to=read.moved_to,
         )
     return JudgedRead(verdict, None)
 

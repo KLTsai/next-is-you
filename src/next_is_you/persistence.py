@@ -27,6 +27,7 @@ from next_is_you.organizer_notice import OrganizerNotices, still_addressed
 from next_is_you.recipient_lifecycle import RecipientLifecycle, may_receive
 from next_is_you.refusal_catalog import (
     ACKNOWLEDGED,
+    ConfirmedMismatch,
     EndReason,
     ATTENTION_REASON_PRIORITY,
     ATTENTION_RULES,
@@ -39,12 +40,14 @@ from next_is_you.refusal_catalog import (
     SOURCE_READ_STATUSES,
 )
 from next_is_you.reminder_decision import (
+    MOVED_TODAY,
     REMINDER_CAP,
     ReminderDecision,
     ReminderMemory,
     ReminderState,
     StoredReminder,
     StoredReminders,
+    moved_text,
 )
 from next_is_you.storage import (
     OUTSIDE_SEND_RECORD,
@@ -260,7 +263,9 @@ class VisitRepository:
         """Return a running visit for `clinic` to draft, marked with `reason`.
 
         The state, the cancelled reminders and the reason are one batch, so a
-        crash cannot leave one without the others.
+        crash cannot leave one without the others. A doctor who moved rooms on
+        the visit day also leaves each recipient one message, stored in the same
+        batch after the cancellation, which therefore does not cancel it (#545).
         """
         transition = self.lifecycle.return_to_draft(
             visit_id, clinic.visit_date, reason.code, now
@@ -268,17 +273,93 @@ class VisitRepository:
         if not transition:
             return
         unconfirmed = reasons_of(ReasonClass.UNCONFIRMED)
+        cancel, draft = transition
+        messages = await self._moved_messages(visit_id, clinic, reason, now)
         await self._store.batch(
             (
                 # A draft is not read, so it keeps nothing a read found.
                 bump_version_if_carrying(visit_id, unconfirmed),
                 delete_attention_reasons(visit_id, unconfirmed),
-                *transition,
+                cancel,
+                # While the visit is still the running one.
+                *messages,
+                draft,
                 *raise_statements(
                     visit_id, reason, still_the_draft_of(visit_id, clinic), now
                 ),
             )
         )
+
+    async def _moved_messages(
+        self,
+        visit_id: str,
+        clinic: MatchQuery,
+        reason: AttentionReason,
+        now: datetime,
+    ) -> list[Statement]:
+        """The visit-day moved message, one row for each recipient it may reach.
+
+        Only for the visit's own day and session: the text says "today" and
+        names a room, which says too little of a move to another session.
+        """
+        if (
+            reason.code != ConfirmedMismatch.MOVED
+            or reason.detail is None
+            or reason.detail["session"] != clinic.session.value
+            or clinic.visit_date != now.astimezone(TAIPEI).date()
+        ):
+            return []
+        payload = outbox_payload(moved_text(str(reason.detail["room"])))
+        rows = await self._store.fetch_all(
+            Statement(
+                f"""SELECT r.id FROM visit_recipients AS vr
+                JOIN recipients AS r ON r.id = vr.recipient_id
+                WHERE vr.visit_id = ? AND {may_receive("r")}
+                ORDER BY r.id""",
+                (visit_id,),
+            )
+        )
+        return [
+            Statement(
+                f"""INSERT INTO outbound_events (
+                    id, visit_id, recipient_id, event_kind, retry_key,
+                    payload_json, outcome, created_at
+                ) SELECT ?, ?, ?, '{MOVED_TODAY}', ?, ?, 'pending', ?
+                WHERE EXISTS (
+                    SELECT 1 FROM visits
+                    WHERE id = ? AND state = 'active' AND visit_date = ?
+                ) AND ({_REMINDER_COUNT}) < ?
+                ON CONFLICT DO NOTHING""",
+                (
+                    str(uuid.uuid4()),
+                    visit_id,
+                    row["id"],
+                    str(uuid.uuid4()),
+                    payload,
+                    iso_utc(now),
+                    visit_id,
+                    clinic.visit_date.isoformat(),
+                    visit_id,
+                    row["id"],
+                    REMINDER_CAP,
+                ),
+            )
+            for row in rows
+        ]
+
+    async def owed_moved_events(self) -> list[str]:
+        """The ids of the moved messages drafts still owe (#545).
+
+        A visit started again sends its message with its reminders.
+        """
+        rows = await self._store.fetch_all(
+            Statement(
+                f"""{visit_lifecycle.OWED_MOVED_MESSAGE}
+                AND owed.outcome != 'in_flight'
+                ORDER BY owed.created_at, owed.id"""
+            )
+        )
+        return [str(row["id"]) for row in rows]
 
     async def record_card_finding(
         self,
@@ -548,7 +629,8 @@ class VisitRepository:
             Statement(
                 f"""SELECT 1 WHERE EXISTS (
                     SELECT 1 FROM visits WHERE state IN {running}
-                ) OR EXISTS ({visit_lifecycle.OWED_FINAL_MESSAGE})"""
+                ) OR EXISTS ({visit_lifecycle.OWED_FINAL_MESSAGE})
+                OR EXISTS ({visit_lifecycle.OWED_MOVED_MESSAGE})"""
             )
         )
         return bool(rows)

@@ -11,12 +11,14 @@ from next_is_you.attention_reason_writes import still_the_draft_of
 from next_is_you.attention_reasons import AttentionReason, confirmed_mismatch
 from next_is_you.clinic_memory import longest_no_change
 from next_is_you.domain import (
+    ClinicMatch,
     ClinicSlot,
     ClinicScope,
     ClinicSession,
     HospitalReader,
     MatchKind,
     MatchQuery,
+    MovedTo,
     QueueObservation,
     ReadFailed,
 )
@@ -198,6 +200,11 @@ class OutboxScheduler:
             except Exception:
                 read = ReadFailed("invalid", "invalid_data")
             judged = judged_read(read, scope, sample_time)
+            if judged.moved_to is not None:
+                # A draft is not read, so nothing else comes of this read.
+                await self._return_moved(visit, scope, judged.moved_to, sample_time)
+                mismatched += 1
+                continue
             if judged.verdict.status is not None and judged.verdict.reason is not None:
                 await self._visits.set_source_read(
                     visit_id, judged.verdict.status, judged.verdict.reason
@@ -236,6 +243,10 @@ class OutboxScheduler:
             if judged.skip_reason is None:
                 evaluated += 1
 
+        # A visit returned to draft in this tick owes its family at once, and a
+        # draft's message is retried with no read at all (#545).
+        event_ids.extend(await self._visits.owed_moved_events())
+
         # After the reads, so a reason one of them found or cleared is seen, and
         # after the reminders in the order of requests.
         queued = await self._visits.organizer_notices.queue(
@@ -257,6 +268,25 @@ class OutboxScheduler:
             confirmed_mismatches=mismatched,
             cap_reached=tuple(cap_reached),
         )
+
+    async def _return_moved(
+        self,
+        visit: Mapping[str, Any],
+        scope: ClinicScope,
+        moved_to: MovedTo,
+        now: datetime,
+    ) -> None:
+        """Return a visit whose doctor the day's list shows in another room."""
+        reason = confirmed_mismatch(ClinicMatch(MatchKind.MOVED, moved_to=moved_to))
+        assert reason is not None
+        clinic = MatchQuery(
+            hospital=scope.hospital,
+            department_code=scope.department_code,
+            visit_date=scope.visit_date,
+            session=scope.session,
+            clinic_code=scope.clinic_code,
+        )
+        await self._visits.return_to_draft(str(visit["id"]), clinic, reason, now)
 
     async def _record_card_finding(
         self, visit: Mapping[str, Any], judged: JudgedRead, now: datetime

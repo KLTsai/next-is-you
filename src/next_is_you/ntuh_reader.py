@@ -496,6 +496,23 @@ def _identify(rows: list[ListRow], key: ClinicKey) -> tuple[list[ListRow], bool]
     return [row for row in in_room if _is_substitute(row)], True
 
 
+def _moved_to(
+    rows: list[ListRow], key: ClinicKey, session: ClinicSession
+) -> MovedTo | None:
+    """Where the visit's doctor moved, by one session's cards, or None.
+
+    Said only when certain (#545): the visit's card is gone, the doctor's exact
+    name is on exactly one card, that card is no substitute's, and the name is
+    not a role title.
+    """
+    if _is_role_title(key.doctor) or _identify(rows, key)[0]:
+        return None
+    named = [row for row in rows if _norm(row.doctor) == _norm(key.doctor)]
+    if len(named) != 1 or _is_substitute(named[0]):
+        return None
+    return MovedTo(named[0].room, session)
+
+
 def _unpublished_window(today: date, visit_date: date) -> tuple[date, datetime]:
     """NTUH's stated rule for a day it has not published: (end date, release time).
 
@@ -761,15 +778,16 @@ class NtuhProgressReader:
                 return ClinicMatch(MatchKind.UNAVAILABLE, reason=roster.reason)
             # The same identification the visit-day read uses, so Start and the
             # scheduled read can never disagree about which card is the visit's.
-            cards, substitute = _identify(
-                [
-                    ListRow(o.room, o.doctor, o.clinic_type, "")
-                    for o in roster.clinics
-                    if o.session == query.session
-                ],
-                key,
-            )
+            listed = [
+                ListRow(o.room, o.doctor, o.clinic_type, "")
+                for o in roster.clinics
+                if o.session == query.session
+            ]
+            cards, substitute = _identify(listed, key)
             if not cards:
+                moved = _moved_to(listed, key, query.session)
+                if moved is not None:
+                    return ClinicMatch(MatchKind.MOVED, moved_to=moved)
                 return ClinicMatch(MatchKind.NOT_SCHEDULED)
             if len(cards) > 1:
                 return ClinicMatch(MatchKind.UNAVAILABLE, reason="ambiguous_match")
@@ -1088,9 +1106,15 @@ class NtuhProgressReader:
             # is not an unusable read, so nobody is messaged for it.
             # A list that shows no card at all says nothing of this clinic.
             absent = bool(result.get("listed"))
+            room = result.get("moved_to") if absent else None
+            moved = None if room is None else MovedTo(room, scope.session)
             if not for_start and now < published_start(scope):
-                return ReadSkipped("card_not_listed", card_absent=absent)
-            return ReadFailed("unavailable", "card_not_found", card_absent=absent)
+                return ReadSkipped(
+                    "card_not_listed", card_absent=absent, moved_to=moved
+                )
+            return ReadFailed(
+                "unavailable", "card_not_found", card_absent=absent, moved_to=moved
+            )
         if len(rows) > 1:
             return ReadFailed("invalid", "ambiguous_match")
         return self._card_outcome(
@@ -1499,6 +1523,7 @@ class NtuhProgressReader:
         if status != "ok":
             return _failed("invalid", "schema_drift")
         matched, substitute = _identify(rows, key)
+        moved = _moved_to(rows, key, scope.session)
         return {
             "rows": [
                 [
@@ -1513,6 +1538,7 @@ class NtuhProgressReader:
             ],
             "substitute": substitute,
             "listed": len(rows),
+            "moved_to": None if moved is None else moved.room,
         }
 
     def _record(self, entry: dict[str, Any], result: dict[str, Any], now: datetime):

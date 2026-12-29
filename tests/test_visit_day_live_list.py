@@ -22,7 +22,7 @@ from reader_alarm_support import CAPTURE_DAY, TAIPEI, capture_body, streamed
 from reader_recheck_support import RecheckHarness
 from running_visit_support import row
 from send_gate_support import a_paused_service
-from test_reminder_kinds import KINDS, raw_insert
+from reminder_kinds_support import KINDS, raw_insert
 from visit_states import add_recipient_account
 
 from next_is_you import hospital_registry

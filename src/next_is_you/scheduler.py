@@ -202,11 +202,11 @@ class OutboxScheduler:
             judged = judged_read(read, scope, sample_time)
             if judged.moved_to is not None:
                 # A draft is not read, so nothing else comes of this read.
-                moved = await self._return_moved(
+                message_ids = await self._return_moved(
                     visit, scope, judged.moved_to, sample_time
                 )
-                event_ids.extend(moved)
-                created += len(moved)
+                event_ids.extend(message_ids)
+                created += len(message_ids)
                 mismatched += 1
                 continue
             if judged.verdict.status is not None and judged.verdict.reason is not None:

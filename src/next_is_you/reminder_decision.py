@@ -37,10 +37,14 @@ LEFT_LIST, LEFT_LIST_NOT_CHECKED_IN = "left_list", "left_list_not_checked_in"
 MOVED_TODAY = "moved_today"
 
 
+def room_number(room: str) -> str:
+    """A room without its 診 suffix: the schedule writes `03`, the card `03 診`."""
+    return room.removesuffix("診").strip()
+
+
 def moved_text(room: str) -> str:
     """What a recipient is told of a doctor moved to `room` today."""
-    number = room.removesuffix("診").strip()
-    return f"今天醫師改到 {number} 診 看診，進度通知先暫停，請自行留意現場叫號。"
+    return f"今天醫師改到 {room_number(room)} 診 看診，進度通知先暫停，請自行留意現場叫號。"
 
 
 # The reminder kinds of #136, in its letter order (a) to (h). Each is stored at most

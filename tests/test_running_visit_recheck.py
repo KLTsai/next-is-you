@@ -555,9 +555,10 @@ async def test_the_family_hears_of_a_move_only_to_a_room_of_todays_session(
         VISIT_DAY - timedelta(days=days_before), time(8), tzinfo=TAIPEI
     )
 
-    ids = await repository.return_to_draft("v1", query, moved, at)
+    ids, capped = await repository.return_to_draft("v1", query, moved, at)
 
     assert await repository.owed_events() == ids
+    assert capped == []
     assert [key for key in events(database)] == (
         [("r1", "moved_today")] if told else []
     )

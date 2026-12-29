@@ -259,21 +259,21 @@ class VisitRepository:
         clinic: MatchQuery,
         reason: AttentionReason,
         now: datetime,
-    ) -> list[str]:
+    ) -> tuple[list[str], list[str]]:
         """Return a running visit for `clinic` to draft, marked with `reason`.
 
         The state, the cancelled reminders and the reason are one batch, so a
         crash cannot leave one without the others. A doctor who moved rooms on
         the visit day also leaves each recipient one message, stored in the same
         batch after the cancellation, which therefore does not cancel it (#545).
-        Returns those messages' ids, to be sent at once; one the batch did not
-        store is skipped by the send.
+        Returns the ids of the messages stored, to be sent at once, and the
+        recipients the cap of 8 left without one.
         """
         transition = self.lifecycle.return_to_draft(
             visit_id, clinic.visit_date, reason.code, now
         )
         if not transition:
-            return []
+            return [], []
         unconfirmed = reasons_of(ReasonClass.UNCONFIRMED)
         cancel, draft = transition
         messages = await self._moved_messages(visit_id, clinic, reason, now)
@@ -291,7 +291,30 @@ class VisitRepository:
                 ),
             )
         )
-        return [str(message.values[0]) for message in messages]
+        if not messages:
+            return [], []
+        inserted = {str(message.values[0]) for message in messages}
+        addressed = {str(message.values[2]) for message in messages}
+        rows = await self._store.fetch_all(
+            Statement(
+                f"""SELECT vr.recipient_id, e.id FROM visits AS v
+                JOIN visit_recipients AS vr ON vr.visit_id = v.id
+                LEFT JOIN outbound_events AS e ON e.visit_id = v.id
+                    AND e.recipient_id = vr.recipient_id
+                    AND e.event_kind = '{MOVED_TODAY}'
+                WHERE v.id = ? AND v.state = '{visit_lifecycle.DRAFT}'
+                ORDER BY vr.recipient_id""",
+                (visit_id,),
+            )
+        )
+        return (
+            [str(row["id"]) for row in rows if str(row["id"]) in inserted],
+            [
+                str(row["recipient_id"])
+                for row in rows
+                if row["id"] is None and str(row["recipient_id"]) in addressed
+            ],
+        )
 
     async def _moved_messages(
         self,

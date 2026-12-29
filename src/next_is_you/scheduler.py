@@ -163,10 +163,16 @@ class OutboxScheduler:
         if now.tzinfo is None:
             raise ValueError("scheduler time must be timezone-aware")
 
-        rechecked, mismatched = await self._daily_recheck(now)
+        cap_reached: list[tuple[str, str]] = []
+        rechecked, mismatched, created = await self._daily_recheck(now, cap_reached)
 
         if self._hospital is None or self._line is None:
-            return TickPlan(rechecked=rechecked, confirmed_mismatches=mismatched)
+            return TickPlan(
+                events_created=created,
+                rechecked=rechecked,
+                confirmed_mismatches=mismatched,
+                cap_reached=tuple(cap_reached),
+            )
 
         # Before the reads, so a visit ending in this tick is not listed twice.
         event_ids: list[str] = await self._visits.owed_events()
@@ -176,9 +182,7 @@ class OutboxScheduler:
             by_visit.setdefault(str(row["id"]), []).append(row)
 
         evaluated = 0
-        created = 0
         closed = 0
-        cap_reached: list[tuple[str, str]] = []
 
         for visit_id, selected_rows in by_visit.items():
             visit = selected_rows[0]
@@ -202,9 +206,10 @@ class OutboxScheduler:
             judged = judged_read(read, scope, sample_time)
             if judged.moved_to is not None:
                 # A draft is not read, so nothing else comes of this read.
-                message_ids = await self._return_moved(
+                message_ids, capped = await self._return_moved(
                     visit, scope, judged.moved_to, sample_time
                 )
+                cap_reached.extend((visit_id, recipient) for recipient in capped)
                 event_ids.extend(message_ids)
                 created += len(message_ids)
                 mismatched += 1
@@ -275,10 +280,10 @@ class OutboxScheduler:
         scope: ClinicScope,
         moved_to: MovedTo,
         now: datetime,
-    ) -> list[str]:
+    ) -> tuple[list[str], list[str]]:
         """Return a visit whose doctor the day's list shows in another room.
 
-        Returns the ids of the messages to send its recipients.
+        Returns what `VisitRepository.return_to_draft` does.
         """
         reason = confirmed_mismatch(ClinicMatch(MatchKind.MOVED, moved_to=moved_to))
         assert reason is not None
@@ -333,7 +338,9 @@ class OutboxScheduler:
             scope.hospital, now, lambda: hospital.observe(scope, now)
         )
 
-    async def _daily_recheck(self, now: datetime) -> tuple[int, int]:
+    async def _daily_recheck(
+        self, now: datetime, cap_reached: list[tuple[str, str]]
+    ) -> tuple[int, int, int]:
         """Re-validate every future draft and running visit once per Taipei day.
 
         A running visit's own day is checked once more, from
@@ -357,18 +364,22 @@ class OutboxScheduler:
         times that Taipei day (`schedule_recheck`). A day the hospital has not
         published yet marks the visit checked today and changes nothing else, so
         it is asked again once the hospital publishes that day.
+
+        Returns the visits rechecked, the mismatches confirmed and the messages
+        stored, adding to `cap_reached` each one the cap blocked.
         """
         if self._schedule is None:
-            return 0, 0
+            return 0, 0, 0
         local = now.astimezone(TAIPEI)
         if not RECHECK_FROM <= local.time() < RECHECK_UNTIL:
-            return 0, 0
+            return 0, 0, 0
         today = local.date()
         due = await self._visits.visits_due_for_recheck(today)
         if not due:
-            return 0, 0
+            return 0, 0, 0
         rechecked = 0
         mismatched = 0
+        created = 0
         for visit in due:
             # A running visit always has its clinic chosen.
             if visit["clinic_code"] is None:
@@ -420,7 +431,11 @@ class OutboxScheduler:
             reason = confirmed_mismatch(match)
             if reason is not None:
                 if visit["state"] == ACTIVE:
-                    await self._visits.return_to_draft(visit_id, query, reason, now)
+                    message_ids, capped = await self._visits.return_to_draft(
+                        visit_id, query, reason, now
+                    )
+                    created += len(message_ids)
+                    cap_reached.extend((visit_id, recipient) for recipient in capped)
                 else:
                     await self._visits.raise_attention_reason(
                         visit_id,
@@ -435,7 +450,7 @@ class OutboxScheduler:
                 )
             await self._mark_rechecked(visit_id, today, check_from)
             rechecked += 1
-        return rechecked, mismatched
+        return rechecked, mismatched, created
 
     async def _mark_rechecked(
         self, visit_id: str, today: date, check_from: datetime | None

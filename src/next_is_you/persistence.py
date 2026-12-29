@@ -259,19 +259,21 @@ class VisitRepository:
         clinic: MatchQuery,
         reason: AttentionReason,
         now: datetime,
-    ) -> None:
+    ) -> list[str]:
         """Return a running visit for `clinic` to draft, marked with `reason`.
 
         The state, the cancelled reminders and the reason are one batch, so a
         crash cannot leave one without the others. A doctor who moved rooms on
         the visit day also leaves each recipient one message, stored in the same
         batch after the cancellation, which therefore does not cancel it (#545).
+        Returns those messages' ids, to be sent at once; one the batch did not
+        store is skipped by the send.
         """
         transition = self.lifecycle.return_to_draft(
             visit_id, clinic.visit_date, reason.code, now
         )
         if not transition:
-            return
+            return []
         unconfirmed = reasons_of(ReasonClass.UNCONFIRMED)
         cancel, draft = transition
         messages = await self._moved_messages(visit_id, clinic, reason, now)
@@ -289,6 +291,7 @@ class VisitRepository:
                 ),
             )
         )
+        return [str(message.values[0]) for message in messages]
 
     async def _moved_messages(
         self,
@@ -346,20 +349,6 @@ class VisitRepository:
             )
             for row in rows
         ]
-
-    async def owed_moved_events(self) -> list[str]:
-        """The ids of the moved messages drafts still owe (#545).
-
-        A visit started again sends its message with its reminders.
-        """
-        rows = await self._store.fetch_all(
-            Statement(
-                f"""{visit_lifecycle.OWED_MOVED_MESSAGE}
-                AND owed.outcome != 'in_flight'
-                ORDER BY owed.created_at, owed.id"""
-            )
-        )
-        return [str(row["id"]) for row in rows]
 
     async def record_card_finding(
         self,
@@ -711,13 +700,19 @@ class VisitRepository:
             memory_rows[0]["latest_observed_at"],
         )
 
-    async def owed_final_events(self) -> list[str]:
-        """The ids of the final messages ended visits still owe (#169)."""
+    async def owed_events(self) -> list[str]:
+        """The ids of the messages still owed by a visit that is not running.
+
+        Ended visits' final messages (#169) and drafts' moved messages (#545). A
+        draft started again sends its moved message with its reminders.
+        """
         rows = await self._store.fetch_all(
             Statement(
                 f"""SELECT e.id FROM outbound_events AS e
                 JOIN visits AS v ON v.id = e.visit_id
-                WHERE v.state = '{visit_lifecycle.ENDED}'
+                WHERE (v.state = '{visit_lifecycle.ENDED}'
+                        OR (v.state = '{visit_lifecycle.DRAFT}'
+                            AND e.event_kind = '{MOVED_TODAY}'))
                     AND e.outcome IN ('pending', 'unknown')
                     AND {visit_lifecycle.may_still_send("e", "v")}
                 ORDER BY e.created_at, e.id"""

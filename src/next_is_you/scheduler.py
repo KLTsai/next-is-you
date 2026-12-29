@@ -169,7 +169,7 @@ class OutboxScheduler:
             return TickPlan(rechecked=rechecked, confirmed_mismatches=mismatched)
 
         # Before the reads, so a visit ending in this tick is not listed twice.
-        event_ids: list[str] = await self._visits.owed_final_events()
+        event_ids: list[str] = await self._visits.owed_events()
         rows = await self._visits.active_schedule_rows()
         by_visit: dict[str, list[Mapping[str, Any]]] = {}
         for row in rows:
@@ -202,7 +202,11 @@ class OutboxScheduler:
             judged = judged_read(read, scope, sample_time)
             if judged.moved_to is not None:
                 # A draft is not read, so nothing else comes of this read.
-                await self._return_moved(visit, scope, judged.moved_to, sample_time)
+                moved = await self._return_moved(
+                    visit, scope, judged.moved_to, sample_time
+                )
+                event_ids.extend(moved)
+                created += len(moved)
                 mismatched += 1
                 continue
             if judged.verdict.status is not None and judged.verdict.reason is not None:
@@ -243,10 +247,6 @@ class OutboxScheduler:
             if judged.skip_reason is None:
                 evaluated += 1
 
-        # A visit returned to draft in this tick owes its family at once, and a
-        # draft's message is retried with no read at all (#545).
-        event_ids.extend(await self._visits.owed_moved_events())
-
         # After the reads, so a reason one of them found or cleared is seen, and
         # after the reminders in the order of requests.
         queued = await self._visits.organizer_notices.queue(
@@ -275,8 +275,11 @@ class OutboxScheduler:
         scope: ClinicScope,
         moved_to: MovedTo,
         now: datetime,
-    ) -> None:
-        """Return a visit whose doctor the day's list shows in another room."""
+    ) -> list[str]:
+        """Return a visit whose doctor the day's list shows in another room.
+
+        Returns the ids of the messages to send its recipients.
+        """
         reason = confirmed_mismatch(ClinicMatch(MatchKind.MOVED, moved_to=moved_to))
         assert reason is not None
         clinic = MatchQuery(
@@ -286,7 +289,7 @@ class OutboxScheduler:
             session=scope.session,
             clinic_code=scope.clinic_code,
         )
-        await self._visits.return_to_draft(str(visit["id"]), clinic, reason, now)
+        return await self._visits.return_to_draft(str(visit["id"]), clinic, reason, now)
 
     async def _record_card_finding(
         self, visit: Mapping[str, Any], judged: JudgedRead, now: datetime

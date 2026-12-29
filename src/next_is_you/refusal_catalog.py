@@ -189,6 +189,13 @@ CONFIRMED_MISMATCHES: frozenset[str] = frozenset(m.value for m in ConfirmedMisma
 # (#150). Picking the clinic clears it.
 CLINIC_TO_BE_CHOSEN = "clinic_to_be_chosen"
 
+# What the visit day's card list shows of a running visit's clinic (#544): an
+# unconfirmed problem, so the visit keeps running. The names are apart from the
+# source-read reasons `card_not_found` and `substitute_doctor`.
+CARD_MISSING = "clinic_card_missing"
+CARDS_AMBIGUOUS = "clinic_cards_ambiguous"
+SUBSTITUTE_DOCTOR = "clinic_substitute_doctor"
+
 # LINE's monthly allowance is used up, so messages are not sent (#137).
 LINE_MONTHLY_LIMIT = "line_monthly_limit"
 # A message still had no known outcome after its last try (#137). Its stored
@@ -201,6 +208,8 @@ class ReasonClass(StrEnum):
 
     CONFIRMED_MISMATCH = "confirmed_mismatch"
     DRAFT_ONLY = "draft_only"
+    # What the visit-day reads cannot be sure of; a running visit only.
+    UNCONFIRMED = "unconfirmed"
     # Page only, never sent as an organizer notice.
     DELIVERY_PROBLEM = "delivery_problem"
 
@@ -228,11 +237,23 @@ class AttentionRule:
     cleared_by: frozenset[ClearedBy]
     # Whether the organizer's 知道了 may clear it.
     acknowledgeable: bool = False
+    # What found it keeps finding it, so 知道了 keeps its row, marked
+    # `ACKNOWLEDGED`, and it is not raised again until something else clears it.
+    remembered: bool = False
 
 
 _MISMATCH = AttentionRule(
     ReasonClass.CONFIRMED_MISMATCH,
     frozenset((ClearedBy.SETUP_CHANGE, ClearedBy.RECHECK_MATCH)),
+)
+
+# The stored detail of a remembered reason the organizer answered 知道了 to. Such
+# a row is no longer carried: it is not shown and no notice is about it.
+ACKNOWLEDGED = '{"acknowledged":true}'
+
+_CARD_PROBLEM = AttentionRule(
+    ReasonClass.UNCONFIRMED,
+    frozenset((ClearedBy.SETUP_CHANGE, ClearedBy.VISIT_END)),
 )
 
 # The attention reasons a visit can carry, in the order they are shown (#130).
@@ -253,6 +274,14 @@ ATTENTION_RULES: MappingProxyType[str, AttentionRule] = MappingProxyType(
         ),
         CLINIC_TO_BE_CHOSEN: AttentionRule(
             ReasonClass.DRAFT_ONLY, frozenset((ClearedBy.SETUP_CHANGE,))
+        ),
+        CARDS_AMBIGUOUS: _CARD_PROBLEM,
+        CARD_MISSING: _CARD_PROBLEM,
+        SUBSTITUTE_DOCTOR: AttentionRule(
+            ReasonClass.UNCONFIRMED,
+            frozenset((ClearedBy.SETUP_CHANGE, ClearedBy.VISIT_END)),
+            acknowledgeable=True,
+            remembered=True,
         ),
     }
 )

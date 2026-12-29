@@ -21,6 +21,10 @@ export interface RefusalText {
   nextStep?: string;
   // A delivery problem: shown on a visit in any state, not only on a draft.
   delivery?: boolean;
+  // Found by the visit-day reads: shown on a running visit's card.
+  running?: boolean;
+  // Said on the source-read line in place of that read's own text.
+  sourceLine?: string;
 }
 
 export const REFUSAL_TEXTS: Readonly<Record<string, RefusalText>>;

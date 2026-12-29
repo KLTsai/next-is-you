@@ -202,6 +202,8 @@ class ReadSkipped:
     reason: str
     substitute_doctor: bool = False
     unobserved: str = ""
+    # The day's list was read, lists cards, and the visit's is not among them.
+    card_absent: bool = field(default=False, compare=False)
     # The facts the page stated, when a page was read and understood. They never
     # feed the current-number rules (`trustworthy_current` is false); rules that
     # use other progress facts read them from here.
@@ -214,6 +216,11 @@ class ReadFailed:
 
     status: str
     reason: str
+    # The day's list was read, lists cards, and the visit's is not among them.
+    card_absent: bool = field(default=False, compare=False)
+    # The day's list was read and one card is the visit's, whatever failed after.
+    card_found: bool = field(default=False, compare=False)
+    substitute_doctor: bool = field(default=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)

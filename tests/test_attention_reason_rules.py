@@ -13,6 +13,7 @@ from next_is_you.refusal_catalog import (
 )
 
 SETUP_OR_MATCH = {ClearedBy.SETUP_CHANGE, ClearedBy.RECHECK_MATCH}
+SETUP_OR_END = {ClearedBy.SETUP_CHANGE, ClearedBy.VISIT_END}
 # (code, class, acknowledgeable, replaces its class, what clears it), in display order.
 RULES = (
     ("clinic_not_scheduled", "confirmed_mismatch", False, True, SETUP_OR_MATCH),
@@ -33,6 +34,9 @@ RULES = (
         {ClearedBy.VISIT_END},
     ),
     ("clinic_to_be_chosen", "draft_only", False, False, {ClearedBy.SETUP_CHANGE}),
+    ("clinic_cards_ambiguous", "unconfirmed", False, False, SETUP_OR_END),
+    ("clinic_card_missing", "unconfirmed", False, False, SETUP_OR_END),
+    ("clinic_substitute_doctor", "unconfirmed", True, False, SETUP_OR_END),
 )
 
 

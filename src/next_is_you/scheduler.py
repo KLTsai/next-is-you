@@ -35,8 +35,15 @@ from next_is_you.persistence import (
     RETRIES_EXHAUSTED,
     VisitRepository,
 )
-from next_is_you.read_verdict import judged_read
-from next_is_you.refusal_catalog import CLINIC_TO_BE_CHOSEN, ReasonClass
+from next_is_you.read_verdict import JudgedRead, judged_read
+from next_is_you.refusal_catalog import (
+    CARD_MISSING,
+    CARDS_AMBIGUOUS,
+    CLINIC_TO_BE_CHOSEN,
+    SUBSTITUTE_DOCTOR,
+    ReasonClass,
+    SourceReadReason,
+)
 from next_is_you.reminder_decision import decide_reminders
 from next_is_you.storage import LINE_RETRY_WINDOW, TAIPEI
 from next_is_you.visit_lifecycle import ACTIVE, DRAFT, visit_cutoff
@@ -195,6 +202,7 @@ class OutboxScheduler:
                 await self._visits.set_source_read(
                     visit_id, judged.verdict.status, judged.verdict.reason
                 )
+            await self._record_card_finding(visit, judged, sample_time)
             decision = decide_reminders(
                 expected_scope=scope,
                 clinic=clinic_name(scope),
@@ -249,6 +257,40 @@ class OutboxScheduler:
             confirmed_mismatches=mismatched,
             cap_reached=tuple(cap_reached),
         )
+
+    async def _record_card_finding(
+        self, visit: Mapping[str, Any], judged: JudgedRead, now: datetime
+    ) -> None:
+        """Mark the visit with what this read found of its card (#544).
+
+        Only a read that found something changes anything: one that could not
+        read the list, or was not due, leaves the reasons as they are. The reader
+        reads from one hour before the session's published start, so nothing is
+        found earlier. Nothing is written for what the visit already stores.
+        """
+        raised: str | None = None
+        cleared: set[str] = set()
+        page = judged.page
+        substitute = (
+            judged.substitute_doctor
+            or judged.verdict.reason is SourceReadReason.SUBSTITUTE_DOCTOR
+            or (page is not None and page.substitute_doctor)
+        )
+        if judged.card_absent:
+            raised, cleared = CARD_MISSING, {CARDS_AMBIGUOUS}
+        elif judged.verdict.reason is SourceReadReason.AMBIGUOUS_MATCH:
+            raised, cleared = CARDS_AMBIGUOUS, {CARD_MISSING}
+        elif page is not None or judged.card_found or substitute:
+            cleared = {CARD_MISSING, CARDS_AMBIGUOUS}
+            raised = SUBSTITUTE_DOCTOR if substitute else None
+        stored = set(str(visit["stored_reasons"] or "").split(","))
+        cleared &= stored
+        if raised in stored:
+            raised = None
+        if raised or cleared:
+            await self._visits.record_card_finding(
+                str(visit["id"]), raised=raised, cleared=cleared, now=now
+            )
 
     async def _observe(self, scope: ClinicScope, now: datetime) -> Any:
         """The scheduled progress read, which the paused service module may hold back."""

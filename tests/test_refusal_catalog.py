@@ -19,7 +19,11 @@ from pathlib import Path
 
 import pytest
 
-from attention_reason_cases import ATTENTION_REASON_CASES, DELIVERY_REASON_CODES
+from attention_reason_cases import (
+    ATTENTION_REASON_CASES,
+    DELIVERY_REASON_CODES,
+    VISIT_DAY_REASON_CODES,
+)
 from next_is_you.recipient_lifecycle import OwnRecordProblem
 from next_is_you.refusal_catalog import (
     ATTENTION_REASONS,
@@ -188,10 +192,13 @@ def test_the_three_403_refusals_map_to_three_codes():
 
 
 def test_every_attention_reason_has_exactly_one_browser_journey_case():
-    """test_attention_reason_journeys.py runs one journey per case (#394), and
-    test_line_delivery_journeys.py the delivery reasons."""
+    """test_attention_reason_journeys.py runs one journey per case (#394),
+    test_line_delivery_journeys.py the delivery reasons and
+    test_visit_day_reason_journeys.py the visit-day ones."""
     cases = sorted(
-        [case.code for case in ATTENTION_REASON_CASES] + list(DELIVERY_REASON_CODES)
+        [case.code for case in ATTENTION_REASON_CASES]
+        + list(DELIVERY_REASON_CODES)
+        + list(VISIT_DAY_REASON_CODES)
     )
     assert cases == sorted(ATTENTION_REASONS)
 

@@ -17,6 +17,7 @@ from next_is_you.attention_reason_writes import (
     delete_attention_reasons,
     may_not_have_delivered,
     raise_statements,
+    still_running,
     still_the_draft_of,
     visit_exists,
 )
@@ -25,6 +26,7 @@ from next_is_you.domain import MatchQuery
 from next_is_you.organizer_notice import OrganizerNotices, still_addressed
 from next_is_you.recipient_lifecycle import RecipientLifecycle, may_receive
 from next_is_you.refusal_catalog import (
+    ACKNOWLEDGED,
     EndReason,
     ATTENTION_REASON_PRIORITY,
     ATTENTION_RULES,
@@ -265,14 +267,41 @@ class VisitRepository:
         )
         if not transition:
             return
+        unconfirmed = reasons_of(ReasonClass.UNCONFIRMED)
         await self._store.batch(
             (
+                # A draft is not read, so it keeps nothing a read found.
+                bump_version_if_carrying(visit_id, unconfirmed),
+                delete_attention_reasons(visit_id, unconfirmed),
                 *transition,
                 *raise_statements(
                     visit_id, reason, still_the_draft_of(visit_id, clinic), now
                 ),
             )
         )
+
+    async def record_card_finding(
+        self,
+        visit_id: str,
+        *,
+        raised: str | None,
+        cleared: Collection[str],
+        now: datetime,
+    ) -> None:
+        """What one visit-day read found of a running visit's card, in one batch."""
+        statements: list[Statement] = []
+        if cleared:
+            codes = tuple(sorted(cleared))
+            statements += (
+                bump_version_if_carrying(visit_id, codes),
+                delete_attention_reasons(visit_id, codes),
+            )
+        if raised is not None:
+            statements += raise_statements(
+                visit_id, AttentionReason(raised), still_running(visit_id), now
+            )
+        if statements:
+            await self._store.batch(tuple(statements))
 
     async def clear_attention_reasons(
         self, visit_id: str, classes: Collection[ReasonClass]
@@ -316,7 +345,8 @@ class VisitRepository:
         rows = await self._store.fetch_all(
             Statement(
                 """SELECT visit_id, reason, detail, found_at
-                FROM visit_attention_reasons"""
+                FROM visit_attention_reasons WHERE detail IS NOT ?""",
+                (ACKNOWLEDGED,),
             )
         )
         rank = {code: index for index, code in enumerate(ATTENTION_REASON_PRIORITY)}
@@ -537,9 +567,13 @@ class VisitRepository:
 
     async def active_schedule_rows(self) -> list[Mapping[str, Any]]:
         """Return active visit and eligible recipient pairs for one serialized tick."""
+        # `stored_reasons` counts the acknowledged ones too: a read writes only
+        # what differs from them.
         return await self._store.fetch_all(
             Statement(
-                f"""SELECT v.*, r.id AS recipient_id, r.line_subject
+                f"""SELECT v.*, r.id AS recipient_id, r.line_subject,
+                    (SELECT group_concat(reason) FROM visit_attention_reasons
+                        WHERE visit_id = v.id) AS stored_reasons
                 FROM visits AS v
                 JOIN visit_recipients AS vr ON vr.visit_id = v.id
                 JOIN recipients AS r ON r.id = vr.recipient_id

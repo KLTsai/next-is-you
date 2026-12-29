@@ -212,6 +212,19 @@ export const REFUSAL_TEXTS = Object.freeze({
     action: "pick_again",
     nextStep: "按「修正草稿」選擇醫師後儲存。",
   },
+  // What the visit-day reads cannot be sure of (#544), on a running visit's card.
+  // The source-read line already says a missing card and a substitute, so those
+  // have no text here; the substitute keeps its 知道了 beside that line.
+  clinic_cards_ambiguous: {
+    text: "今天有多個門診符合，系統不猜，不會發進度通知",
+    action: "pick_again",
+    nextStep: "請停止這筆追蹤，重新建立並選擇門診。",
+    running: true,
+    // The card's source-read line, whose own words for this speak to a draft.
+    sourceLine: "有多個門診符合",
+  },
+  clinic_card_missing: { text: "", action: "retry_later", running: true },
+  clinic_substitute_doctor: { text: "", action: "acknowledge", running: true },
   // Delivery problems (#137): shown on a visit in any state.
   line_monthly_limit: {
     text: "本月 LINE 訊息額度已用完",

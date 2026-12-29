@@ -31,11 +31,16 @@ from next_is_you.domain import SESSION_NAMES, ClinicScope, ClinicSession
 from next_is_you.hospital_registry import clinic_name_parts, published_start_of
 from next_is_you.recipient_lifecycle import may_receive
 from next_is_you.refusal_catalog import (
+    ACKNOWLEDGED,
     ATTENTION_RULES,
+    CARD_MISSING,
+    CARDS_AMBIGUOUS,
     CLINIC_TO_BE_CHOSEN,
     CONFIRMED_MISMATCHES,
     ConfirmedMismatch,
+    SUBSTITUTE_DOCTOR,
     ReasonClass,
+    reasons_of,
 )
 from next_is_you.reminder_decision import FINAL_NOTICE, FIRST_NOTICE
 from next_is_you.storage import (
@@ -66,9 +71,17 @@ QUIET_FROM = time(22)
 QUIET_UNTIL = time(7, 30)
 # The reasons the visit-day reads find. What they find on the visit day is sent
 # at once, quiet hours or not. A clinic to be chosen is not one (#526).
-_VISIT_DAY_READ_REASONS = CONFIRMED_MISMATCHES
-# The reasons an organizer has to act on, the only ones with a final notice.
-_ACTION_REASONS = CONFIRMED_MISMATCHES | {CLINIC_TO_BE_CHOSEN}
+_VISIT_DAY_READ_REASONS = CONFIRMED_MISMATCHES | set(
+    reasons_of(ReasonClass.UNCONFIRMED)
+)
+# The reasons an organizer has to act on, the only ones with a final notice. A
+# card problem is found no earlier than the final notice's time on the day, so
+# by `_final_due` it gets the first notice only.
+_ACTION_REASONS = CONFIRMED_MISMATCHES | {
+    CLINIC_TO_BE_CHOSEN,
+    CARD_MISSING,
+    CARDS_AMBIGUOUS,
+}
 # A tick's requests are bounded, each costing about ten D1 queries: notices
 # alone make at most the first number, and beside reminders, which never wait,
 # they bring the tick to at most the second. The rest go on a later tick.
@@ -86,6 +99,9 @@ _REASON_TEXTS: Mapping[str, str] = {
     ConfirmedMismatch.CANCELLED: "院方公告此診停診，請改約其他日期。",
     ConfirmedMismatch.MOVED: "這位醫師這天改到",
     CLINIC_TO_BE_CHOSEN: "門診表已公布，請選擇醫師",
+    CARD_MISSING: "今天院方名單上找不到此診，請向診間確認",
+    CARDS_AMBIGUOUS: "今天有多個門診符合，系統不猜，不會發進度通知",
+    SUBSTITUTE_DOCTOR: "今天由其他醫師代診，追蹤照常，請確認是否仍要前往",
 }
 _WEEKDAYS = "一二三四五六日"
 # The visit line's session, in the words of the captain's format.
@@ -146,6 +162,7 @@ def still_addressed(event: str, recipient: str) -> str:
             SELECT 1 FROM visit_attention_reasons AS carried
             WHERE carried.visit_id = {event}.visit_id
                 AND carried.reason = {event}.attention_reason
+                AND carried.detail IS NOT '{ACKNOWLEDGED}'
         )
         ELSE EXISTS (
             SELECT 1 FROM visit_recipients AS chosen
@@ -316,7 +333,9 @@ class OrganizerNotices:
                         v.clinic_session, v.patient_number
                     FROM visit_attention_reasons AS a
                     JOIN visits AS v ON v.id = a.visit_id
-                    ORDER BY a.found_at, a.visit_id, a.reason"""
+                    WHERE a.detail IS NOT ?
+                    ORDER BY a.found_at, a.visit_id, a.reason""",
+                    (ACKNOWLEDGED,),
                 ),
                 Statement(
                     f"""SELECT id, line_subject FROM recipients

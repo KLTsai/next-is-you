@@ -21,6 +21,7 @@ import {
   putBackOrganizer, withdrawMember,
 } from "./organizer-api.js";
 import type {
+  AttentionReason,
   ClinicRoster,
   Hospital,
   HospitalCatalogEntry,
@@ -624,23 +625,45 @@ function clinicName(item: OrganizerVisit): string {
   return item.clinic_picker_name ?? item.clinic_code ?? "待選門診";
 }
 
+function acknowledgeButton(item: OrganizerVisit, { code, detail, actions }: AttentionReason): string {
+  if (!actions.includes("acknowledge")) return "";
+  const pending = pendingAcknowledgements.has(`${item.id}\u0000${code}`);
+  return `<button class="secondary-button acknowledge-button" type="button" data-acknowledge-visit="${escapeHtml(item.id)}" data-acknowledge-reason="${escapeHtml(code)}" data-acknowledge-detail="${escapeHtml(JSON.stringify(detail))}" ${pending ? "disabled" : ""}>${pending ? "處理中…" : "知道了"}</button>`;
+}
+
 // What was found wrong with a visit, each reason with its next step. A draft
-// shows every reason; a visit past draft shows only the delivery problems, since
-// the others speak of a setup it can no longer correct. An ended visit keeps only
+// shows every reason; a running visit shows the delivery problems and what the
+// visit-day reads found, and any other visit past draft only the delivery
+// problems, since the rest speak of a setup it can no longer correct. An ended
+// visit keeps only
 // those still waiting for 知道了: there is nothing else left to do about it.
 function attentionNotice(item: OrganizerVisit): string {
-  const reasons = (item.attention_reasons ?? []).flatMap(({ code, detail, actions }) => {
+  const reasons = (item.attention_reasons ?? []).flatMap((reason) => {
+    const { code, detail, actions } = reason;
     const found = visitErrorMessage(code, detail ?? {});
-    if (!found || (item.state !== "draft" && !REFUSAL_TEXTS[code].delivery)
-      || (item.state === "ended" && !actions.includes("acknowledge"))) return [];
-    const pending = pendingAcknowledgements.has(`${item.id}\u0000${code}`);
-    const acknowledge = actions.includes("acknowledge")
-      ? `<button class="secondary-button acknowledge-button" type="button" data-acknowledge-visit="${escapeHtml(item.id)}" data-acknowledge-reason="${escapeHtml(code)}" data-acknowledge-detail="${escapeHtml(JSON.stringify(detail))}" ${pending ? "disabled" : ""}>${pending ? "處理中…" : "知道了"}</button>`
-      : "";
-    return [`<li><strong>${escapeHtml(found)}</strong><span>${escapeHtml(REFUSAL_TEXTS[code].nextStep ?? "")}</span>${acknowledge}</li>`];
+    if (!found) return [];
+    const shown = item.state === "draft" || REFUSAL_TEXTS[code].delivery
+      || (item.state === "active" && REFUSAL_TEXTS[code].running);
+    if (!shown || (item.state === "ended" && !actions.includes("acknowledge"))) return [];
+    return [`<li><strong>${escapeHtml(found)}</strong><span>${escapeHtml(REFUSAL_TEXTS[code].nextStep ?? "")}</span>${acknowledgeButton(item, reason)}</li>`];
   });
   if (reasons.length === 0) return "";
   return `<div class="attention" role="group" aria-label="需要處理"><p>需要處理</p><ul>${reasons.join("")}</ul></div>`;
+}
+
+function sourceLine(item: OrganizerVisit, status: string): string {
+  const own = item.state === "active"
+    ? (item.attention_reasons ?? []).map(({ code }) => REFUSAL_TEXTS[code]?.sourceLine).find(Boolean)
+    : undefined;
+  return own ?? formatSourceRead(status, item.source_read?.reason);
+}
+
+// A reason the source-read line already says takes its 知道了 beside that line.
+function sourceLineButton(item: OrganizerVisit): string {
+  return (item.attention_reasons ?? [])
+    .filter(({ code }) => !visitErrorMessage(code))
+    .map((reason) => (REFUSAL_TEXTS[reason.code]?.running ? acknowledgeButton(item, reason) : ""))
+    .join("");
 }
 
 // The next action makes the last one's outcome old news.
@@ -732,7 +755,7 @@ function visitCard(item: OrganizerVisit): string {
       <div><dt>通知對象</dt><dd>${recipientsSummaryMarkup(item)}</dd></div>
       <div><dt>最近檢查</dt><dd>${escapeHtml(formatCheckedAt(item.observation?.checked_at))}</dd></div>
       <div><dt>院方觀察</dt><dd>${item.observation?.highest_called ? `已叫最大號 ${escapeHtml(String(item.observation.highest_called))}` : "尚無可用的號碼觀察"}</dd></div>
-      <div><dt>來源狀態</dt><dd>${escapeHtml(formatSourceRead(sourceStatus, item.source_read?.reason))}</dd></div>
+      <div><dt>來源狀態</dt><dd>${escapeHtml(sourceLine(item, sourceStatus))}${sourceLineButton(item)}</dd></div>
       <div><dt>訊息傳送結果</dt><dd>共 ${notification.count} 則；已接受 ${notification.accepted} 則；需留意 ${notification.issues} 則</dd></div>
     </dl>
     ${item.actions.includes("stop") ? stopRowMarkup(item, stopSentence, stopNote) : ""}

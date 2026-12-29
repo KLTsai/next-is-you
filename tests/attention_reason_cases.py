@@ -64,3 +64,11 @@ DELIVERY_REASON_CODES: tuple[str, ...] = (
     "line_monthly_limit",
     "line_may_not_have_delivered",
 )
+
+# The reasons the visit-day reads raise on a running visit:
+# `test_visit_day_reason_journeys.py` shows them on its card (#544).
+VISIT_DAY_REASON_CODES: tuple[str, ...] = (
+    "clinic_cards_ambiguous",
+    "clinic_card_missing",
+    "clinic_substitute_doctor",
+)

@@ -1082,9 +1082,11 @@ class NtuhProgressReader:
                 return ReadFailed("unavailable", "empty_result")
             # Before the session's published start the finding is recorded but
             # is not an unusable read, so nobody is messaged for it.
+            # A list that shows no card at all says nothing of this clinic.
+            absent = bool(result.get("listed"))
             if not for_start and now < published_start(scope):
-                return ReadSkipped("card_not_listed")
-            return ReadFailed("unavailable", "card_not_found")
+                return ReadSkipped("card_not_listed", card_absent=absent)
+            return ReadFailed("unavailable", "card_not_found", card_absent=absent)
         if len(rows) > 1:
             return ReadFailed("invalid", "ambiguous_match")
         return self._card_outcome(
@@ -1499,6 +1501,7 @@ class NtuhProgressReader:
                 for row in matched
             ],
             "substitute": substitute,
+            "listed": len(rows),
         }
 
     def _record(self, entry: dict[str, Any], result: dict[str, Any], now: datetime):

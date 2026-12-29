@@ -16,6 +16,7 @@ from next_is_you import visit_lifecycle
 from next_is_you.attention_reasons import AttentionReason
 from next_is_you.domain import ClinicSlot, MatchQuery
 from next_is_you.refusal_catalog import (
+    ACKNOWLEDGED,
     ATTENTION_REASONS,
     ATTENTION_RULES,
     EXCLUSIVE_CLASSES,
@@ -63,9 +64,25 @@ def _stored_detail(reason: AttentionReason) -> str | None:
 def acknowledge_statements(
     visit_id: str, reason: AttentionReason
 ) -> tuple[Statement, Statement]:
-    """Remove `reason` from one visit, only while its detail is still the same."""
+    """Remove `reason` from one visit, only while its detail is still the same.
+
+    A remembered reason keeps its row, marked, so it is not raised again.
+    """
     picked = "visit_id = ? AND reason = ? AND detail IS ?"
     values = (visit_id, reason.code, _stored_detail(reason))
+    removal = (
+        Statement(
+            f"UPDATE visit_attention_reasons SET detail = ? WHERE {picked}",
+            (ACKNOWLEDGED, *values),
+            OUTSIDE_SEND_RECORD,
+        )
+        if ATTENTION_RULES[reason.code].remembered
+        else Statement(
+            f"DELETE FROM visit_attention_reasons WHERE {picked}",
+            values,
+            OUTSIDE_SEND_RECORD,
+        )
+    )
     return (
         Statement(
             f"""UPDATE visits SET version = version + 1
@@ -73,11 +90,7 @@ def acknowledge_statements(
             values,
             OUTSIDE_SEND_RECORD,
         ),
-        Statement(
-            f"DELETE FROM visit_attention_reasons WHERE {picked}",
-            values,
-            OUTSIDE_SEND_RECORD,
-        ),
+        removal,
     )
 
 
@@ -112,6 +125,13 @@ def still_the_draft_of(visit_id: str, clinic: MatchQuery | ClinicSlot) -> Guard:
     )
 
 
+def still_running(visit_id: str) -> Guard:
+    """For what a read of a running visit found."""
+    return Guard(
+        "EXISTS (SELECT 1 FROM visits WHERE id = ? AND state = 'active')", (visit_id,)
+    )
+
+
 def visit_exists(visit_id: str) -> Guard:
     """For a reason found on a running or ended visit."""
     return Guard("EXISTS (SELECT 1 FROM visits WHERE id = ?)", (visit_id,))
@@ -124,21 +144,35 @@ def raise_statements(
     if reason.code not in ATTENTION_REASONS:
         raise ValueError("invalid attention reason")
     detail = _stored_detail(reason)
+    remembered = ATTENTION_RULES[reason.code].remembered
+    # A remembered reason's row, acknowledged or not, is left as it is.
+    stored = "" if remembered else " AND detail IS ?"
     changed = Statement(
         f"""UPDATE visits SET version = version + 1
         WHERE id = ? AND {guard.sql} AND NOT EXISTS (
             SELECT 1 FROM visit_attention_reasons
-            WHERE visit_id = ? AND reason = ? AND detail IS ?
+            WHERE visit_id = ? AND reason = ?{stored}
         )""",
-        (visit_id, *guard.values, visit_id, reason.code, detail),
+        (
+            visit_id,
+            *guard.values,
+            visit_id,
+            reason.code,
+            *(() if remembered else (detail,)),
+        ),
         OUTSIDE_SEND_RECORD,
+    )
+    on_conflict = (
+        "NOTHING"
+        if remembered
+        else """UPDATE SET
+            detail = excluded.detail, found_at = excluded.found_at
+        WHERE visit_attention_reasons.detail IS NOT excluded.detail"""
     )
     upsert = Statement(
         f"""INSERT INTO visit_attention_reasons (visit_id, reason, detail, found_at)
         SELECT ?, ?, ?, ? WHERE {guard.sql}
-        ON CONFLICT (visit_id, reason) DO UPDATE SET
-            detail = excluded.detail, found_at = excluded.found_at
-        WHERE visit_attention_reasons.detail IS NOT excluded.detail""",
+        ON CONFLICT (visit_id, reason) DO {on_conflict}""",
         (visit_id, reason.code, detail, iso_utc(now), *guard.values),
         OUTSIDE_SEND_RECORD,
     )

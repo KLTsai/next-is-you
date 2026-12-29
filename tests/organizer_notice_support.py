@@ -118,6 +118,9 @@ SENT_REASONS = [
     ("clinic_cancelled", None),
     ("doctor_moved", MOVED),
     ("clinic_to_be_chosen", None),
+    ("clinic_cards_ambiguous", None),
+    ("clinic_card_missing", None),
+    ("clinic_substitute_doctor", None),
 ]
 
 

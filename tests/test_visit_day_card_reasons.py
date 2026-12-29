@@ -9,29 +9,25 @@ test process, and none of it is evidence about the real hospital.
 
 from __future__ import annotations
 
-import json
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import timedelta
 
 import pytest
 
 from ntuh_captures_support import cards
-from ntuh_reader_support import gate_with_visit, seed_ntuh_at
 from ntuh_reads import DetailRead, ListRead, ListRow, listing
 from send_gate_support import accept_database_edits
 from organizer_notice_support import ORGANIZER, ORIGIN, width
-from visit_day_support import SwitchableSource, at
+from visit_day_support import CARD_DAY, Day, at
 
 from next_is_you.attention_reason_writes import visit_exists
 from next_is_you.attention_reasons import AttentionReason
 from next_is_you.domain import ClinicSession, MatchQuery
-from next_is_you.persistence import CloudflareD1Store, VisitRepository
-from next_is_you.visit_view import organizer_visit_view
 
 # This module serves NTUH reader values (#205).
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("serve_reader_values")]
 
-DAY = date(2026, 11, 25)
+DAY = CARD_DAY
 
 MISSING = AttentionReason("clinic_card_missing")
 SEVERAL = AttentionReason("clinic_cards_ambiguous")
@@ -65,75 +61,6 @@ def twice(name: str = MORNING_LIST) -> ListRead:
     return listing(*cards(name), replace(first_card(name), clinic_type="合成門診"))
 
 
-class Day:
-    """One running visit on `DAY`, its organizer and its family recipient."""
-
-    def __init__(self, database, gate, source) -> None:
-        self.database, self.gate, self.source = database, gate, source
-        self.visits = VisitRepository(CloudflareD1Store(database))
-
-    @classmethod
-    async def running(
-        cls, page, clinic_code: str = BOOKED, session: str = "morning"
-    ) -> "Day":
-        source = SwitchableSource(page)
-        database, gate = await gate_with_visit(source)
-        gate.env["ORGANIZER_LINE_SUBJECTS"] = ORGANIZER
-        gate.env["LINE_LOGIN_REDIRECT_URI"] = f"{ORIGIN}/auth/line/callback"
-        noon_before = at(DAY - timedelta(days=1), 12)
-        await gate.organizer_signed_in(ORGANIZER, noon_before.isoformat(), "friend")
-        await seed_ntuh_at(
-            database,
-            gate,
-            "v",
-            DAY,
-            clinic_code=clinic_code,
-            session=session,
-            patient=250,
-        )
-        day = cls(database, gate, source)
-        # Started before its day, so nothing but the visit-day reads finds a card.
-        assert await day.visits.lifecycle.start("v", noon_before)
-        await accept_database_edits(gate)
-        return day
-
-    async def tick(self, hour: int, minute: int = 0) -> None:
-        await self.gate.scheduled_tick(at(DAY, hour, minute).isoformat())
-
-    async def reasons(self) -> tuple[AttentionReason, ...]:
-        return (await self.visits.attention_reasons()).get("v", ())
-
-    async def notices_stored(self) -> list[str]:
-        """The kind of every stored organizer notice, oldest first."""
-        return [
-            event["event_kind"]
-            for event in (await self.gate.test_snapshot())["events"]
-            if event["event_kind"].endswith("_notice")
-        ]
-
-    async def requests(self) -> list[tuple[str, str]]:
-        return [
-            (body["to"], body["messages"][0]["text"])
-            for body in (
-                json.loads(item["body"])
-                for item in (await self.gate.test_snapshot())["line_requests"]
-            )
-        ]
-
-    async def notices(self) -> list[str]:
-        return [text for to, text in await self.requests() if to == ORGANIZER]
-
-    async def card(self) -> dict:
-        (item,) = organizer_visit_view(
-            await self.visits.organizer_visits(),
-            await self.visits.attention_reasons(),
-        )
-        return item
-
-    async def state(self) -> str:
-        return (await self.card())["state"]
-
-
 @pytest.mark.parametrize(
     "page, clinic_code, reason",
     (
@@ -157,7 +84,7 @@ async def test_the_visit_day_read_raises_its_reason_and_the_visit_keeps_running(
 
 
 async def test_the_capture_as_it_is_raises_nothing() -> None:
-    day = await Day.running(captured(MORNING_LIST))
+    day = await Day.running(captured(MORNING_LIST), BOOKED)
 
     await day.tick(8, 0)
 
@@ -191,7 +118,7 @@ async def test_a_role_titles_card_is_not_found_beside_one_of_the_same_title() ->
 
 
 async def test_card_not_found_clears_when_the_card_appears() -> None:
-    day = await Day.running(listing(*cards(MORNING_LIST)[1:]))
+    day = await Day.running(listing(*cards(MORNING_LIST)[1:]), BOOKED)
     await day.tick(8, 0)
     assert await day.reasons() == (MISSING,)
 
@@ -202,7 +129,7 @@ async def test_card_not_found_clears_when_the_card_appears() -> None:
 
 
 async def test_several_cards_clear_when_one_is_left() -> None:
-    day = await Day.running(twice())
+    day = await Day.running(twice(), BOOKED)
     await day.tick(8, 0)
     assert await day.reasons() == (SEVERAL,)
 
@@ -246,7 +173,7 @@ async def test_one_card_counts_when_its_number_cannot_be_read(
 
 
 async def test_card_not_found_and_several_cards_replace_each_other() -> None:
-    day = await Day.running(twice())
+    day = await Day.running(twice(), BOOKED)
     await day.tick(8, 0)
 
     day.source.page = listing(*cards(MORNING_LIST)[1:])
@@ -361,7 +288,7 @@ async def test_a_problem_to_act_on_first_told_earlier_gets_its_final_notice(
     reason: str,
 ) -> None:
     # No read finds one this early: this is #528's rule over the stored reason.
-    day = await Day.running(captured(MORNING_LIST))
+    day = await Day.running(captured(MORNING_LIST), BOOKED)
     await day.visits.raise_attention_reason(
         "v",
         AttentionReason(reason),

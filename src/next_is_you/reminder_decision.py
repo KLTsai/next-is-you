@@ -31,6 +31,22 @@ from next_is_you.storage import iso_utc
 UNAVAILABLE = "unavailable"
 # The final messages of a number that left the list (#136 g and h).
 LEFT_LIST, LEFT_LIST_NOT_CHECKED_IN = "left_list", "left_list_not_checked_in"
+# The message of a doctor who moved rooms on the visit day (#545). It is stored in
+# the step that returns the visit to draft, not decided here; a later read of a
+# restarted visit cancels it unsent like any reminder its page does not support.
+MOVED_TODAY = "moved_today"
+
+
+def room_number(room: str) -> str:
+    """A room without its 診 suffix: the schedule writes `03`, the card `03 診`."""
+    return room.removesuffix("診").strip()
+
+
+def moved_text(room: str) -> str:
+    """What a recipient is told of a doctor moved to `room` today."""
+    return f"今天醫師改到 {room_number(room)} 診 看診，進度通知先暫停，請自行留意現場叫號。"
+
+
 # The reminder kinds of #136, in its letter order (a) to (h). Each is stored at most
 # once per recipient and visit, unless it stops holding its kind
 # (`StoredReminder.holds_its_kind`). `passed` also covers "being seen while not
@@ -90,7 +106,7 @@ BEING_SEEN_STATE = "in_consultation"
 CHECK_IN_ORDER = "check_in_order"
 # The kinds a page that lists no numbers can still contradict: it shows the clinic
 # is readable again, and the memory says whether the number has checked in.
-_JUDGED_WITHOUT_NUMBERS = frozenset((UNAVAILABLE, CHECK_IN_ORDER))
+_JUDGED_WITHOUT_NUMBERS = frozenset((UNAVAILABLE, CHECK_IN_ORDER, MOVED_TODAY))
 # Findings that warn on the first read, without waiting for a run of failures.
 _WARN_AT_ONCE = frozenset(
     (SourceReadReason.CARD_NOT_FOUND, SourceReadReason.AMBIGUOUS_MATCH)

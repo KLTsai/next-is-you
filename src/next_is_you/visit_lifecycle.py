@@ -21,6 +21,7 @@ from next_is_you.refusal_catalog import ClearedBy, EndReason, reasons_cleared_by
 from next_is_you.reminder_decision import (
     LEFT_LIST,
     LEFT_LIST_NOT_CHECKED_IN,
+    MOVED_TODAY,
     ORGANIZER_NOTICE_KINDS,
 )
 from next_is_you.storage import TAIPEI, SqlStore, Statement, iso_utc
@@ -129,12 +130,13 @@ def may_still_send(event: str, visit: str) -> str:
     """SQL: whether the visit's state lets the message `event` still be sent.
 
     A running visit's messages, the final message of an ended one, and a draft's
-    organizer notices.
+    organizer notices and visit-day moved message.
     """
     return (
         f"({visit}.state = '{ACTIVE}' OR ({visit}.state = '{ENDED}'"
         f" AND {event}.event_kind IN {_FINAL_KINDS})"
-        f" OR ({visit}.state = '{DRAFT}' AND {event}.event_kind IN ({NOTICE_KINDS})))"
+        f" OR ({visit}.state = '{DRAFT}'"
+        f" AND {event}.event_kind IN ({NOTICE_KINDS}, '{MOVED_TODAY}')))"
     )
 
 
@@ -143,6 +145,14 @@ OWED_FINAL_MESSAGE = f"""SELECT ended_visit.id FROM outbound_events AS owed
     JOIN visits AS ended_visit ON ended_visit.id = owed.visit_id
     WHERE ended_visit.state = '{ENDED}' AND owed.event_kind IN {_FINAL_KINDS}
     AND owed.outcome IN ('pending', 'in_flight', 'unknown')"""
+
+
+# SQL: a moved message a draft still owes. Its text says "today", so
+# `end_day_over_visits` cancels it once the day it was stored is over.
+OWED_MOVED_MESSAGE = f"""SELECT moved.id FROM outbound_events AS moved
+    JOIN visits AS moved_visit ON moved_visit.id = moved.visit_id
+    WHERE moved_visit.state = '{DRAFT}' AND moved.event_kind = '{MOVED_TODAY}'
+    AND moved.outcome IN ('pending', 'in_flight', 'unknown')"""
 
 
 def can_start(state: str) -> bool:
@@ -350,7 +360,8 @@ class VisitLifecycle:
     async def end_day_over_visits(self, now: datetime) -> int:
         """End every active visit whose day is over, as of that day's cutoff.
 
-        It also gives up an ended visit's final message still owed by then.
+        It also gives up an ended visit's final message still owed by then, and a
+        moved message stored on a day that is over (#545).
         """
         if now.tzinfo is None:
             raise ValueError("timestamps must be timezone-aware")
@@ -365,18 +376,21 @@ class VisitLifecycle:
                 (today.isoformat(),),
             )
         )
+        over = "<=" if today_is_over else "<"
         await self._store.execute(
             Statement(
                 f"""UPDATE outbound_events
                 SET outcome = 'cancelled', cancel_cause = '{DAY_OVER}',
                     cancelled_at = ?
                 WHERE outcome IN ('pending', 'unknown')
-                AND event_kind IN {_FINAL_KINDS}
-                AND visit_id IN (
-                    SELECT id FROM visits
-                    WHERE state = '{ENDED}' AND {date_clause}
-                )""",
-                (iso_utc(now), today.isoformat()),
+                AND ((event_kind IN {_FINAL_KINDS}
+                    AND visit_id IN (
+                        SELECT id FROM visits
+                        WHERE state = '{ENDED}' AND {date_clause}
+                    ))
+                    OR (event_kind = '{MOVED_TODAY}'
+                        AND date(created_at, '+8 hours') {over} ?))""",
+                (iso_utc(now), today.isoformat(), today.isoformat()),
             )
         )
         if not rows:

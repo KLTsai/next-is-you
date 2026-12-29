@@ -22,6 +22,7 @@ from reader_alarm_support import CAPTURE_DAY, TAIPEI, capture_body, streamed
 from reader_recheck_support import RecheckHarness
 from running_visit_support import row
 from send_gate_support import a_paused_service
+from reminder_kinds_support import KINDS, raw_insert
 from visit_states import add_recipient_account
 
 from next_is_you import hospital_registry
@@ -29,6 +30,7 @@ from next_is_you.attention_reasons import AttentionReason
 from next_is_you.domain import SupportedDepartment
 from next_is_you.ntuh_reader import FetchedPage, PageRequest
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
+from next_is_you.reminder_decision import REMINDER_CAP
 from next_is_you.schedule_check import ScheduleCheck
 from next_is_you.schedule_reader_client import ReaderWorkerReaders
 from next_is_you.scheduler import OutboxScheduler
@@ -193,6 +195,35 @@ async def test_a_clinic_on_neither_returns_the_visit_to_draft(
     assert source.list_requests == 1
     assert row(database)["state"] == "draft"
     assert await repository.attention_reasons() == {"v1": (reason,)}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "counted, created, blocked",
+    ((0, 1, ()), (REMINDER_CAP, 0, (("v1", "r1"),))),
+    ids=("under the cap", "at the cap"),
+)
+async def test_the_check_reports_the_moved_message_it_stored(
+    counted: int, created: int, blocked: tuple[tuple[str, str], ...]
+) -> None:
+    database = LocalD1()
+    repository = await a_running(
+        database, "v1", "morning", "99/朱筱桑/角膜", on_the_day(6)
+    )
+    for kind in KINDS[:counted]:
+        raw_insert(database, kind, "accepted")
+    harness = RecheckHarness(DaysSource())
+    await tick(repository, harness, on_the_day(7))
+    harness.clock.now = at = on_the_day(7, 2)
+    scheduler = OutboxScheduler(
+        repository, None, None, lambda: at, a_paused_service(), harness.check
+    )
+
+    plan = await scheduler.prepare_tick(at)
+
+    assert plan.confirmed_mismatches == 1
+    assert (plan.events_created, plan.cap_reached) == (created, blocked)
+    assert len(await repository.owed_events()) == created
 
 
 @pytest.mark.asyncio

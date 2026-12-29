@@ -42,7 +42,7 @@ from next_is_you.refusal_catalog import (
     ReasonClass,
     reasons_of,
 )
-from next_is_you.reminder_decision import FINAL_NOTICE, FIRST_NOTICE
+from next_is_you.reminder_decision import FINAL_NOTICE, FIRST_NOTICE, room_number
 from next_is_you.storage import (
     LINE_RETRY_WINDOW,
     TAIPEI,
@@ -208,7 +208,7 @@ def _reason_lines(code: str, detail: Mapping[str, Any] | None) -> list[str]:
     text = _REASON_TEXTS[code]
     if code == ConfirmedMismatch.MOVED:
         assert detail is not None  # raised only with the place it names
-        moved_to = str(detail["room"]).removesuffix("診").strip()
+        moved_to = room_number(str(detail["room"]))
         return _wrapped(
             (
                 text,

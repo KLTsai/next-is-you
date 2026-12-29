@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 
 import pytest
 from playwright.sync_api import Page, expect
@@ -19,14 +19,18 @@ from playwright.sync_api import Page, expect
 from attention_reason_cases import ATTENTION_REASON_CASES, AttentionReasonCase
 from browser_journey_support import Journey, run_in_browser
 from next_is_you import hospital_registry
+from next_is_you.attention_reasons import AttentionReason
 from next_is_you.domain import (
     ClinicMatch,
     ClinicOption,
     ClinicRoster,
     ClinicSession,
     MatchKind,
+    MatchQuery,
 )
+from next_is_you.persistence import VisitRepository
 from next_is_you.storage import TAIPEI
+from send_gate_support import accept_database_edits
 from start_refusal_cases import DRAFT_ID, StartRefusalCase, seed_draft, usable_read
 from synthetic_hospital import FULL_SCHEDULE_ID, scripted_schedule_entry
 from taipei_time import taipei_day
@@ -190,5 +194,53 @@ def test_a_running_visit_returned_to_draft_is_corrected_and_started_again(
         expect(reasons).to_have_count(0)
         start.click()
         expect(stop).to_be_visible()
+
+    run_in_browser(journey, steps, screen)
+
+
+def test_a_visit_returned_for_a_moved_doctor_names_the_room_until_restarted(
+    monkeypatch, screen: dict
+) -> None:
+    """A visit-day read found the doctor in another room (#545)."""
+    moved = AttentionReason("doctor_moved", {"room": "09 診", "session": "morning"})
+    journey = a_rechecked_draft(
+        monkeypatch,
+        replace(ATTENTION_REASON_CASES[1], answer=ClinicMatch(MatchKind.MATCHED)),
+        CORRECTED,
+    )
+    visits = VisitRepository(journey.database)
+
+    async def returned() -> None:
+        assert await visits.lifecycle.start(DRAFT_ID, journey.now)
+        stored = journey.stored_visit(DRAFT_ID)
+        clinic = MatchQuery(
+            hospital=stored["hospital"],
+            department_code=stored["department_code"],
+            visit_date=date.fromisoformat(stored["visit_date"]),
+            session=ClinicSession(stored["clinic_session"]),
+            clinic_code=stored["clinic_code"],
+        )
+        await visits.return_to_draft(DRAFT_ID, clinic, moved, journey.now)
+        await accept_database_edits(journey.gate)
+
+    asyncio.run(returned())
+
+    def steps(page: Page) -> None:
+        page.get_by_role("button", name="展開草稿").click()
+        card = page.locator(f'article[aria-labelledby="visit-{DRAFT_ID}"]')
+        reasons = card.get_by_role("group", name="需要處理")
+        expect(reasons.get_by_role("listitem").locator("strong")).to_have_text(
+            "這位醫師這天改到早診 09 診"
+        )
+
+        card.get_by_role("button", name="修正草稿").click()
+        page.locator('#visit-form select[name="clinic_code"]').select_option(
+            "09/合成醫師甲/角膜"
+        )
+        page.get_by_role("button", name="儲存草稿").click()
+        expect(card.get_by_role("heading")).to_contain_text("09/合成醫師甲/角膜")
+        expect(reasons).to_have_count(0)
+        card.get_by_role("button", name="檢查並開始").click()
+        expect(card.get_by_role("button", name="停止追蹤")).to_be_visible()
 
     run_in_browser(journey, steps, screen)

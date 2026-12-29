@@ -187,6 +187,14 @@ class QueueObservation:
 
 
 @dataclass(frozen=True, slots=True)
+class MovedTo:
+    """Where the hospital lists a moved doctor that day."""
+
+    room: str
+    session: ClinicSession
+
+
+@dataclass(frozen=True, slots=True)
 class ReadSkipped:
     """A reader outcome that is not a failed read and counts as no failure.
 
@@ -204,6 +212,8 @@ class ReadSkipped:
     unobserved: str = ""
     # The day's list was read, lists cards, and the visit's is not among them.
     card_absent: bool = field(default=False, compare=False)
+    # Where the absent card's doctor moved, when the list makes it certain.
+    moved_to: MovedTo | None = field(default=None, compare=False)
     # The facts the page stated, when a page was read and understood. They never
     # feed the current-number rules (`trustworthy_current` is false); rules that
     # use other progress facts read them from here.
@@ -221,6 +231,8 @@ class ReadFailed:
     # The day's list was read and one card is the visit's, whatever failed after.
     card_found: bool = field(default=False, compare=False)
     substitute_doctor: bool = field(default=False, compare=False)
+    # Where the absent card's doctor moved, when the list makes it certain.
+    moved_to: MovedTo | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -397,14 +409,6 @@ class ClinicSlot:
     @property
     def roster_query(self) -> RosterQuery:
         return RosterQuery(self.hospital, self.department_code, self.visit_date)
-
-
-@dataclass(frozen=True, slots=True)
-class MovedTo:
-    """Where the clinic schedule lists a moved doctor that day."""
-
-    room: str
-    session: ClinicSession
 
 
 @dataclass(frozen=True, slots=True)

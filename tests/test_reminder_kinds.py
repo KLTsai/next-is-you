@@ -22,6 +22,7 @@ from next_is_you.reminder_decision import (
     ReminderMemory,
 )
 from next_is_you.scheduler import OutboxScheduler
+from reminder_kinds_support import KINDS, raw_insert
 from send_gate_support import (
     RecordingLine,
     a_paused_service,
@@ -35,7 +36,6 @@ from visit_states import sendable_event_id, store_reminder
 
 ROOT = Path(__file__).resolve().parents[1]
 NOW = datetime.fromisoformat("2026-09-27T13:00:00+00:00")
-KINDS = (*REMINDER_KINDS, "unavailable")
 REBUILD = next(m for m in MIGRATIONS if m.name.startswith("0009_"))
 
 
@@ -66,15 +66,6 @@ async def create(repository, kind, recipient="r1", *, skipped=False) -> int:
 
 async def outcomes(repository, recipient="r1") -> dict[str, tuple[str, ...]]:
     return (await repository.reminder_state("v1")).stored.outcomes(recipient)
-
-
-def raw_insert(database, kind, outcome="pending", recipient="r1"):
-    database.connection.execute(
-        "INSERT INTO outbound_events (id, visit_id, recipient_id, event_kind, "
-        "retry_key, payload_json, outcome, created_at) "
-        "VALUES (?, 'v1', ?, ?, ?, '{}', ?, '2026-09-27T00:00:00Z')",
-        (str(uuid.uuid4()), recipient, kind, str(uuid.uuid4()), outcome),
-    )
 
 
 @pytest.mark.asyncio

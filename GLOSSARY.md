@@ -141,7 +141,7 @@ _Avoid_: Pre-flight sweep, preflight, sweep
 ### Sending
 
 **LINE message**:
-Any message the system sends someone on LINE: a reminder, an unavailable message, an organizer notice, or an alert to the captain. A send interruption stops all of them except the alert to the captain. Shown to users as LINE 通知.
+Any message the system sends someone on LINE: a reminder, an unavailable message, a doctor-moved message (the doctor changed rooms on the visit day), an organizer notice, or an alert to the captain. A send interruption stops all of them except the alert to the captain. Shown to users as LINE 通知.
 _Avoid_: Push, alert, notification, 提醒
 
 **Reminder**:
@@ -149,7 +149,7 @@ A LINE message telling one recipient, from what the hospital's page shows, where
 _Avoid_: Alert, notification, near reminder, 提醒, 叫號通知
 
 **Reminder cap**:
-At most eight reminders and unavailable messages together, per recipient and visit. Skipped reminders, retries of the same message, cancelled reminders that were never requested from LINE and organizer notices do not count. A cancelled reminder requested at least once counts, because it may have arrived. It is a safety limit: a visit's normal course stays below it. Not shown to users.
+At most eight reminders, unavailable messages and doctor-moved messages together, per recipient and visit. Skipped reminders, retries of the same message, cancelled reminders that were never requested from LINE and organizer notices do not count. A cancelled reminder requested at least once counts, because it may have arrived. It is a safety limit: a visit's normal course stays below it. Not shown to users.
 _Avoid_: Message limit, quota (LINE's monthly allowance is a different limit)
 
 **Organizer notice**:

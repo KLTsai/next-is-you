@@ -9,7 +9,7 @@ none of it is evidence about a real hospital or LINE.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 import pytest
@@ -529,3 +529,36 @@ async def test_the_send_gate_reads_no_clinic_schedule_for_a_running_visit() -> N
 
     assert harness.namespace.names
     assert [r.url for r in in_the_gate.requests if "Schedule" in r.url] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "session, days_before, told",
+    (("afternoon", 0, True), ("morning", 0, False), ("afternoon", 1, False)),
+    ids=("the same session today", "another session", "the day before"),
+)
+async def test_the_family_hears_of_a_move_only_to_a_room_of_todays_session(
+    session: str, days_before: int, told: bool
+) -> None:
+    """Whichever check finds the move, this is the step that returns it (#545)."""
+    database = LocalD1()
+    repository = await a_running_visit(database)
+    moved = AttentionReason("doctor_moved", {"room": "12", "session": session})
+    query = MatchQuery(
+        hospital=FULL_SCHEDULE_ID,
+        department_code="OPH",
+        visit_date=VISIT_DAY,
+        session=ClinicSession.AFTERNOON,
+        clinic_code=CLINIC,
+    )
+    at = datetime.combine(
+        VISIT_DAY - timedelta(days=days_before), time(8), tzinfo=TAIPEI
+    )
+
+    ids, capped = await repository.return_to_draft("v1", query, moved, at)
+
+    assert await repository.owed_events() == ids
+    assert capped == []
+    assert [key for key in events(database)] == (
+        [("r1", "moved_today")] if told else []
+    )

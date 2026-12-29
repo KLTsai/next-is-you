@@ -31,7 +31,13 @@ from counting_d1_support import CountingD1 as LimitedD1
 from next_is_you import hospital_registry
 from next_is_you.attention_reason_writes import Guard
 from next_is_you.attention_reasons import AttentionReason
-from next_is_you.domain import NumberStatus, QueueObservation
+from next_is_you.domain import (
+    ClinicSession,
+    MovedTo,
+    NumberStatus,
+    QueueObservation,
+    ReadFailed,
+)
 from next_is_you.hospital_registry import ReaderDeps
 from next_is_you.line_messaging import LinePushHttpResponse
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
@@ -65,8 +71,16 @@ class ScriptedReader:
 
     def __init__(self, current: int | None) -> None:
         self.current = current
+        self.moved_to: MovedTo | None = None
 
     async def observe(self, scope, now):
+        if self.moved_to is not None:
+            return ReadFailed(
+                "unavailable",
+                "card_not_found",
+                card_absent=True,
+                moved_to=self.moved_to,
+            )
         if self.current is None:
             return None
         return QueueObservation(
@@ -204,6 +218,23 @@ async def test_a_tick_sends_every_unavailable_message_within_the_limit(
     assert home.column("SELECT outcome FROM outbound_events") == (
         ["accepted"] * recipients
     )
+    await home.assert_still_sending()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("recipients", [1, 2, 3])
+async def test_a_tick_returns_a_moved_visit_and_tells_each_within_the_limit(
+    recipients: int,
+) -> None:
+    home = await household(recipients)
+    home.reader.moved_to = MovedTo("02 診", ClinicSession.AFTERNOON)
+
+    result = await home.tick()
+
+    assert result["accepted"] == recipients
+    assert home.line.requests == recipients
+    visits = VisitRepository(CloudflareD1Store(home.database))
+    assert {row["state"] for row in await visits.organizer_visits()} == {"draft"}
     await home.assert_still_sending()
 
 

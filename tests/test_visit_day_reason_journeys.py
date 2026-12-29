@@ -98,3 +98,22 @@ def test_a_substitute_is_the_source_read_line_until_acknowledged(
         expect(button).to_have_count(0)
 
     run_in_browser(journey, steps, screen)
+
+
+def test_a_substitute_to_acknowledge_is_still_said_after_a_read_that_says_else(
+    screen: dict,
+) -> None:
+    journey = a_running_visit_with(
+        "clinic_substitute_doctor", "unavailable", "empty_result"
+    )
+
+    def steps(page: Page) -> None:
+        card = page.locator('article[aria-labelledby="visit-v1"]')
+        expect(card).to_contain_text("來源沒有可用資料")
+        expect(card).to_contain_text("今天由其他醫師代診")
+        button = card.get_by_role("button", name="知道了")
+        button.tap() if screen.get("has_touch") else button.click()
+        expect(card).not_to_contain_text("今天由其他醫師代診")
+        expect(card).to_contain_text("來源沒有可用資料")
+
+    run_in_browser(journey, steps, screen)

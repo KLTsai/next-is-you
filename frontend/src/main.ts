@@ -46,7 +46,7 @@ import {
   unpublishedDayNotice,
   scheduleReadLabel,
 } from "./schedule-window.js";
-import { END_REASON_TEXTS, NOTICE_TEXTS, PRE_LIVE_OUTCOME_TEXTS, REFUSAL_TEXTS, SESSION_NAMES as sessionNames, startRefusalMessage as scheduleStartRefusalMessage, visitErrorMessage } from "./refusal-texts.js";
+import { END_REASON_TEXTS, NOTICE_TEXTS, PRE_LIVE_OUTCOME_TEXTS, REFUSAL_TEXTS, SESSION_NAMES as sessionNames, SOURCE_READ_TEXTS, startRefusalMessage as scheduleStartRefusalMessage, visitErrorMessage } from "./refusal-texts.js";
 import { endsSession, errorText, pickerFailure, sessionLapsed } from "./organizer-errors.js";
 import { PLAIN_NOTICES, rememberSignIn, signInNotice, SIGNED_OUT_TEXT } from "./sign-in-notice.js";
 import { withScheduleRead } from "./schedule-read.js";
@@ -651,19 +651,29 @@ function attentionNotice(item: OrganizerVisit): string {
   return `<div class="attention" role="group" aria-label="需要處理"><p>需要處理</p><ul>${reasons.join("")}</ul></div>`;
 }
 
+// The reasons a running visit's source-read line speaks for (#544): they have no
+// text of their own under 需要處理.
+function unworded(item: OrganizerVisit): AttentionReason[] {
+  if (item.state !== "active") return [];
+  return (item.attention_reasons ?? []).filter(({ code }) => REFUSAL_TEXTS[code]?.running && !visitErrorMessage(code));
+}
+
+// A later read may say something else while a substitute is still to be
+// acknowledged, so the line keeps saying it beside the button.
 function sourceLine(item: OrganizerVisit, status: string): string {
   const own = item.state === "active"
     ? (item.attention_reasons ?? []).map(({ code }) => REFUSAL_TEXTS[code]?.sourceLine).find(Boolean)
     : undefined;
-  return own ?? formatSourceRead(status, item.source_read?.reason);
+  if (own) return own;
+  const latest = formatSourceRead(status, item.source_read?.reason);
+  const substitute = SOURCE_READ_TEXTS.substitute_doctor;
+  return unworded(item).some(({ actions }) => actions.includes("acknowledge")) && !latest.includes(substitute)
+    ? `${latest} · ${substitute}`
+    : latest;
 }
 
-// A reason the source-read line already says takes its 知道了 beside that line.
 function sourceLineButton(item: OrganizerVisit): string {
-  return (item.attention_reasons ?? [])
-    .filter(({ code }) => !visitErrorMessage(code))
-    .map((reason) => (REFUSAL_TEXTS[reason.code]?.running ? acknowledgeButton(item, reason) : ""))
-    .join("");
+  return unworded(item).map((reason) => acknowledgeButton(item, reason)).join("");
 }
 
 // The next action makes the last one's outcome old news.

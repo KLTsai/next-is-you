@@ -11,12 +11,12 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 import pytest
 
-from ntuh_captures_support import capture, cards
-from ntuh_reader_support import FakeSource, gate_with_visit, seed_ntuh_at
+from ntuh_captures_support import cards
+from ntuh_reader_support import gate_with_visit, seed_ntuh_at
 from ntuh_reads import ListRead, listing
 from send_gate_support import accept_database_edits
 from organizer_notice_support import ORGANIZER, ORIGIN, width
@@ -102,14 +102,12 @@ class Day:
     async def reasons(self) -> tuple[AttentionReason, ...]:
         return (await self.visits.attention_reasons()).get("v", ())
 
-    async def sent(self) -> list[tuple[str, str]]:
-        """(event kind, attention reason) of every stored message."""
+    async def notices_stored(self) -> list[str]:
+        """The kind of every stored organizer notice, oldest first."""
         return [
-            tuple(row)
-            for row in self.database.connection.execute(
-                "SELECT event_kind, attention_reason FROM outbound_events"
-                " ORDER BY created_at, rowid"
-            )
+            event["event_kind"]
+            for event in (await self.gate.test_snapshot())["events"]
+            if event["event_kind"].endswith("_notice")
         ]
 
     async def requests(self) -> list[tuple[str, str]]:
@@ -131,10 +129,8 @@ class Day:
         )
         return item
 
-    def state(self) -> str:
-        return self.database.connection.execute(
-            "SELECT state FROM visits WHERE id = 'v'"
-        ).fetchone()[0]
+    async def state(self) -> str:
+        return (await self.card())["state"]
 
 
 @pytest.mark.parametrize(
@@ -156,7 +152,7 @@ async def test_the_visit_day_read_raises_its_reason_and_the_visit_keeps_running(
     await day.tick(8, 0)
 
     assert await day.reasons() == (reason,)
-    assert day.state() == "active"
+    assert await day.state() == "active"
 
 
 async def test_the_capture_as_it_is_raises_nothing() -> None:
@@ -275,31 +271,28 @@ async def test_a_return_to_draft_takes_the_visit_day_reasons_with_it() -> None:
 
 
 @pytest.mark.parametrize(
-    "page, clinic_code, reason, lines",
+    "page, clinic_code, lines",
     (
         (
             captured(MORNING_LIST),
             NOT_LISTED,
-            "clinic_card_missing",
             ["今天院方名單上找不到此診，", "請向診間確認"],
         ),
         (
             twice(),
             BOOKED,
-            "clinic_cards_ambiguous",
             ["今天有多個門診符合，", "系統不猜，", "不會發進度通知"],
         ),
         (
             captured(SUBSTITUTE_LIST),
             IN_SUBSTITUTED_ROOM,
-            "clinic_substitute_doctor",
             ["今天由其他醫師代診，", "追蹤照常，", "請確認是否仍要前往"],
         ),
     ),
     ids=("card not found", "several cards match", "substitute doctor"),
 )
 async def test_the_first_notice_goes_at_once_and_alone(
-    page: ListRead, clinic_code: str, reason: str, lines: list[str]
+    page: ListRead, clinic_code: str, lines: list[str]
 ) -> None:
     day = await Day.running(page, clinic_code)
 
@@ -317,9 +310,7 @@ async def test_the_first_notice_goes_at_once_and_alone(
     for hour, minute in ((8, 30), (8, 59), (9, 0), (9, 30)):
         await day.tick(hour, minute)
 
-    assert [kind for kind, about in await day.sent() if about == reason] == [
-        "first_notice"
-    ]
+    assert await day.notices_stored() == ["first_notice"]
 
 
 async def test_the_family_gets_nothing_for_a_substitute() -> None:
@@ -349,7 +340,7 @@ async def test_a_problem_to_act_on_first_told_earlier_gets_its_final_notice(
     await day.gate.scheduled_tick(at(DAY - timedelta(days=1), 12).isoformat())
     await day.gate.scheduled_tick(at(DAY - timedelta(days=1), 20).isoformat())
 
-    assert [kind for kind, about in await day.sent() if about == reason] == [
+    assert await day.notices_stored() == [
         "first_notice",
         "final_notice",
     ]

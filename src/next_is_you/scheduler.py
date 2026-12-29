@@ -266,7 +266,7 @@ class OutboxScheduler:
         Only a read that found something changes anything: one that could not
         read the list, or was not due, leaves the reasons as they are. The reader
         reads from one hour before the session's published start, so nothing is
-        found earlier. Nothing is written for what the visit already carries.
+        found earlier. Nothing is written for what the visit already stores.
         """
         raised: str | None = None
         cleared: set[str] = set()
@@ -281,9 +281,9 @@ class OutboxScheduler:
         elif page is not None or substitute:
             cleared = {CARD_MISSING, CARDS_AMBIGUOUS}
             raised = SUBSTITUTE_DOCTOR if substitute else None
-        carried = set(str(visit["carried_reasons"] or "").split(","))
-        cleared &= carried
-        if raised in carried:
+        stored = set(str(visit["stored_reasons"] or "").split(","))
+        cleared &= stored
+        if raised in stored:
             raised = None
         if raised or cleared:
             await self._visits.record_card_finding(

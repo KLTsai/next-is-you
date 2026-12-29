@@ -567,13 +567,13 @@ class VisitRepository:
 
     async def active_schedule_rows(self) -> list[Mapping[str, Any]]:
         """Return active visit and eligible recipient pairs for one serialized tick."""
-        # `carried_reasons` counts the acknowledged ones too: a read writes only
+        # `stored_reasons` counts the acknowledged ones too: a read writes only
         # what differs from them.
         return await self._store.fetch_all(
             Statement(
                 f"""SELECT v.*, r.id AS recipient_id, r.line_subject,
                     (SELECT group_concat(reason) FROM visit_attention_reasons
-                        WHERE visit_id = v.id) AS carried_reasons
+                        WHERE visit_id = v.id) AS stored_reasons
                 FROM visits AS v
                 JOIN visit_recipients AS vr ON vr.visit_id = v.id
                 JOIN recipients AS r ON r.id = vr.recipient_id

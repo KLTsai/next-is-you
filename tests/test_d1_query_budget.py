@@ -232,9 +232,9 @@ async def test_a_tick_returns_a_moved_visit_and_tells_each_within_the_limit(
     result = await home.tick()
 
     assert result["accepted"] == recipients
-    assert home.column("SELECT event_kind FROM outbound_events") == (
-        ["moved_today"] * recipients
-    )
+    assert home.line.requests == recipients
+    visits = VisitRepository(CloudflareD1Store(home.database))
+    assert {row["state"] for row in await visits.organizer_visits()} == {"draft"}
     await home.assert_still_sending()
 
 

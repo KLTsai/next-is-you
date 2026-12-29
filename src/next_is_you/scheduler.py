@@ -271,14 +271,16 @@ class OutboxScheduler:
         raised: str | None = None
         cleared: set[str] = set()
         page = judged.page
-        substitute = judged.verdict.reason is SourceReadReason.SUBSTITUTE_DOCTOR or (
-            page is not None and page.substitute_doctor
+        substitute = (
+            judged.substitute_doctor
+            or judged.verdict.reason is SourceReadReason.SUBSTITUTE_DOCTOR
+            or (page is not None and page.substitute_doctor)
         )
         if judged.card_absent:
             raised, cleared = CARD_MISSING, {CARDS_AMBIGUOUS}
         elif judged.verdict.reason is SourceReadReason.AMBIGUOUS_MATCH:
             raised, cleared = CARDS_AMBIGUOUS, {CARD_MISSING}
-        elif page is not None or substitute:
+        elif page is not None or judged.card_found or substitute:
             cleared = {CARD_MISSING, CARDS_AMBIGUOUS}
             raised = SUBSTITUTE_DOCTOR if substitute else None
         stored = set(str(visit["stored_reasons"] or "").split(","))

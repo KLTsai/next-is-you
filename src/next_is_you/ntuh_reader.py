@@ -1045,6 +1045,10 @@ class NtuhProgressReader:
                 fetched=not reuse,
                 for_start=for_start,
             )
+            if isinstance(outcome, ReadFailed) and "card" in result:
+                outcome = replace(
+                    outcome, card_found=True, substitute_doctor=result["card"]
+                )
             if for_start and ClinicMemory(entry).quiet:
                 # Nothing is started on a clinic this very read found ended.
                 return ReadSkipped("clinic_quiet")
@@ -1173,13 +1177,20 @@ class NtuhProgressReader:
         listed = await _within_budget(self._read_light_table(key, scope))
         if "failure" not in listed:
             self._note_card(entry, listed, now)
+            # Kept with whichever page answers for this read.
+            card = (
+                {"card": bool(listed.get("substitute"))}
+                if len(listed["rows"]) == 1
+                else {}
+            )
+            listed = {**listed, **card}
             if not entry.get("service_id"):
                 return listed
             # The card's link leads to a page that can be read, and its number
             # says nothing of the clinic: the page is read in this same read.
             detail = await self._linked_page(entry, key)
             if not detail.get("bad_link"):
-                return detail
+                return {**detail, **card}
             self._drop_link(entry, detail, now)
             return listed
         if not linked or listed.get("blocked") or listed.get("throttled"):

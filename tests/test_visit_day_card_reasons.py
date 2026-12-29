@@ -17,7 +17,7 @@ import pytest
 
 from ntuh_captures_support import cards
 from ntuh_reader_support import gate_with_visit, seed_ntuh_at
-from ntuh_reads import ListRead, listing
+from ntuh_reads import DetailRead, ListRead, ListRow, listing
 from send_gate_support import accept_database_edits
 from organizer_notice_support import ORGANIZER, ORIGIN, width
 from visit_day_support import SwitchableSource, at
@@ -57,6 +57,7 @@ BOOKED = f"{first_card().room}/{first_card().doctor}/角膜"
 # No card of any capture is in room 99.
 NOT_LISTED = "99/合成醫師甲/角膜"
 IN_SUBSTITUTED_ROOM = "06/合成醫師甲/普通門診"
+(SUBSTITUTE_CARD,) = (c for c in cards(SUBSTITUTE_LIST) if c.room == "06 診")
 
 
 def twice(name: str = MORNING_LIST) -> ListRead:
@@ -209,6 +210,39 @@ async def test_several_cards_clear_when_one_is_left() -> None:
     await day.tick(8, 30)
 
     assert await day.reasons() == ()
+
+
+@pytest.mark.parametrize(
+    "card, clinic_code, raised",
+    (
+        (first_card(), BOOKED, ()),
+        (SUBSTITUTE_CARD, IN_SUBSTITUTED_ROOM, (SUBSTITUTE,)),
+    ),
+    ids=("the booked doctor's card", "a substitute's card"),
+)
+@pytest.mark.parametrize("unreadable", ("detail page", "list card"))
+async def test_one_card_counts_when_its_number_cannot_be_read(
+    card: ListRow,
+    clinic_code: str,
+    raised: tuple[AttentionReason, ...],
+    unreadable: str,
+) -> None:
+    day = await Day.running(
+        listing(card, replace(card, clinic_type="合成門診")), clinic_code
+    )
+    await day.tick(8, 0)
+    assert await day.reasons() == (SEVERAL,)
+
+    if unreadable == "detail page":
+        day.source.links = True
+        day.source.details = [DetailRead("invalid", None)]
+        day.source.page = listing(card)
+    else:
+        day.source.page = listing(replace(card, current="0"))
+    await day.tick(8, 30)
+
+    assert (await day.card())["source_read"]["reason"] == "invalid_data"
+    assert await day.reasons() == raised
 
 
 async def test_card_not_found_and_several_cards_replace_each_other() -> None:

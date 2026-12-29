@@ -53,6 +53,9 @@ class JudgedRead:
     skip_reason: str | None = None
     # The list was read and the visit's card is not among its cards.
     card_absent: bool = False
+    # A failed read whose list still showed the visit's one card.
+    card_found: bool = False
+    substitute_doctor: bool = False
 
 
 def reads_current_number(
@@ -100,7 +103,13 @@ def judged_read(
     if isinstance(read, ReadSkipped):
         return JudgedRead(verdict, read.progress, read.reason, read.card_absent)
     if isinstance(read, ReadFailed):
-        return JudgedRead(verdict, None, card_absent=read.card_absent)
+        return JudgedRead(
+            verdict,
+            None,
+            card_absent=read.card_absent,
+            card_found=read.card_found,
+            substitute_doctor=read.substitute_doctor,
+        )
     return JudgedRead(verdict, None)
 
 

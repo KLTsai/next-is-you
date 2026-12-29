@@ -117,3 +117,39 @@ def test_a_substitute_to_acknowledge_is_still_said_after_a_read_that_says_else(
         expect(card).to_contain_text("來源沒有可用資料")
 
     run_in_browser(journey, steps, screen)
+
+
+def test_several_cards_keep_saying_an_unacknowledged_substitute(screen: dict) -> None:
+    journey = a_running_visit_with(
+        "clinic_substitute_doctor", "invalid", "ambiguous_match"
+    )
+
+    async def several() -> None:
+        await VisitRepository(journey.database).raise_attention_reason(
+            "v1",
+            AttentionReason("clinic_cards_ambiguous"),
+            guard=still_running("v1"),
+            now=journey.now,
+        )
+        await accept_database_edits(journey.gate)
+
+    asyncio.run(several())
+
+    def steps(page: Page) -> None:
+        card = page.locator('article[aria-labelledby="visit-v1"]')
+        expect(card).to_contain_text("有多個門診符合 · 今天由其他醫師代診")
+        expect(card.get_by_role("button", name="知道了")).to_have_count(1)
+
+    run_in_browser(journey, steps, screen)
+
+
+def test_several_cards_do_not_hide_a_later_failed_read(screen: dict) -> None:
+    journey = a_running_visit_with("clinic_cards_ambiguous", "unavailable", "timeout")
+
+    def steps(page: Page) -> None:
+        card = page.locator('article[aria-labelledby="visit-v1"]')
+        expect(card.get_by_role("group", name="需要處理")).to_be_visible()
+        expect(card).not_to_contain_text("來源狀態有多個門診符合")
+        expect(card).to_contain_text("逾時")
+
+    run_in_browser(journey, steps, screen)

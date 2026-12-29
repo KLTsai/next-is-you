@@ -218,6 +218,9 @@ class ReadFailed:
     reason: str
     # The day's list was read, lists cards, and the visit's is not among them.
     card_absent: bool = field(default=False, compare=False)
+    # The day's list was read and one card is the visit's, whatever failed after.
+    card_found: bool = field(default=False, compare=False)
+    substitute_doctor: bool = field(default=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)

@@ -661,11 +661,11 @@ function unworded(item: OrganizerVisit): AttentionReason[] {
 // A later read may say something else while a substitute is still to be
 // acknowledged, so the line keeps saying it beside the button.
 function sourceLine(item: OrganizerVisit, status: string): string {
-  const own = item.state === "active"
+  const reason = item.source_read?.reason;
+  const own = item.state === "active" && reason === "ambiguous_match"
     ? (item.attention_reasons ?? []).map(({ code }) => REFUSAL_TEXTS[code]?.sourceLine).find(Boolean)
     : undefined;
-  if (own) return own;
-  const latest = formatSourceRead(status, item.source_read?.reason);
+  const latest = own ?? formatSourceRead(status, reason);
   const substitute = SOURCE_READ_TEXTS.substitute_doctor;
   return unworded(item).some(({ actions }) => actions.includes("acknowledge")) && !latest.includes(substitute)
     ? `${latest} · ${substitute}`

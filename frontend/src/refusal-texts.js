@@ -213,8 +213,8 @@ export const REFUSAL_TEXTS = Object.freeze({
     nextStep: "按「修正草稿」選擇醫師後儲存。",
   },
   // What the visit-day reads cannot be sure of (#544), on a running visit's card.
-  // The source-read line already says the first and the last, so they have no
-  // text here; the last keeps its 知道了 beside that line.
+  // The source-read line already says a missing card and a substitute, so those
+  // have no text here; the substitute keeps its 知道了 beside that line.
   clinic_cards_ambiguous: {
     text: "今天有多個門診符合，系統不猜，不會發進度通知",
     action: "pick_again",

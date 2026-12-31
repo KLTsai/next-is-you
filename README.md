@@ -196,10 +196,16 @@ Active work is tracked in [GitHub Issues](https://github.com/KLTsai/next-is-you/
 
 ## Worktrees
 
-Each session (an agent, a terminal, treehouse, or the no-mistakes pipeline) works in its own git worktree, never in a checkout another session is using. A new worktree has tracked files only: no `node_modules/`, `.venv/` or `dist/`. Bootstrap it once before running any check:
+Each session (an agent, a terminal, or treehouse) works in its own git worktree, never in a checkout another session is using. A new worktree has tracked files only: no `node_modules/`, `.venv/` or `dist/`. Bootstrap it once before running any check:
 
 ```sh
 npm ci && uv sync --group dev --locked && npm run build
+```
+
+The development skills are not in this repository. An agent session also links to the main checkout's copy:
+
+```sh
+ln -s "$(git worktree list --porcelain | sed -n '1s/^worktree //p')/.claude/skills" .claude/skills
 ```
 
 - Rerun `npm ci` or `uv sync --group dev --locked` when `package-lock.json` or `uv.lock` changes.

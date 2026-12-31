@@ -1,12 +1,12 @@
 # Coding standards
 
-The review agent reads this file when it checks a diff. Apply each rule to the lines the diff adds or changes. Treat code that the diff leaves untouched as out of scope.
+Read this file before writing code or tests; `.claude/constitution/skill-implement/source-code.md` makes it binding. Apply each rule to the lines a change adds or edits. Treat code that the change leaves untouched as out of scope.
 
-- **Tooling owns the mechanical rules.** Everything `npm run check` enforces (formatting, lint, types, migrations, diff hygiene) needs no report.
+- **Tooling owns the mechanical rules.** Everything `npm run check` enforces (formatting, lint, types, migrations, diff hygiene) needs no separate check.
 - **ADRs win in their area.** Tests that read a hospital page follow [ADR 0006](docs/adr/0006-real-hospital-captures-are-test-fixtures.md). When a rule here conflicts with an ADR, the ADR wins and the rule needs fixing.
 - **Evidence rules live in the tracker docs.** What a pull request must show (red proof, proof by kind of change, flaky browser tests) is in [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md). Domain names in code and test names follow [`GLOSSARY.md`](GLOSSARY.md).
 
-Each rule below names its scope, its kind, and the history that earned it. A **hard** rule is a violation whenever the diff breaks it. A **judgement** rule is a call the reviewer weighs against the surrounding code and reports as a suggestion.
+Each rule below names its scope, its kind, and the history that earned it. A **hard** rule is a violation whenever the diff breaks it. A **judgement** rule is a default: weigh it against the surrounding code, and say why when you depart from it.
 
 Keep this file under 150 lines. A new rule enters only with a link to the miss that earned it, and once the file is near the limit, a rule leaves first (deleted, or turned into a check).
 
@@ -34,12 +34,10 @@ Spell out the expected time, count or text in the test. Derive nothing from the 
 
 ### 3. Fake only at the system edge
 
-Replace D1, the Durable Object storage, LINE, hospital HTTP, the clock and randomness. Run this repository's own modules for real.
+Rule 2 of [`.claude/constitution/constitution.md`](.claude/constitution/constitution.md) owns this rule: it lists what a test may fake and the one exception. Rule 3 there covers tests that read a hospital page.
 
-- Why: a fake of our own module tests the fake. The real collaborator is cheap to run and catches the bugs that live between modules.
-- Scope: `tests/`.
+- Scope: `tests/`, `frontend/test/`.
 - Kind: hard.
-- History: `monkeypatch` replacing internal functions in `test_delivery_state.py` and `test_ntuh_detail_reading.py`.
 
 ### 4. One shared fake per edge
 

@@ -22,6 +22,7 @@ __pycache__/
 
 .claude/*
 !.claude/settings.json
+!.claude/constitution/
 .agents/
 .lavish/
 .check.log

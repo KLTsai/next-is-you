@@ -7,7 +7,7 @@ How the engineering skills should consume this repo's domain documentation when 
 - Root `GLOSSARY.md`, when present.
 - ADRs in `docs/adr/` that touch the area being changed.
 
-If either is absent, proceed silently. Do not suggest creating it upfront. The `/domain-modeling` skill, reached via `/grill-with-docs` and `/improve-codebase-architecture`, creates domain records lazily when terms or decisions are actually resolved.
+If either is absent, proceed silently. Do not suggest creating it upfront. The `/domain-modeling` skill adds a term to the glossary when it is actually resolved. New technical decisions go in the change's `research.md` and in `specs/truth/techstack.md`, not in a new ADR; the existing ADRs stay.
 
 ## File structure
 
@@ -16,7 +16,8 @@ This is a single-context product with a Python backend and a Vite frontend, not 
 ```text
 /
 |-- GLOSSARY.md      # Created lazily
-|-- docs/adr/        # Created lazily
+|-- docs/adr/        # Existing decisions; no new ones are added
+|-- specs/           # Specifications: truth/ (now) and plans/ (each change)
 |-- src/next_is_you/
 |-- frontend/
 |-- migrations/

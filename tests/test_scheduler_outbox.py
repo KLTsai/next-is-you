@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import sqlite3
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -22,7 +21,6 @@ from send_gate_support import (
     a_paused_service,
     accept_database_edits,
     make_gate,
-    checked_in,
     seed,
     set_checked_in,
     tick,
@@ -63,15 +61,6 @@ def event(database: LocalD1, visit_id: str = "v1") -> dict[str, Any]:
     return dict(row)
 
 
-async def outcomes_of(
-    database: LocalD1, kind: str, visit_id: str = "v1", recipient_id: str = "r1"
-) -> tuple[str, ...]:
-    """The outcome of each reminder of one kind of one recipient, oldest first."""
-    repository = VisitRepository(CloudflareD1Store(database))
-    state = await repository.reminder_state(visit_id)
-    return state.stored.outcomes(recipient_id).get(kind, ())
-
-
 async def reminder_count(database: LocalD1, visit_id: str = "v1") -> int:
     """Checked-in reminders stored for the visit's first recipient, skipped ones too."""
     repository = VisitRepository(CloudflareD1Store(database))
@@ -83,116 +72,6 @@ async def observe_tick(gate: SystemSendGate, ahead: int, when: str) -> dict[str,
     """One scheduled read of a clinic where the patient has `ahead` people in front."""
     await set_checked_in(gate, ahead)
     return await tick(gate, when)
-
-
-@pytest.mark.asyncio
-async def test_duplicate_ticks_reading_the_same_page_create_one_event() -> None:
-    database = LocalD1()
-    gate = make_gate(database)
-    await seed(gate)
-    await set_checked_in(gate, 12)
-
-    first = await tick(gate)
-    second = await tick(gate, "2026-09-27T13:01:00Z")
-    assert first["events_created"] == 1
-    assert second["events_created"] == 0
-    assert await outcomes_of(database, "checked_in") == ("accepted",)
-    assert len((await gate.test_snapshot())["line_requests"]) == 1
-
-
-@pytest.mark.asyncio
-async def test_each_reminder_is_sent_once_while_the_queue_moves_up_and_down() -> None:
-    database = LocalD1()
-    gate = make_gate(database)
-    await seed(gate, patient_number=85)
-
-    # 12, 11, 9 ahead: only the first read is news.
-    for minute, (ahead, created) in enumerate(
-        (
-            (12, 1),
-            (11, 0),
-            (9, 0),
-            (8, 1),
-            (9, 0),
-            (7, 0),
-            (5, 1),
-            (9, 0),
-            (12, 0),
-            (4, 0),
-            (0, 0),
-        )
-    ):
-        read = await observe_tick(gate, ahead, f"2026-09-27T13:{minute:02d}:00Z")
-        assert read["events_created"] == created, (ahead, minute)
-
-    kinds = [event["event_kind"] for event in (await gate.test_snapshot())["events"]]
-    # The synthetic visit's department is not one the hospital offers, so its
-    # code names the clinic.
-    assert kinds == ["checked_in", "getting_close", "almost_turn"]
-    assert [
-        json.loads(event["payload_json"])["text"]
-        for event in (await gate.test_snapshot())["events"]
-    ] == [
-        "台大SYN SYN-1：85 號已報到，前面約 12 人。"
-        "叫號順序可能變動，系統會盡量在快輪到時通知你，但可能來不及，離開診間附近前請留意。",
-        "台大SYN SYN-1：85 號前面約剩 8 人，可以開始往診間走了。",
-        "台大SYN SYN-1：85 號快輪到了，請回到診間門口等候。",
-    ]
-
-
-@pytest.mark.asyncio
-async def test_checking_in_with_4_people_ahead_sends_only_the_last_reminder() -> None:
-    database = LocalD1()
-    gate = make_gate(database)
-    await seed(gate, patient_number=85)
-
-    assert (await observe_tick(gate, 4, "2026-09-27T13:00:00Z"))["events_created"] == 3
-
-    assert await outcomes_of(database, "almost_turn") == ("accepted",)
-    assert await outcomes_of(database, "checked_in") == ("skipped",)
-    assert await outcomes_of(database, "getting_close") == ("skipped",)
-    assert len((await gate.test_snapshot())["line_requests"]) == 1
-    # The skipped ones count as sent: a later read with more people ahead is quiet.
-    assert (await observe_tick(gate, 12, "2026-09-27T13:01:00Z"))["events_created"] == 0
-    assert (await observe_tick(gate, 7, "2026-09-27T13:02:00Z"))["events_created"] == 0
-
-
-@pytest.mark.asyncio
-async def test_a_number_checked_in_before_the_clinic_calls_is_told_once_it_has() -> (
-    None
-):
-    database = LocalD1()
-    gate = make_gate(database)
-    await seed(gate, patient_number=85)
-    waiting = checked_in(12)
-    waiting["called_in_session"] = False
-    await gate.set_test_observation(None, progress=waiting)
-    assert (await tick(gate, "2026-09-27T13:00:00Z"))["events_created"] == 0
-
-    # The clinic calls; the first read after it counts the people ahead of that read.
-    assert (await observe_tick(gate, 6, "2026-09-27T13:01:00Z"))["events_created"] == 2
-    assert await outcomes_of(database, "checked_in") == ("skipped",)
-    assert await outcomes_of(database, "getting_close") == ("accepted",)
-
-
-@pytest.mark.asyncio
-async def test_the_same_page_read_again_after_an_outage_sends_nothing() -> None:
-    database = LocalD1()
-    gate = make_gate(database)
-    await seed(gate, patient_number=85)
-
-    assert (await observe_tick(gate, 12, "2026-09-27T13:00:00Z"))["events_created"] == 1
-
-    # An outage: unusable reads create no checked-in reminder (the third read
-    # raises the separate unavailable warning).
-    await gate.set_test_observation(None, trustworthy=False)
-    for minute in range(1, 4):
-        await tick(gate, f"2026-09-27T13:0{minute}:00Z")
-    assert await reminder_count(database) == 2
-
-    # The same page read again after the outage creates no reminder.
-    assert (await observe_tick(gate, 12, "2026-09-27T13:05:00Z"))["events_created"] == 0
-    assert await reminder_count(database) == 2
 
 
 def _insert_reminders(database: LocalD1, recipient: str, kinds: tuple[str, ...]):
@@ -242,62 +121,6 @@ async def test_the_cap_of_8_holds_and_survives_a_restart() -> None:
 
 
 @pytest.mark.asyncio
-async def test_each_recipient_is_capped_independently() -> None:
-    database = LocalD1()
-    gate = make_gate(database)
-    await seed(gate, patient_number=85)
-    timestamp = "2026-09-27T13:00:00Z"
-    database.connection.execute(
-        """INSERT INTO recipients (
-            id, line_subject, display_name, consented_at,
-            friendship_checked_at, active, created_at
-        ) VALUES ('r2', 'U00000000000000000000000000000002', 'Family 2', ?, ?, 1, ?)""",
-        (timestamp, timestamp, timestamp),
-    )
-    database.connection.execute(
-        "INSERT INTO visit_recipients (visit_id, recipient_id, selected_at) VALUES ('v1', 'r2', ?)",
-        (timestamp,),
-    )
-    # r1 is already at the cap; r2 has room.
-    _insert_reminders(database, "r1", EIGHT_REMINDERS)
-    # Reconcile the gate with the out-of-band seed rows.
-    await accept_database_edits(gate)
-
-    assert (await observe_tick(gate, 12, "2026-09-27T13:01:00Z"))["events_created"] == 1
-    assert (
-        sum(len(v) for v in (await outcomes_by_recipient(database, "r1")).values()) == 8
-    )
-    assert await outcomes_by_recipient(database, "r2") == {"checked_in": ("accepted",)}
-
-
-async def outcomes_by_recipient(database: LocalD1, recipient_id: str):
-    repository = VisitRepository(CloudflareD1Store(database))
-    return (await repository.reminder_state("v1")).stored.outcomes(recipient_id)
-
-
-@pytest.mark.asyncio
-async def test_an_unsent_earlier_reminder_is_cancelled_for_a_more_urgent_one() -> None:
-    database = LocalD1()
-    gate = make_gate(database)
-    await seed(gate, patient_number=85)
-    await gate.set_test_line_mode("unknown")
-
-    # The first reminder is attempted but its LINE outcome is unknown (unsent).
-    assert (await observe_tick(gate, 12, "2026-09-27T13:00:00Z"))["events_created"] == 1
-    assert await outcomes_of(database, "checked_in") == ("unknown",)
-
-    # A more urgent one takes its place (#294): the earlier one is cancelled,
-    # not retried, and nothing writes the legacy `superseded`.
-    await gate.set_test_line_mode("accepted")
-    assert (await observe_tick(gate, 8, "2026-09-27T13:01:00Z"))["events_created"] == 1
-    assert await outcomes_of(database, "checked_in") == ("cancelled",)
-    assert await outcomes_of(database, "getting_close") == ("accepted",)
-    assert not database.connection.execute(
-        "SELECT 1 FROM outbound_events WHERE outcome = 'superseded'"
-    ).fetchone()
-
-
-@pytest.mark.asyncio
 async def test_recovery_digest_detects_a_changed_organizer_notice_reason() -> None:
     # A notice is sent once per reason, so its reason is part of what was sent.
     database = LocalD1()
@@ -315,28 +138,6 @@ async def test_recovery_digest_detects_a_changed_organizer_notice_reason() -> No
         "UPDATE outbound_events SET attention_reason = 'doctor_moved' WHERE id = 'n1'"
     )
     assert await repository.scheduler_ledger_digest() != baseline
-
-
-@pytest.mark.asyncio
-async def test_unavailable_alert_is_created_once_on_third_bad_read() -> None:
-    database = LocalD1()
-    gate = make_gate(database)
-    await seed(gate)
-    await gate.set_test_observation(None, trustworthy=False)
-
-    for minute in range(2):
-        result = await tick(gate, f"2026-09-27T13:0{minute}:00Z")
-        assert result["events_created"] == 0
-    third = await tick(gate, "2026-09-27T13:02:00Z")
-    fourth = await tick(gate, "2026-09-27T13:03:00Z")
-
-    assert third["events_created"] == 1
-    assert fourth["events_created"] == 0
-    repository = VisitRepository(CloudflareD1Store(database))
-    assert (await repository.reminder_state("v1")).stored.outcomes("r1") == {
-        "unavailable": ("accepted",)
-    }
-    assert len((await gate.test_snapshot())["line_requests"]) == 1
 
 
 @pytest.mark.asyncio

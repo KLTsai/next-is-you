@@ -156,23 +156,3 @@ async def test_a_read_without_a_page_stores_its_status_and_raises_the_failed_run
         "unusable_reads": 1,
     }
     assert await queued(gate) == []
-
-
-@pytest.mark.asyncio
-async def test_three_failed_reads_in_a_row_queue_one_unavailable_message_per_recipient():
-    gate, repository = await running_visit(
-        ScriptedReader(_failed, _failed, _failed, _failed), second_recipient=True
-    )
-    for index in range(2):
-        await gate.scheduled_tick(minute(index))
-    assert await queued(gate) == []
-
-    await gate.scheduled_tick(minute(2))
-    assert sorted(await queued(gate)) == [
-        ("r1", "unavailable"),
-        ("r2", "unavailable"),
-    ]
-
-    await gate.scheduled_tick(minute(3))
-    assert len(await queued(gate)) == 2
-    assert (await _stored(repository))["unusable_reads"] == 4

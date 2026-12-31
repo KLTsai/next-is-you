@@ -2,8 +2,21 @@ from typing import Any
 
 from behave import given, then, when
 
-from support.storage import outbound_events
+from support.storage import insert_received_reminders, outbound_events
 from support.world import line_id
+from send_gate_support import accept_database_edits
+
+# What `dsl.md` calls 已收到的種類: every kind but 快叫到了 and 已經叫過.
+RECEIVED_BEFORE = [
+    "check_in_order",
+    "left_list",
+    "left_list_not_checked_in",
+    "moved_today",
+    "checked_in",
+    "almost_turn",
+    "getting_close",
+    "unavailable",
+]
 
 
 @given("系統已檢查看診進度並發出進度通知")
@@ -19,6 +32,27 @@ def step_checked_without_reminding(context: Any) -> None:
 @given("上一次檢查發出的進度通知，LINE 都沒有回覆是否收到")
 def step_reminder_unanswered(context: Any) -> None:
     context.world.tick_without_line_answer()
+
+
+@given("進度通知已準備好，但還沒向 LINE 送出")
+def step_reminder_waiting(context: Any) -> None:
+    context.world.prepare_without_sending()
+
+
+@given('"{name}" 已收到 {count:d} 則進度通知')
+def step_received_before(context: Any, name: str, count: int) -> None:
+    world = context.world
+    (visit_id,) = [
+        visit_id
+        for visit_id, (state, _) in world.visit_recipients().items()
+        if state == "active"
+    ]
+    kinds = RECEIVED_BEFORE[:count]
+    assert len(kinds) == count
+    insert_received_reminders(
+        world.database, visit_id, world.ids[name], kinds, world.now_text()
+    )
+    world.run(accept_database_edits(world.gate))
 
 
 @given('系統正在送出給 "{name}" 的進度通知')
@@ -95,3 +129,23 @@ def step_no_reminder_in_check(context: Any, name: str) -> None:
     sent = world.requests_in_check()
     assert world.texts_sent_to(name, sent) == [], sent
     assert world.is_followed_for(name)
+
+
+@then('這次檢查發給每位通知對象各 1 則進度通知，內容是 "{text}"')
+def step_everyone_told_in_check(context: Any, text: str) -> None:
+    world = context.world
+    sent = world.requests_in_check()
+    told = world.told_recipients()
+    assert told and sorted(world.sent_to(request) for request in sent) == sorted(
+        line_id(name) for name, own_id in world.ids.items() if own_id in told
+    ), sent
+    for name in world.ids:
+        assert world.texts_sent_to(name, sent) == [text], sent
+
+
+@then("這次檢查沒有發出任何進度通知")
+def step_nobody_told_in_check(context: Any) -> None:
+    world = context.world
+    assert world.reads_in_check, "the check read no page"
+    assert world.requests_in_check() == []
+    assert world.told_recipients()

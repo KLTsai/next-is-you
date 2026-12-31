@@ -26,7 +26,6 @@ from reminder_kinds_support import KINDS, raw_insert
 from send_gate_support import (
     RecordingLine,
     a_paused_service,
-    accept_database_edits,
     make_gate,
     seed,
     set_checked_in,
@@ -69,17 +68,6 @@ async def outcomes(repository, recipient="r1") -> dict[str, tuple[str, ...]]:
 
 
 @pytest.mark.asyncio
-async def test_the_ninth_reminder_is_refused_for_that_recipient_only():
-    _, _, repository = await visit_for("r2")
-    assert len(KINDS) == REMINDER_CAP + 1
-    for kind in KINDS[:-1]:
-        assert await create(repository, kind) == 1
-    assert await create(repository, KINDS[-1]) == 0
-    assert await create(repository, KINDS[-1], "r2") == 1
-    assert set(await outcomes(repository)) == set(KINDS[:-1])
-
-
-@pytest.mark.asyncio
 async def test_a_second_reminder_of_one_kind_is_refused():
     database, _, repository = await visit_for()
     for kind in KINDS:
@@ -114,16 +102,6 @@ async def test_skipped_reminders_hold_their_kind_and_never_count_or_send():
     (visit,) = [v for v in await repository.organizer_visits() if v["id"] == "v1"]
     # The organizer's count of reminders does not include the skipped ones.
     assert visit["notification_count"] == len(KINDS[3:])
-
-
-@pytest.mark.asyncio
-async def test_at_the_cap_a_skipped_reminder_is_still_stored():
-    _, _, repository = await visit_for()
-    for kind in KINDS[1:]:
-        assert await create(repository, kind) == 1
-    assert await create(repository, KINDS[0]) == 0
-    assert await create(repository, KINDS[0], skipped=True) == 1
-    assert (await outcomes(repository))[KINDS[0]] == ("skipped",)
 
 
 @pytest.mark.asyncio
@@ -258,21 +236,6 @@ async def test_a_tick_cut_off_before_its_commit_stores_each_reminder_once():
         len((await repository.reminder_state("v1")).stored.outcomes("r1")["checked_in"])
         == 1
     )
-
-
-@pytest.mark.asyncio
-async def test_a_capped_unavailable_message_does_not_fail_the_tick_for_others():
-    database, gate, repository = await visit_for("r2")
-    for kind in REMINDER_KINDS:
-        assert await create(repository, kind) == 1
-    database.connection.execute("UPDATE outbound_events SET outcome = 'accepted'")
-    await accept_database_edits(gate)
-    await gate.set_test_observation(None, False)
-    results = [await tick(gate, f"2026-09-27T13:0{minute}:00Z") for minute in range(3)]
-    assert set(await outcomes(repository, "r2")) == {"unavailable"}
-    assert "unavailable" not in await outcomes(repository)
-    assert [result["events_created"] for result in results] == [0, 0, 1]
-    assert [result["requests_started"] for result in results] == [0, 0, 1]
 
 
 @pytest.mark.asyncio

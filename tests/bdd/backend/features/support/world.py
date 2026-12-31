@@ -26,7 +26,14 @@ from local_d1 import LocalStore
 from next_is_you.domain import ClinicScope, ClinicSession
 from next_is_you.identity import IdentityRepository
 from next_is_you.persistence import VisitRepository
-from send_gate_support import Clock, accept_database_edits, make_gate
+from next_is_you.scheduler import OutboxScheduler
+from send_gate_support import (
+    Clock,
+    RecordingLine,
+    a_paused_service,
+    accept_database_edits,
+    make_gate,
+)
 from support import storage
 from support.hospital_page import HospitalPage
 from worker import create_app
@@ -56,6 +63,7 @@ VISIT_SCOPE = ClinicScope(
 STATES = {"草稿": "draft", "追蹤中": "active", "停止中": "stopping", "已結束": "ended"}
 RESEND_AFTER = timedelta(minutes=5)
 CHECK_EVERY = timedelta(minutes=1)
+SETTLED = {"accepted", "skipped", "cancelled"}
 
 
 def at(text: str) -> datetime:
@@ -380,23 +388,54 @@ class World:
         self.tick()
         assert self.requests_in_check()
         events = storage.outbound_events(self.database)
-        # A less urgent reminder due in the same check is stored as skipped.
-        sent = [e for e in events if e["outcome"] != "skipped"]
+        # A less urgent one is stored as skipped, one out of date as cancelled.
+        sent = [e for e in events if e["outcome"] not in {"skipped", "cancelled"}]
         assert sent and all(e["outcome"] == "accepted" for e in sent), events
         self.clock.set(self.clock.now + CHECK_EVERY)
 
-    def tick_without_line_answer(self) -> None:
-        self.run(self.gate.set_test_line_mode("unknown"))
-        self.tick()
-        self.run(self.gate.set_test_line_mode("accepted"))
-        events = storage.outbound_events(self.database)
-        assert all(e["outcome"] == "unknown" for e in events), events
-        running = {
+    def prepare_without_sending(self) -> None:
+        """A check cut short once its reminders are stored: LINE was never asked."""
+        now = self.clock.now
+        scheduler = OutboxScheduler(
+            VisitRepository(self.store),
+            self.gate.hospital_reader(),
+            RecordingLine("accepted"),
+            lambda: now,
+            a_paused_service(),
+        )
+        requests = len(self.line_requests())
+        self.run(scheduler.prepare_tick(now))
+        self.run(accept_database_edits(self.gate))
+        assert len(self.line_requests()) == requests
+        waiting = {
+            event["recipient_id"]
+            for event in storage.outbound_events(self.database)
+            if event["outcome"] == "pending"
+        }
+        assert waiting == self.told_recipients(), waiting
+        self.clock.set(now + CHECK_EVERY)
+
+    def told_recipients(self) -> set[str]:
+        """The IDs of everyone a running visit tells."""
+        return {
             recipient
             for state, recipients in self.visit_recipients().values()
             if state == "active"
             for recipient in recipients
         }
+
+    def tick_without_line_answer(self) -> None:
+        self.run(self.gate.set_test_line_mode("unknown"))
+        self.tick()
+        self.run(self.gate.set_test_line_mode("accepted"))
+        # 之前已有結果的不算.
+        events = [
+            event
+            for event in storage.outbound_events(self.database)
+            if event["outcome"] not in SETTLED
+        ]
+        assert all(e["outcome"] == "unknown" for e in events), events
+        running = self.told_recipients()
         assert running and {e["recipient_id"] for e in events} == running, events
         self.clock.set(self.clock.now + RESEND_AFTER)
 

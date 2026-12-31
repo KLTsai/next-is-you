@@ -2,8 +2,9 @@ from typing import Any
 
 from behave import given
 
-from next_is_you.domain import NumberStatus, ReadFailed
+from next_is_you.domain import NumberStatus, ReadFailed, ReadSkipped
 from support.hospital_page import STATES
+from support.world import VISIT_DAY, at
 
 BEING_SEEN_ORDER = 27
 CLINIC_ORDER = 20
@@ -139,3 +140,42 @@ def step_order_no_numbers(context: Any) -> None:
 def step_read_fails(context: Any) -> None:
     context.world.show_page().fail()
     assert isinstance(context.world.next_read(), ReadFailed)
+
+
+@given("這次還不到讀取院方頁面的時間")
+def step_not_due(context: Any) -> None:
+    context.world.show_page().put_off()
+    assert isinstance(context.world.next_read(), ReadSkipped)
+
+
+@given("院方名單上找不到此診")
+def step_card_missing(context: Any) -> None:
+    context.world.show_page().lose_the_card()
+    assert getattr(context.world.next_read(), "progress", None) is None
+
+
+@given("院方名單上有兩個門診都符合此診")
+def step_two_cards(context: Any) -> None:
+    context.world.show_page().match_two_cards()
+    assert isinstance(context.world.next_read(), ReadFailed)
+
+
+@given("院方頁面的看診號碼清單是空的")
+def step_empty_list(context: Any) -> None:
+    context.world.show_page().show(())
+    assert context.world.next_read_page().numbers == ()
+
+
+@given("系統已連續 {times:d} 次讀不到院方頁面，沒有發出進度通知")
+def step_reads_failed(context: Any, times: int) -> None:
+    context.world.show_page().fail()
+    for _ in range(times):
+        context.world.check_without_reminding()
+
+
+@given('現在是看診日的 "{time}"')
+def step_time_of_day(context: Any, time: str) -> None:
+    world = context.world
+    world.clock.set(at(f"{VISIT_DAY}T{time}:00+08:00"))
+    world.give_organizer_session(world.organizer())
+    assert {visit["state"] for visit in world.visits().values()} == {"active"}

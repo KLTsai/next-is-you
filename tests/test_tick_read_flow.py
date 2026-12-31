@@ -85,26 +85,6 @@ async def test_a_stale_read_is_stored_stale_and_still_owes_the_checked_in_remind
 
 
 @pytest.mark.asyncio
-async def test_a_stale_read_ends_a_run_of_failed_reads():
-    gate, repository = await running_visit(
-        ScriptedReader(
-            _failed,
-            _failed,
-            lambda scope, now: checked_in_page(scope, "2026-09-27T13:00:00Z"),
-            _failed,
-        )
-    )
-    await gate.scheduled_tick(minute(0))
-    await gate.scheduled_tick(minute(1))
-    await gate.scheduled_tick(minute(3))
-    assert (await _stored(repository))["unusable_reads"] == 0
-    await gate.scheduled_tick(minute(4))
-
-    assert (await _stored(repository))["unusable_reads"] == 1
-    assert await queued(gate) == [("r1", "checked_in")]
-
-
-@pytest.mark.asyncio
 async def test_a_clinic_not_started_skip_is_stored_and_ends_a_run_of_failed_reads():
     gate, repository = await running_visit(
         ScriptedReader(

@@ -205,13 +205,6 @@ def test_each_reminder_is_sent_once_and_a_later_rise_does_not_re_arm_it(scope):
     )
 
 
-def test_a_read_that_lists_no_numbers_is_never_counted_as_nobody_ahead(scope):
-    decision = decide(scope, observation(scope, 84, numbers=None))
-
-    assert decision.reminders == ()
-    assert decision.memory == ReminderMemory(0, clinic_called=True)
-
-
 def test_a_recipient_already_told_is_not_told_again_while_another_is(scope):
     decision = decide(
         scope,
@@ -359,14 +352,6 @@ def test_a_highest_called_from_the_frozen_state_is_not_shown(scope):
     assert after_page_understood(stale, ReminderMemory()).highest_called is None
 
 
-def test_an_understood_page_without_a_number_ends_the_unusable_run():
-    decision = after_page_understood(None, ReminderMemory())
-
-    assert decision.reminders == ()
-    assert decision.memory == ReminderMemory(0)
-    assert decision.highest_called is None
-
-
 def test_an_understood_page_keeps_its_highest_called_for_the_organizer(scope):
     page = observation(scope, 85, highest=27)
 
@@ -392,11 +377,6 @@ def test_a_skipped_read_with_a_page_ends_a_run_of_unusable_reads(scope):
     assert decision == after_page_understood(page, understood)
     assert decision.memory == understood
     assert decision.highest_called == 27
-
-
-@pytest.mark.parametrize("reason", ["not_due", "clinic_not_started"])
-def test_a_skipped_read_without_a_page_decides_nothing(scope, reason):
-    assert decide(scope, ReadSkipped(reason), current=state(unusable=2)) is None
 
 
 # Reminders (a), (b) and the being-seen message of a patient who has not checked in (#166).
@@ -501,15 +481,6 @@ def test_may_have_been_called_is_more_urgent_than_check_in_soon(scope):
 # being-seen message reads.
 
 
-@pytest.mark.parametrize(
-    "own", ["not_checked_in", "first_visit", "checked_in", "in_consultation"]
-)
-def test_a_read_that_lists_the_number_remembers_its_status(scope, own):
-    decision = decide35(scope, not_checked_in(scope, None, own=own))
-
-    assert decision.memory == remembered(0, own)
-
-
 def test_a_read_that_lists_numbers_without_the_patients_forgets_the_status(scope):
     read = replace(not_checked_in(scope, None), numbers=queue(2, patient=20))
 
@@ -518,14 +489,6 @@ def test_a_read_that_lists_numbers_without_the_patients_forgets_the_status(scope
     assert decision.memory == ReminderMemory(
         0, None, number_seen=True, clinic_called=True, listed_absent_reads=1
     )
-
-
-def test_a_read_that_lists_no_numbers_keeps_the_status(scope):
-    read = replace(not_checked_in(scope, None), numbers=None)
-
-    decision = decide35(scope, read, current=state(own="not_checked_in"))
-
-    assert decision.memory == remembered(0, "not_checked_in")
 
 
 def test_an_unusable_read_that_lists_numbers_still_records_the_status(scope):
@@ -545,26 +508,6 @@ def test_an_unusable_read_of_another_clinic_keeps_the_status(scope):
     decision = decide35(scope, read, current=state(own="not_checked_in"))
 
     assert decision.memory == remembered(1, "not_checked_in", called=False)
-
-
-def test_a_failed_read_keeps_the_status(scope):
-    decision = decide35(scope, None, current=state(own="not_checked_in"))
-
-    assert decision.memory == remembered(1, "not_checked_in", called=False)
-
-
-def test_a_skipped_read_that_lists_numbers_records_the_status(scope):
-    page = not_checked_in(scope, None, own="first_visit")
-    decision = decide35(
-        scope,
-        ReadSkipped("clinic_not_started", progress=page),
-        current=state(unusable=2, own="not_checked_in"),
-    )
-
-    assert decision.memory == ReminderMemory(
-        0, "first_visit", number_seen=True, clinic_called=True, listed_absent_reads=0
-    )
-    assert decision.reminders == ()
 
 
 def test_a_start_read_records_the_status(scope):
@@ -728,58 +671,12 @@ def test_a_card_not_found_or_matched_twice_warns_on_the_first_read(scope, reason
     assert owed(decide(scope, unusable_for(reason), current=warned)) == ()
 
 
-@pytest.mark.parametrize(
-    "read", [ReadFailed("unavailable", "timeout"), unusable_for("ambiguous_match")]
-)
-def test_an_unreadable_source_sends_nothing_before_the_published_start(scope, read):
-    decision = decide(scope, read, current=state(unusable=2), started=False)
-
-    assert decision.reminders == ()
-    assert decision.memory.unusable_reads == 3
-
-
-def test_a_source_still_unreadable_at_the_published_start_warns_once_then(scope):
-    decision = decide(scope, None, current=state(unusable=7))
-
-    assert owed(decision) == (("family-a", "unavailable"),)
-
-
-def test_a_clinic_already_calling_opens_the_gate_before_the_published_start(scope):
-    called = decide(scope, observation(scope, numbers=queue(12)), started=False)
-    assert called.memory.clinic_called is True
-
-    later = decide(
-        scope,
-        None,
-        current=ReminderState(
-            replace(called.memory, unusable_reads=2), StoredReminders(())
-        ),
-        started=False,
-    )
-
-    assert owed(later) == (("family-a", "unavailable"),)
-
-
-def test_a_usable_read_after_the_warning_resumes_reminders_without_a_recovery(scope):
-    warned = state(unusable=3, stored=(sent("unavailable"),))
-
-    decision = decide(scope, observation(scope, numbers=queue(12)), current=warned)
-
-    assert owed(decision) == (("family-a", "checked_in"),)
-    assert decision.memory.unusable_reads == 0
-
-
 def absent(scope, highest: int | None, **changes):
     """A page that lists other numbers and not the patient's 35."""
     page = observation(
         scope, highest=highest, numbers=(NumberStatus(60, "not_checked_in"),)
     )
     return replace(page, **changes)
-
-
-@pytest.mark.parametrize("highest", [None, 34, 35])
-def test_a_number_not_yet_called_past_is_not_reported_as_never_seen(scope, highest):
-    assert decide35(scope, absent(scope, highest)).reminders == ()
 
 
 def test_a_number_called_past_that_never_appeared_warns_once(scope):
@@ -791,47 +688,6 @@ def test_a_number_called_past_that_never_appeared_warns_once(scope):
     )
     warned = state(stored=(sent("unavailable"),))
     assert decide35(scope, absent(scope, 37), current=warned).reminders == ()
-
-
-def test_a_number_listed_once_is_never_reported_as_never_seen(scope):
-    listed = decide35(scope, not_checked_in(scope, 20, own="checked_in"))
-    remembered_visit = ReminderState(listed.memory, StoredReminders(()))
-
-    decision = decide35(scope, absent(scope, 36), current=remembered_visit)
-
-    assert decision.reminders == ()
-    assert decision.memory.number_seen is True
-
-
-@pytest.mark.parametrize(
-    "changes",
-    [
-        {"expected": (ExpectedCall(35, "sequential"),)},
-        {"current_number": 35},
-    ],
-)
-def test_a_number_the_page_names_outside_its_list_has_appeared(scope, changes):
-    assert decide35(scope, absent(scope, 36, **changes)).reminders == ()
-
-
-@pytest.mark.parametrize("numbers", [None, ()])
-def test_a_read_that_lists_no_numbers_is_no_evidence_of_never_seen(scope, numbers):
-    assert decide35(scope, absent(scope, 36, numbers=numbers)).reminders == ()
-
-
-def test_a_highest_called_left_from_an_earlier_session_proves_nothing(scope):
-    frozen = absent(scope, 36, called_in_session=False)
-
-    assert decide35(scope, frozen).reminders == ()
-
-
-def test_a_blank_page_after_the_calls_still_shows_a_number_never_seen(scope):
-    page = absent(scope, 36, current_number=None, trustworthy_current=False)
-    blank = ReadSkipped("blank_after_call", progress=page)
-
-    decision = decide35(scope, blank)
-
-    assert owed(decision) == (("family-a", "unavailable"),)
 
 
 def test_the_warning_takes_one_of_the_8_messages(scope):
@@ -855,13 +711,6 @@ def test_the_warning_takes_one_of_the_8_messages(scope):
 
     assert owed(next_read) == ()
     assert next_read.cap_blocked == ("family-a",)
-
-
-def test_a_number_read_as_the_highest_called_has_appeared(scope):
-    labelled = decide35(scope, absent(scope, 35))
-    remembered_visit = ReminderState(labelled.memory, StoredReminders(()))
-
-    assert decide35(scope, absent(scope, 36), current=remembered_visit).reminders == ()
 
 
 def test_no_line_message_holds_markup_and_a_line_break_is_a_newline():

@@ -1,6 +1,6 @@
 # Truth 改動紀錄：006-unavailable-message
 
-**對照基準**: `BASE`
+**對照基準**: `8ec59d7`
 
 ## /technical-research
 

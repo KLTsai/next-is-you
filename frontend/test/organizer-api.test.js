@@ -14,7 +14,6 @@ import {
   startVisit,
   stopVisit,
   updateVisit,
-  withdrawMember,
 } from "../src/organizer-api.js";
 
 const draftInput = {
@@ -156,20 +155,6 @@ test("invitation creation uses the approved route with CSRF", async () => {
   assert.equal(call[1].method, "POST");
   assert.equal(call[1].headers["x-csrf-token"], "csrf-local");
   assert.deepEqual(JSON.parse(call[1].body), { member_label: "媽媽" });
-});
-
-test("member withdrawal uses the organizer removal route with CSRF", async () => {
-  let call;
-  await withdrawMember("recipient one", {
-    fetcher: async (path, options) => {
-      call = [path, options];
-      return response(null, 204);
-    },
-    csrfToken: "csrf-local",
-  });
-  assert.equal(call[0], "/api/organizer/recipients/recipient%20one/withdraw");
-  assert.equal(call[1].method, "POST");
-  assert.equal(call[1].headers["x-csrf-token"], "csrf-local");
 });
 
 test("typed API failures expose only the approved error code", async () => {

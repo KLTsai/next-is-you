@@ -257,31 +257,6 @@ def test_removing_someone_from_the_recipient_list_takes_them_off_the_list(
     run_in_browser(journey, steps, screen)
 
 
-def test_removing_someone_already_off_the_recipient_list_is_done(screen: dict) -> None:
-    journey = Journey()
-    seed_two_recipients(journey)
-
-    def steps(page: Page) -> None:
-        members = page.locator(".members-panel .member-list li span")
-        expect(members).to_have_count(2)
-        path = f"/api/organizer/recipients/{SECOND}/withdraw"
-        assert another_tab_calls(page, "POST", path) == 204
-        # This page still lists the person.
-        expect(members).to_have_count(2)
-        with removal_of(page, "POST", path) as sent:
-            press(
-                page,
-                screen,
-                page.get_by_role("button", name="從通知名單移除 Second family"),
-            )
-        assert sent.value.status == 204
-        expect(page.get_by_text("已從通知名單移除。")).to_be_visible()
-        expect(members).to_have_text(["Selected family"])
-        expect(page.get_by_text(GENERIC_FAILURE)).to_have_count(0)
-
-    run_in_browser(journey, steps, screen)
-
-
 def test_the_organizers_own_entry_leaves_the_list_also_when_it_is_already_gone(
     screen: dict,
 ) -> None:

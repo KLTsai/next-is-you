@@ -5,6 +5,8 @@ import { randomUUID } from "node:crypto";
 import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { createBdd, test as base } from "playwright-bdd";
 
+import { RecipientList } from "./recipient-list";
+
 const CONTROL = "/__niy006_test";
 export const WAIT = { timeout: 5_000 };
 export const LONG_WAIT = { timeout: 15_000 };
@@ -24,6 +26,7 @@ export class World {
     readonly page: Page,
     private readonly request: APIRequestContext,
     private readonly resettable: boolean,
+    private readonly touch: boolean,
   ) {
     page.on("request", (sent) => {
       if (sent.method() === "POST" && new URL(sent.url()).pathname.endsWith("/stop")) this.stopsSent += 1;
@@ -41,9 +44,16 @@ export class World {
     return response;
   }
 
+  /** Test setup that only the resettable environment offers. */
+  async prepare<T>(operation: string, data: object = {}): Promise<T> {
+    const response = await this.request.post(`/__bdd/${operation}`, { data });
+    expect(response.ok(), `${operation}: ${response.status()}`).toBe(true);
+    return (await response.json()) as T;
+  }
+
   /** Empties the resettable environment; the local service keeps its data. */
   async reset(): Promise<void> {
-    if (this.resettable) expect((await this.request.post("/__bdd/reset")).status()).toBe(204);
+    if (this.resettable) await this.prepare("reset");
   }
 
   async seedRunningVisit(patient: number): Promise<void> {
@@ -100,6 +110,7 @@ export class World {
     await this.page.goto("/");
     await this.page.getByRole("button", { name: "本機合成測試登入" }).click();
     await expect(this.page.getByRole("heading", { level: 1, name: "叫號追蹤" })).toBeVisible(LONG_WAIT);
+    await expect(this.recipientList()).toBeVisible(LONG_WAIT);
     // A reload of the page would lose this mark.
     await this.page.evaluate(() => Object.assign(window, { bddLoadedOnce: true }));
     for (const patient of this.visitIds.keys()) {
@@ -107,6 +118,21 @@ export class World {
       await expect(card.getByText("追蹤中", { exact: true })).toBeVisible(LONG_WAIT);
       await expect(this.button(patient, "停止追蹤")).toBeEnabled();
     }
+  }
+
+  recipientList(): Locator {
+    return this.page.getByRole("region", { name: "通知名單" });
+  }
+
+  async reload(): Promise<void> {
+    await this.page.reload();
+    await expect(this.recipientList()).toBeVisible();
+  }
+
+  /** Taps on the phone, clicks on the desktop. */
+  async press(target: Locator): Promise<void> {
+    if (this.touch) await target.tap();
+    else await target.click();
   }
 
   async expectNotReloaded(): Promise<void> {
@@ -122,13 +148,17 @@ export class World {
   }
 }
 
-export const test = base.extend<{ resettable: boolean; world: World }>({
+export const test = base.extend<{ resettable: boolean; world: World; recipients: RecipientList }>({
   resettable: [false, { option: true }],
-  world: async ({ page, request, resettable }, use) => {
-    const world = new World(page, request, resettable);
+  world: async ({ page, request, resettable, hasTouch }, use) => {
+    const world = new World(page, request, resettable, Boolean(hasTouch));
     await world.reset();
     await use(world);
     await world.close();
+  },
+  recipients: async ({ world, page }, use) => {
+    await use(new RecipientList(world));
+    await page.unrouteAll({ behavior: "ignoreErrors" });
   },
 });
 

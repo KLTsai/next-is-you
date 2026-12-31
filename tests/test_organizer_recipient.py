@@ -15,7 +15,6 @@ from line_identity_support import (
     FakeFriendship,
     FakeSendGate,
     SECRET,
-    csrf,
     run,
 )
 from local_d1 import LocalD1, LocalStore
@@ -222,34 +221,6 @@ def test_the_roster_marks_the_organizer_by_role_and_a_namesake_is_a_family_membe
         by_name = {row["display_name"]: row for row in roster}
         assert by_name[""]["is_organizer"] is True
         assert by_name["設定者"]["is_organizer"] is False
-
-    run(scenario())
-
-
-def test_an_organizer_removing_themselves_stays_off_after_signing_in_again():
-    async def scenario():
-        store = LocalStore()
-        async with AsyncClient(
-            transport=ASGITransport(app=_app(store, FakeFriendship(True))),
-            base_url="https://family.example",
-        ) as http:
-            await _sign_in(http)
-            (row,) = _rows(store)
-            removed = await http.post(
-                f"/api/organizer/recipients/{row['id']}/withdraw", headers=csrf(http)
-            )
-            assert removed.status_code == 204
-            assert _rows(store) == []
-            # Already off the list is done too, not an error.
-            again = await http.post(
-                f"/api/organizer/recipients/{row['id']}/withdraw", headers=csrf(http)
-            )
-            assert again.status_code == 204
-
-            assert (await _sign_in(http)).status_code == 303
-            assert _rows(store) == []
-            roster = (await http.get("/api/organizer/recipients")).json()["recipients"]
-            assert roster == []
 
     run(scenario())
 

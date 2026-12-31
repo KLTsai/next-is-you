@@ -243,11 +243,6 @@ def test_removal_from_the_recipient_list_answers_service_unavailable_without_the
     )
 
 
-def test_removing_someone_who_is_not_on_the_recipient_list_answers_done():
-    response = asyncio.run(withdraw(build(bound=True)))
-    assert (response.status_code, response.content) == (204, b"")
-
-
 async def resume(app, **request):
     async with client(app) as browser:
         set_session(browser, CAPTAIN, "organizer")

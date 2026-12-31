@@ -155,21 +155,6 @@ async def test_an_invitee_who_waits_through_a_scheduler_tick_still_joins(environ
 
 
 @pytest.mark.asyncio
-async def test_withdrawing_someone_else_leaves_an_invitee_on_the_consent_page():
-    family = Family("staging")
-    await family.joined("媽媽", "line-mother")
-    token = await family.invite("小妹")
-    async with family.browser() as invitee:
-        await family.accept(invitee, token, "line-invitee")
-
-        await family.withdraw("媽媽")
-        opt_in = await invitee.post("/api/recipient/opt-in", headers=csrf(invitee))
-
-    assert opt_in.status_code == 204
-    assert await family.roster() == ["小妹"]
-
-
-@pytest.mark.asyncio
 async def test_a_new_invitation_lets_a_pending_invitee_join_at_once():
     # 小妹 signed in at 20:00 and never pressed 確認加入; her sign-in has lapsed
     # by the next morning. The organizer's new link works straight away.

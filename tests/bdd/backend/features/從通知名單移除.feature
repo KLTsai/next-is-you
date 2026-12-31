@@ -1,0 +1,1 @@
+../../../../specs/truth/features/backend/從通知名單移除.feature

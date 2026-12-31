@@ -288,18 +288,6 @@ def test_number_typed_while_the_clinics_load_is_kept(dist, screen):
         assert app.page.locator(NUMBER).input_value() == "85"
 
 
-def test_visit_that_finishes_stopping_is_shown_without_a_reload(dist, screen):
-    with organizer(dist, screen) as app:
-        app.add_stopping_visit()
-        app.open()
-        stopped = app.page.get_by_role("heading", name="已結束 1")
-        expect(stopped).to_have_count(0)
-        app.visits[0]["state"] = "ended"
-        app.visits[0]["end_reason"] = "organizer_stopped"
-        app.wait_for_polls(1)
-        expect(stopped).to_be_visible()
-
-
 def test_dropdown_stays_open_while_a_visit_is_stopping(dist, screen):
     with organizer(dist, screen) as app:
         app.add_stopping_visit()

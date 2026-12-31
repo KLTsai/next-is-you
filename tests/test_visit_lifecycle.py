@@ -30,12 +30,6 @@ CUTOFF = datetime(2026, 9, 27, 15, 59, tzinfo=timezone.utc)
 DUE = datetime(2026, 9, 29, 15, 59, tzinfo=timezone.utc)
 SECOND = timedelta(seconds=1)
 # state, end reason, ended-at and deletion time of the two ends that exist today.
-STOPPED_END = (
-    "ended",
-    "organizer_stopped",
-    "2026-09-27T01:00:00Z",
-    "2026-09-29T01:00:00Z",
-)
 DAY_OVER_END = ("ended", "day_over", "2026-09-27T15:59:00Z", "2026-09-29T15:59:00Z")
 
 
@@ -127,155 +121,7 @@ async def test_start_is_refused_without_a_recipient_and_writes_nothing() -> None
 # Stop
 
 
-@pytest.mark.asyncio
-async def test_stop_ends_a_running_visit_with_no_send_in_flight() -> None:
-    store, repository = await visit_in("active")
-
-    assert visit_lifecycle.can_stop("active")
-    assert await repository.lifecycle.stop("v1", NOW) == "ended"
-
-    assert ended(store) == STOPPED_END
-
-
-@pytest.mark.asyncio
-async def test_stop_with_a_send_in_flight_waits_in_stopping() -> None:
-    store, repository = await visit_in("active")
-    await send_in_flight(repository)
-
-    assert await repository.lifecycle.stop("v1", NOW) == "stopping"
-
-    assert ended(store) == ("stopping", None, None, None)
-
-
-@pytest.mark.asyncio
-async def test_stop_again_on_a_stopping_visit_ends_it_once_the_send_settled() -> None:
-    store, repository = await visit_in("stopping")
-    settle(store)
-
-    assert visit_lifecycle.can_stop("stopping")
-    assert await repository.lifecycle.stop("v1", NOW) == "ended"
-
-    assert ended(store) == STOPPED_END
-
-
-@pytest.mark.asyncio
-async def test_stop_again_with_the_send_still_in_flight_writes_nothing() -> None:
-    store, repository = await visit_in("stopping")
-    before = stored(store)
-
-    assert await repository.lifecycle.stop("v1", NOW) == "stopping"
-
-    assert stored(store) == before
-
-
-@pytest.mark.asyncio
-async def test_a_repeated_stop_answers_ended_and_writes_nothing() -> None:
-    store, repository = await visit_in("ended")
-    before = stored(store)
-
-    assert visit_lifecycle.can_stop("ended")
-    assert await repository.lifecycle.stop("v1", NOW) == "ended"
-
-    assert stored(store) == before
-
-
-@pytest.mark.asyncio
-async def test_stop_of_a_draft_is_refused_and_writes_nothing() -> None:
-    store, repository = await visit_in("draft")
-    before = stored(store)
-
-    assert not visit_lifecycle.can_stop("draft")
-    assert await repository.lifecycle.stop("v1", NOW) == "draft"
-
-    assert stored(store) == before
-
-
-@pytest.mark.asyncio
-async def test_stop_of_a_day_over_visit_answers_ended_and_keeps_its_reason() -> None:
-    store, repository = await visit_in("ended", end_reason="day_over")
-    before = stored(store)
-
-    assert await repository.lifecycle.stop("v1", NOW) == "ended"
-
-    assert stored(store) == before
-    assert visit(store)["end_reason"] == "day_over"
-
-
-@pytest.mark.asyncio
-async def test_stop_of_an_unknown_visit_answers_nothing() -> None:
-    _, repository = await visit_in("active")
-
-    assert await repository.lifecycle.stop("missing", NOW) is None
-
-
-@pytest.mark.asyncio
-async def test_stop_rejects_a_naive_time_and_writes_nothing() -> None:
-    store, repository = await visit_in("active")
-    before = stored(store)
-
-    with pytest.raises(ValueError, match="timezone-aware"):
-        await repository.lifecycle.stop("v1", datetime(2026, 9, 27, 1, 0))
-
-    assert stored(store) == before
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("state", ["active", "stopping"])
-async def test_stop_during_a_send_closes_the_visit_to_new_sends(state: str) -> None:
-    store, repository = await visit_in(state)
-    if state == "active":
-        await send_in_flight(repository)
-
-    assert await repository.lifecycle.request_stop_during_send("v1")
-
-    assert ended(store) == ("stopping", None, None, None)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("state", ["draft", "active", "ended"])
-async def test_stop_during_a_send_is_refused_without_one_and_writes_nothing(
-    state: str,
-) -> None:
-    store, repository = await visit_in(state)
-    before = stored(store)
-
-    assert not await repository.lifecycle.request_stop_during_send("v1")
-
-    assert stored(store) == before
-
-
 # Finalizing a stop
-
-
-@pytest.mark.asyncio
-async def test_finalizing_a_stop_ends_the_visit_once_its_send_settles() -> None:
-    store, repository = await visit_in("stopping")
-    settle(store)
-
-    assert await repository.lifecycle.finalize_stops(NOW) == 1
-
-    assert ended(store) == STOPPED_END
-
-
-@pytest.mark.asyncio
-async def test_finalizing_a_stop_waits_for_the_send_and_writes_nothing() -> None:
-    store, repository = await visit_in("stopping")
-    before = stored(store)
-
-    assert await repository.lifecycle.finalize_stops(NOW) == 0
-
-    assert stored(store) == before
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("state", others("stopping"))
-async def test_finalizing_leaves_a_visit_that_is_not_stopping(state: str) -> None:
-    store, repository = await visit_in(state)
-    before = stored(store)
-
-    assert await repository.lifecycle.finalize_stops(NOW) == 0
-
-    assert stored(store) == before
 
 
 # The day-over end
@@ -474,30 +320,6 @@ async def test_the_draft_deletion_never_takes_a_started_visit(state: str) -> Non
     assert (
         await repository.lifecycle.delete_expired_drafts(DUE + timedelta(days=30)) == 0
     )
-
-    assert stored(store) == before
-
-
-@pytest.mark.asyncio
-async def test_a_stop_rule_without_active_leaves_a_running_visit(monkeypatch) -> None:
-    store, repository = await visit_in("active")
-    before = stored(store)
-    monkeypatch.setattr(visit_lifecycle, "STOP_ACCEPTS", ("stopping", "ended"))
-
-    assert await repository.lifecycle.stop("v1", NOW) == "active"
-
-    assert stored(store) == before
-
-
-@pytest.mark.asyncio
-async def test_stop_during_a_send_is_refused_once_a_stopping_visits_send_settled() -> (
-    None
-):
-    store, repository = await visit_in("stopping")
-    settle(store)
-    before = stored(store)
-
-    assert not await repository.lifecycle.request_stop_during_send("v1")
 
     assert stored(store) == before
 

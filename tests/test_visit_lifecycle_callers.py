@@ -84,23 +84,6 @@ async def visit_in(
 # One definition of what each state allows
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("changed", [False, True])
-async def test_the_gate_and_the_stop_route_follow_the_stop_rule(
-    monkeypatch, changed: bool
-) -> None:
-    database, gate, _ = await visit_in("ended")
-    http, headers = await organizer(database, gate)
-    if changed:
-        monkeypatch.setattr(visit_lifecycle, "STOP_ACCEPTS", ("active", "stopping"))
-
-    from_gate = await gate.stop_visit("v1", BEFORE_CUTOFF)
-    answer = await http.post("/api/organizer/visits/v1/stop", headers=headers)
-
-    assert from_gate == ("visit_action_not_allowed" if changed else "ended")
-    assert answer.status_code == (409 if changed else 200)
-
-
 REMOVAL = "/api/organizer/visits/v1/recipients/r2"
 
 

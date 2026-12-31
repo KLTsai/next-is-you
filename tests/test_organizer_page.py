@@ -30,7 +30,6 @@ from organizer_page import (
     CLINIC,
     CLINIC_NAME,
     RECIPIENT_ID,
-    SECOND_PRESS_WAIT_MS,
     STOPPED_TEXT,
     UNLISTED_DEPARTMENT,
     UNREADABLE_SOURCE_TEXT,
@@ -675,28 +674,6 @@ def test_the_deletion_time_is_shown_in_taipei_time(organizer):
     expect(organizer.ended_card(visit)).to_contain_text("11/28 14:30 清除")
 
 
-def test_one_press_on_stop_sends_nothing_and_cancel_goes_back(organizer):
-    [visit] = organizer.open("active")
-
-    organizer.press(organizer.stop_button(visit))
-    card = organizer.card(visit)
-    expect(card).to_contain_text("停止後無法恢復，要再追蹤得重新設定一筆。")
-    expect(organizer.confirm_stop_button(visit)).to_have_text("確定停止")
-    # A held Enter key repeats: it lands on 取消.
-    expect(organizer.cancel_stop_button(visit)).to_be_focused()
-    # The step survives a repaint.
-    with organizer.repainting():
-        organizer.press(organizer.button("重新整理"))
-    expect(organizer.confirm_stop_button(visit)).to_be_visible()
-
-    organizer.page.wait_for_timeout(SECOND_PRESS_WAIT_MS)
-    organizer.press(organizer.cancel_stop_button(visit))
-
-    expect(organizer.stop_button(visit)).to_have_text("停止追蹤")
-    expect(organizer.confirm_stop_button(visit)).to_have_count(0)
-    assert organizer.count_sent("POST", "/stop") == 0
-
-
 def test_the_confirm_step_keeps_its_focus_through_a_background_repaint(organizer):
     if not isinstance(organizer.backend, FakeBackend):
         pytest.skip("only the fake backend holds a running and a stopping visit")
@@ -707,52 +684,6 @@ def test_the_confirm_step_keeps_its_focus_through_a_background_repaint(organizer
     organizer.wait_for_repaints(2)
 
     expect(organizer.cancel_stop_button(visit)).to_be_focused()
-
-
-def test_a_quick_double_press_on_stop_sends_nothing(organizer):
-    [visit] = organizer.open("active")
-
-    organizer.press(organizer.stop_button(visit))
-    organizer.press(organizer.confirm_stop_button(visit))
-
-    expect(organizer.confirm_stop_button(visit)).to_be_visible()
-    assert organizer.count_sent("POST", "/stop") == 0
-
-
-def test_a_confirmed_stop_sends_once_and_shows_that_it_is_pending(organizer):
-    [visit] = organizer.open("active")
-
-    with organizer.holding("POST", "/stop"):
-        organizer.stop(visit)
-        expect(organizer.card(visit)).to_contain_text("停止請求處理中…")
-        organizer.expect_repeat_presses_ignored(
-            organizer.stop_button(visit), "POST", "/stop"
-        )
-    organizer.expect_ended(visit)
-    assert organizer.count_sent("POST", "/stop") == 1
-
-
-def test_a_stop_that_fails_says_so_on_its_card_and_can_be_pressed_again(organizer):
-    [visit] = organizer.open("active")
-
-    with organizer.failing("POST", "/stop"):
-        organizer.stop(visit)
-        expect(organizer.card(visit).get_by_role("alert")).to_have_text(
-            REQUEST_FAILED_TEXT
-        )
-    organizer.stop(visit)
-    organizer.expect_ended(visit)
-
-
-def test_the_confirm_step_goes_when_the_visit_stops_running_meanwhile(organizer):
-    visit = organizer.open_day_over_candidate()
-    organizer.press(organizer.stop_button(visit))
-    organizer.backend.end_day_over_now(visit)
-    with organizer.repainting():
-        organizer.press(organizer.button("重新整理"))
-
-    organizer.expect_ended(visit, "看診日期已過")
-    expect(organizer.confirm_stop_button(visit)).to_have_count(0)
 
 
 def test_a_draft_offers_check_and_start_before_and_after_a_first_check(organizer):
@@ -835,20 +766,6 @@ def test_a_visit_whose_clinic_went_quiet_says_so_and_asks_for_no_correction(
         expect(card).not_to_contain_text(prompt)
 
 
-def test_stop_on_a_visit_the_day_already_ended_names_the_day_over(organizer):
-    visit = organizer.open_day_over_candidate()
-    organizer.press(organizer.stop_button(visit))
-    organizer.page.wait_for_timeout(SECOND_PRESS_WAIT_MS)
-    organizer.backend.end_day_over_before_stop(visit)
-
-    organizer.press(organizer.confirm_stop_button(visit))
-
-    organizer.expect_ended(visit, "看診日期已過")
-    expect(organizer.page.locator("#app > .outcomes > .message")).to_have_text(
-        "看診日期已過"
-    )
-
-
 def test_a_running_visit_shows_the_highest_called_on_its_card(organizer):
     [visit] = organizer.open("active")
     expect(organizer.card(visit)).to_contain_text("尚無可用的號碼觀察")
@@ -921,19 +838,6 @@ def test_a_pending_start_check_says_so_and_ignores_repeat_presses(organizer):
         organizer.wait_for_polls(1)
         organizer.expect_ended(stopping)
     expect(organizer.state(draft)).to_have_text("追蹤中")
-
-
-def test_a_pending_stop_request_says_so_and_ignores_repeat_presses(organizer):
-    [visit] = organizer.open("active")
-    stop = organizer.stop_button(visit)
-    with organizer.holding("POST", "/stop"):
-        organizer.stop(visit)
-        expect(organizer.state(visit)).to_have_text("停止中")
-        with organizer.repainting():
-            organizer.press(organizer.button("重新整理"))
-        expect(organizer.card(visit)).to_contain_text("停止請求處理中…")
-        organizer.expect_repeat_presses_ignored(stop, "POST", "/stop")
-    organizer.expect_ended(visit)
 
 
 def test_a_pending_invitation_says_so_and_ignores_repeat_presses(organizer):

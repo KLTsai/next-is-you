@@ -6,6 +6,7 @@ import { expect, type APIRequestContext, type Locator, type Page } from "@playwr
 import { createBdd, test as base } from "playwright-bdd";
 
 import { RecipientList } from "./recipient-list";
+import { VisitStop } from "./visit-stop";
 
 const CONTROL = "/__niy006_test";
 export const WAIT = { timeout: 5_000 };
@@ -38,7 +39,14 @@ export class World {
     return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei" }).format(Date.now());
   }
 
-  private async control(operation: string, data: object) {
+  /** Tomorrow at 00:00 in Taipei, when a visit of today is over, plus some hours. */
+  afterToday(hours = 0): string {
+    const midnight = Date.parse(`${this.today()}T00:00:00+08:00`);
+    return new Date(midnight + (24 + hours) * 3_600_000).toISOString();
+  }
+
+  /** The control route that the product itself answers in local test mode. */
+  async control(operation: string, data: object = {}) {
     const response = await this.request.post(`${CONTROL}/${operation}`, { data, timeout: LONG_WAIT.timeout });
     expect(response.ok(), `${operation}: ${response.status()}`).toBe(true);
     return response;
@@ -96,14 +104,19 @@ export class World {
 
   /** The visit as the organizer's own session reads it from the API. */
   async listed(patient: number): Promise<ListedVisit> {
+    const found = await this.findListed(patient);
+    if (!found) throw new Error(`visit ${patient} is not listed`);
+    return found;
+  }
+
+  /** Like `listed`, or undefined once the service has deleted the visit. */
+  async findListed(patient: number): Promise<ListedVisit | undefined> {
     const visits = await this.page.evaluate(async () => {
       const response = await fetch("/api/organizer/visits");
       if (!response.ok) throw new Error(`list: ${response.status}`);
       return ((await response.json()) as { visits: ListedVisit[] }).visits;
     });
-    const found = visits.find((visit) => visit.id === this.id(patient));
-    if (!found) throw new Error(`visit ${patient} is not listed`);
-    return found;
+    return visits.find((visit) => visit.id === this.id(patient));
   }
 
   async signIn(): Promise<void> {
@@ -148,7 +161,7 @@ export class World {
   }
 }
 
-export const test = base.extend<{ resettable: boolean; world: World; recipients: RecipientList }>({
+export const test = base.extend<{ resettable: boolean; world: World; recipients: RecipientList; stopping: VisitStop }>({
   resettable: [false, { option: true }],
   world: async ({ page, request, resettable, hasTouch }, use) => {
     const world = new World(page, request, resettable, Boolean(hasTouch));
@@ -159,6 +172,12 @@ export const test = base.extend<{ resettable: boolean; world: World; recipients:
   recipients: async ({ world, page }, use) => {
     await use(new RecipientList(world));
     await page.unrouteAll({ behavior: "ignoreErrors" });
+  },
+  stopping: async ({ world, page }, use) => {
+    const stopping = new VisitStop(world);
+    await use(stopping);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await stopping.releaseLine();
   },
 });
 

@@ -2,6 +2,7 @@ from typing import Any
 
 from behave import given, then, when
 
+from support.storage import outbound_events
 from support.world import line_id
 
 
@@ -23,6 +24,29 @@ def step_reminder_unanswered(context: Any) -> None:
 @given('系統正在送出給 "{name}" 的進度通知')
 def step_sending(context: Any, name: str) -> None:
     context.world.start_sending_to(name)
+
+
+@given("系統正在送出第一位通知對象的進度通知，另一位的還沒送出")
+def step_sending_the_first(context: Any) -> None:
+    context.world.start_sending_to_the_first_of_two()
+
+
+@given("一則進度通知傳送到一半中斷，另一位通知對象的還沒送出")
+def step_send_interrupted(context: Any) -> None:
+    context.world.interrupt_a_send()
+
+
+@given("LINE 已收下正在送出的進度通知")
+def step_line_has_accepted(context: Any) -> None:
+    world = context.world
+    world.let_line_accept()
+    outcomes = {event["outcome"] for event in outbound_events(world.database)}
+    assert outcomes and "in_flight" not in outcomes, outcomes
+
+
+@when("LINE 收下正在送出的進度通知")
+def step_line_accepts(context: Any) -> None:
+    context.world.let_line_accept()
 
 
 @when("系統檢查看診進度")

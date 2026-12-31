@@ -53,7 +53,6 @@ tests/test_persistence.py::sql-in-test_cleanup_does_not_delete_a_terminal_visit_
 tests/test_persistence.py::sql-in-test_cutoff_is_based_on_taipei_2359_and_retains_terminal_data_48_hours
 tests/test_persistence.py::sql-in-test_first_start_freezes_roster
 tests/test_persistence.py::sql-in-test_removal_stops_future_membership_but_keeps_recent_event_audit
-tests/test_persistence.py::sql-in-test_stop_rejects_naive_timestamp_without_changing_visit_state
 tests/test_persistence.py::sql-in-test_stop_waits_for_inflight_send_before_terminal_retention_clock
 tests/test_pre_live_schedule_read.py::sql-in-test_the_captain_reads_the_internal_medicine_schedule_in_steps
 tests/test_reader_worker.py::sql-in-_source_read
@@ -72,7 +71,6 @@ tests/test_scheduler_outbox.py::sql-in-stored
 tests/test_scheduler_outbox.py::sql-in-test_an_unsent_earlier_reminder_is_cancelled_for_a_more_urgent_one
 tests/test_scheduler_outbox.py::sql-in-test_cutoff_rechecked_after_durable_pre_request_work
 tests/test_scheduler_outbox.py::sql-in-test_draft_deletes_exactly_forty_eight_hours_after_taipei_cutoff
-tests/test_scheduler_outbox.py::sql-in-test_stop_transitions_to_stopping_during_active_request_and_blocks_later_sends
 tests/test_scheduler_outbox.py::sql-in-test_taipei_cutoff_blocks_new_request_at_and_after_boundary
 tests/test_scheduler_outbox.py::sql-in-test_visit_recipient_removal_cannot_remove_the_last_recipient
 tests/test_schema.py::sql-in-test_schema_admits_the_superseded_outcome

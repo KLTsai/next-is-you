@@ -8,8 +8,9 @@ repository store. Both reach the same SQLite database through `connection`.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Sequence
+from typing import Any, Awaitable, Callable, Iterator, Sequence
 
 from next_is_you.persistence import CloudflareD1Store
 
@@ -69,6 +70,15 @@ class LocalD1:
         """Fail every later `batch` holding a matching statement, as D1 does when
         it cannot be reached."""
         self._failing_batches.append(sql_fragment)
+
+    @contextmanager
+    def failing_batches(self, sql_fragment: str) -> Iterator[None]:
+        """`fail_batches` for this block only: afterwards D1 answers again."""
+        self.fail_batches(sql_fragment)
+        try:
+            yield
+        finally:
+            self._failing_batches.remove(sql_fragment)
 
     @property
     def pending_interleavings(self) -> int:

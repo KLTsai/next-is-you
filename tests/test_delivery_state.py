@@ -1118,27 +1118,42 @@ def test_the_run_summary_names_the_gate_that_did_not_succeed(tmp_path):
     assert "| Migration check | skipped |\n" in summary
 
 
-# The backend and browser tests run as a matrix of shards, whose legs carry
-# their own check names. One job keeps the gate's name and stands for them all,
-# so GATES, Summary and the deploy jobs read one check as before.
-@pytest.mark.parametrize(
-    ("shards", "code"),
-    [("success", 0), ("failure", 1), ("cancelled", 1), ("skipped", 1)],
-)
-def test_the_test_gate_fails_unless_every_shard_succeeded(shards, code):
-    jobs = ci_jobs()
-    shard_jobs = jobs["backend-browser-tests"][1]
-    assert len(shard_jobs) == 1
-    assert jobs[shard_jobs[0]][0] not in delivery_state.GATES
-    done = subprocess.run(
-        ["bash", "-c", ci_step_script("Fail unless every shard succeeded")],
-        env={**os.environ, "SHARDS": shards},
+# The pytest shards and the BDD runs carry their own check names. One job keeps
+# the gate's name and stands for them all, so GATES, Summary and the deploy jobs
+# read one check. A new gate name would make every published version lack it,
+# and Promote and Rollback would refuse them.
+TEST_JOBS = ["backend-browser-shards", "bdd-backend", "bdd-frontend"]
+
+
+def run_test_gate(results: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    """Run the test gate's script as ci.yml has it, on these job results."""
+    if not shutil.which("jq"):
+        pytest.skip("the test gate's script needs jq")
+    needs = {job: {"result": result, "outputs": {}} for job, result in results.items()}
+    return subprocess.run(
+        ["bash", "-c", ci_step_script("Fail unless every test job succeeded")],
+        env={**os.environ, "NEEDS": json.dumps(needs)},
         capture_output=True,
         text=True,
     )
-    assert done.returncode == code
-    if code:
-        assert shards in done.stderr
+
+
+def test_the_test_gate_stands_for_the_shards_and_both_bdd_jobs():
+    jobs = ci_jobs()
+    assert jobs["backend-browser-tests"][1] == TEST_JOBS
+    assert not {jobs[job][0] for job in TEST_JOBS} & set(delivery_state.GATES)
+
+
+def test_the_test_gate_passes_when_every_test_job_succeeded():
+    assert run_test_gate(dict.fromkeys(TEST_JOBS, "success")).returncode == 0
+
+
+@pytest.mark.parametrize("job", TEST_JOBS)
+@pytest.mark.parametrize("result", ["failure", "cancelled", "skipped"])
+def test_the_test_gate_fails_unless_every_test_job_succeeded(job, result):
+    done = run_test_gate({**dict.fromkeys(TEST_JOBS, "success"), job: result})
+    assert done.returncode == 1
+    assert f"{job}: {result}" in done.stdout
 
 
 # Staging after two pushes in quick succession. Each push's Deploy staging waits

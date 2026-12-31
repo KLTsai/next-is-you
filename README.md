@@ -144,24 +144,25 @@ Local entrypoints:
 - **Complete local service rehearsal:** `npm run dev:rehearsal`, then open <http://127.0.0.1:8787>. Real local D1 and SQLite Durable Object bindings, synthetic login, fake providers. Needs no credentials. Follow the [complete rehearsal guide](docs/LOCAL-REHEARSAL.md) for the first synthetic setup, draft, Start/Stop, fake send, duplicate tick, and restart journey.
 - **Lightweight shell smoke:** `npm run dev:local`, then open <http://127.0.0.1:8787>. UI build plus the Python ASGI app on loopback, no Cloudflare bindings. With the blank template, `curl -i http://127.0.0.1:8787/auth/line` returns `503`. Does not exercise database features or reminder sends.
 
-Checks (install Chromium once with `uv run playwright install chromium`):
+Checks (install Chromium once with `uv run playwright install chromium`; `package.json` pins `@playwright/test` to the version in `uv.lock`, so both test runners share that browser, and the two versions change together):
 
 | Command | Runs | When |
 | --- | --- | --- |
 | `npm test` | pytest without the `browser` tests, then `npm run test:ui` | Inner loop while editing |
 | `npm run test:all` | The full pytest suite, browser tests included | Before pushing a change to UI or Worker behavior |
-| `npm run typecheck` | `tsc` on the frontend and `pyright` on `src/next_is_you` and `src/worker.py` (Python and TypeScript both) | After changing types or a reader boundary |
-| `npm run check` | Every CI gate in order: `lint`, `typecheck`, `test:ui`, `build`, `check:migrations`, `check:diff`, `test:all`, under a 40 minute limit | Once, right before pushing; green here means the CI gates should be green |
+| `npm run bdd` | The Examples under `specs/truth/features/`: `bdd:backend` (behave), `bdd:frontend` (playwright-bdd, every Example, desktop and phone) and `bdd:frontend:local` (the Examples tagged `@本機服務` on the local Worker) | After changing a `.feature` file, its steps, or behavior it covers |
+| `npm run typecheck` | `tsc` on the frontend and the BDD tests, and `pyright` on `src/next_is_you` and `src/worker.py` (Python and TypeScript both) | After changing types or a reader boundary |
+| `npm run check` | Every CI gate in order: `lint`, `typecheck`, `test:ui`, `build`, `check:migrations`, `check:diff`, `test:all`, `bdd`, under a 40 minute limit | Once, right before pushing; green here means the CI gates should be green |
 
 The loop: run `npm test` (about 16 seconds) after each edit, and run the full `npm run check` once before pushing, not after every edit. `npm run check` takes 10 to 13 minutes on an idle machine and longer when many sessions share it. `scripts/run_with_timeout.py` stops it after 40 minutes, killing every child process (browsers and local workers included) and exiting with status 124; treat that as a hang to diagnose, not as a failure to rerun. `npm run check:gates` is the same sequence without the limit.
 
 `npm run check` also writes its output to `.check.log` at the root of the worktree it runs in, ending with its exit status. Read the result there rather than redirecting it to a file other sessions can write.
 
-`npm run typecheck` runs `tsc` on the frontend and `pyright` on `src/next_is_you` and `src/worker.py` (settings in `pyproject.toml`; `typings/js.pyi` stands in for the Workers-only `js` module). Tests are not type checked.
+`npm run typecheck` runs `tsc` on the frontend and on the TypeScript tests under `tests/bdd/`, and `pyright` on `src/next_is_you` and `src/worker.py` (settings in `pyproject.toml`; `typings/js.pyi` stands in for the Workers-only `js` module). Python tests are not type checked.
 
 Each gate is also its own script (`npm run lint`, `npm run typecheck`, and so on). The `browser` marker is assigned in `tests/conftest.py` to every test in a module that drives Chromium or starts a local Worker; `uv run pytest -m browser` runs only those. `check:diff` runs `scripts/check_ci_diff.sh` on the commits since `origin/main` and `git diff --check` on uncommitted changes.
 
-These are fixture/mock and local automated evidence; they do not contact a live hospital or LINE, deploy, or prove handset delivery. See the [CI workflow](.github/workflows/ci.yml): each pull request push or push to `main` is one run with seven named gates (formatting and lint, type check, frontend tests, build, migration check, backend and browser tests, diff hygiene) and a summary of each outcome; on `main`, Release Please follows the gates. Tag pushes start no run. [docs/CI-CD.md](docs/CI-CD.md#one-change-one-run) describes it. The backend and browser tests run as four shards on separate runners (pytest-split, balanced by the committed `.test_durations`), and the one job named "Backend and browser tests" fails unless every shard succeeded.
+These are fixture/mock and local automated evidence; they do not contact a live hospital or LINE, deploy, or prove handset delivery. See the [CI workflow](.github/workflows/ci.yml): each pull request push or push to `main` is one run with seven named gates (formatting and lint, type check, frontend tests, build, migration check, backend and browser tests, diff hygiene) and a summary of each outcome; on `main`, Release Please follows the gates. Tag pushes start no run. [docs/CI-CD.md](docs/CI-CD.md#one-change-one-run) describes it. The backend and browser tests run as four shards on separate runners (pytest-split, balanced by the committed `.test_durations`), the BDD tests run as two more jobs, and the one job named "Backend and browser tests" fails unless all of them succeeded.
 
 When the shards' pytest steps drift more than about a minute apart, or after adding or removing many tests, refresh the durations from a full local run and commit the file in its own `test:` change:
 

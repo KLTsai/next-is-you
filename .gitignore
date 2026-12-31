@@ -26,3 +26,6 @@ __pycache__/
 .agents/
 .lavish/
 .check.log
+# BDD
+.features-gen/
+test-results/

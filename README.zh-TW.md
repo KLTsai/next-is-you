@@ -141,7 +141,8 @@ uv sync --group dev --locked
 | --- | --- | --- |
 | `npm test` | 不含 `browser` 測試的 pytest，接著 `npm run test:ui` | 編輯時的快速迴圈 |
 | `npm run test:all` | 完整 pytest，包含瀏覽器測試 | push 改動 UI 或 Worker 行為之前 |
-| `npm run check` | 依序跑所有 CI gate：`lint`、`typecheck`、`test:ui`、`build`、`check:migrations`、`check:diff`、`test:all` | push 之前；這裡全綠代表 CI gate 應該也會全綠 |
+| `npm run bdd` | `specs/truth/features/` 的 Example：後端用 behave，前端用 playwright-bdd | 改了 `.feature`、它的步驟，或它涵蓋的行為之後 |
+| `npm run check` | 依序跑所有 CI gate：`lint`、`typecheck`、`test:ui`、`build`、`check:migrations`、`check:diff`、`test:all`、`bdd` | push 之前；這裡全綠代表 CI gate 應該也會全綠 |
 
 每個 gate 也有自己的 script（`npm run lint`、`npm run typecheck` 等）。`tests/conftest.py` 會替每個驅動 Chromium 或啟動本地 Worker 的模組內所有測試加上 `browser` marker；`uv run pytest -m browser` 只跑這些。`check:diff` 對 `origin/main` 之後的 commit 執行 `scripts/check_ci_diff.sh`，並對未提交的修改執行 `git diff --check`。
 

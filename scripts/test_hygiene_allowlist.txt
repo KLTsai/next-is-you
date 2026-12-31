@@ -68,7 +68,6 @@ tests/test_schedule_page_scan.py::sql-in-test_every_step_holds_its_byte_bound_an
 tests/test_scheduler_outbox.py::sql-in-all
 tests/test_scheduler_outbox.py::sql-in-event
 tests/test_scheduler_outbox.py::sql-in-stored
-tests/test_scheduler_outbox.py::sql-in-test_an_unsent_earlier_reminder_is_cancelled_for_a_more_urgent_one
 tests/test_scheduler_outbox.py::sql-in-test_cutoff_rechecked_after_durable_pre_request_work
 tests/test_scheduler_outbox.py::sql-in-test_draft_deletes_exactly_forty_eight_hours_after_taipei_cutoff
 tests/test_scheduler_outbox.py::sql-in-test_taipei_cutoff_blocks_new_request_at_and_after_boundary

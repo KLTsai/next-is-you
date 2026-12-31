@@ -167,10 +167,16 @@ uv sync --group dev --locked
 
 ## Worktrees
 
-每個 session（agent、終端機、treehouse 或 no-mistakes pipeline）都在自己的 git worktree 裡工作，不要用別的 session 正在用的 checkout。新的 worktree 只有被 git 追蹤的檔案：沒有 `node_modules/`、`.venv/` 與 `dist/`。執行任何檢查前先 bootstrap 一次：
+每個 session（agent、終端機或 treehouse）都在自己的 git worktree 裡工作，不要用別的 session 正在用的 checkout。新的 worktree 只有被 git 追蹤的檔案：沒有 `node_modules/`、`.venv/` 與 `dist/`。執行任何檢查前先 bootstrap 一次：
 
 ```sh
 npm ci && uv sync --group dev --locked && npm run build
+```
+
+開發用的 skill 不在這個 repo 裡。Agent 的 session 還要連結到主 checkout 的那一份：
+
+```sh
+ln -s "$(git worktree list --porcelain | sed -n '1s/^worktree //p')/.claude/skills" .claude/skills
 ```
 
 - `package-lock.json` 或 `uv.lock` 有變動時，重跑 `npm ci` 或 `uv sync --group dev --locked`。

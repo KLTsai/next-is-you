@@ -19,6 +19,7 @@ from next_is_you.domain import (
     ReadFailed,
     ReadSkipped,
 )
+from next_is_you.hospital_registry import is_after_published_start
 
 # What `dsl.md` calls 目前燈號.
 LIGHT = 40
@@ -36,7 +37,8 @@ class HospitalPage:
     def __init__(self) -> None:
         self._facts: dict[str, Any] | None = None
         self._age = timedelta()
-        self._fails = False
+        # The answer in place of a page, until another page is shown.
+        self._no_page: ReadFailed | ReadSkipped | None = None
         self.reads = 0
 
     def show(self, numbers: tuple[NumberStatus, ...] | None, **facts: Any) -> None:
@@ -48,7 +50,7 @@ class HospitalPage:
             **facts,
         }
         self._age = timedelta()
-        self._fails = False
+        self._no_page = None
 
     def show_queue(self, number: int, ahead: int) -> None:
         self.show(
@@ -77,7 +79,18 @@ class HospitalPage:
 
     def fail(self) -> None:
         """The hospital does not answer until another page is shown."""
-        self._fails = True
+        self._no_page = ReadFailed("unavailable", "timeout")
+
+    def put_off(self) -> None:
+        """The reader finds it too early to ask the hospital again."""
+        self._no_page = ReadSkipped("not_due")
+
+    def lose_the_card(self) -> None:
+        """The day's list no longer has the visit's clinic."""
+        self._no_page = ReadFailed("unavailable", "card_not_found")
+
+    def match_two_cards(self) -> None:
+        self._no_page = ReadFailed("invalid", "ambiguous_match")
 
     def show_seeing(self, number: int, order: int) -> None:
         """A check-in-order clinic whose number being seen is `number`."""
@@ -110,8 +123,11 @@ class HospitalPage:
 
     def answer(self, scope: ClinicScope, now: datetime) -> Any:
         """The read result, with the same reasons as the hospital's own reader."""
-        if self._fails:
-            return ReadFailed("unavailable", "timeout")
+        if self._no_page is not None:
+            missing = self._no_page.reason == "card_not_found"
+            if missing and not is_after_published_start(scope, now):
+                return ReadSkipped("card_not_listed")
+            return self._no_page
         assert self._facts is not None, "no page is shown yet"
         page = QueueObservation(
             scope=scope, observed_at=(now - self._age).isoformat(), **self._facts

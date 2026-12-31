@@ -176,24 +176,6 @@ async def test_a_number_checked_in_before_the_clinic_calls_is_told_once_it_has()
 
 
 @pytest.mark.asyncio
-async def test_no_reminder_is_sent_while_the_page_is_blank_after_a_call() -> None:
-    database = LocalD1()
-    gate = make_gate(database)
-    await seed(gate, patient_number=85)
-    assert (await observe_tick(gate, 12, "2026-09-27T13:00:00Z"))["events_created"] == 1
-
-    # The light goes blank after a call, though numbers are still listed.
-    blank = checked_in(5)
-    await gate.set_test_observation(None, progress=blank)
-    assert (await tick(gate, "2026-09-27T13:01:00Z"))["events_created"] == 0
-    assert await outcomes_of(database, "almost_turn") == ()
-
-    # Calling resumes and the rules apply again.
-    assert (await observe_tick(gate, 5, "2026-09-27T13:02:00Z"))["events_created"] == 2
-    assert await outcomes_of(database, "almost_turn") == ("accepted",)
-
-
-@pytest.mark.asyncio
 async def test_the_same_page_read_again_after_an_outage_sends_nothing() -> None:
     database = LocalD1()
     gate = make_gate(database)

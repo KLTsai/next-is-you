@@ -472,3 +472,54 @@ def test_a_sql_entry_that_matches_nothing_is_stale(tmp_path):
 
     assert len(errors) == 1
     assert "stale entry" in errors[0]
+
+
+def run_bdd(tmp_path: Path, path: str, source: str) -> list[str]:
+    target = tmp_path / "tests" / "bdd" / path
+    target.parent.mkdir(parents=True)
+    target.write_text(source, encoding="utf-8")
+    return check_test_hygiene.check(
+        tmp_path / "tests", tmp_path / "allowlist.txt", tmp_path
+    )
+
+
+def test_a_sql_read_in_a_behave_step_fails_and_in_its_support_passes(tmp_path):
+    source = "def visit(db):\n    return db.all('SELECT state FROM visits')\n"
+
+    errors = run_bdd(tmp_path / "a", "backend/features/steps/visit.py", source)
+
+    assert len(errors) == 1
+    assert "steps/visit.py:2" in errors[0]
+    assert run_bdd(tmp_path / "b", "backend/features/support/w.py", source) == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "const day = new Date().toISOString().slice(0, 10);",
+        "const day = new Date().getDate();",
+        'const day = new Intl.DateTimeFormat("en-CA").format(now);',
+        "await page.clock.install();",
+    ],
+)
+def test_a_typescript_test_that_takes_no_taipei_day_fails(tmp_path, line):
+    errors = run_bdd(tmp_path, "frontend/features/steps/a.ts", f"\n{line}\n")
+
+    assert len(errors) == 1
+    assert "steps/a.ts:2" in errors[0]
+    assert "rule 9" in errors[0]
+
+
+def test_a_typescript_test_on_taipei_time_passes(tmp_path):
+    source = (
+        'new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei" }).format(now);\n'
+        'await page.clock.install({ time: new Date("2026-09-27T12:00:00+08:00") });\n'
+    )
+
+    assert run_bdd(tmp_path, "frontend/features/steps/a.ts", source) == []
+
+
+def test_generated_specs_are_not_checked(tmp_path):
+    source = "await page.clock.install();\n"
+
+    assert run_bdd(tmp_path, "frontend/.features-gen/a.spec.ts", source) == []

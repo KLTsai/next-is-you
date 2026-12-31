@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "vite build",
-    "typecheck": "tsc --noEmit -p tsconfig.json && uv run --locked pyright",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tests/bdd/frontend/tsconfig.json && uv run --locked pyright",
     "lint": "uv run ruff format --check src tests scripts && uv run ruff check src tests scripts && uv run python scripts/check_test_hygiene.py && npm run lint:workflows",
     "lint:workflows": "actionlint",
     "test": "uv run pytest -q -m \"not browser\" && npm run test:ui",
@@ -14,13 +14,22 @@
     "check:migrations": "uv run python scripts/check_migrations.py",
     "check:diff": "git diff --check HEAD && GITHUB_EVENT_NAME=pull_request PR_BASE_SHA=$(git merge-base origin/main HEAD) PR_HEAD_SHA=$(git rev-parse HEAD) bash scripts/check_ci_diff.sh",
     "check": "python3 scripts/run_with_timeout.py 2400 --log .check.log -- npm run check:gates",
-    "check:gates": "npm run lint && npm run typecheck && npm run test:ui && npm run build && npm run check:migrations && npm run check:diff && npm run test:all",
+    "check:gates": "npm run lint && npm run typecheck && npm run test:ui && npm run build && npm run check:migrations && npm run check:diff && npm run test:all && npm run bdd",
     "status": "uv run python scripts/delivery_state.py status",
     "dev:local": "npm run build && uv run python src/local_runtime.py",
     "dev:ui": "vite --host 127.0.0.1",
-    "dev:rehearsal": "sh scripts/manual-rehearsal.sh"
+    "dev:rehearsal": "sh scripts/manual-rehearsal.sh",
+    "bdd": "npm run bdd:backend && npm run bdd:frontend && npm run bdd:frontend:local",
+    "bdd:link": "sh tests/bdd/link_features.sh",
+    "bdd:backend": "npm run bdd:link && PYTHONPATH=src:tests uv run --locked python -m behave tests/bdd/backend/features",
+    "bdd:frontend": "npm run bdd:link && npm run build && npm run bdd:playwright",
+    "bdd:frontend:local": "npm run bdd:link && LOCAL_SERVICE=1 npm run bdd:playwright",
+    "bdd:playwright": "cd tests/bdd/frontend && bddgen && playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/node": "^24.19.5",
+    "playwright-bdd": "^10.0.0",
     "typescript": "^5.9.2",
     "vite": "^7.1.7",
     "wrangler": "4.171.1"

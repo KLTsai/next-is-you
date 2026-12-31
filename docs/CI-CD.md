@@ -79,12 +79,17 @@ gates still report their own result:
 | Gate | What it runs |
 | --- | --- |
 | Formatting and lint | `ruff format --check`, `ruff check`, and actionlint on `.github/workflows/` (pinned version, checksum-verified download, shellcheck on `run:` scripts) |
-| Type check | `npm run typecheck` (`tsc` on the frontend, `pyright` on `src/next_is_you` and `src/worker.py`; needs `uv sync --group dev --locked` first) |
+| Type check | `npm run typecheck` (`tsc` on the frontend and the TypeScript tests under `tests/bdd/`, `pyright` on `src/next_is_you` and `src/worker.py`; needs `uv sync --group dev --locked` first) |
 | Frontend tests | `npm run test:ui` |
 | Build | `npm run build` |
 | Migration check | `scripts/check_migrations.py` |
-| Backend and browser tests | Four shards on separate runners, each running `npm run build`, Playwright Chromium, then its quarter of `pytest -q` (pytest-split, balanced by `.test_durations`). This job fails unless every shard succeeded; the shards' own checks (`... shard 1 of 4`) are not gates |
+| Backend and browser tests | Fails unless all of these jobs succeeded; their own checks (`... shard 1 of 4`, `BDD backend`, `BDD frontend`) are not gates. Four shards on separate runners, each running `npm run build`, Playwright Chromium, then its quarter of `pytest -q` (pytest-split, balanced by `.test_durations`). `BDD backend`: `npm run bdd:backend`. `BDD frontend`: `npm run bdd:frontend`, then `npm run bdd:frontend:local` |
 | Diff hygiene | `scripts/check_ci_diff.sh`: whitespace errors, agent `Co-authored-by` trailers on new commits, and em dashes (U+2014) on added lines outside generated files such as `CHANGELOG.md` and lock files |
+
+The BDD jobs report through an existing gate because a new gate name would be
+missing from every version already published, and Promote and Rollback refuse a
+commit that lacks a gate's check. A BDD job fails on an Example without a step
+definition and on a run that finds no Example.
 
 After the gates, a Summary job lists each gate and its outcome on the run page,
 and fails the run if any gate did not succeed. A pull request cannot merge
@@ -242,6 +247,7 @@ pinned database id in `wrangler.staging.jsonc`, so that needs the owner's decisi
      npm run build
      uv run python scripts/check_migrations.py
      uv run pytest -q
+     npm run bdd
      npm run check:diff
      ```
 

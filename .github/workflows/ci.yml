@@ -144,23 +144,71 @@ jobs:
       - run: uv run playwright install --with-deps chromium
       - run: uv run pytest -q --splits 4 --group ${{ matrix.group }} --splitting-algorithm least_duration
 
+  # The Examples under specs/truth/features, run by behave and playwright-bdd.
+  # Both jobs report through the "Backend and browser tests" gate below.
+  bdd-backend:
+    name: BDD backend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.12.3"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: uv sync --group dev --locked
+      - run: npm run bdd:backend
+
+  bdd-frontend:
+    name: BDD frontend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.12.3"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: uv sync --group dev --locked
+      # The local service needs the same Pyodide files as the shards above.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/uv-python-dir/pyodide-*
+          key: pyodide-xbuildenv-${{ runner.os }}-uv-0.12.3-${{ hashFiles('uv.lock') }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Every Example on the resettable environment
+        run: npm run bdd:frontend
+      - name: The tagged Examples on the local service
+        run: npm run bdd:frontend:local
+
   # The gate. Its name is what scripts/delivery_state.py GATES and Summary
-  # read, so the shards' own check names never stand in for it.
+  # read, so the names of the jobs it needs never stand in for it.
   backend-browser-tests:
     name: Backend and browser tests
     if: ${{ always() }}
     needs:
       - backend-browser-shards
+      - bdd-backend
+      - bdd-frontend
     runs-on: ubuntu-latest
     steps:
-      - name: Fail unless every shard succeeded
+      - name: Fail unless every test job succeeded
         env:
-          SHARDS: ${{ needs.backend-browser-shards.result }}
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          if [ "$SHARDS" != "success" ]; then
-            echo "At least one test shard did not succeed: $SHARDS." >&2
-            exit 1
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          if echo "$NEEDS" | jq -e '[.[].result] | all(. == "success")' >/dev/null; then
+            exit 0
           fi
+          echo "At least one test job did not succeed." >&2
+          exit 1
 
   diff-hygiene:
     name: Diff hygiene

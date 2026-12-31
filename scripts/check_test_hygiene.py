@@ -20,9 +20,12 @@ mechanical part. A test module under tests/ must:
    `time=`. Each fast-forward moves a page started minutes before Taipei midnight
    into the next day, and the page's own "today" changes under the test. Rule 9.
 
-6. as a `test_*.py` module, hold no SQL `SELECT`: read state back through the
-   interface a caller uses. Rule 1. Shared fakes in helper modules may query.
-   The allowlist names the enclosing function, `path::sql-in-<function>`.
+6. as a `test_*.py` module or a behave step module, hold no SQL `SELECT`: read
+   state back through the interface a caller uses. Rule 1. Shared fakes in helper
+   modules may query. The allowlist names the enclosing function,
+   `path::sql-in-<function>`.
+
+A TypeScript test under tests/ is held to 3, 4 and 5. It has no allowlist.
 
 scripts/test_hygiene_allowlist.txt records each violation that predates this
 check, one `path::name` per line. A violation missing from the list fails, and so
@@ -498,6 +501,19 @@ def production_script_violations(source: str) -> list[tuple[int, str]]:
     return sorted(set(found))
 
 
+_PAGE_CLOCK_JS = re.compile(r"\bclock\s*\.\s*install\s*\(")
+
+
+def script_test_violations(source: str) -> list[tuple[int, str]]:
+    """(line, kind) for each rule 9 violation in a TypeScript test."""
+    text = _blank_comments(source)
+    found = production_script_violations(source)
+    for match in _PAGE_CLOCK_JS.finditer(text):
+        if not re.search(r"\btime\b", _call_arguments(text, match.end() - 1)):
+            found.append((text.count("\n", 0, match.start()) + 1, "page-clock"))
+    return sorted(found)
+
+
 def load_allowlist(path: Path) -> set[str]:
     if not path.exists():
         return set()
@@ -518,7 +534,7 @@ def check(tests_dir: Path, allowlist: Path, root: Path) -> list[str]:
         rel = path.relative_to(root).as_posix()
         source = path.read_text(encoding="utf-8")
         found = violations_in(source)
-        if path.name.startswith("test_"):
+        if path.name.startswith("test_") or "steps" in path.relative_to(root).parts:
             found += sql_reads_in(source)
         for line, name, kind in found:
             key = f"{rel}::{name}"
@@ -546,6 +562,21 @@ def check(tests_dir: Path, allowlist: Path, root: Path) -> list[str]:
                 )
                 rule = "rule 1"
             errors.append(f"{rel}:{line}: {why} ({STANDARDS} {rule})")
+    for path in sorted(tests_dir.rglob("*.ts")):
+        rel = path.relative_to(root).as_posix()
+        # playwright-bdd writes its generated specs there.
+        if ".features-gen" in path.parts:
+            continue
+        for line, kind in script_test_violations(path.read_text(encoding="utf-8")):
+            why = {
+                "utc-day": "takes a day from the UTC clock",
+                "local-day": "takes a day from the machine's local clock",
+                "page-clock": "clock.install() starts the page clock at the real time; pass time:",
+            }[kind]
+            errors.append(
+                f"{rel}:{line}: {why}; a day in a test is a Taipei day "
+                f"(Asia/Taipei) ({STANDARDS} rule 9)"
+            )
     for key in sorted(allowed - seen):
         errors.append(
             f"{allowlist.name}: stale entry {key} matches no violation; delete the line"

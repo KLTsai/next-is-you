@@ -1,0 +1,135 @@
+// One Example's world. Fixture/mock evidence: the built page and the real service
+// code over a fake LINE and hospital. Steps never ask which environment they run in.
+import { randomUUID } from "node:crypto";
+
+import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import { createBdd, test as base } from "playwright-bdd";
+
+const CONTROL = "/__niy006_test";
+export const WAIT = { timeout: 5_000 };
+export const LONG_WAIT = { timeout: 15_000 };
+
+export interface ListedVisit {
+  id: string;
+  state: string;
+  end_reason: string | null;
+}
+
+export class World {
+  private readonly visitIds = new Map<number, string>();
+  /** How many Stops the page has sent. */
+  stopsSent = 0;
+
+  constructor(
+    readonly page: Page,
+    private readonly request: APIRequestContext,
+    private readonly resettable: boolean,
+  ) {
+    page.on("request", (sent) => {
+      if (sent.method() === "POST" && new URL(sent.url()).pathname.endsWith("/stop")) this.stopsSent += 1;
+    });
+  }
+
+  /** Today in Taipei, as YYYY-MM-DD. */
+  private today(): string {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei" }).format(Date.now());
+  }
+
+  private async control(operation: string, data: object) {
+    const response = await this.request.post(`${CONTROL}/${operation}`, { data, timeout: LONG_WAIT.timeout });
+    expect(response.ok(), `${operation}: ${response.status()}`).toBe(true);
+    return response;
+  }
+
+  /** Empties the resettable environment; the local service keeps its data. */
+  async reset(): Promise<void> {
+    if (this.resettable) expect((await this.request.post("/__bdd/reset")).status()).toBe(204);
+  }
+
+  async seedRunningVisit(patient: number): Promise<void> {
+    await this.control("line-mode", { mode: "accepted" });
+    // The hospital answers, and nobody needs a reminder yet.
+    await this.control("observation", {
+      current_number: 40,
+      trustworthy: true,
+      progress: { called_in_session: false },
+    });
+    const id = `bdd-${randomUUID()}`;
+    const response = await this.control("seed", {
+      visit_id: id,
+      recipient_id: `bdd-family-${randomUUID()}`,
+      visit_day: this.today(),
+      patient_number: patient,
+      now: new Date().toISOString(),
+    });
+    expect(response.status()).toBe(201);
+    this.visitIds.set(patient, id);
+  }
+
+  private id(patient: number): string {
+    const id = this.visitIds.get(patient);
+    if (!id) throw new Error(`this Example has no visit ${patient}`);
+    return id;
+  }
+
+  card(patient: number): Locator {
+    return this.page.locator(`article[aria-labelledby="visit-${this.id(patient)}"]`);
+  }
+
+  section(name: "進行中" | "已結束"): Locator {
+    return this.page.getByRole("region", { name: new RegExp(`^${name}`) });
+  }
+
+  button(patient: number, name: string): Locator {
+    return this.card(patient).getByRole("button", { name, exact: true });
+  }
+
+  /** The visit as the organizer's own session reads it from the API. */
+  async listed(patient: number): Promise<ListedVisit> {
+    const visits = await this.page.evaluate(async () => {
+      const response = await fetch("/api/organizer/visits");
+      if (!response.ok) throw new Error(`list: ${response.status}`);
+      return ((await response.json()) as { visits: ListedVisit[] }).visits;
+    });
+    const found = visits.find((visit) => visit.id === this.id(patient));
+    if (!found) throw new Error(`visit ${patient} is not listed`);
+    return found;
+  }
+
+  async signIn(): Promise<void> {
+    await this.page.goto("/");
+    await this.page.getByRole("button", { name: "本機合成測試登入" }).click();
+    await expect(this.page.getByRole("heading", { level: 1, name: "叫號追蹤" })).toBeVisible(LONG_WAIT);
+    // A reload of the page would lose this mark.
+    await this.page.evaluate(() => Object.assign(window, { bddLoadedOnce: true }));
+    for (const patient of this.visitIds.keys()) {
+      const card = this.section("進行中").locator(this.card(patient));
+      await expect(card.getByText("追蹤中", { exact: true })).toBeVisible(LONG_WAIT);
+      await expect(this.button(patient, "停止追蹤")).toBeEnabled();
+    }
+  }
+
+  async expectNotReloaded(): Promise<void> {
+    expect(await this.page.evaluate(() => "bddLoadedOnce" in window)).toBe(true);
+  }
+
+  /** Only one visit may run at a time, so stop what this Example left running. */
+  async close(): Promise<void> {
+    if (this.resettable) return;
+    for (const id of this.visitIds.values()) {
+      await this.control("stop", { visit_id: id, now: new Date().toISOString() });
+    }
+  }
+}
+
+export const test = base.extend<{ resettable: boolean; world: World }>({
+  resettable: [false, { option: true }],
+  world: async ({ page, request, resettable }, use) => {
+    const world = new World(page, request, resettable);
+    await world.reset();
+    await use(world);
+    await world.close();
+  },
+});
+
+export const { Given, When, Then } = createBdd(test);

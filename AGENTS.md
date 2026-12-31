@@ -27,7 +27,7 @@ Conversation with the captain may mix Traditional Chinese and English when it ha
 These rules are temporary. The work that brings every feature under `specs/` removes them when it ends.
 
 - **Issues.** Until every feature is covered by `.feature` files and the refactoring after that is done, work only on #244, #540, #541, #543, #530, #155, #180, #399 and #22, and on bugs as below. Ask the captain before starting any other issue.
-- **Bugs: when.** Record a bug found on the way in the problem list of `specs/legacy-map.md` (until that file exists, in the pull request body). Fix it at once when it blocks the adoption work, or when Staging is live and it affects a trial user. Every other bug known before Staging goes live is fixed before that; one found later stays on the list.
+- **Bugs: when.** Record a bug found on the way in the problem list of `specs/legacy-map.md`. Fix it at once when it blocks the adoption work, or when Staging is live and it affects a trial user. Every other bug known before Staging goes live is fixed before that; one found later stays on the list.
 - **Bugs: how.** It depends on the feature's state in `specs/legacy-map.md`:
   - Not brought in yet, and the fix cannot wait: write a failing pytest first, then fix the code.
   - Brought in, and its `Rule` is right: add a failing Example to that `Rule`, have `/gherkin-and-dsl` evaluate it, then fix the code with `/bdd`.

@@ -1,0 +1,3626 @@
+openapi: 3.1.0
+info:
+  title: Next is you API
+  version: 0.10.0
+  description: |
+    後端（主 Worker，`src/worker.py`）HTTP API 的現況，以程式實際行為為準，基準是 commit `845473a`。行為怪的地方照實寫，不代表應該如此。
+
+    **範圍**
+    - 主 Worker 的所有路由。`src/local_runtime.py`、`src/rehearsal_worker.py` 用的是同一個 app。
+    - 讀取器 Worker（`src/reader_worker.py`）沒有任何路由，任何請求都回 404 純文字 `Not found`；主 Worker 只透過 Durable Object RPC 呼叫它，不列在這裡。Cron 觸發也不是 HTTP。
+
+    **登入與權限**
+    - session 是簽章 cookie `__Host-ny_session`（4 小時）。寫入類請求要在 `x-csrf-token` 帶 `__Host-ny_csrf` 的值。
+    - 身分：通知對象（用邀請連結登入的家人）、設定者、服務負責人（也是設定者）。
+    - 權限檢查順序：登入設定（503）→ session（401）→ 身分（403 `not_an_organizer`）→ CSRF（403 `page_expired`）→ 通知對象資格。全部在讀參數和 body 之前。
+    - 非本機測試的部署，請求的 https origin 和 `LINE_LOGIN_REDIRECT_URI` 不一致時，視為登入未設定（503 `login_not_configured`）。
+
+    **錯誤格式**
+    - 一般是 `{"error": {"code": ..., 額外欄位}}`。
+    - 例外：兩個通知對象路由的部分錯誤是 `{"detail": ...}`；登入相關回 HTML；未處理例外是純文字 500；框架的 405 是 `{"detail": "Method Not Allowed"}`。
+
+    **方法不對時**
+    - `/api/` 下用 POST、PUT、PATCH、DELETE 打錯方法：405，空 body，帶 `Allow`。
+    - 用 GET 打只收其他方法的路由：落到靜態檔兜底（通常 404）。
+    - 對 GET 路由用 HEAD 或 OPTIONS、或在非 `/api/` 路徑用 POST 等：框架回 405。
+
+    **沒有列成操作的路由**
+    - `GET /{path}`：其他路由沒接到的 GET 都由靜態檔處理，`/` 是 `index.html`。
+    - `/api/{path}` 的 POST、PUT、PATCH、DELETE：沒有這個路由時回 404，空 body。
+    - `GET /openapi.json`：框架自動產生的簡略版，不需登入，內容和這份合約不同。
+
+    **路徑參數**
+    - 一律是字串，框架不會回 422。
+servers:
+- url: /
+  description: 前端與 API 同源，由主 Worker 提供
+tags:
+- name: system
+  description: 健康檢查
+- name: auth
+  description: LINE 登入與登出
+- name: visits
+  description: 叫號追蹤
+- name: recipients
+  description: 設定者管理通知對象
+- name: recipient-self
+  description: 通知對象自己的操作
+- name: hospitals
+  description: 醫院與門診表
+- name: operations
+  description: 服務負責人營運操作與狀態
+- name: local-test
+  description: 本機測試控制
+- name: static
+  description: 由 Worker 提供的頁面
+paths:
+  /api/healthz:
+    get:
+      operationId: checkHealth
+      tags:
+      - system
+      summary: 健康檢查
+      description: 不需登入，不碰 D1。`mode` 只看有沒有 Worker `env` 和是否本機測試模式，不代表環境是否已開通。
+      security: []
+      responses:
+        '200':
+          description: 固定成功。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+  /auth/line:
+    get:
+      operationId: startLineLogin
+      tags:
+      - auth
+      summary: 開始 LINE Login
+      description: '`invite` 有非空值時走通知對象流程，否則走設定者流程。'
+      security: []
+      parameters:
+      - name: invite
+        in: query
+        required: false
+        description: 邀請 token。空字串視同沒帶。
+        schema:
+          type: string
+      - name: panel
+        in: query
+        required: false
+        description: 只有 `paused-service` 會保留（登入後回到該面板），其他值丟掉。通知對象流程忽略。
+        schema:
+          type: string
+      - name: switch
+        in: query
+        required: false
+        description: 任何非空值：設定者流程加上 `prompt=login`，讓使用者換帳號。
+        schema:
+          type: string
+      responses:
+        '302':
+          description: 導到 `https://access.line.me/oauth2/v2.1/authorize`。query 固定有 `response_type=code`、`client_id`、`redirect_uri`、`state`、`scope=openid profile`、`nonce`；設定者流程另有 `bot_prompt=normal`，帶 `switch` 時再加 `prompt=login`。
+          headers:
+            Location:
+              description: LINE 授權網址
+              schema:
+                type: string
+            Set-Cookie:
+              description: '`__Host-ny_oauth`（HttpOnly、Secure、SameSite=Lax，10 分鐘）。'
+              schema:
+                type: string
+        '410':
+          description: 通知對象流程：邀請無效、過期或已使用。
+          content:
+            text/html:
+              schema:
+                type: string
+                description: 共用的繁體中文「無法完成登入」頁面
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          description: 通知對象流程：設定不完整或沒有 D1。設定者流程：設定不完整或設定者名單是空的（頁面帶「重新登入」連結）。
+          content:
+            text/html:
+              schema:
+                type: string
+                description: 共用的繁體中文「無法完成登入」頁面
+  /auth/line/callback:
+    get:
+      operationId: completeLineLogin
+      tags:
+      - auth
+      summary: LINE Login 回呼
+      description: |-
+        失敗一律回 HTML（沒有錯誤代碼），並清掉 `__Host-ny_oauth`。交易 cookie 驗得過且是設定者流程時回設定者版頁面，否則回邀請版頁面。
+
+        通知對象流程成功條件：是官方帳號好友，且邀請仍可用、該 LINE 帳號不是現有通知對象（或尚待刪除的已退出者）。成功後成為「待確認」通知對象。
+
+        設定者流程成功條件：LINE 帳號在 `ORGANIZER_LINE_SUBJECTS`。登入時會寫入該設定者的通知對象紀錄；寫入或好友查詢失敗不擋登入。
+      security: []
+      parameters:
+      - name: __Host-ny_oauth
+        in: cookie
+        required: false
+        description: 登入交易 cookie。缺少或驗不過就失敗。
+        schema:
+          type: string
+      - name: state
+        in: query
+        required: false
+        description: 必須和交易 cookie 裡的一致。
+        schema:
+          type: string
+      - name: code
+        in: query
+        required: false
+        description: LINE 授權碼。
+        schema:
+          type: string
+      - name: error
+        in: query
+        required: false
+        description: 任何非空值都視為登入沒完成。
+        schema:
+          type: string
+      responses:
+        '303':
+          description: 登入成功。
+          headers:
+            Location:
+              description: 通知對象：`/recipient/consent`。設定者：`/`，或交易帶 panel 時 `/?panel=paused-service`。
+              schema:
+                type: string
+                enum:
+                - /recipient/consent
+                - /
+                - /?panel=paused-service
+            Set-Cookie:
+              description: '`__Host-ny_session`（HttpOnly）與 `__Host-ny_csrf`（前端可讀），皆 Secure、SameSite=Lax、4 小時；並清掉 `__Host-ny_oauth`。'
+              schema:
+                type: string
+        '401':
+          description: 交易 cookie 缺少／過期／state 不符、沒有 `code`、帶 `error`，或向 LINE 驗證失敗。
+          content:
+            text/html:
+              schema:
+                type: string
+                description: 共用的繁體中文「無法完成登入」頁面
+        '403':
+          description: 設定者流程：這個 LINE 帳號不是設定者（重試連結帶 `switch=1`）。
+          content:
+            text/html:
+              schema:
+                type: string
+                description: 共用的繁體中文「無法完成登入」頁面
+        '409':
+          description: 通知對象流程：還沒加官方帳號好友。
+          content:
+            text/html:
+              schema:
+                type: string
+                description: 共用的繁體中文「無法完成登入」頁面
+        '410':
+          description: 通知對象流程：邀請無法使用。
+          content:
+            text/html:
+              schema:
+                type: string
+                description: 共用的繁體中文「無法完成登入」頁面
+        '500':
+          description: 未處理的例外（D1、Durable Object 失敗等）。回純文字 `Internal Server Error`，沒有錯誤代碼。`state` 含非 ASCII 字元且帶有交易 cookie 時也是 500。
+          content:
+            text/plain:
+              schema:
+                type: string
+                const: Internal Server Error
+        '503':
+          description: LINE Login 設定不完整、沒有 D1、查不到好友狀態，或無法簽發 session。
+          content:
+            text/html:
+              schema:
+                type: string
+                description: 共用的繁體中文「無法完成登入」頁面
+  /auth/logout:
+    post:
+      operationId: logOut
+      tags:
+      - auth
+      summary: 登出
+      description: |-
+        任何身分都能登出。沒有 session 或 session 已失效也回 204（並清 cookie）。不需要請求 body。
+
+        擋跨站：有 `Sec-Fetch-Site` 時值為 `cross-site` 就拒絕；沒有該標頭時，`Origin` 存在且與請求來源不同就拒絕。
+      security:
+      - {}
+      - sessionCookie: []
+        csrfHeader: []
+      responses:
+        '204':
+          description: 已清除。
+          headers:
+            Set-Cookie:
+              description: 清掉 `__Host-ny_session`、`__Host-ny_csrf`。
+              schema:
+                type: string
+        '403':
+          description: 跨站請求，或 session 有效但 CSRF 不符。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageExpiredError'
+        '500':
+          description: 未處理的例外（D1、Durable Object 失敗等）。回純文字 `Internal Server Error`，沒有錯誤代碼。另外，`x-csrf-token` 或登入 cookie含非 ASCII 字元時也是 500（簽章比對丟出未捕捉的 `TypeError`）。
+          content:
+            text/plain:
+              schema:
+                type: string
+                const: Internal Server Error
+  /api/organizer/invitations:
+    post:
+      operationId: createRecipientInvitation
+      tags:
+      - recipients
+      summary: 建立通知對象邀請連結
+      description: body 必須是 JSON 物件（空 body 回 400）；多的欄位忽略。邀請 24 小時內有效、只能用一次。
+      security:
+      - sessionCookie: []
+        csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateInvitationRequest'
+      responses:
+        '201':
+          description: 已建立。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitation'
+        '400':
+          description: body 不是 JSON 物件，或 `member_label` 不是字串／超過 40 字。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvalidRequestError'
+        '401':
+          $ref: '#/components/responses/SessionExpired'
+        '403':
+          $ref: '#/components/responses/OrganizerActionDenied'
+        '500':
+          $ref: '#/components/responses/InternalErrorOrBadCsrfHeader'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/organizer/recipients:
+    get:
+      operationId: listRecipients
+      tags:
+      - recipients
+      summary: 可選的通知對象與自己的狀態
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: '`recipients` 依 `display_name`、`id` 排序，只含可收訊息的人。'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecipientList'
+        '401':
+          $ref: '#/components/responses/SessionExpired'
+        '403':
+          $ref: '#/components/responses/NotAnOrganizer'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+      description: 設定者與服務負責人都看得到同一份通知名單。`withdrawn_organizers` 只有服務負責人拿得到內容。只讀取，不改資料。
+  /api/organizer/withdrawn-organizers/{key}/put-back:
+    post:
+      operationId: putBackWithdrawnOrganizer
+      tags:
+      - recipients
+      summary: 把移出的設定者放回來
+      description: 服務負責人限定。找不到 `key` 或已經放回也回 204。下次該設定者登入時才會重新建立紀錄。
+      security:
+      - sessionCookie: []
+        csrfHeader: []
+      parameters:
+      - name: key
+        in: path
+        required: true
+        description: '`withdrawn_organizers[].key`'
+        schema:
+          type: string
+      responses:
+        '204':
+          description: 完成。
+        '401':
+          $ref: '#/components/responses/SessionExpired'
+        '403':
+          $ref: '#/components/responses/CaptainActionDenied'
+        '500':
+          $ref: '#/components/responses/InternalErrorOrBadCsrfHeader'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/organizer/recipients/{recipient_id}/withdraw:
+    post:
+      operationId: withdrawRecipientFromList
+      tags:
+      - recipients
+      summary: 把通知對象移出名單
+      security:
+      - sessionCookie: []
+        csrfHeader: []
+      parameters:
+      - $ref: '#/components/parameters/RecipientId'
+      responses:
+        '204':
+          description: 完成（含本來就不在名單上）。
+        '401':
+          $ref: '#/components/responses/SessionExpired'
+        '403':
+          $ref: '#/components/responses/OrganizerActionDenied'
+        '500':
+          $ref: '#/components/responses/InternalErrorOrBadCsrfHeader'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+      description: 任何設定者都能移除名單上的任何人，包括自己。已經移除過或從來不在名單上也回 204，可以重送。
+  /api/organizer/visits:
+    get:
+      operationId: listVisits
+      tags:
+      - visits
+      summary: 所有叫號追蹤
+      description: 所有設定者看到同一份。依建立時間新到舊。
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: 清單。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitList'
+        '401':
+          $ref: '#/components/responses/SessionExpired'
+        '403':
+          $ref: '#/components/responses/NotAnOrganizer'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    post:
+      operationId: createVisitDraft
+      tags:
+      - visits
+      summary: 建立草稿
+      description: 檢查順序：權限 → 欄位 → D1。不檢查 `date` 是否已過，也不檢查 `department_code` 是否在醫院的科別清單。
+      security:
+      - sessionCookie: []
+        csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VisitInput'
+      responses:
+        '201':
+          description: 已建立。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DraftSaved'
+        '400':
+          description: '`invalid_request`：欄位缺少／多餘／型別或範圍不對、醫院未登錄、或非完整門診表醫院的 `clinic_code` 為 null。`hospital_unsupported`：醫院沒有讀取器（目前 `shin-kong-taipei`）。`clinic_code_unreadable`：院方讀取器解析不了 `clinic_code`（台大要 `診間/醫師/診別`，診間與醫師不可空）。'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateVisitDraftInvalidError'
+        '401':
+          $ref: '#/components/responses/SessionExpired'
+        '403':
+          $ref: '#/components/responses/OrganizerActionDenied'
+        '409':
+          description: '`duplicate_visit`：同一個看診號碼已有草稿或進行中的追蹤。`ineligible_recipients`：有通知對象不符資格；**寫入時任何其他例外也回這個代碼**。'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateVisitDraftRefusedError'
+        '500':
+          $ref: '#/components/responses/InternalErrorOrBadCsrfHeader'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/organizer/visits/{visit_id}:
+    patch:
+      operationId: updateVisitDraft
+      tags:
+      - visits
+      summary: 改草稿
+      description: 整份取代（不是部分更新）：`VisitInput` 的所有欄位加上 `version`。
+      security:
+      - sessionCookie: []
+        csrfHeader: []
+      parameters:
+      - $ref: '#/components/parameters/VisitId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/VisitInputFields'
+              - $ref: '#/components/schemas/VisitDraftVersion'
+              unevaluatedProperties: false
+      responses:
+        '200':
+          description: 已儲存。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DraftSaved'
+        '400':
+          description: '`invalid_request`：欄位缺少／多餘／型別或範圍不對、醫院未登錄、或非完整門診表醫院的 `clinic_code` 為 null。`hospital_unsupported`：醫院沒有讀取器（目前 `shin-kong-taipei`）。`clinic_code_unreadable`：院方讀取器解析不了 `clinic_code`（台大要 `診間/醫師/診別`，診間與醫師不可空）。`version` 缺少或不是 ≥1 的整數也是 `invalid_request`。'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateVisitDraftInvalidError'
+        '401':
+          $ref: '#/components/responses/SessionExpired'
+        '403':
+          $ref: '#/components/responses/OrganizerActionDenied'
+        '409':
+          description: '`visit_action_not_allowed`：`version` 過期、不是草稿、**id 不存在**（不會回 404），或通知對象不符資格（不會回 `ineligible_recipients`）。`duplicate_visit`：改完會和另一筆重複。'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UpdateVisitDraftRefusedError'
+        '500':
+          $ref: '#/components/responses/InternalErrorOrBadCsrfHeader'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/organizer/visits/{visit_id}/correction:
+    get:
+      operationId: getVisitCorrection
+      tags:
+      - visits
+      summary: 取得修改草稿要用的資料
+      description: 雖然是 GET，也要 `x-csrf-token`。檢查順序：紀錄存在 → 是草稿 → `version` 格式 → `version` 相符。
+      security:
+      - sessionCookie: []
+        csrfHeader: []
+      parameters:
+      - $ref: '#/components/parameters/VisitId'
+      - name: version
+        in: query
+        required: true
+        description: 畫面上看到的版本，十進位數字。
+        schema:
+          type: string
+          pattern: ^\d+$
+      responses:
+        '200':
+          description: 看診號碼。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitCorrection'
+        '400':
+          description: '`version` 缺少或不是十進位數字。'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvalidRequestError'
+        '401':
+          $ref: '#/components/responses/SessionExpired'
+        '403':
+          $ref: '#/components/responses/OrganizerActionDenied'
+        '404':
+          $ref: '#/components/responses/VisitNotFound'
+        '409':
+          description: 不是草稿，或 `version` 過期（帶 `attention_reasons`）。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitChangedError'
+        '500':
+          $ref: '#/components/responses/InternalErrorOrBadCsrfHeader'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/organizer/visits/{visit_id}/start:
+    post:
+      operationId: startVisit
+      tags:
+      - visits
+      summary: 開始追蹤
+      description: |-
+        需要門診表但沒有 60 秒內的讀取時，回 200 和 `schedule_read`，不存任何東西；前端用 `POST /api/organizer/schedule-read` 讀完後帶 `schedule_read` 再送一次。
+
+        已經是 `active` 的紀錄直接回 `{state: active}`，不檢查 `version`。
+
+        判斷順序：紀錄存在 → 已啟動 → 狀態 → 另一筆進行中 → `version` → 日期已過 → 當天 23:59（台北）之後 → 未選診間 → 院方暫停讀取 → 門診表／即時讀取。
+
+        部分拒絕仍會寫入該紀錄的 `source_read`。
+
+        `start_on_visit_day_only` 與 `hospital_cannot_find_clinic` 只有「只有目前號碼」能力的醫院會走到，目前登錄的醫院沒有這種。
+      security:
+      - sessionCookie: []
+        csrfHeader: []
+      parameters:
+      - $ref: '#/components/parameters/VisitId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartVisitRequest'
+      responses:
+        '200':
+          description: 已開始，或需要先讀門診表。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: '#/components/schemas/VisitStarted'
+                - $ref: '#/components/schemas/ScheduleReadNeededToStart'
+        '400':
+          description: body 不是 JSON 物件、`version` 不合法，或 `schedule_read` 是其他值。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvalidRequestError'
+        '401':
+          $ref: '#/components/responses/SessionExpired'
+        '403':
+          $ref: '#/components/responses/OrganizerActionDenied'
+        '404':
+          $ref: '#/components/responses/VisitNotFound'
+        '409':
+          description: Start 被拒。`visit_action_not_allowed`：狀態不允許、過了當天 23:59，或 `version` 過期（帶 `attention_reasons`）。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StartVisitRefusedError'
+        '500':
+          description: 未處理的例外（D1、Durable Object 失敗等）。回純文字 `Internal Server Error`，沒有錯誤代碼。`x-csrf-token` 含非 ASCII 字元時也是 500。`SystemSendGate` 拋出目錄外的代碼時也會是 500。
+          content:
+            text/plain:
+              schema:
+                type: string
+                const: Internal Server Error
+        '503':
+          description: '`login_not_configured`：LINE Login 設定不完整（本機測試模式除外）。`service_unavailable`：需要的綁定（D1、`SystemSendGate` 等）不存在。`observation_unavailable`：讀不到（含環境未開通或沒有本環境的 LINE token）。`schedule_unavailable`：門診表讀不到。`schedule_read_unfinished`：分步讀取沒完成。`hospital_page_unreachable`：院方網頁連不上。`hospital_reading_stopped`／`hospital_reading_paused_today`：該院暫停讀取（拒絕／轉址）。'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StartVisitUnavailableError'
+  /api/organizer/visits/{visit_id}/stop:
+    post:
+      operationId: stopVisit
+      tags:
+      - visits
+      summary: 停止追蹤
+      description: '不需要 body。對已結束的紀錄重複呼叫回 `{state: ended}`。有訊息正在送出時先回 `stopping`。'
+      security:
+      - sessionCookie: []
+        csrfHeader: []
+      parameters:
+      - $ref: '#/components/parameters/VisitId'
+      responses:
+        '200':
+          description: 停止後的狀態。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitStopped'
+        '401':
+          $ref: '#/components/responses/SessionExpired'
+        '403':
+          $ref: '#/components/responses/OrganizerActionDenied'
+        '404':
+          $ref: '#/components/responses/VisitNotFound'
+        '409':
+          description: 草稿不能停止。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitActionNotAllowedError'
+        '500':
+          $ref: '#/components/responses/InternalErrorOrBadCsrfHeader'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/organizer/visits/{visit_id}/recipients/{recipient_id}:
+    delete:
+      operationId: removeVisitRecipient
+      tags:
+      - visits
+      summary: 把通知對象從一筆追蹤移除
+      security:
+      - sessionCookie: []
+        csrfHeader: []
+      parameters:
+      - $ref: '#/components/parameters/VisitId'
+      - $ref: '#/components/parameters/RecipientId'
+        description: 通知對象 id
+      responses:
+        '204':
+          description: 完成（本來就不在這筆上也算）。
+        '401':
+          $ref: '#/components/responses/SessionExpired'
+        '403':
+          $ref: '#/components/responses/OrganizerActionDenied'
+        '404':
+          description: 沒有這筆追蹤。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitNotFoundError'
+        '409':
+          description: 追蹤已結束，或這是最後一位通知對象。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitActionNotAllowedError'
+        '500':
+          $ref: '#/components/responses/InternalErrorOrBadCsrfHeader'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+      description: 任何設定者都能操作。只從這一筆追蹤移除，不影響通知名單。這個人本來就不在這筆追蹤上時也回 204，可以重送。
+  /api/organizer/visits/{visit_id}/attention-reasons/{code}/acknowledge:
+    post:
+      operationId: acknowledgeAttentionReason
+      tags:
+      - visits
+      summary: 按「知道了」清掉一個提示
+      description: 只有 `line_may_not_have_delivered` 和 `clinic_substitute_doctor` 能清。body 可省略；帶 `detail` 時，只有和目前顯示的 `detail` 完全相同才清，不同就什麼都不清、回目前內容。不帶（或 body 不是 JSON 物件）就直接清。
+      security:
+      - sessionCookie: []
+        csrfHeader: []
+      parameters:
+      - $ref: '#/components/parameters/VisitId'
+      - name: code
+        in: path
+        required: true
+        description: 提示代碼
+        schema:
+          type: string
+          description: 其他值回 409。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcknowledgeRequest'
+      responses:
+        '200':
+          description: 處理後剩下的提示。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemainingAttentionReasons'
+        '401':
+          $ref: '#/components/responses/SessionExpired'
+        '403':
+          $ref: '#/components/responses/OrganizerActionDenied'
+        '404':
+          $ref: '#/components/responses/VisitNotFound'
+        '409':
+          description: '`code` 不存在或不能按知道了。'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitActionNotAllowedError'
+        '500':
+          $ref: '#/components/responses/InternalErrorOrBadCsrfHeader'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/organizer/hospitals:
+    get:
+      operationId: listHospitals
+      tags:
+      - hospitals
+      summary: 醫院目錄
+      description: 內容來自程式裡的 `HOSPITAL_REGISTRY`，不碰 D1。
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: 目錄。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HospitalCatalog'
+        '401':
+          $ref: '#/components/responses/SessionExpired'
+        '403':
+          $ref: '#/components/responses/NotAnOrganizer'
+        '503':
+          description: '`login_not_configured`：LINE Login 設定不完整（本機測試模式除外）。'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginNotConfiguredError'
+  /api/organizer/hospitals/{hospital}/clinics:
+    get:
+      operationId: listClinics
+      tags:
+      - hospitals
+      summary: 某科某天的診
+      description: '這個呼叫不抓門診表頁。沒有可用的當天讀取（4 小時內）時回 `schedule_read`；帶了 `schedule_read` 仍沒有時回 `available: false, reason: no_observation`。看診日是當天時會向院方抓即時看板。本機測試模式且沒開 `NTUH_READER_ENABLED` 時，不管科別和日期都回固定的合成清單（`details` 為空、沒有 `offered_sessions`）。'
+      security:
+      - sessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/Hospital'
+      - name: department
+        in: query
+        required: true
+        description: '科別代碼，1 到 64 字。不在目錄裡不會 400，而是回 `available: false`。'
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+      - name: date
+        in: query
+        required: true
+        description: ISO 日期（`date.fromisoformat` 收的格式）。
+        schema:
+          type: string
+          format: date
+      - name: schedule_read
+        in: query
+        required: false
+        description: 分步讀取後再查時帶。
+        schema:
+          type: string
+          enum:
+          - ''
+          - done
+          - unfinished
+      - name: since
+        in: query
+        required: false
+        description: '上一次回應給的 `schedule_read.since`。無法解析或沒時區時回 `available: false, reason: invalid_data`。'
+        schema:
+          type: string
+      responses:
+        '200':
+          description: '診清單，或要先讀門診表。查不到一律是 200 加 `available: false`。'
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: '#/components/schemas/ClinicRoster'
+                - $ref: '#/components/schemas/ScheduleReadNeededForClinics'
+        '400':
+          description: 缺 `department`／`date`、太長、醫院未登錄、日期格式錯，或 `schedule_read` 是其他值。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvalidRequestError'
+        '401':
+          $ref: '#/components/responses/SessionExpired'
+        '403':
+          $ref: '#/components/responses/NotAnOrganizer'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/organizer/schedule-read:
+    post:
+      operationId: advanceScheduleRead
+      tags:
+      - hospitals
+      summary: 分步讀門診表的一步
+      security:
+      - sessionCookie: []
+        csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScheduleReadRequest'
+      responses:
+        '200':
+          description: 這一步的結果。`reading`：還有下一步。`waiting`：別的呼叫正在抓，或讀取器暫時失敗（含 `since` 解析不了）。`done`：讀完或失敗，回原本的呼叫看結果；不准讀該院時也是 `done`。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleReadStep'
+        '400':
+          description: 欄位型別或值不對、醫院未登錄、科別不提供。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvalidRequestError'
+        '401':
+          $ref: '#/components/responses/SessionExpired'
+        '403':
+          description: '`not_an_organizer`：session 的身分不能做這件事（通知對象 session，或帳號已不在設定者名單）。`page_expired`：`x-csrf-token` 缺少或不符。`captain_not_configured`：`CAPTAIN_LINE_ID` 沒設定或不在設定者名單。`not_captain`：不是服務負責人。後兩個代碼只在 `for=pre_live` 時出現。'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaptainActionDeniedError'
+        '500':
+          $ref: '#/components/responses/InternalErrorOrBadCsrfHeader'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+      description: 畫面等待門診表時重複呼叫，每次只推進一步。`for` 是 `pre_live` 時只有服務負責人能用，而且科別必須是試讀的那一科。讀取前會先確認該醫院沒有被暫停讀取。
+  /api/organizer/hospitals/{hospital}/reading-stop/clear:
+    post:
+      operationId: clearReadingStop
+      tags:
+      - operations
+      summary: 清除某院的暫停讀取
+      description: 服務負責人限定。沒有暫停中也回 204。不影響發送。
+      security:
+      - sessionCookie: []
+        csrfHeader: []
+      parameters:
+      - $ref: '#/components/parameters/Hospital'
+        description: 醫院 id
+      responses:
+        '204':
+          description: 已清除。
+        '400':
+          description: 醫院未登錄。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvalidRequestError'
+        '401':
+          $ref: '#/components/responses/SessionExpired'
+        '403':
+          $ref: '#/components/responses/CaptainActionDenied'
+        '500':
+          $ref: '#/components/responses/InternalErrorOrBadCsrfHeader'
+        '503':
+          description: '`login_not_configured`：LINE Login 設定不完整（本機測試模式除外）。`service_unavailable`：需要的綁定（D1、`SystemSendGate` 等）不存在。讀取器清不掉舊資料時也回 `service_unavailable`，暫停維持。'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceUnavailableError'
+  /api/recipient/opt-in:
+    post:
+      operationId: optInAsRecipient
+      tags:
+      - recipient-self
+      summary: 通知對象按「確認加入」
+      description: 需要通知對象 session；待確認和已啟用的通知對象都能通過權限檢查。不需要 body。這個路由自己的錯誤是 `{detail}` 格式，不是 `{error:{code}}`。
+      security:
+      - sessionCookie: []
+        csrfHeader: []
+      responses:
+        '204':
+          description: 已加入。
+        '401':
+          $ref: '#/components/responses/SessionExpired'
+        '403':
+          $ref: '#/components/responses/RecipientActionDenied'
+        '409':
+          description: 已經同意過、好友狀態未確認，或紀錄無法變更。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OptInRefused'
+        '500':
+          $ref: '#/components/responses/InternalErrorOrBadCsrfHeader'
+        '503':
+          description: '`login_not_configured`：LINE Login 設定不完整（本機測試模式除外）。`service_unavailable`：沒有 D1。這兩個是一般錯誤格式。'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceUnavailableError'
+  /api/recipient/withdraw:
+    post:
+      operationId: withdrawAsRecipient
+      tags:
+      - recipient-self
+      summary: 通知對象退出
+      description: 需要**已啟用**的通知對象 session（待確認的會 403）。不需要 body。不會清 cookie。
+      security:
+      - sessionCookie: []
+        csrfHeader: []
+      responses:
+        '204':
+          description: 已退出。
+        '401':
+          $ref: '#/components/responses/SessionExpired'
+        '403':
+          $ref: '#/components/responses/RecipientActionDenied'
+        '500':
+          $ref: '#/components/responses/InternalErrorOrBadCsrfHeader'
+        '503':
+          description: '`login_not_configured`：LINE Login 設定不完整（本機測試模式除外）。`service_unavailable`：沒有 D1。這兩個是一般錯誤格式。'
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: '#/components/schemas/ServiceUnavailableError'
+                - $ref: '#/components/schemas/SendOrderingUnavailable'
+  /api/organizer/scheduler/status:
+    get:
+      operationId: getSchedulerStatus
+      tags:
+      - operations
+      summary: 排程與暫停狀態
+      description: 任何設定者都能看，欄位不因身分而不同。呼叫時可能順便結束逾時的上線前試讀。
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: 狀態。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SchedulerStatus'
+        '401':
+          $ref: '#/components/responses/SessionExpired'
+        '403':
+          $ref: '#/components/responses/NotAnOrganizer'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/organizer/scheduler/recovery-hold:
+    post:
+      operationId: holdSending
+      tags:
+      - operations
+      summary: 手動暫停發送
+      description: 服務負責人限定。不需要 body。已經暫停時也回 204（原因不覆蓋）。
+      security:
+      - sessionCookie: []
+        csrfHeader: []
+      responses:
+        '204':
+          description: 已暫停。
+        '401':
+          $ref: '#/components/responses/SessionExpired'
+        '403':
+          $ref: '#/components/responses/CaptainActionDenied'
+        '500':
+          $ref: '#/components/responses/InternalErrorOrBadCsrfHeader'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/organizer/scheduler/resume:
+    post:
+      operationId: resumeSending
+      tags:
+      - operations
+      summary: 恢復發送
+      description: 服務負責人限定。沒有暫停時也回 204。
+      security:
+      - sessionCookie: []
+        csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResumeSendingRequest'
+      responses:
+        '204':
+          description: 已恢復。
+        '400':
+          description: body 不是物件或 `reconciled` 不是 `true`。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvalidRequestError'
+        '401':
+          $ref: '#/components/responses/SessionExpired'
+        '403':
+          $ref: '#/components/responses/CaptainActionDenied'
+        '409':
+          description: 恢復失敗，仍然暫停。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SendResumeRefusedError'
+        '500':
+          $ref: '#/components/responses/InternalErrorOrBadCsrfHeader'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/organizer/pre-live-read:
+    post:
+      operationId: startPreLiveRead
+      tags:
+      - operations
+      summary: 開始上線前試讀
+      description: '服務負責人限定。`page=detail`（預設）在這個請求裡讀完；`page=schedule` 只開始，之後用 `schedule-read`（`for=pre_live`）分步讀、再呼叫 `finish`。該院暫停讀取時回 200、`outcome: refused`。'
+      security:
+      - sessionCookie: []
+        csrfHeader: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PreLiveReadRequest'
+      responses:
+        '200':
+          description: 試讀紀錄。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreLiveRecord'
+        '400':
+          description: '`page` 不是兩個值之一，或 detail 缺欄位／值不對。body 省略或不是物件視為 `{}`。'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvalidRequestError'
+        '401':
+          $ref: '#/components/responses/SessionExpired'
+        '403':
+          $ref: '#/components/responses/CaptainActionDenied'
+        '409':
+          description: '`pre_live_read_unavailable`：環境已開通，或本機測試模式沒開 `NTUH_READER_ENABLED`。`pre_live_read_running`：已有一個在跑。'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StartPreLiveReadRefusedError'
+        '500':
+          $ref: '#/components/responses/InternalErrorOrBadCsrfHeader'
+        '503':
+          description: '`login_not_configured`：LINE Login 設定不完整（本機測試模式除外）。`service_unavailable`：需要的綁定（D1、`SystemSendGate` 等）不存在。`page=schedule` 沒有 `SCHEDULE_READER` 或讀取器清不掉舊資料時也回 `service_unavailable`。'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceUnavailableError'
+  /api/organizer/pre-live-read/finish:
+    post:
+      operationId: finishPreLiveRead
+      tags:
+      - operations
+      summary: 結束分步試讀並回報時間
+      description: 服務負責人限定。`since` 對不上或試讀已結束時，只要有任何試讀紀錄就原樣回 200；完全沒有紀錄才 400。
+      security:
+      - sessionCookie: []
+        csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FinishPreLiveReadRequest'
+      responses:
+        '200':
+          description: 試讀紀錄。讀取器暫時沒回應時 `outcome` 仍是 `running`。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreLiveRecord'
+        '400':
+          description: 欄位缺少、型別或範圍不對（布林值不算整數），或沒有任何試讀紀錄。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvalidRequestError'
+        '401':
+          $ref: '#/components/responses/SessionExpired'
+        '403':
+          $ref: '#/components/responses/CaptainActionDenied'
+        '500':
+          $ref: '#/components/responses/InternalErrorOrBadCsrfHeader'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /__niy006_test/{operation}:
+    post:
+      operationId: controlLocalTest
+      tags:
+      - local-test
+      summary: 本機測試控制（非本機測試模式一律 404）
+      description: |
+        不需登入、不驗 CSRF。只在 `NIY_ENVIRONMENT=local-test` 且 `NIY006_LOCAL_TEST_MODE=1` 時作用。body 是 JSON 物件，解析失敗當作 `{}`。各 `operation` 的 body 與回應：
+
+        | operation | body | 成功回應 |
+        |---|---|---|
+        | `organizer-session` | `TestOrganizerSessionBody` | 200 `{issued}`，設 session 與 CSRF cookie |
+        | `pending-recipient-session` | `TestPendingRecipientBody` | 200 `{issued}`，設 cookie |
+        | `seed` | `TestSeedBody` | 201 `{seeded: true}`；send record 檢查不符時 409 `{seeded: false}`（同一個 `visit_id` 重送是 500） |
+        | `observation` | `TestObservationBody` | 200 `{configured: true}`；`progress` 不合法 400 `{configured: false}` |
+        | `stop` | `TestVisitAtBody` | 200 `{state}` |
+        | `remove` | `TestRemoveBody` | 200 `{removal}` |
+        | `withdraw` | `TestPendingRecipientBody` | 200 `{withdrawn}` |
+        | `hold` | 無 | 200 `{held: true}` |
+        | `line-mode` | `TestLineModeBody` | 204 |
+        | `wait-request`、`release-request` | 無 | 204 |
+        | `tick` | `TestTickBody` | 200 `TickResult` |
+        | `alarm` | 無 | 200 `TickResult` |
+        | `snapshot` | 無 | 200 `TestSnapshot` |
+        | `restore-shaped` | 無 | 200 `{restored: true}` |
+      security: []
+      parameters:
+      - name: operation
+        in: path
+        required: true
+        description: 其他值回 404。
+        schema:
+          type: string
+          enum:
+          - organizer-session
+          - pending-recipient-session
+          - seed
+          - observation
+          - stop
+          - remove
+          - withdraw
+          - hold
+          - line-mode
+          - wait-request
+          - release-request
+          - tick
+          - alarm
+          - snapshot
+          - restore-shaped
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              anyOf:
+              - $ref: '#/components/schemas/TestOrganizerSessionBody'
+              - $ref: '#/components/schemas/TestPendingRecipientBody'
+              - $ref: '#/components/schemas/TestSeedBody'
+              - $ref: '#/components/schemas/TestObservationBody'
+              - $ref: '#/components/schemas/TestVisitAtBody'
+              - $ref: '#/components/schemas/TestRemoveBody'
+              - $ref: '#/components/schemas/TestLineModeBody'
+              - $ref: '#/components/schemas/TestTickBody'
+      responses:
+        '200':
+          description: 依 `operation` 而定。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: '#/components/schemas/TestIssuedDone'
+                - $ref: '#/components/schemas/TestConfiguredDone'
+                - $ref: '#/components/schemas/TestStateDone'
+                - $ref: '#/components/schemas/TestRemovalDone'
+                - $ref: '#/components/schemas/TestWithdrawnDone'
+                - $ref: '#/components/schemas/TestHeldDone'
+                - $ref: '#/components/schemas/TickResult'
+                - $ref: '#/components/schemas/TestSnapshot'
+                - $ref: '#/components/schemas/TestRestoredDone'
+        '201':
+          description: '`seed` 成功。'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TestSeededDone'
+        '204':
+          description: '`line-mode`、`wait-request`、`release-request`。'
+        '400':
+          description: body 不是物件（`invalid_request`），或 `observation` 的 `progress` 不合法。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: '#/components/schemas/InvalidRequestError'
+                - $ref: '#/components/schemas/TestConfiguredRefused'
+        '404':
+          description: 不是本機測試模式，或沒有這個 `operation`。沒有 body。
+        '409':
+          description: '`seed` 時 send record 檢查不符。'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TestSeededRefused'
+        '500':
+          description: 未處理的例外（D1、Durable Object 失敗等）。回純文字 `Internal Server Error`，沒有錯誤代碼。缺必填欄位、值的型別不對、`line-mode` 給未知值、`seed` 重送同一個 `visit_id` 都是 500。
+          content:
+            text/plain:
+              schema:
+                type: string
+                const: Internal Server Error
+        '503':
+          description: 沒有 `SystemSendGate`。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BindingMissingError'
+  /recipient/consent:
+    get:
+      operationId: getRecipientConsentPage
+      tags:
+      - static
+      summary: 通知對象確認加入頁
+      description: 提供 `recipient-consent.html`。不需登入。有 Worker `env` 時轉給 `env.ASSETS`（`https://assets.local/<path>`），狀態碼、標頭、內容原樣傳回；沒有 `env` 時從 `dist/` 讀檔。有 `env` 時實際會出現哪些狀態碼由 Cloudflare Static Assets 決定，本文件沒有在部署環境驗證。
+      security: []
+      responses:
+        '200':
+          description: 檔案內容。
+          content:
+            '*/*': {}
+        '206':
+          description: 沒有 `env` 時，帶合法 `Range`。
+          content:
+            '*/*': {}
+        '400':
+          description: 沒有 `env` 時，`Range` 格式錯。
+          content:
+            text/plain:
+              schema:
+                type: string
+        '404':
+          description: 找不到檔案（沒有 `env` 時沒有 body）。
+        '416':
+          description: 沒有 `env` 時，`Range` 超出檔案大小。
+          content:
+            text/plain:
+              schema:
+                type: string
+        default:
+          description: 有 `env` 時：Static Assets 回的其他狀態（例如轉址、304），原樣傳回。
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-ny_session
+      description: 簽章 登入 cookie。
+    csrfHeader:
+      type: apiKey
+      in: header
+      name: x-csrf-token
+      description: 要等於 session 內的 CSRF token。
+  parameters:
+    RecipientId:
+      name: recipient_id
+      in: path
+      required: true
+      description: 通知對象 id。不存在也回 204。
+      schema:
+        type: string
+    VisitId:
+      name: visit_id
+      in: path
+      required: true
+      description: 叫號追蹤的 id
+      schema:
+        type: string
+    Hospital:
+      name: hospital
+      in: path
+      required: true
+      description: 醫院 id。未登錄回 400。
+      schema:
+        type: string
+  responses:
+    InternalError:
+      description: 未處理的例外（D1、Durable Object 失敗等）。回純文字 `Internal Server Error`，沒有錯誤代碼。
+      content:
+        text/plain:
+          schema:
+            type: string
+            const: Internal Server Error
+    SessionExpired:
+      description: 沒有 登入 cookie、簽章不對或已過期。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/SessionExpiredError'
+    OrganizerActionDenied:
+      description: '`not_an_organizer`：session 的身分不能做這件事（通知對象 session，或帳號已不在設定者名單）。`page_expired`：`x-csrf-token` 缺少或不符。'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/OrganizerActionDeniedError'
+    InternalErrorOrBadCsrfHeader:
+      description: 未處理的例外（D1、Durable Object 失敗等）。回純文字 `Internal Server Error`，沒有錯誤代碼。`x-csrf-token` 含非 ASCII 字元時也是 500。
+      content:
+        text/plain:
+          schema:
+            type: string
+            const: Internal Server Error
+    ServiceUnavailable:
+      description: '`login_not_configured`：LINE Login 設定不完整（本機測試模式除外）。`service_unavailable`：需要的綁定（D1、`SystemSendGate` 等）不存在。'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ServiceUnavailableError'
+    NotAnOrganizer:
+      description: '`not_an_organizer`：session 的身分不能做這件事（通知對象 session，或帳號已不在設定者名單）。'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/NotAnOrganizerError'
+    CaptainActionDenied:
+      description: '`not_an_organizer`：session 的身分不能做這件事（通知對象 session，或帳號已不在設定者名單）。`page_expired`：`x-csrf-token` 缺少或不符。`captain_not_configured`：`CAPTAIN_LINE_ID` 沒設定或不在設定者名單。`not_captain`：不是服務負責人。'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CaptainActionDeniedError'
+    VisitNotFound:
+      description: 沒有這筆。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/VisitNotFoundError'
+    RecipientActionDenied:
+      description: '`not_an_organizer`：session 不是通知對象（設定者或服務負責人呼叫通知對象路由也回這個代碼）。`not_an_active_recipient`：通知對象紀錄不符資格。`page_expired`：`x-csrf-token` 缺少或不符。'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RecipientActionDeniedError'
+  schemas:
+    VisitInputFields:
+      type: object
+      required:
+      - hospital
+      - date
+      - department_code
+      - clinic_code
+      - session
+      - patient_number
+      - recipient_ids
+      properties:
+        hospital:
+          type: string
+          description: 已登錄的醫院 id；實際能存的只有 `ntuh-main`。
+        date:
+          type:
+          - string
+          - integer
+          description: 看診日，ISO 日期字串。程式會先做 `str()`，所以數字 `20270105` 也收。
+        department_code:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 去頭尾空白後儲存，不可全空白。
+        clinic_code:
+          type:
+          - string
+          - 'null'
+          minLength: 1
+          maxLength: 64
+          description: '`診間/醫師/診別`。null 表示診間待選（只有完整門診表的醫院可以）。欄位本身必填。'
+        session:
+          type: string
+          enum:
+          - morning
+          - afternoon
+          - evening
+          description: 時段：`morning` 上午、`afternoon` 下午、`evening` 夜間。
+        patient_number:
+          type: integer
+          minimum: 1
+          description: 看診號碼。布林值不算。
+        recipient_ids:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
+          minItems: 1
+          maxItems: 50
+          description: 重複的 id 只算一次。
+    VisitInput:
+      allOf:
+      - $ref: '#/components/schemas/VisitInputFields'
+      unevaluatedProperties: false
+      description: 草稿欄位。全部必填，多任何欄位回 400。
+    DraftSaved:
+      type: object
+      required:
+      - id
+      - state
+      properties:
+        id:
+          type: string
+          description: 追蹤代號。
+        state:
+          type: string
+          enum:
+          - draft
+          description: 追蹤目前的狀態。
+      additionalProperties: false
+    AttentionReason:
+      type: object
+      required:
+      - code
+      - detail
+      - actions
+      properties:
+        code:
+          type: string
+          enum:
+          - clinic_not_scheduled
+          - clinic_cancelled
+          - doctor_moved
+          - line_monthly_limit
+          - line_may_not_have_delivered
+          - clinic_to_be_chosen
+          - clinic_cards_ambiguous
+          - clinic_card_missing
+          - clinic_substitute_doctor
+          description: 陣列依此順序排。
+        detail:
+          $ref: '#/components/schemas/AttentionReasonDetail'
+        actions:
+          type: array
+          items:
+            type: string
+            enum:
+            - acknowledge
+          description: 能按知道了時是 `[acknowledge]`，否則空陣列。
+      additionalProperties: false
+    Visit:
+      type: object
+      required:
+      - id
+      - hospital
+      - date
+      - department_code
+      - clinic_code
+      - clinic_picker_name
+      - session
+      - state
+      - version
+      - end_reason
+      - delete_after
+      - actions
+      - observation
+      - source_read
+      - notification
+      - recipients
+      - attention_reasons
+      - patient_number
+      properties:
+        id:
+          type: string
+          description: 追蹤代號。
+        hospital:
+          type: string
+          enum:
+          - ntuh-main
+          - shin-kong-taipei
+          description: 醫院代號。
+        date:
+          type: string
+          format: date
+          description: 看診日期（台北時間）。
+        department_code:
+          type: string
+          description: 院方的科別代碼。
+        clinic_code:
+          type:
+          - string
+          - 'null'
+          description: 診間待選時 null。
+        clinic_picker_name:
+          type:
+          - string
+          - 'null'
+          description: 選診時看到的名稱（不含時段）；拆不開就是原代碼。`clinic_code` 為 null 時 null。
+        session:
+          type: string
+          enum:
+          - morning
+          - afternoon
+          - evening
+          description: 時段：`morning` 上午、`afternoon` 下午、`evening` 夜間。
+        state:
+          type: string
+          enum:
+          - draft
+          - active
+          - stopping
+          - ended
+          description: 追蹤目前的狀態。
+        version:
+          type: integer
+          minimum: 1
+          description: 改動、結束、提示清除時遞增。
+        end_reason:
+          type:
+          - string
+          - 'null'
+          enum:
+          - organizer_stopped
+          - day_over
+          - number_left_list
+          - clinic_quiet
+          - null
+          description: 只有 `ended` 有值。
+        delete_after:
+          type:
+          - string
+          - 'null'
+          format: date-time
+          description: 結束後何時刪除。
+        actions:
+          type: array
+          items:
+            type: string
+            enum:
+            - edit
+            - start
+            - stop
+          description: '`draft`：`[edit, start]`。`active`：`[stop]`。其他：空。'
+        observation:
+          type: object
+          required:
+          - highest_called
+          - checked_at
+          properties:
+            highest_called:
+              type:
+              - integer
+              - 'null'
+              description: 已叫最大號，讀不到或無法確認時是 null。
+            checked_at:
+              type:
+              - string
+              - 'null'
+              format: date-time
+              description: 讀到進度的時間，還沒讀過是 null。
+          additionalProperties: false
+          description: 最近一次讀到的看診進度。
+        source_read:
+          type: object
+          required:
+          - status
+          - reason
+          properties:
+            status:
+              type: string
+              enum:
+              - usable
+              - unavailable
+              - stale
+              - untrusted
+              - scope_mismatch
+              - invalid
+              description: 讀取結果的分類。
+            reason:
+              type: string
+              enum:
+              - none
+              - no_observation
+              - timeout
+              - stale_sample
+              - untrusted_source
+              - scope_mismatch
+              - empty_result
+              - schema_drift
+              - access_denied
+              - ambiguous_match
+              - invalid_data
+              - card_not_found
+              - substitute_doctor
+              - clinic_not_started
+              description: 原因代碼。
+          additionalProperties: false
+          description: 最近一次讀取醫院頁面的結果。
+        notification:
+          type: object
+          required:
+          - count
+          - accepted
+          - issues
+          properties:
+            count:
+              type: integer
+              minimum: 0
+              description: 通知總數。不含 `superseded`、`skipped`、從未送出就因讀取結果改變而取消的，以及給設定者的問題通知。
+            accepted:
+              type: integer
+              minimum: 0
+              description: LINE 已接受。
+            issues:
+              type: integer
+              minimum: 0
+              description: '`failed` 或 `unknown`。'
+          additionalProperties: false
+          description: 這筆追蹤的通知數量。
+        recipients:
+          type: array
+          items:
+            type: object
+            required:
+            - id
+            - display_name
+            - is_organizer
+            - actions
+            properties:
+              id:
+                type: string
+                description: 代號。
+              display_name:
+                type: string
+                description: 設定者紀錄是空字串。
+              is_organizer:
+                type: boolean
+                description: 是不是設定者。
+              actions:
+                type: array
+                items:
+                  type: string
+                  enum:
+                  - remove
+                description: '`active`／`stopping` 且通知對象超過一位時 `[remove]`。'
+            additionalProperties: false
+          description: 這筆追蹤的通知對象。
+        attention_reasons:
+          type: array
+          items:
+            $ref: '#/components/schemas/AttentionReason'
+          description: 目前「需要處理」的原因，沒有時是空陣列。
+        patient_number:
+          type: integer
+          minimum: 1
+          description: 看診號碼。
+        source_url:
+          type: string
+          format: uri
+          description: 院方進度頁；沒有連結時整個欄位不存在。
+      additionalProperties: false
+    PausedService:
+      type: object
+      required:
+      - notice
+      properties:
+        notice:
+          type: string
+          enum:
+          - send_interrupted
+          description: 暫停的服務種類。
+        reason_text:
+          type: string
+          enum:
+          - 手動暫停了發送。
+          - 發送紀錄有變動，系統無法確認原因。
+          - 發送途中，發送紀錄有變動，系統無法確認原因。
+          - 有一則 LINE 通知發送後，結果沒有記錄下來。
+          - 沒有記錄到原因。
+          description: 只有服務負責人收到。
+        started_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+          description: 只有服務負責人收到。
+      additionalProperties: false
+    ClinicRoster:
+      type: object
+      required:
+      - available
+      - reason
+      - clinics
+      properties:
+        available:
+          type: boolean
+          description: '`clinics` 能不能用。'
+        reason:
+          type: string
+          enum:
+          - ok
+          - no_observation
+          - invalid_data
+          - scope_mismatch
+          - unsupported
+          - visit_date_past
+          - visit_date_out_of_schedule_window
+          - no_clinic_listed
+          - schema_drift
+          - schema
+          - timeout
+          - access_denied
+          - hospital_reading_stopped
+          - hospital_reading_paused_today
+          description: '`ok` 表示可用。`schema` 是當天即時看板解析失敗（和 `schema_drift` 並存）。'
+        clinics:
+          type: array
+          items:
+            type: object
+            required:
+            - session
+            - room
+            - doctor
+            - clinic_type
+            - clinic_code
+            - label
+            - details
+            properties:
+              session:
+                type: string
+                enum:
+                - morning
+                - afternoon
+                - evening
+                description: 時段：`morning` 上午、`afternoon` 下午、`evening` 夜間。
+              room:
+                type: string
+                description: 診間。
+              doctor:
+                type: string
+                description: 醫師。
+              clinic_type:
+                type: string
+                description: 可能是空字串。
+              clinic_code:
+                type: string
+                description: 建草稿時照抄。
+              label:
+                type: string
+                description: 下拉選單顯示文字。
+              details:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - label
+                  - value
+                  properties:
+                    label:
+                      type: string
+                      description: 欄位名稱。
+                    value:
+                      type: string
+                      description: 欄位內容。
+                  additionalProperties: false
+                description: 選診時逐項顯示的內容。
+            additionalProperties: false
+          description: '`available: false` 時是空陣列。'
+        offered_sessions:
+          type: array
+          items:
+            type: string
+            enum:
+            - morning
+            - afternoon
+            - evening
+          description: 門診表列出的時段（照字串排序）；門診表答不出來時沒有這個欄位。
+        schedule_read_at:
+          type: string
+          format: date-time
+          description: 用到已存門診表讀取時才有。
+        incomplete:
+          type: boolean
+          const: true
+          description: 當天有門診表卡片讀不出來時才有。
+        schedule_end:
+          type: string
+          format: date
+          description: 日期尚未公布時才有。
+        release_time:
+          type: string
+          format: date-time
+          description: 日期尚未公布時才有。
+      additionalProperties: false
+    ReadingStop:
+      type: object
+      required:
+      - hospital
+      - reason
+      - started_at
+      - redirect
+      - alert_failure
+      properties:
+        hospital:
+          type: string
+          enum:
+          - ntuh-main
+          - shin-kong-taipei
+          description: 醫院代號。
+        reason:
+          type: string
+          enum:
+          - refused
+          - redirected
+          description: '`refused` 被拒絕，`redirected` 被轉址。'
+        started_at:
+          type: string
+          format: date-time
+          description: 開始時間。
+        redirect:
+          oneOf:
+          - type: 'null'
+          - type: object
+            required:
+            - status
+            - same_host
+            - same_path
+            properties:
+              status:
+                type: integer
+                description: HTTP 狀態碼。
+              same_host:
+                type: boolean
+                description: 轉址目標是不是同一個網域。
+              same_path:
+                type: boolean
+                description: 轉址目標是不是同一個路徑。
+            additionalProperties: false
+          description: 被轉址時的內容，其他情況是 null。
+        alert_failure:
+          type:
+          - string
+          - 'null'
+          enum:
+          - captain_not_set
+          - captain_not_organizer
+          - captain_id_invalid
+          - monthly_limit_reached
+          - line_refused
+          - line_unconfirmed
+          - line_token_missing
+          - line_account_not_committed
+          - line_account_unverified
+          - line_token_other_account
+          - null
+          description: 給服務負責人的警示沒送出的原因。
+      additionalProperties: false
+    PreLiveRecord:
+      type: object
+      required:
+      - department_code
+      - session
+      - outcome
+      - started_at
+      properties:
+        page:
+          type: string
+          enum:
+          - schedule
+          description: 門診表頁試讀才有；detail 沒有這個欄位。
+        department_code:
+          type: string
+          description: 試讀的科別代碼。
+        session:
+          type:
+          - string
+          - 'null'
+          enum:
+          - morning
+          - afternoon
+          - evening
+          - null
+          description: 門診表頁是 null。
+        outcome:
+          type: string
+          enum:
+          - running
+          - read
+          - no_detail_link
+          - schedule_read
+          - failed
+          - refused
+          - timed_out
+          description: '`read`／`no_detail_link` 只有 detail；`schedule_read` 只有 schedule。'
+        started_at:
+          type: string
+          format: date-time
+          description: 開始時間。
+        finished_at:
+          type: string
+          format: date-time
+          description: 頁面回報完、還在等讀取器結束時才有。
+        total_ms:
+          type: integer
+          minimum: 0
+          description: 整次讀取的毫秒數。
+        steps:
+          type: integer
+          minimum: 0
+          description: 分成幾步讀完。
+        median_ms:
+          type: integer
+          minimum: 0
+          description: 每步毫秒數的中位數。
+        slowest_ms:
+          type: integer
+          minimum: 0
+          description: 最慢一步的毫秒數。
+        schedule_read:
+          type: object
+          description: 只在成功開始門診表試讀的回應裡。
+          required:
+          - hospital
+          - department_code
+          - since
+          - for
+          properties:
+            hospital:
+              type: string
+              enum:
+              - ntuh-main
+              - shin-kong-taipei
+              description: 醫院代號。
+            department_code:
+              type: string
+              description: 院方的科別代碼。
+            since:
+              type: string
+              format: date-time
+              description: 這次讀取從什麼時候開始算。
+            for:
+              type: string
+              enum:
+              - pre_live
+              description: 讀取的用途。
+          additionalProperties: false
+      additionalProperties: false
+    SchedulerStatus:
+      type: object
+      required:
+      - held
+      - live
+      - recovery_hold
+      - interruption_reason
+      - interruption_reason_text
+      - interruption_started_at
+      - captain_alert_failure
+      - last_tick_at
+      - line_monthly_limit
+      - hospital_reader_available
+      - line_unavailable_reason
+      - pre_live_read
+      - reading_stops
+      - captain_unavailable_reason
+      properties:
+        held:
+          type: boolean
+          description: 不能發送（環境不能送，或暫停中）。
+        live:
+          type: boolean
+          description: '`NIY_LIVE` 是字串 `true`。'
+        recovery_hold:
+          type: boolean
+          description: LINE 通知暫停發送中。
+        interruption_reason:
+          type:
+          - string
+          - 'null'
+          enum:
+          - manual_hold
+          - d1_ledger_mismatch
+          - d1_ledger_changed_during_send
+          - outbox_settlement_missing
+          - null
+          description: LINE 通知暫停發送的原因，沒有暫停是 null。
+        interruption_reason_text:
+          type:
+          - string
+          - 'null'
+          enum:
+          - 手動暫停了發送。
+          - 發送紀錄有變動，系統無法確認原因。
+          - 發送途中，發送紀錄有變動，系統無法確認原因。
+          - 有一則 LINE 通知發送後，結果沒有記錄下來。
+          - 沒有記錄到原因。
+          - null
+          description: 畫面顯示的暫停原因，沒有暫停是 null。
+        interruption_started_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+          description: 暫停開始的時間，沒有暫停是 null。
+        captain_alert_failure:
+          type:
+          - string
+          - 'null'
+          enum:
+          - captain_not_set
+          - captain_not_organizer
+          - captain_id_invalid
+          - monthly_limit_reached
+          - line_refused
+          - line_unconfirmed
+          - line_token_missing
+          - line_account_not_committed
+          - line_account_unverified
+          - line_token_other_account
+          - null
+          description: 給服務負責人的 LINE 警示沒送出的原因，沒有問題是 null。
+        last_tick_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+          description: 最後一次跑完的 tick。
+        line_monthly_limit:
+          type: boolean
+          description: 本月碰過 LINE 月額度上限且之後沒有成功送出。
+        hospital_reader_available:
+          type: boolean
+          description: 這個環境能不能讀醫院。
+        line_unavailable_reason:
+          type:
+          - string
+          - 'null'
+          enum:
+          - not_live
+          - line_token_missing
+          - line_account_not_committed
+          - line_account_unverified
+          - line_token_other_account
+          - null
+          description: 這個環境不能發 LINE 的原因，可以發是 null。
+        pre_live_read:
+          type: object
+          required:
+          - available
+          - departments
+          - sessions
+          - schedule_department
+          - last
+          properties:
+            available:
+              type: boolean
+              description: 能不能用。
+            departments:
+              type: array
+              items:
+                type: object
+                required:
+                - code
+                - display_name
+                properties:
+                  code:
+                    type: string
+                    description: 科別代碼。
+                  display_name:
+                    type: string
+                    description: 顯示名稱。
+                additionalProperties: false
+              description: 可以選的科別。
+            sessions:
+              type: array
+              items:
+                type: string
+                enum:
+                - morning
+                - afternoon
+                - evening
+              description: 可以選的時段。
+            schedule_department:
+              type: object
+              required:
+              - code
+              - display_name
+              properties:
+                code:
+                  type: string
+                  description: 科別代碼。
+                display_name:
+                  type: string
+                  description: 顯示名稱。
+              additionalProperties: false
+              description: 門診表試讀固定使用的科別。
+            last:
+              oneOf:
+              - type: 'null'
+              - $ref: '#/components/schemas/PreLiveRecord'
+              description: 上一次的試讀紀錄，沒有是 null。
+          additionalProperties: false
+          description: 上線前試讀能不能做、可以選什麼，以及上一次的結果。
+        reading_stops:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReadingStop'
+          description: 目前暫停讀取的醫院。
+        captain_unavailable_reason:
+          type:
+          - string
+          - 'null'
+          enum:
+          - captain_not_set
+          - captain_not_organizer
+          - null
+          description: 服務負責人設定有問題的原因，沒有問題是 null。
+      additionalProperties: false
+    TickResult:
+      description: '一次 tick 的結果。被擋住時（`held: true`）沒有發送計數，可能多 `reason` 或 `line_unavailable_reason`。'
+      oneOf:
+      - type: object
+        required:
+        - held
+        - stops_finalized
+        - visits_expired
+        - withdrawals_erased
+        - pending_invitees_erased
+        - drafts_deleted
+        - visits_deleted
+        properties:
+          held:
+            type: boolean
+            const: true
+            description: 目前不能發送。
+          stops_finalized:
+            type: integer
+            minimum: 0
+            description: 這次完成停止的追蹤數。
+          visits_expired:
+            type: integer
+            minimum: 0
+            description: 這次因為當日結束而結束的追蹤數。
+          withdrawals_erased:
+            type: integer
+            minimum: 0
+            description: 這次刪除的已退出通知對象數。
+          pending_invitees_erased:
+            type: integer
+            minimum: 0
+            description: 這次刪除的逾期未確認受邀者數。
+          drafts_deleted:
+            type: integer
+            minimum: 0
+            description: 這次刪除的過期草稿數。
+          visits_deleted:
+            type: integer
+            minimum: 0
+            description: 這次刪除的已結束追蹤數。
+          reason:
+            type: string
+            enum:
+            - d1_ledger_mismatch
+            description: 暫停的原因。
+          line_unavailable_reason:
+            type: string
+            enum:
+            - not_live
+            - line_token_missing
+            - line_account_not_committed
+            - line_account_unverified
+            - line_token_other_account
+            description: 這個環境不能發 LINE 的原因，可以發是 null。
+        additionalProperties: false
+      - type: object
+        required:
+        - held
+        - visits_evaluated
+        - events_created
+        - requests_started
+        - accepted
+        - failed
+        - unknown
+        - closed
+        - stops_finalized
+        - visits_expired
+        - withdrawals_erased
+        - pending_invitees_erased
+        - drafts_deleted
+        - visits_deleted
+        properties:
+          held:
+            type: boolean
+            description: 送到一半中斷時變成 true。
+          visits_evaluated:
+            type: integer
+            minimum: 0
+            description: 這次讀到的進度可以用來判斷進度通知的追蹤數。
+          events_created:
+            type: integer
+            minimum: 0
+            description: 這次建立的通知數。
+          requests_started:
+            type: integer
+            minimum: 0
+            description: 這次向 LINE 發出的請求數。
+          accepted:
+            type: integer
+            minimum: 0
+            description: LINE 接受的則數。
+          failed:
+            type: integer
+            minimum: 0
+            description: 失敗的則數。
+          unknown:
+            type: integer
+            minimum: 0
+            description: 結果不明的則數。
+          closed:
+            type: integer
+            minimum: 0
+            description: 判斷進度通知時發現當日已結束，因而結束的追蹤數。
+          stops_finalized:
+            type: integer
+            minimum: 0
+            description: 這次完成停止的追蹤數。
+          visits_expired:
+            type: integer
+            minimum: 0
+            description: 這次因為當日結束而結束的追蹤數。
+          withdrawals_erased:
+            type: integer
+            minimum: 0
+            description: 這次刪除的已退出通知對象數。
+          pending_invitees_erased:
+            type: integer
+            minimum: 0
+            description: 這次刪除的逾期未確認受邀者數。
+          drafts_deleted:
+            type: integer
+            minimum: 0
+            description: 這次刪除的過期草稿數。
+          visits_deleted:
+            type: integer
+            minimum: 0
+            description: 這次刪除的已結束追蹤數。
+          reason:
+            type: string
+            enum:
+            - outbox_settlement_missing
+            - d1_ledger_changed_during_send
+            description: 暫停的原因。
+        additionalProperties: false
+    TestSnapshot:
+      type: object
+      required:
+      - held
+      - events
+      - line_requests
+      - last_request_had_outbox
+      properties:
+        held:
+          type: boolean
+          description: LINE 通知目前是否暫停發送。
+        events:
+          type: array
+          items:
+            type: object
+            required:
+            - id
+            - visit_id
+            - recipient_id
+            - event_kind
+            - retry_key
+            - payload_json
+            - outcome
+            - attempt_count
+            - first_request_at
+            - cancel_cause
+            - cancelled_at
+            properties:
+              id:
+                type: string
+                description: 通知代號。
+              visit_id:
+                type: string
+                description: 追蹤代號。
+              recipient_id:
+                type: string
+                description: 通知對象代號。
+              event_kind:
+                type: string
+                enum:
+                - unavailable
+                - check_in_soon
+                - passed
+                - checked_in
+                - getting_close
+                - almost_turn
+                - check_in_order
+                - left_list
+                - left_list_not_checked_in
+                - moved_today
+                - first_notice
+                - final_notice
+                - recovery_notice
+                description: 通知種類。
+              retry_key:
+                type: string
+                description: 送給 LINE 的重試代號。
+              payload_json:
+                type: string
+                description: 送給 LINE 的內容。
+              outcome:
+                type: string
+                enum:
+                - pending
+                - in_flight
+                - accepted
+                - failed
+                - unknown
+                - superseded
+                - cancelled
+                - skipped
+                description: 發送結果。
+              attempt_count:
+                type: integer
+                minimum: 0
+                description: 已嘗試次數。
+              first_request_at:
+                type:
+                - string
+                - 'null'
+                description: 第一次請求的時間，還沒送是 null。
+              cancel_cause:
+                type:
+                - string
+                - 'null'
+                enum:
+                - organizer_stopped
+                - day_over
+                - number_left_list
+                - clinic_quiet
+                - recipients_removed
+                - clinic_not_scheduled
+                - clinic_cancelled
+                - doctor_moved
+                - read_no_longer_supports
+                - null
+                description: 取消的原因，沒取消是 null。
+              cancelled_at:
+                type:
+                - string
+                - 'null'
+                description: 取消的時間，沒取消是 null。
+            additionalProperties: false
+          description: '`outbound_events` 的內容。'
+        line_requests:
+          type: array
+          items:
+            type: object
+            required:
+            - retry_key
+            - body
+            - outbox_persisted
+            properties:
+              retry_key:
+                type: string
+                description: 送給 LINE 的重試代號。
+              body:
+                type: string
+                description: 請求內容。
+              outbox_persisted:
+                type: boolean
+                description: 收到請求時，這則通知是否已經存進資料庫。
+            additionalProperties: false
+          description: 假的 LINE 收到的請求。
+        last_request_had_outbox:
+          type:
+          - boolean
+          - 'null'
+          description: 最後一次請求時通知是否已經存好，還沒有請求是 null。
+      additionalProperties: false
+    TestOrganizerSessionBody:
+      type: object
+      properties:
+        captain:
+          type: boolean
+          description: 只有 `true` 時用合成的服務負責人。
+      additionalProperties: true
+      required: []
+    TestPendingRecipientBody:
+      type: object
+      required:
+      - recipient_id
+      - now
+      properties:
+        recipient_id:
+          type: string
+          description: 通知對象代號。
+        now:
+          type: string
+          format: date-time
+          description: '`pending-recipient-session` 與 `withdraw` 都要。'
+      additionalProperties: true
+    TestSeedBody:
+      type: object
+      required:
+      - visit_id
+      - recipient_id
+      - visit_day
+      - patient_number
+      - now
+      properties:
+        visit_id:
+          type: string
+          description: 追蹤代號。
+        recipient_id:
+          type: string
+          description: 通知對象代號。
+        visit_day:
+          type: string
+          format: date
+          description: 看診日期。
+        patient_number:
+          type: integer
+          description: 看診號碼。
+        now:
+          type: string
+          format: date-time
+          description: 測試要假裝的現在時間。
+      additionalProperties: true
+    TestObservationBody:
+      type: object
+      properties:
+        current_number:
+          type:
+          - integer
+          - 'null'
+          description: 目前燈號，null 代表沒有燈號。
+        trustworthy:
+          type: boolean
+          description: 只有 `true` 算可信。
+        progress:
+          type:
+          - object
+          - 'null'
+          description: 可含 `highest_called_number`、`current_flag`（sequential、passed、exam、senior）、`check_in_order`、`check_in_position`、`last_check_in_position`、`called_in_session`、`expected`、`numbers`、`clinic_quiet`。
+      additionalProperties: true
+      required: []
+    TestVisitAtBody:
+      type: object
+      required:
+      - visit_id
+      - now
+      properties:
+        visit_id:
+          type: string
+          description: 追蹤代號。
+        now:
+          type: string
+          format: date-time
+          description: 測試要假裝的現在時間。
+      additionalProperties: true
+    TestRemoveBody:
+      type: object
+      required:
+      - visit_id
+      - recipient_id
+      - now
+      properties:
+        visit_id:
+          type: string
+          description: 追蹤代號。
+        recipient_id:
+          type: string
+          description: 通知對象代號。
+        now:
+          type: string
+          format: date-time
+          description: 測試要假裝的現在時間。
+      additionalProperties: true
+    TestLineModeBody:
+      type: object
+      required:
+      - mode
+      properties:
+        mode:
+          type: string
+          enum:
+          - accepted
+          - failed
+          - unknown
+          - wait
+          - crash_once
+          - monthly_limit
+          description: 假的 LINE 要怎麼回應。
+      additionalProperties: true
+    TestTickBody:
+      type: object
+      required:
+      - now
+      properties:
+        now:
+          type: string
+          format: date-time
+          description: 要帶時區。
+      additionalProperties: true
+    AttentionReasonDetail:
+      description: '`doctor_moved`：`{room, session}`。`line_may_not_have_delivered`：`{recipient}`（名字用「、」串接）。其他代碼是 null。'
+      oneOf:
+      - type: 'null'
+      - type: object
+        required:
+        - room
+        - session
+        properties:
+          room:
+            type: string
+            description: 醫師改到的診間。
+          session:
+            type: string
+            enum:
+            - morning
+            - afternoon
+            - evening
+            description: 醫師改到的時段。
+        additionalProperties: false
+      - type: object
+        required:
+        - recipient
+        properties:
+          recipient:
+            type: string
+            description: 可能沒收到訊息的人，多人用「、」串接。
+        additionalProperties: false
+    Health:
+      type: object
+      required:
+      - status
+      - mode
+      properties:
+        status:
+          type: string
+          enum:
+          - ok
+          description: 固定是 `ok`。
+        mode:
+          type: string
+          enum:
+          - local-test
+          - held-service
+          - local-development
+          description: '`local-test`：`NIY_ENVIRONMENT=local-test` 且 `NIY006_LOCAL_TEST_MODE=1`。`held-service`：其他有 `env` 的部署（已開通與否都是）。`local-development`：沒有 `env`（本機 ASGI）。'
+      additionalProperties: false
+    PageExpiredError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          properties:
+            code:
+              type: string
+              enum:
+              - page_expired
+              description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+          additionalProperties: false
+          description: 錯誤內容。
+      additionalProperties: false
+    CreateInvitationRequest:
+      type: object
+      properties:
+        member_label:
+          type: string
+          default: ''
+          description: 通知對象名稱，去頭尾空白後最多 40 字。不帶等於空字串。
+      additionalProperties: true
+      required: []
+    Invitation:
+      type: object
+      required:
+      - invitation_url
+      - expires_at
+      properties:
+        invitation_url:
+          type: string
+          description: '`<LINE_LOGIN_REDIRECT_URI 的 origin>/auth/line?invite=<token>`'
+        expires_at:
+          type: string
+          format: date-time
+          description: UTC，秒精度，`Z` 結尾。
+      additionalProperties: false
+    InvalidRequestError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          properties:
+            code:
+              type: string
+              enum:
+              - invalid_request
+              description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+          additionalProperties: false
+          description: 錯誤內容。
+      additionalProperties: false
+    SessionExpiredError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          properties:
+            code:
+              type: string
+              enum:
+              - session_expired
+              description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+          additionalProperties: false
+          description: 錯誤內容。
+      additionalProperties: false
+    OrganizerActionDeniedError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          properties:
+            code:
+              type: string
+              enum:
+              - not_an_organizer
+              - page_expired
+              description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+          additionalProperties: false
+          description: 錯誤內容。
+      additionalProperties: false
+    ServiceUnavailableError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          properties:
+            code:
+              type: string
+              enum:
+              - login_not_configured
+              - service_unavailable
+              description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+          additionalProperties: false
+          description: 錯誤內容。
+      additionalProperties: false
+    RecipientList:
+      type: object
+      required:
+      - recipients
+      - own_record
+      - withdrawn_organizers
+      properties:
+        recipients:
+          type: array
+          items:
+            type: object
+            required:
+            - id
+            - display_name
+            - is_organizer
+            properties:
+              id:
+                type: string
+                description: 代號。
+              display_name:
+                type: string
+                description: 設定者紀錄是空字串。
+              is_organizer:
+                type: boolean
+                description: 是不是設定者。
+            additionalProperties: false
+          description: 這筆追蹤的通知對象。
+        own_record:
+          type:
+          - string
+          - 'null'
+          enum:
+          - check_failed
+          - not_friend
+          - never_verified
+          - withdrawn
+          - null
+          description: 目前登入者自己的通知對象紀錄問題；沒問題是 null。`check_failed`：最近一次好友查詢沒結果，但仍可收訊息。`not_friend`：不是好友。`never_verified`：從未確認過好友。`withdrawn`：已被移出名單。
+        withdrawn_organizers:
+          type: array
+          items:
+            type: object
+            required:
+            - key
+            - is_self
+            properties:
+              key:
+                type: string
+                pattern: ^[0-9a-f]{32}$
+                description: 代替 LINE ID 的 32 位十六進位值。
+              is_self:
+                type: boolean
+                description: 是不是目前登入的服務負責人自己。
+            additionalProperties: false
+          description: 只有服務負責人拿得到內容，其他人一律空陣列。
+      additionalProperties: false
+    NotAnOrganizerError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          properties:
+            code:
+              type: string
+              enum:
+              - not_an_organizer
+              description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+          additionalProperties: false
+          description: 錯誤內容。
+      additionalProperties: false
+    CaptainActionDeniedError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          properties:
+            code:
+              type: string
+              enum:
+              - not_an_organizer
+              - page_expired
+              - captain_not_configured
+              - not_captain
+              description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+          additionalProperties: false
+          description: 錯誤內容。
+      additionalProperties: false
+    VisitList:
+      type: object
+      required:
+      - visits
+      - is_captain
+      - paused_services
+      properties:
+        visits:
+          type: array
+          items:
+            $ref: '#/components/schemas/Visit'
+          description: 全部追蹤，依建立時間新到舊。
+        is_captain:
+          type: boolean
+          description: 登入者是不是服務負責人。
+        paused_services:
+          type: array
+          items:
+            $ref: '#/components/schemas/PausedService'
+          description: 目前只有 LINE 通知暫停發送一種，最多一筆；院方暫停讀取不在這裡。
+      additionalProperties: false
+    CreateVisitDraftInvalidError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          properties:
+            code:
+              type: string
+              enum:
+              - invalid_request
+              - hospital_unsupported
+              - clinic_code_unreadable
+              description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+          additionalProperties: false
+          description: 錯誤內容。
+      additionalProperties: false
+    CreateVisitDraftRefusedError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          oneOf:
+          - type: object
+            required:
+            - code
+            properties:
+              code:
+                type: string
+                enum:
+                - ineligible_recipients
+                description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+            additionalProperties: false
+          - type: object
+            required:
+            - code
+            - visit_id
+            properties:
+              code:
+                type: string
+                enum:
+                - duplicate_visit
+                description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+              visit_id:
+                type: string
+                description: 已存在的那一筆。
+            additionalProperties: false
+          description: 錯誤內容。
+      additionalProperties: false
+    VisitDraftVersion:
+      type: object
+      required:
+      - version
+      properties:
+        version:
+          type: integer
+          minimum: 1
+          description: 畫面上看到的版本。布林值不算整數。
+    UpdateVisitDraftRefusedError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          oneOf:
+          - type: object
+            required:
+            - code
+            properties:
+              code:
+                type: string
+                enum:
+                - visit_action_not_allowed
+                description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+              attention_reasons:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AttentionReason'
+                description: 只有「`version` 過期」時帶這個欄位；狀態不允許時沒有。
+            additionalProperties: false
+          - type: object
+            required:
+            - code
+            - visit_id
+            properties:
+              code:
+                type: string
+                enum:
+                - duplicate_visit
+                description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+              visit_id:
+                type: string
+                description: 已存在的那一筆。
+            additionalProperties: false
+          description: 錯誤內容。
+      additionalProperties: false
+    VisitCorrection:
+      type: object
+      required:
+      - patient_number
+      properties:
+        patient_number:
+          type: integer
+          minimum: 1
+          description: 看診號碼。
+      additionalProperties: false
+    VisitNotFoundError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          properties:
+            code:
+              type: string
+              enum:
+              - visit_not_found
+              description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+          additionalProperties: false
+          description: 錯誤內容。
+      additionalProperties: false
+    VisitChangedError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          properties:
+            code:
+              type: string
+              enum:
+              - visit_action_not_allowed
+              description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+            attention_reasons:
+              type: array
+              items:
+                $ref: '#/components/schemas/AttentionReason'
+              description: 只有「`version` 過期」時帶這個欄位；狀態不允許時沒有。
+          additionalProperties: false
+          description: 錯誤內容。
+      additionalProperties: false
+    StartVisitRequest:
+      type: object
+      required:
+      - version
+      properties:
+        version:
+          type: integer
+          minimum: 1
+          description: 畫面上看到的版本。
+        schedule_read:
+          type:
+          - string
+          - 'null'
+          enum:
+          - done
+          - unfinished
+          - null
+          description: 分步讀門診表後再次呼叫時帶 `done` 或 `unfinished`。
+      additionalProperties: true
+    VisitStarted:
+      type: object
+      required:
+      - state
+      properties:
+        state:
+          type: string
+          enum:
+          - active
+          description: 追蹤目前的狀態。
+      additionalProperties: false
+    ScheduleReadNeededToStart:
+      type: object
+      required:
+      - state
+      - schedule_read
+      properties:
+        state:
+          type: string
+          enum:
+          - draft
+          description: 追蹤目前的狀態。
+        schedule_read:
+          type: object
+          required:
+          - hospital
+          - department_code
+          - since
+          properties:
+            hospital:
+              type: string
+              enum:
+              - ntuh-main
+              - shin-kong-taipei
+              description: 醫院代號。
+            department_code:
+              type: string
+              description: 院方的科別代碼。
+            since:
+              type: string
+              format: date-time
+              description: 這次讀取從什麼時候開始算。
+          additionalProperties: false
+          description: 要先讀完的門診表，原樣用在 `POST /api/organizer/schedule-read`。
+      additionalProperties: false
+    StartVisitRefusedError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          oneOf:
+          - type: object
+            required:
+            - code
+            properties:
+              code:
+                type: string
+                enum:
+                - another_visit_running
+                - visit_date_past
+                - clinic_not_chosen
+                - ineligible_recipients
+                - observation_invalid
+                - observation_stale
+                - observation_scope_mismatch
+                - observation_untrusted
+                - clinic_ambiguous
+                - clinic_looks_ended
+                - hospital_cannot_find_clinic
+                - session_not_offered
+                - clinic_cancelled_at_start
+                - doctor_not_scheduled
+                description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+            additionalProperties: false
+          - type: object
+            required:
+            - code
+            properties:
+              code:
+                type: string
+                enum:
+                - visit_action_not_allowed
+                description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+              attention_reasons:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AttentionReason'
+                description: 只有「`version` 過期」時帶這個欄位；狀態不允許時沒有。
+            additionalProperties: false
+          - type: object
+            required:
+            - code
+            - visit_id
+            properties:
+              code:
+                type: string
+                enum:
+                - duplicate_visit
+                description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+              visit_id:
+                type: string
+                description: 已存在的那一筆。
+            additionalProperties: false
+          - type: object
+            required:
+            - code
+            - visit_date
+            properties:
+              code:
+                type: string
+                enum:
+                - start_on_visit_day_only
+                description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+              visit_date:
+                type: string
+                format: date
+                description: 這筆追蹤的日期。
+            additionalProperties: false
+          - type: object
+            required:
+            - code
+            properties:
+              code:
+                type: string
+                enum:
+                - visit_date_out_of_schedule_window
+                description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+              schedule_end:
+                type: string
+                format: date
+                description: 院方門診表目前排到哪天。
+              release_time:
+                type: string
+                format: date-time
+                description: 該日何時公布。
+            additionalProperties: false
+          - type: object
+            required:
+            - code
+            - doctor
+            - room
+            - session
+            properties:
+              code:
+                type: string
+                enum:
+                - clinic_combo_mismatch
+                description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+              doctor:
+                type: string
+                description: 醫師。
+              room:
+                type: string
+                description: 診間。
+              session:
+                type: string
+                enum:
+                - morning
+                - afternoon
+                - evening
+                description: 時段：`morning` 上午、`afternoon` 下午、`evening` 夜間。
+            additionalProperties: false
+          description: 錯誤內容。
+      additionalProperties: false
+    StartVisitUnavailableError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          properties:
+            code:
+              type: string
+              enum:
+              - login_not_configured
+              - service_unavailable
+              - observation_unavailable
+              - schedule_unavailable
+              - schedule_read_unfinished
+              - hospital_page_unreachable
+              - hospital_reading_stopped
+              - hospital_reading_paused_today
+              description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+          additionalProperties: false
+          description: 錯誤內容。
+      additionalProperties: false
+    VisitStopped:
+      type: object
+      required:
+      - state
+      properties:
+        state:
+          type: string
+          enum:
+          - stopping
+          - ended
+          description: 追蹤目前的狀態。
+      additionalProperties: false
+    VisitActionNotAllowedError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          properties:
+            code:
+              type: string
+              enum:
+              - visit_action_not_allowed
+              description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+          additionalProperties: false
+          description: 錯誤內容。
+      additionalProperties: false
+    AcknowledgeRequest:
+      type: object
+      properties:
+        detail:
+          $ref: '#/components/schemas/AttentionReasonDetail'
+          description: 畫面目前顯示的 `detail`，原樣送回。伺服器不檢查型別，和目前的內容不同時什麼都不清。
+      additionalProperties: true
+      required: []
+    RemainingAttentionReasons:
+      type: object
+      required:
+      - attention_reasons
+      properties:
+        attention_reasons:
+          type: array
+          items:
+            $ref: '#/components/schemas/AttentionReason'
+          description: 目前「需要處理」的原因，沒有時是空陣列。
+      additionalProperties: false
+    HospitalCatalog:
+      type: object
+      required:
+      - hospitals
+      properties:
+        hospitals:
+          type: array
+          items:
+            type: object
+            required:
+            - hospital
+            - display_name
+            - capability
+            - source_url
+            - clinic_code_labels
+            - sessions
+            - departments
+            properties:
+              hospital:
+                type: string
+                enum:
+                - ntuh-main
+                - shin-kong-taipei
+                description: 醫院代號。
+              display_name:
+                type: string
+                description: 顯示名稱。
+              capability:
+                type: string
+                enum:
+                - full_schedule
+                - current_number_only
+                - unsupported
+                description: 支援的程度。
+              source_url:
+                type:
+                - string
+                - 'null'
+                description: 院方看診進度頁（HTTPS）。
+              clinic_code_labels:
+                type: array
+                items:
+                  type: string
+                description: 門診代碼各段的名稱，依順序。
+              sessions:
+                type: array
+                items:
+                  type: string
+                  enum:
+                  - morning
+                  - afternoon
+                description: 固定 `[morning, afternoon]`；晚診只在門診表有列時由門診表查詢回報。
+              departments:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - code
+                  - display_name
+                  properties:
+                    code:
+                      type: string
+                      description: 科別代碼。
+                    display_name:
+                      type: string
+                      description: 顯示名稱。
+                  additionalProperties: false
+                description: 不支援的醫院是空陣列。
+            additionalProperties: false
+          description: 支援的醫院。
+      additionalProperties: false
+    LoginNotConfiguredError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          properties:
+            code:
+              type: string
+              enum:
+              - login_not_configured
+              description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+          additionalProperties: false
+          description: 錯誤內容。
+      additionalProperties: false
+    ScheduleReadNeededForClinics:
+      type: object
+      required:
+      - schedule_read
+      properties:
+        schedule_read:
+          type: object
+          required:
+          - hospital
+          - department_code
+          - since
+          - for
+          properties:
+            hospital:
+              type: string
+              enum:
+              - ntuh-main
+              - shin-kong-taipei
+              description: 醫院代號。
+            department_code:
+              type: string
+              description: 院方的科別代碼。
+            since:
+              type: string
+              format: date-time
+              description: 這次讀取從什麼時候開始算。
+            for:
+              type: string
+              enum:
+              - picker
+              description: 讀取的用途。
+          additionalProperties: false
+          description: 要先讀完的門診表，原樣用在 `POST /api/organizer/schedule-read`。
+      additionalProperties: false
+    ScheduleReadRequest:
+      type: object
+      required:
+      - hospital
+      - department_code
+      properties:
+        hospital:
+          type: string
+          description: 已登錄的醫院 id。
+        department_code:
+          type: string
+          description: 醫院有提供的科別。`for=pre_live` 時固定要 `ntuh-main` 的 `MED`。
+        since:
+          type: string
+          default: ''
+          description: 呼叫端拿到的 `schedule_read.since`。
+        for:
+          type: string
+          enum:
+          - ''
+          - picker
+          - pre_live
+          description: '`""`：Start 用（60 秒新鮮度）。`picker`：選診用（4 小時）。`pre_live`：上線前試讀，服務負責人限定。'
+      additionalProperties: true
+    ScheduleReadStep:
+      type: object
+      required:
+      - read
+      properties:
+        read:
+          type: string
+          enum:
+          - reading
+          - waiting
+          - done
+          description: 這一步的結果。
+      additionalProperties: false
+    RecipientActionDeniedError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          properties:
+            code:
+              type: string
+              enum:
+              - not_an_organizer
+              - page_expired
+              - not_an_active_recipient
+              description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+          additionalProperties: false
+          description: 錯誤內容。
+      additionalProperties: false
+    OptInRefused:
+      type: object
+      required:
+      - detail
+      properties:
+        detail:
+          type: string
+          enum:
+          - Recipient consent is already set or unavailable
+          description: 錯誤說明（英文，不顯示給使用者）。
+      additionalProperties: false
+    SendOrderingUnavailable:
+      type: object
+      description: 沒有 `SystemSendGate`。
+      required:
+      - detail
+      properties:
+        detail:
+          type: string
+          enum:
+          - Recipient send ordering is unavailable
+          description: 錯誤說明（英文，不顯示給使用者）。
+      additionalProperties: false
+    ResumeSendingRequest:
+      type: object
+      required:
+      - reconciled
+      properties:
+        reconciled:
+          type: boolean
+          const: true
+          description: 必須是 `true`。
+      additionalProperties: true
+    SendResumeRefusedError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          properties:
+            code:
+              type: string
+              enum:
+              - send_resume_refused
+              description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+          additionalProperties: false
+          description: 錯誤內容。
+      additionalProperties: false
+    PreLiveReadRequest:
+      type: object
+      properties:
+        page:
+          type: string
+          enum:
+          - detail
+          - schedule
+          description: 省略等於 `detail`。
+        department_code:
+          type: string
+          description: '`page=detail` 必填：`OPH` 或 `MED`。'
+        session:
+          type: string
+          enum:
+          - morning
+          - afternoon
+          - evening
+          description: '`page=detail` 必填。'
+      additionalProperties: true
+      required: []
+    StartPreLiveReadRefusedError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          properties:
+            code:
+              type: string
+              enum:
+              - pre_live_read_unavailable
+              - pre_live_read_running
+              description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+          additionalProperties: false
+          description: 錯誤內容。
+      additionalProperties: false
+    FinishPreLiveReadRequest:
+      type: object
+      required:
+      - since
+      - total_ms
+      - steps
+      - median_ms
+      - slowest_ms
+      properties:
+        since:
+          type: string
+          description: 開始時回的 `schedule_read.since`。
+        total_ms:
+          type: integer
+          minimum: 0
+          maximum: 10000000
+          description: 整次讀取的毫秒數。
+        steps:
+          type: integer
+          minimum: 0
+          maximum: 10000000
+          description: 分成幾步讀完。
+        median_ms:
+          type: integer
+          minimum: 0
+          maximum: 10000000
+          description: 每步毫秒數的中位數。
+        slowest_ms:
+          type: integer
+          minimum: 0
+          maximum: 10000000
+          description: 最慢一步的毫秒數。
+      additionalProperties: true
+    TestIssuedDone:
+      type: object
+      required:
+      - issued
+      properties:
+        issued:
+          type: boolean
+          const: true
+          description: 是否已發出測試用的登入。
+      additionalProperties: false
+    TestConfiguredDone:
+      type: object
+      required:
+      - configured
+      properties:
+        configured:
+          type: boolean
+          const: true
+          description: 是否已設定。
+      additionalProperties: false
+    TestStateDone:
+      type: object
+      required:
+      - state
+      properties:
+        state:
+          type:
+          - string
+          - 'null'
+          enum:
+          - stopping
+          - ended
+          - visit_action_not_allowed
+          - null
+          description: 紀錄不存在是 null。
+      additionalProperties: false
+    TestRemovalDone:
+      type: object
+      required:
+      - removal
+      properties:
+        removal:
+          type: string
+          enum:
+          - done
+          - visit_not_found
+          - not_allowed
+          description: 移除的結果。
+      additionalProperties: false
+    TestWithdrawnDone:
+      type: object
+      required:
+      - withdrawn
+      properties:
+        withdrawn:
+          type: boolean
+          description: 是否已退出。
+      additionalProperties: false
+    TestHeldDone:
+      type: object
+      required:
+      - held
+      properties:
+        held:
+          type: boolean
+          const: true
+          description: 目前不能發送。
+      additionalProperties: false
+    TestRestoredDone:
+      type: object
+      required:
+      - restored
+      properties:
+        restored:
+          type: boolean
+          const: true
+          description: 是否已還原。
+      additionalProperties: false
+    TestSeededDone:
+      type: object
+      required:
+      - seeded
+      properties:
+        seeded:
+          type: boolean
+          const: true
+          description: 是否已建立測試資料。
+      additionalProperties: false
+    TestConfiguredRefused:
+      type: object
+      required:
+      - configured
+      properties:
+        configured:
+          type: boolean
+          const: false
+          description: 是否已設定。
+      additionalProperties: false
+    TestSeededRefused:
+      type: object
+      required:
+      - seeded
+      properties:
+        seeded:
+          type: boolean
+          const: false
+          description: 是否已建立測試資料。
+      additionalProperties: false
+    BindingMissingError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          properties:
+            code:
+              type: string
+              enum:
+              - service_unavailable
+              description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+          additionalProperties: false
+          description: 錯誤內容。
+      additionalProperties: false

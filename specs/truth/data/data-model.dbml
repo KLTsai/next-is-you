@@ -1,0 +1,681 @@
+// Next is you 資料模型：系統現在實際保存的資料（不是應該有的樣子）。
+// 依據：migrations/0001 到 0022，以及 src/、frontend/src/ 裡的寫入與刪除路徑。
+
+Project next_is_you {
+  database_type: 'Cloudflare D1 與 Durable Object 的 SQLite'
+  Note: '''
+  Next is you 的資料模型。
+  介面：後端資料介面。
+  不落地的實體：登入狀態只在簽章 cookie，伺服器不存；LINE 的 access token 與 ID token 只在登入請求中使用。
+  不列的表：`d1_migrations` 由 Wrangler 建立與維護，記錄套用過的 migration。
+
+  # 資料存放位置
+
+  | 位置 | 內容 | 本文件寫在哪裡 |
+  |---|---|---|
+  | Cloudflare D1（binding `DB`） | 叫號追蹤、通知對象、邀請、發送的訊息 | TableGroup `d1` |
+  | Durable Object `ClinicScheduleReader` 的 SQLite（reader Worker，每個科別頁面一個物件） | 門診表頁面、掃描結果、讀取排程 | TableGroup `clinic_schedule_reader` |
+  | Durable Object `SystemSendGate` 的 key-value storage 與 alarm | 發送閘門狀態、暫停狀態、叫號讀取器狀態 | Note `send_gate_storage`、`ntuh_reader_state` |
+  | 瀏覽器 | cookie、localStorage | Note `browser_storage` |
+  | Cloudflare 平台 | Workers Logs、D1 Time Travel、secrets 與 vars | Note `cloudflare_platform` |
+
+  每個部署環境（Production、Staging）各有一份 D1 與 Durable Object，彼此不共用。
+  只有本機測試才用的資料不列（`test_*` 儲存鍵、`scripts/migration-rehearsal/` 的種子資料、本機 `.env`）。
+
+  # 共通規則
+
+  - D1 的時間是 `TEXT`。程式用 `iso_utc` 寫成 UTC、到秒、結尾 `Z`，例如 `2026-12-30T01:02:03Z`。例外另外註明。
+  - D1 的日期是 `TEXT` 的 `YYYY-MM-DD`，指台北日。
+  - Durable Object 裡的時間多為 Python `isoformat()` 字串（UTC 時帶 `+00:00`），日期同樣指台北日。
+  - 布林值存成 `INTEGER` 0 或 1。
+  - 欄位型別是 SQLite 宣告的型別。用 Enum 的欄位，原型別寫在欄位 note 開頭。
+  - 「必填」即 `not null`。
+  - 標明「僅程式限制」的固定值，資料庫沒有 `CHECK`。
+
+  # 清理何時執行
+
+  D1 的到期清理由 `SystemSendGate` 的 tick 執行（alarm 驅動：有進行中的追蹤時約每分鐘，否則約每 5 分鐘；
+  cron `*/5 * * * *` 只負責補回遺失的 alarm）。沒有 tick 就不會清理。
+  LINE 通知暫停發送期間，或 tick 發現發送紀錄不符時，只刪過期草稿，其他清理都暫停。
+  未開通（not live）的環境照常清理。
+  '''
+}
+
+TableGroup d1 {
+  visits
+  visit_recipients
+  recipients
+  invitations
+  outbound_events
+  visit_attention_reasons
+  withdrawn_organizers
+  no_change_records
+}
+
+TableGroup clinic_schedule_reader {
+  page_reads
+  page_rows
+  page_scans
+  scan_cards
+  read_failure
+  pre_live_ended
+  recheck_job
+  recheck_attempts
+  recheck_visit_day
+  live_list_tries
+  roster_failures
+}
+
+// ───────────────────────── Enum ─────────────────────────
+
+Enum clinic_session {
+  morning [note: '上午']
+  afternoon [note: '下午']
+  evening [note: '夜間']
+}
+
+Enum visit_state {
+  draft [note: '草稿']
+  active [note: '追蹤中']
+  stopping [note: '已按停止，等送出中的訊息有結果']
+  ended [note: '已結束，不再重開']
+}
+
+Enum end_reason {
+  organizer_stopped [note: '設定者停止']
+  day_over [note: '看診日結束']
+  number_left_list [note: '看診號碼離開院方名單']
+  clinic_quiet [note: '診間連續 60 分鐘沒有變化']
+  recipients_removed [note: 'CHECK 允許，目前沒有任何程式寫入']
+}
+
+Enum source_read_status {
+  usable [note: '可用']
+  unavailable [note: '讀不到']
+  stale [note: '資料過期']
+  untrusted [note: '來源尚未驗證']
+  scope_mismatch [note: '讀到的不是這一診']
+  invalid [note: '內容無效']
+}
+
+Enum source_read_reason {
+  none [note: '沒有問題']
+  no_observation [note: '還沒有讀到進度']
+  timeout [note: '院方逾時']
+  stale_sample [note: '資料過期']
+  untrusted_source [note: '來源可信度尚未確認']
+  scope_mismatch [note: '和所選的診次不符']
+  empty_result [note: '沒有可用資料']
+  schema_drift [note: '頁面格式無法辨識']
+  access_denied [note: '院方拒絕讀取']
+  ambiguous_match [note: '有多個門診符合']
+  invalid_data [note: '資料無效']
+  card_not_found [note: '院方名單上找不到此診']
+  substitute_doctor [note: '由其他醫師代診']
+  clinic_not_started [note: '還沒開始叫號']
+}
+
+Enum own_number_status {
+  not_checked_in [note: '未報到']
+  first_visit [note: '初診']
+  checked_in [note: '已報到']
+  in_consultation [note: '看診中']
+}
+
+Enum friendship_check {
+  friend [note: '是官方帳號好友']
+  not_friend [note: '不是好友']
+  unknown [note: '查詢失敗、逾時或沒有答案']
+}
+
+Enum event_kind {
+  unavailable [note: '讀不到進度']
+  check_in_soon [note: '未報到，快叫到了 (差 1 到 10 號)']
+  passed [note: '未報到，已過號、正在看診或可能已叫到']
+  checked_in [note: '已報到']
+  getting_close [note: '已報到，前面約 8 位以內']
+  almost_turn [note: '已報到，前面約 5 位以內']
+  check_in_order [note: '依報到順序看診，請家人去報到']
+  left_list [note: '看診號碼離開院方名單']
+  left_list_not_checked_in [note: '未報到，看診號碼離開院方名單']
+  moved_today [note: '看診當天醫師改診間']
+  first_notice [note: '給設定者：第一次通知']
+  final_notice [note: '給設定者：看診前仍未解決']
+  recovery_notice [note: 'CHECK 允許，目前沒有任何程式寫入']
+}
+
+Enum event_outcome {
+  pending [note: '待送']
+  in_flight [note: '送出中']
+  accepted [note: 'LINE 已接受，不代表送達']
+  failed [note: '失敗，不再重試']
+  unknown [note: '結果不明，會重試']
+  superseded [note: '舊資料用，目前沒有任何程式寫入']
+  cancelled [note: '取消']
+  skipped [note: '同時符合較急的進度通知，這則不送']
+}
+
+Enum cancel_cause {
+  organizer_stopped [note: '設定者停止']
+  day_over [note: '看診日結束']
+  number_left_list [note: '看診號碼離開院方名單']
+  clinic_quiet [note: '診間停止變化']
+  recipients_removed [note: 'CHECK 允許，目前沒有任何程式寫入']
+  clinic_not_scheduled [note: '院方沒有排這一診']
+  clinic_cancelled [note: '停診']
+  doctor_moved [note: '醫師改診間或時段']
+  read_no_longer_supports [note: '最新讀取已不支持這則進度通知']
+}
+
+// 僅程式限制（refusal_catalog.ATTENTION_RULES）
+Enum attention_reason {
+  clinic_not_scheduled [note: '院方沒有排這一診']
+  clinic_cancelled [note: '停診']
+  doctor_moved [note: '醫師改診間或時段']
+  line_monthly_limit [note: 'LINE 本月額度用完']
+  line_may_not_have_delivered [note: 'LINE 可能沒有送達']
+  clinic_to_be_chosen [note: '待選門診']
+  clinic_cards_ambiguous [note: '有多個門診符合']
+  clinic_card_missing [note: '院方名單上找不到此診']
+  clinic_substitute_doctor [note: '代診']
+}
+
+Enum page_read_state {
+  fetching [note: '抓取中']
+  stored [note: '已存好']
+}
+
+Enum page_scan_outcome {
+  scanning [note: '掃描中']
+  complete [note: '完整']
+}
+
+Enum recheck_phase {
+  store [note: '抓取頁面']
+  scan [note: '掃描頁面']
+  refused [note: '被院方拒絕，等主 Worker 知道']
+}
+
+// ───────────────────────── D1 ─────────────────────────
+
+Table visits {
+  id TEXT [pk, not null, note: '存：追蹤的 UUID。建立：建草稿時。刪除：隨列刪除。']
+  hospital TEXT [not null, note: '存：醫院代號，`ntuh-main` 或 `shin-kong-taipei`（僅程式限制，來自 `HOSPITAL_REGISTRY`，0007 起資料庫不再限制）。建立：建草稿時；草稿更正時覆寫。刪除：隨列刪除。']
+  visit_date TEXT [not null, note: '存：看診日期（台北日）。建立：建草稿時；草稿更正時覆寫。刪除：隨列刪除。']
+  department_code TEXT [not null, note: '存：院方科別代號。建立：建草稿時；草稿更正時覆寫。刪除：隨列刪除。']
+  clinic_code TEXT [note: '存：門診識別字串，台大為 `診間/醫師姓名/診別`。`NULL` 表示待選門診，只有 `draft` 可以。建立：建草稿時（可空）；草稿更正時覆寫；當天 Start 比對到院方卡片時可能改成卡片的代號。刪除：隨列刪除。']
+  clinic_session clinic_session [not null, note: 'TEXT。存：時段。建立：建草稿時；草稿更正時覆寫。刪除：隨列刪除。']
+  doctor_code TEXT [note: '存：醫師代號。正式流程一律寫 `NULL`（建草稿不帶值，更正時清成 `NULL`），只有本機測試的種子資料會填。建立：同上。刪除：隨列刪除。']
+  room_code TEXT [note: '存：診間代號。與 `doctor_code` 相同，正式流程一律 `NULL`。刪除：隨列刪除。']
+  patient_number INTEGER [not null, note: '存：看診號碼，`CHECK > 0`。系統不存看診的人是誰。建立：建草稿時；草稿更正時覆寫。刪除：隨列刪除。']
+  state visit_state [not null, note: 'TEXT。存：追蹤狀態。建立：建草稿時為 `draft`；Start、Stop、結束、院方確認不符退回草稿時改變。刪除：隨列刪除。']
+  roster_frozen INTEGER [not null, default: 0, note: '0 或 1。存：通知對象是否已鎖定。建立：建草稿時 0；Start 設 1；退回草稿時設 0。刪除：隨列刪除。']
+  consecutive_unusable_reads INTEGER [not null, default: 0, note: '存：連續不可用讀取次數（reminder memory），`CHECK >= 0`。建立：建列時 0；追蹤中每次有進度通知判斷時覆寫；退回草稿時歸 0。刪除：隨列刪除。']
+  near_last_current_number INTEGER [note: '存：已叫最大號（欄位沿用舊名）。建立：讀到經頁面證明的已叫最大號時寫入，沒讀到保留舊值；退回草稿時清空。刪除：隨列刪除。']
+  latest_observed_at TEXT [note: '存：最近一次進度通知判斷所依據的觀察時間，保留院方讀取器給的格式（不一定是 `Z` 結尾）。建立：追蹤中每次有進度通知判斷時覆寫；退回草稿時清空。刪除：隨列刪除。']
+  created_at TEXT [not null, note: '存：建立時間。建立：建草稿時。刪除：隨列刪除。']
+  started_at TEXT [note: '存：第一次按 Start 的時間。建立：第一次 Start；之後不覆寫，退回草稿也保留。刪除：隨列刪除。']
+  end_reason end_reason [note: 'TEXT。存：結束原因。`CHECK ((state = \'ended\') = (end_reason IS NOT NULL))`。建立：結束時寫入。刪除：隨列刪除。']
+  ended_at TEXT [note: '存：結束時間；因看診日結束者記看診日 23:59（台北）的時刻。建立：結束時；Start 時清為 `NULL`。刪除：隨列刪除。']
+  draft_expires_at TEXT [note: '存：草稿到期時間 = 看診日 23:59（台北）+ 48 小時。建立：建草稿、更正草稿、退回草稿時寫入；Start 時清空。結束時不寫。刪除：隨列刪除。']
+  delete_after TEXT [note: '存：已結束追蹤的可刪除時間 = `ended_at` + 48 小時。建立：結束時；Start 時清空。刪除：隨列刪除。']
+  latest_source_read_status source_read_status [not null, default: 'unavailable', note: 'TEXT。存：最近一次讀取院方的結果。建立：建列時預設；Start 與 tick 讀取後覆寫；退回草稿時重設。刪除：隨列刪除。']
+  latest_source_read_reason source_read_reason [not null, default: 'no_observation', note: 'TEXT。存：上述結果的原因。建立與刪除時機同 `latest_source_read_status`。']
+  preflight_last_checked_date TEXT [note: '存：每日複查最後一次檢查這筆的台北日。建立：複查有答案時寫入（草稿或追蹤中）。不會清空。刪除：隨列刪除。']
+  version INTEGER [not null, default: 1, note: '存：樂觀鎖版本號，`CHECK >= 1`。建立：建列時 1；草稿更正、需處理原因增減、退回草稿時加 1。刪除：隨列刪除。']
+  previous_own_status own_number_status [note: 'TEXT。存：上一次列出號碼清單的讀取中，本號的狀態；`NULL` 表示還沒列出過，或最近一次清單沒有本號。建立：追蹤中進度通知判斷時寫入；退回草稿時清空。刪除：隨列刪除。']
+  checked_in_shown INTEGER [not null, default: 0, note: '0 或 1。存：是否曾顯示本號已報到或看診中。建立：建列時 0；進度通知判斷時寫入；退回草稿時歸 0。刪除：隨列刪除。']
+  number_seen INTEGER [not null, default: 0, note: '0 或 1。存：是否曾有讀取列出本號。建立與重設時機同 `checked_in_shown`。刪除：隨列刪除。']
+  clinic_called INTEGER [not null, default: 0, note: '0 或 1。存：是否曾有讀取顯示門診已開始叫號。建立與重設時機同 `checked_in_shown`。刪除：隨列刪除。']
+  listed_absent_reads INTEGER [note: '存：本號曾列出後，連續幾次清單沒有本號；`NULL` 表示還沒列出過。`CHECK >= 0`。建立：進度通知判斷時寫入；退回草稿時清空。刪除：隨列刪除。']
+  visit_day_checked INTEGER [not null, default: 0, note: '0 或 1。存：看診日的門診表檢查是否已有答案。建立：建列時 0；Start 時歸 0；檢查有答案時設 1。刪除：隨列刪除。']
+  last_started_at TEXT [note: '存：最近一次按 Start 的時間。建立：每次 Start 覆寫。刪除：隨列刪除。']
+  longest_no_change_minutes INTEGER [note: '存：本次追蹤中院方頁面停住最久的分鐘數，`CHECK >= 0`。建立：追蹤中進度通知判斷時寫入，只增不減；退回草稿時清空；結束時複製到 `no_change_records` 後清空。刪除：隨列刪除。']
+
+  indexes {
+    (hospital, visit_date, clinic_session, clinic_code, patient_number) [unique, name: 'one_open_visit_per_appointment', note: "建立與更正草稿、Start：同一個看診號碼不能有兩筆未結束的追蹤。條件：WHERE state IN ('draft', 'active', 'stopping') AND clinic_code IS NOT NULL"]
+    (hospital, department_code, visit_date, clinic_session, patient_number) [unique, name: 'one_open_visit_per_clinic_to_be_chosen', note: "建立與更正待選門診的草稿：同一個看診號碼不能重複。條件：WHERE state IN ('draft', 'active', 'stopping') AND clinic_code IS NULL"]
+    state [name: 'visits_by_state', note: 'tick：找追蹤中、停止中的追蹤']
+    delete_after [name: 'visits_cleanup_due', note: 'tick：找到期要刪的已結束追蹤。條件：WHERE delete_after IS NOT NULL']
+    draft_expires_at [name: 'visits_drafts_due', note: "tick：找到期要刪的草稿。條件：WHERE state = 'draft'"]
+  }
+
+  Note: '''
+  存：一筆叫號追蹤（某醫院某天某門診的一個看診號碼），含追蹤狀態與 reminder memory。
+
+  建立：設定者儲存草稿時。若通知對象為空或有人不符資格，剛建的列會立刻刪除。
+
+  允許的狀態轉移：
+  - `draft` → `active`：設定者按 Start。
+  - `active` → `stopping`：設定者停止；沒有送出中的訊息時，接著就變成 `ended`。
+  - `stopping` → `ended`：送出中的訊息都有結果。
+  - `active` → `ended`：看診日結束、看診號碼離開院方名單、診間停止變化。
+  - `active` → `draft`：院方確認沒有這一診、停診或醫師改診間。
+
+  刪除：
+  - 草稿：`draft_expires_at` 到期後的下一次 tick（LINE 通知暫停發送期間也照刪）。
+  - 已結束：`delete_after` 到期，且沒有 `in_flight` 訊息、也沒有還欠的最後通知（`left_list`、`left_list_not_checked_in` 為 `pending`/`in_flight`/`unknown`）。
+  - `active`、`stopping` 不會被刪。
+  - 沒有讓設定者手動刪除追蹤的功能。
+
+  刪列時連帶刪除（CASCADE）：`visit_recipients`、`outbound_events`、`visit_attention_reasons`。
+
+  其他 `CHECK`：`clinic_code IS NOT NULL OR state = 'draft'`。
+  '''
+}
+
+Table visit_recipients {
+  visit_id TEXT [not null, note: '存：`visits.id`。建立：建列時。刪除：隨列刪除。']
+  recipient_id TEXT [not null, note: '存：`recipients.id`。建立：建列時。刪除：隨列刪除。']
+  selected_at TEXT [not null, note: '存：這個人被選進這筆追蹤的時間。建立：建列時。刪除：隨列刪除。']
+
+  indexes {
+    (visit_id, recipient_id) [pk]
+  }
+
+  Note: '''
+  存：每筆追蹤的通知對象。
+
+  建立：草稿建立或更正時（只限 `draft` 且 `roster_frozen = 0`，對象須可收訊息）。
+
+  刪除：
+  - 設定者移除通知對象，或更正草稿時取消勾選（最後一人不可移除）。
+  - `visits` 或 `recipients` 的列被刪除時 CASCADE。通知對象移出通知名單即屬此類，可能讓追蹤沒有任何通知對象。
+  '''
+}
+
+Table recipients {
+  id TEXT [pk, not null, note: '存：隨機字串代號。建立：建列時。刪除：隨列刪除。']
+  line_subject TEXT [not null, unique, note: '存：LINE 使用者 ID（個資）。建立：建列時。刪除：隨列刪除。']
+  display_name TEXT [not null, note: '存：邀請時設定者填的稱呼（`invitations.member_label`，可為空字串）；設定者自己登入建立的列是空字串。建立：接受邀請或設定者登入建列時；待確認者改用新邀請時覆寫。刪除：隨列刪除。']
+  consented_at TEXT [note: '存：同意接收通知的時間；`NULL` 表示待確認。建立：按「確認加入」時，或設定者登入時（已有值則保留）。刪除：隨列刪除。']
+  friendship_checked_at TEXT [note: '存：最近一次確認是官方帳號好友的時間；`NULL` 表示不能發送。建立：接受邀請時寫入；設定者登入時，是好友寫現在時間、不是好友清空、查不出來保留原值。刪除：隨列刪除。']
+  active INTEGER [not null, default: 1, note: '0 或 1。存：是否在通知名單上。建立：接受邀請時 0，確認加入後 1；設定者登入為 1；退出時設 0。刪除：隨列刪除。']
+  created_at TEXT [not null, note: '存：建立時間。建立：建列時；待確認者改用新邀請時覆寫（重新起算 4 小時）。刪除：隨列刪除。']
+  is_organizer INTEGER [not null, default: 0, note: '0 或 1。存：是否為設定者本人的紀錄。建立：設定者登入時設 1，之後不會改回 0。刪除：隨列刪除。']
+  friendship_last_check friendship_check [note: 'TEXT。存：最近一次設定者登入時 LINE 對好友狀態的回答。建立：只有設定者登入時寫入；受邀家人的列是 `NULL`。刪除：隨列刪除。']
+
+  Note: '''
+  存：通知對象（家人與設定者），含待確認者。
+
+  狀態由 `active` 與 `consented_at` 決定：待確認（0, NULL）、在名單上（1, 有值）、已退出待刪（0, 有值）。
+  可收訊息：`active = 1` 且 `consented_at`、`friendship_checked_at` 都有值。
+
+  建立：受邀者用 LINE 登入且是好友時（待確認）；設定者登入時（直接在名單上，已退出過的設定者不建）。
+
+  刪除：
+  - 退出（自己退出或設定者移除出通知名單）：同一批次刪除；若有送給這個人的 `in_flight` 訊息，留到訊息有結果後由 tick 刪除。
+  - 待確認超過 4 小時（`created_at`），由 tick 刪除。
+
+  刪列時 CASCADE 刪除其 `visit_recipients` 與 `outbound_events`。
+  '''
+}
+
+Table invitations {
+  token_hash TEXT [pk, not null, note: '存：邀請 token 的 SHA-256 十六進位值（不存 token 本身）。建立：建立邀請時。刪除：不刪除。']
+  expires_at TEXT [not null, note: '存：到期時間 = 建立後 24 小時。建立：建立邀請時。刪除：不刪除。']
+  used_at TEXT [note: '存：邀請被使用的時間，格式到微秒並加上 0 到 1 秒的隨機偏移（用來辨認同一批次的寫入）。建立：受邀者接受時。刪除：不刪除。']
+  created_by TEXT [not null, note: '存：建立邀請的設定者 LINE 使用者 ID（個資）。建立：建立邀請時。刪除：不刪除。']
+  created_at TEXT [not null, note: '存：建立時間。建立：建立邀請時。刪除：不刪除。']
+  member_label TEXT [not null, default: '', note: '存：設定者給受邀者的稱呼（最多 40 字）。建立：建立邀請時。刪除：不刪除。']
+
+  Note: '''
+  存：邀請家人的一次性連結。
+
+  建立：設定者建立邀請時。
+
+  刪除：程式沒有任何刪除路徑。已使用與已過期的邀請（含設定者 LINE ID 與家人稱呼）永久保留。
+  '''
+}
+
+Table outbound_events {
+  id TEXT [pk, not null, note: '存：訊息的 UUID。建立：建列時。刪除：隨列刪除。']
+  visit_id TEXT [not null, note: '存：`visits.id`。建立：建列時。刪除：隨列刪除。']
+  recipient_id TEXT [not null, note: '存：`recipients.id`，通知對象。建立：建列時。刪除：隨列刪除。']
+  event_kind event_kind [not null, note: 'TEXT。存：訊息種類。建立：建列時。刪除：隨列刪除。']
+  retry_key TEXT [not null, unique, note: '存：LINE 的重試鍵（UUID），重送時沿用以免重複。建立：建列時。刪除：隨列刪除。']
+  payload_json TEXT [not null, note: '存：JSON `{"text": "..."}`，訊息全文，可能含門診、醫師、看診號碼。建立：建列時；尚未對 LINE 發出前內容可能改寫。刪除：隨列刪除。']
+  outcome event_outcome [not null, note: 'TEXT。存：發送結果。`skipped` 不可用於 `unavailable`、`moved_today`、`first_notice`、`final_notice`、`recovery_notice`。建立：建列時 `pending` 或 `skipped`；之後依發送與取消更新。刪除：隨列刪除。']
+  created_at TEXT [not null, note: '存：訊息排入的時間。建立：建列時。刪除：隨列刪除。']
+  request_started_at TEXT [note: '存：最近一次對 LINE 發出請求的時間。建立：每次嘗試前寫入；送出前中止則還原。刪除：隨列刪除。']
+  settled_at TEXT [note: '存：最近一次嘗試有結果的時間。建立：有結果時寫入；新嘗試開始時清空。刪除：隨列刪除。']
+  error_code TEXT [note: '存：最近一次失敗原因：`http_<狀態碼>`、`transport_unknown`、`transport_exception`、`monthly_limit`、`retries_exhausted`、`invocation_restarted`。建立：結果不是 `accepted` 時寫入；新嘗試開始時清空。刪除：隨列刪除。']
+  first_request_at TEXT [note: '存：第一次對 LINE 發出請求的時間（LINE 重試鍵只保留 24 小時）。建立：第一次嘗試時。刪除：隨列刪除。']
+  attempt_count INTEGER [not null, default: 0, note: '存：已嘗試次數（上限 5 次），`CHECK >= 0`。建立：建列時 0；每次嘗試加 1，送出前中止則減回。刪除：隨列刪除。']
+  cancel_cause cancel_cause [note: 'TEXT。存：取消原因。建立：取消時寫入。刪除：隨列刪除。']
+  cancelled_at TEXT [note: '存：取消時間。0012 之前取消的列為 `NULL`。建立：取消時寫入。刪除：隨列刪除。']
+  attention_reason TEXT [note: '存：設定者通知所講的需處理原因代號（值同 Enum `attention_reason`，資料庫不限制）。`CHECK`：`first_notice`、`final_notice`、`recovery_notice` 必填，其他種類必須 `NULL`。建立：建列時。刪除：隨列刪除。']
+
+  indexes {
+    (outcome, created_at) [name: 'outbound_events_pending', note: 'tick：依建立時間找待送、結果不明與送出中的訊息']
+    visit_id [name: 'outbound_events_by_visit', note: '停止、結束與進度通知判斷：找一筆追蹤的訊息']
+    (visit_id, recipient_id, event_kind) [unique, name: 'one_reminder_per_kind_visit_recipient', note: "寫入進度通知：每人每筆追蹤的同一種進度通知只存一則。條件：WHERE event_kind NOT IN ('first_notice', 'final_notice', 'recovery_notice') AND NOT (outcome = 'cancelled' AND (attempt_count = 0 OR IFNULL(cancel_cause, '') IN ('clinic_not_scheduled', 'clinic_cancelled', 'doctor_moved')))"]
+    (visit_id, attention_reason, event_kind, recipient_id) [unique, name: 'one_notice_per_reason_kind_visit_recipient', note: '寫入設定者通知：同一原因的同一種通知只存一則。條件：WHERE attention_reason IS NOT NULL']
+  }
+
+  Note: '''
+  存：每一則要送或送過的 LINE 訊息（進度通知、讀不到進度通知、換診通知、設定者通知），也是發送紀錄與去重依據。
+  給負責人的警示訊息不寫在這裡。
+
+  建立：tick 或 Start 判斷出進度通知時、院方確認換診退回草稿時、需要通知設定者時。
+
+  刪除：
+  - `visits` 或 `recipients` 的列被刪除時 CASCADE。
+  - 設定者移除某筆追蹤的通知對象時，刪該人在該追蹤的非設定者通知列（有 `in_flight` 時不刪）。更正草稿時取消勾選不會刪。
+
+  Trigger：
+  - `outbound_events_reminder_cap`（BEFORE INSERT）：同一追蹤與通知對象最多 8 則；設定者通知、`skipped`、以及 `cancelled` 且 `attempt_count = 0` 的列不計。
+  - `outbound_events_skipped_is_final`（BEFORE UPDATE OF outcome）：`skipped` 不能改成別的值，別的值也不能改成 `skipped`。
+  '''
+}
+
+Table visit_attention_reasons {
+  visit_id TEXT [not null, note: '存：`visits.id`。建立：建列時。刪除：隨列刪除。']
+  reason attention_reason [not null, note: 'TEXT（僅程式限制）。存：需處理原因代號。建立：建列時。刪除：隨列刪除。']
+  detail TEXT [note: '存：原因的補充 JSON 或 `NULL`。`doctor_moved`：`{"room":…,"session":…}`；`line_may_not_have_delivered`：`{"recipient_ids":[…]}`（設定者記為 `"organizer"`）；被按「知道了」且需記住的原因改成 `{"acknowledged":true}`。建立：建列時；內容改變時覆寫。刪除：隨列刪除。']
+  found_at TEXT [not null, note: '存：發現時間。建立：建列時；`detail` 改變時更新（`line_may_not_have_delivered` 追加通知對象時不更新）。刪除：隨列刪除。']
+
+  indexes {
+    (visit_id, reason) [pk]
+  }
+
+  Note: '''
+  存：追蹤目前「需要處理」的原因。
+
+  建立：每日複查、看診日讀取、發送結果發現問題時。
+
+  刪除：依原因而定：草稿設定改變、複查比對成功、追蹤結束、之後有 LINE 訊息被接受、跨台北月份、讀取顯示問題消失、設定者按「知道了」。
+  同屬「院方確認不符」的原因一筆追蹤只留一個，新的取代舊的。`visits` 列刪除時 CASCADE。
+  '''
+}
+
+Table withdrawn_organizers {
+  line_subject TEXT [pk, not null, note: '存：退出通知名單的設定者 LINE 使用者 ID（個資）。建立：建列時。刪除：隨列刪除。']
+
+  Note: '''
+  存：退出過的設定者，使其下次登入不會被自動加回。
+
+  建立：設定者的 `recipients` 紀錄退出時。
+
+  刪除：只有負責人按「加回」時。沒有到期刪除。
+  '''
+}
+
+Table no_change_records {
+  visit_date TEXT [not null, note: '存：看診日期。建立：建列時。刪除：不刪除。']
+  department_code TEXT [not null, note: '存：科別代號。建立：建列時。刪除：不刪除。']
+  clinic_session TEXT [not null, note: '存：時段（`morning`、`afternoon`、`evening`，資料庫不限制）。建立：建列時。刪除：不刪除。']
+  longest_minutes INTEGER [not null, note: '存：頁面停住最久的分鐘數，`CHECK >= 0`。建立：建列時。刪除：不刪除。']
+  end_reason TEXT [not null, note: '存：該筆追蹤的結束原因（值同 Enum `end_reason`，資料庫不限制）。建立：建列時。刪除：不刪除。']
+
+  Note: '''
+  存：院方頁面停滯時間的統計紀錄，用來檢驗 60 分鐘的結束門檻。不含看診號碼、通知對象、醫師、醫院或追蹤代號。
+  沒有主鍵、索引與關聯。
+
+  建立：追蹤結束且 `longest_no_change_minutes` 有值時。
+
+  刪除：程式沒有刪除路徑，不受追蹤的 48 小時刪除影響。
+  '''
+}
+
+// ───────────────── ClinicScheduleReader 的 SQLite ─────────────────
+// 表由程式以 CREATE TABLE IF NOT EXISTS 建立，沒有 migration。
+// 一個科別頁面一個物件。服務負責人清除醫院暫停讀取時（forget_rpc），
+// page_*、scan_cards、read_failure、recheck_*、live_list_tries、roster_failures 全部清空。
+
+Table page_reads {
+  id TEXT [pk, note: '存：這次讀取的代號（uuid hex）。未宣告 NOT NULL，程式一律有值。建立：建列時。刪除：隨列刪除。']
+  started_at TEXT [not null, note: '存：開始抓取時間。建立：建列時。刪除：隨列刪除。']
+  lease_until TEXT [not null, note: '存：抓取租約到期 = 開始後 30 秒。建立：建列時。刪除：隨列刪除。']
+  state page_read_state [not null, note: 'TEXT（僅程式限制）。存：抓取中或已存好。建立：建列時 `fetching`，完成改 `stored`。刪除：隨列刪除。']
+  fetched_at TEXT [note: '存：頁面抓完的時間。建立：完成時。刪除：隨列刪除。']
+  byte_count INTEGER [note: '存：頁面位元組數。建立：完成時。刪除：隨列刪除。']
+  row_count INTEGER [note: '存：頁面切成幾列。建立：完成時。刪除：隨列刪除。']
+
+  Note: '''
+  存：門診表頁面的一次抓取紀錄。
+
+  建立：開始向院方抓頁面前。
+
+  刪除：抓取失敗、被拒或超過大小時立刻刪；下一次抓取開始時刪掉未完成的；新頁面完成時刪舊的 `stored`；
+  掃描完成或放棄時刪；上線前試讀結束、清除暫停讀取時全刪。
+  '''
+}
+
+Table page_rows {
+  read_id TEXT [not null, note: '存：`page_reads.id`（無外鍵）。建立：建列時。刪除：隨列刪除。']
+  seq INTEGER [not null, note: '存：第幾段，從 0 起。建立：建列時。刪除：隨列刪除。']
+  body BLOB [not null, note: '存：院方門診表 HTML 原始內容的一段（最多 1 MiB），含醫師姓名。建立：建列時。刪除：隨列刪除。']
+
+  indexes {
+    (read_id, seq) [pk]
+  }
+
+  Note: '''
+  存：抓回的門診表原始頁面。
+
+  建立：串流抓取時逐段寫入。
+
+  刪除：與所屬 `page_reads` 一起由程式刪除（掃描完成即刪原始頁面）。
+  '''
+}
+
+Table page_scans {
+  read_id TEXT [pk, note: '存：被掃描的 `page_reads.id`（無外鍵；頁面刪掉後仍保留）。建立：建列時。刪除：隨列刪除。']
+  today TEXT [not null, note: '存：解讀頁面 `MM/DD` 欄位用的日期（抓取當天）。建立：建列時。刪除：隨列刪除。']
+  next_step INTEGER [not null, note: '存：下一個掃描步驟編號。建立：第一步；每步更新。刪除：隨列刪除。']
+  state TEXT [not null, note: '存：掃描器狀態 JSON，鍵：`today`、`carry`、`tail`（base64 頁面片段）、`visit_date`、`session`、`size`、`rows`、`skipped`、`unreadable`、`page_count`、`ended`、`marker`、`failed`。建立：第一步；每步更新。刪除：隨列刪除。']
+  lease_until TEXT [not null, note: '存：掃描租約，每步延 30 秒。建立與更新：每步。刪除：隨列刪除。']
+  outcome page_scan_outcome [not null, note: 'TEXT（僅程式限制）。存：掃描中或完整。建立：第一步 `scanning`，最後一步 `complete`。刪除：隨列刪除。']
+  fetched_at TEXT [not null, note: '存：頁面抓取時間。建立：建列時。刪除：隨列刪除。']
+
+  Note: '''
+  存：頁面分步掃描的進度與完整讀取的摘要。
+
+  建立：第一個掃描步驟。
+
+  刪除：掃描放棄（30 秒沒有下一步、頁面讀不完整、被新頁面取代）時刪；完整的那一筆留到下一次完整讀取取代，或清除時。
+  沒有日期到期刪除。
+  '''
+}
+
+Table scan_cards {
+  read_id TEXT [not null, note: '存：`page_scans.read_id`（無外鍵）。建立：建列時。刪除：隨列刪除。']
+  step INTEGER [not null, note: '存：掃描步驟編號。建立：建列時。刪除：隨列刪除。']
+  cards TEXT [not null, note: '存：JSON 陣列，每張門診卡依序為 `visit_date`、`session`、`room`、`doctor`、`clinic_type`、`status`、`department`。建立：建列時。刪除：隨列刪除。']
+
+  indexes {
+    (read_id, step) [pk]
+  }
+
+  Note: '''
+  存：掃描出的門診表內容（某天某時段哪位醫師在哪一診），供選單、Start、每日複查回答。
+
+  建立：每個掃描步驟一列。
+
+  刪除：與所屬 `page_scans` 一起。
+  '''
+}
+
+Table read_failure {
+  id INTEGER [pk, note: '固定為 1（`CHECK (id = 1)`），整張表最多一列。建立：建列時。刪除：隨列刪除。']
+  status TEXT [not null, note: '存：失敗原因：`timeout`、`no_observation`、`schema_drift`、掃描狀態，或院方拒絕代碼（`access_denied`、`redirected:<狀態碼>:<同主機 0/1>:<同路徑 0/1>`）。建立：讀取失敗時覆寫。刪除：隨列刪除。']
+  failed_at TEXT [not null, note: '存：失敗時間。建立：讀取失敗時覆寫。刪除：隨列刪除。']
+
+  Note: '存：最近一次讀取失敗。建立：抓取或掃描失敗時（覆寫）。刪除：只有上線前試讀結束或清除暫停讀取時；之後的成功讀取不會刪。'
+}
+
+Table pre_live_ended {
+  id INTEGER [pk, note: '固定為 1（`CHECK (id = 1)`）。建立：建列時。刪除：不刪除。']
+  since TEXT [not null, note: '存：最近一次結束的上線前試讀開始時間。建立：結束時覆寫。刪除：不刪除。']
+  read TEXT [not null, note: '存：結果：`complete`、`failed`、`unfinished`、`refused`，或院方拒絕代碼。建立：結束時覆寫。刪除：不刪除。']
+
+  Note: '存：上線前試讀的結束結果，讓重送的結束請求得到同樣答案。建立：試讀結束時。刪除：只被下一次覆寫，清除暫停讀取也不刪。'
+}
+
+Table recheck_job {
+  id INTEGER [pk, note: '固定為 1（`CHECK (id = 1)`）。建立：建列時。刪除：隨列刪除。']
+  hospital TEXT [not null, note: '存：醫院代號。建立：排入時。刪除：隨列刪除。']
+  department_code TEXT [not null, note: '存：科別代號。建立：排入時。刪除：隨列刪除。']
+  today TEXT [not null, note: '存：排入當天。建立：排入時。刪除：隨列刪除。']
+  phase recheck_phase [not null, note: 'TEXT（僅程式限制）。存：抓取、掃描或被拒。建立：排入時 `store`，隨步驟更新。刪除：隨列刪除。']
+  read_id TEXT [not null, note: '存：正在掃描的讀取代號；排入時是空字串；`phase = refused` 時改放拒絕代碼。建立與更新：隨步驟。刪除：隨列刪除。']
+  step INTEGER [not null, note: '存：掃描步驟編號。建立與更新：隨步驟。刪除：隨列刪除。']
+  due_at TEXT [not null, note: '存：下一次 alarm 的時間。建立與更新：隨步驟。刪除：隨列刪除。']
+  touched_at TEXT [not null, note: '存：最後一次推進時間，用來判斷卡住。建立與更新：隨步驟。刪除：隨列刪除。']
+
+  Note: '''
+  存：每日複查正在進行的一個讀取工作。
+
+  建立：複查需要今天的門診表而手上沒有時。
+
+  刪除：完成或失敗時；被拒的工作在告知主 Worker 後刪；清除暫停讀取時。卡住超過 60 秒會被新工作覆寫。
+  '''
+}
+
+Table recheck_attempts {
+  id INTEGER [pk, note: '固定為 1（`CHECK (id = 1)`）。建立：建列時。刪除：隨列刪除。']
+  today TEXT [not null, note: '存：計數所屬日期；只由看診日檢查建列時是空字串。建立與覆寫：開始讀取時。刪除：隨列刪除。']
+  reads INTEGER [not null, note: '存：當天已開始的複查讀取次數（上限 6）。建立與覆寫：開始讀取時。刪除：隨列刪除。']
+  retry_at TEXT [not null, note: '存：最早可再讀的時間。建立與覆寫：開始讀取時。刪除：隨列刪除。']
+  asked INTEGER [not null, note: '存：目前工作的院方請求是否已發出（0/1）。建立與覆寫：開始讀取時 0，發出請求時 1。刪除：隨列刪除。']
+
+  Note: '存：複查讀取的當日次數限制。建立：第一次開始讀取。刪除：清除暫停讀取時；跨日後下一次覆寫。'
+}
+
+Table recheck_visit_day {
+  id INTEGER [pk, note: '固定為 1（`CHECK (id = 1)`）。建立：建列時。刪除：隨列刪除。']
+  since TEXT [not null, note: '存：看診日檢查的基準時間。建立與覆寫：該檢查開始讀取時。刪除：隨列刪除。']
+  reads INTEGER [not null, note: '存：此基準時間已讀次數。建立與覆寫：同上。刪除：隨列刪除。']
+  retry_at TEXT [not null, note: '存：最早可再讀時間。建立與覆寫：同上。刪除：隨列刪除。']
+  read_at TEXT [not null, note: '存：最近一次讀取開始時間。建立與覆寫：同上。刪除：隨列刪除。']
+
+  Note: '存：看診日檢查的讀取次數。建立：看診日檢查開始讀取時。刪除：清除暫停讀取時；否則只被覆寫。'
+}
+
+Table live_list_tries {
+  id INTEGER [pk, note: '固定為 1（`CHECK (id = 1)`）。建立：建列時。刪除：隨列刪除。']
+  since TEXT [not null, note: '存：看診日檢查的基準時間。建立與覆寫：每次嘗試。刪除：隨列刪除。']
+  tries INTEGER [not null, note: '存：沒得到答案的嘗試次數。建立與覆寫：每次嘗試。刪除：隨列刪除。']
+  retry_at TEXT [not null, note: '存：最早可再問時間；被拒時寫最大時間值。建立與覆寫：每次嘗試。刪除：隨列刪除。']
+  tried_at TEXT [not null, note: '存：最近一次嘗試時間；被拒時寫最大時間值。建立與覆寫：每次嘗試。刪除：隨列刪除。']
+
+  Note: '存：看診日向院方當日名單查詢的重試狀態。建立：查詢前。刪除：名單有答案時，或清除暫停讀取時。'
+}
+
+Table roster_failures {
+  id INTEGER [pk, note: '固定為 1（`CHECK (id = 1)`）。建立：建列時。刪除：隨列刪除。']
+  today TEXT [not null, note: '存：日期。建立與覆寫：查詢失敗時。刪除：隨列刪除。']
+  tries INTEGER [not null, note: '存：當天失敗次數。建立與覆寫：查詢失敗時。刪除：隨列刪除。']
+  retry_at TEXT [not null, note: '存：最早可再查時間。建立與覆寫：查詢失敗時。刪除：隨列刪除。']
+
+  Note: '存：看診日門診名單查不到時的重試限制。建立：第一次查不到。刪除：清除暫停讀取時；跨日後下一次覆寫。'
+}
+
+// ───────────────────────── 關聯 ─────────────────────────
+// 只有 D1 有外鍵；Durable Object 的表靠程式維護。未寫 ON UPDATE。
+
+Ref: visit_recipients.visit_id > visits.id [delete: cascade]
+Ref: visit_recipients.recipient_id > recipients.id [delete: cascade]
+Ref: outbound_events.visit_id > visits.id [delete: cascade]
+Ref: outbound_events.recipient_id > recipients.id [delete: cascade]
+Ref: visit_attention_reasons.visit_id > visits.id [delete: cascade]
+
+// ───────────────────── 不是資料表的資料 ─────────────────────
+
+Note send_gate_storage {
+  '''
+  # `SystemSendGate` 的 key-value storage（整個環境一個物件）
+
+  多數鍵一旦寫入就不刪除，只覆寫（清除時寫空字串或 `false`）。
+
+  | 鍵 | 存什麼 | 何時寫入 | 何時清除 |
+  |---|---|---|---|
+  | `scheduler_ledger_digest` | D1 發送紀錄（非草稿追蹤、其通知對象、所有 `outbound_events`）的 SHA-256 | 第一次檢查時；閘門自己寫 D1 後；恢復發送時 | 不刪，只覆寫 |
+  | `inflight_event_id` | 正在對 LINE 發送的 `outbound_events.id` | 發出請求前 | 下一次發送前、恢復發送時寫空字串 |
+  | `inflight_context_digest` | 發送前的發送紀錄 SHA-256（不含該事件） | 同上 | 同上 |
+  | `inflight_stop_visit_id` | 發送途中被按停止的 `visits.id` | 發送途中按 Stop | 同上 |
+  | `last_tick_at` | 最後一次完整跑完的 tick 時間 | 每次 tick 結束 | 不刪，只覆寫 |
+  | `line_limit_month` | LINE 回覆當月額度用完的台北月份 `YYYY-MM` | 遇到額度上限時 | 之後有訊息被接受時寫空字串 |
+  | `line_account_check` | JSON `{"token_sha256": …, "basic_id": …}`：LINE token 的雜湊與它所屬官方帳號 | 向 LINE 查到帳號時（token 改變才重查） | 不刪，只覆寫 |
+  | `recovery_hold` | LINE 通知是否暫停發送（`true`/`false`） | 暫停時 `true` | 恢復發送時 `false` |
+  | `recovery_hold_reason` | `manual_hold`、`d1_ledger_mismatch`、`d1_ledger_changed_during_send`、`outbox_settlement_missing` | 暫停時 | 恢復時寫空字串 |
+  | `recovery_hold_started_at` | 暫停開始時間 | 暫停時 | 恢復時寫空字串 |
+  | `recovery_hold_alert_failure` | 給負責人的警示沒送出的原因，空字串表示沒有失敗 | 暫停時 | 恢復時寫空字串 |
+  | `reconciled_at` | 最近一次恢復發送的時間 | 恢復發送時 | 不刪，只覆寫 |
+  | `hospital_reading_stops` | JSON：`{醫院代號: {"reason": "refused"\|"redirected", "started_at": …, "alert_failure": …, "status"?: …, "same_host"?: …, "same_path"?: …}}`（後三個鍵只有 `redirected` 有） | 院方拒絕或轉址時 | `refused`：負責人清除時移除。`redirected`：跨台北日後由 tick 移除，或負責人清除 |
+  | `pre_live_read` | JSON：`outcome`（`running`、`read`、`no_detail_link`、`schedule_read`、`failed`、`refused`、`timed_out`）、`department_code`、`session`、`started_at`；門診表試讀另有 `page`（`schedule`）、`finished_at`（結束前暫存）、`total_ms`、`steps`、`median_ms`、`slowest_ms` | 負責人啟動上線前試讀與結束時 | 不刪，只保留最近一次 |
+  | `ntuh_reader_state` | 見 Note `ntuh_reader_state` | | |
+
+  # alarm
+
+  下一次 tick 的時間（毫秒 epoch）。每次 alarm 執行時重設，Start 可能提前，Cron 發現遺失時補上。
+  `ClinicScheduleReader` 物件另有自己的 alarm，時間即 `recheck_job.due_at`，只在有工作時設定。
+  '''
+}
+
+Note ntuh_reader_state {
+  '''
+  # 鍵 `ntuh_reader_state`（`SystemSendGate` storage）
+
+  台大叫號讀取器的當日狀態（含 clinic memory）。值是 JSON 字串，一個物件，
+  鍵為 `<院區代號>|<department_code>|<session>|clinic|["診間","醫師","診別"]|<看診日>`，每個值可有以下欄位。
+
+  讀取器自己的欄位：
+  - `read_at`：最近一次讀取時間
+  - `result`：該次讀取結果。失敗時為 `failure`（`[status, reason]`）加 `outage`、`retry_after` 等；
+    清單頁為 `rows`（每列 `room`、`doctor`、`clinic_type`、`current`、`check_in_order`、`service_id`）、`substitute`、`listed`、`moved_to`、`card`；
+    詳細頁為 `detail`：`room`、`doctor`、`current_light`、`current_flag`、`highest_called`、`check_in_order`、`check_in_position`、
+    `expected`（`[號碼, 類型, 報到順序]`）、`numbers`（`[號碼, 狀態, 報到順序]`，是整個門診的號碼清單，不只追蹤的那一號）
+  - `due_at`、`list_due_at`：下次可讀詳細頁、清單的時間
+  - `failures`：連續失敗次數
+  - `service_id`、`page_id`：詳細頁連結代號
+  - `failed_link`：`[失效的 service_id, 時間]`
+  - `substitute`：是否代診
+  - `baseline`：叫號開始前頁面上的凍結值
+
+  clinic memory 欄位：`called`、`top_called`、`check_in_position`、`facts`、`changed_at`、`seen_at`、`stretch`、`stretches`、`unread`、`quiet`、`unobserved`
+
+  建立：進行中的追蹤被讀取或 Start 讀取時。上線前試讀不寫這個鍵。
+
+  刪除：只保留看診日當天的項目，之後的 tick 移除其他日期（LINE 通知暫停發送期間也執行）；每次儲存也只留當天。
+  負責人清除醫院暫停讀取時，移除各項目的 `read_at`、`result`、`due_at`。鍵本身保留。
+  '''
+}
+
+Note browser_storage {
+  '''
+  # 瀏覽器端
+
+  三個 cookie 都是 `Secure`、`SameSite=Lax`、`Path=/`。`__Host-ny_session` 與 `__Host-ny_oauth` 的值為 `base64url(JSON).base64url(HMAC-SHA256)`，有簽章、未加密。
+
+  | 名稱 | 存什麼 | 建立 | 刪除 |
+  |---|---|---|---|
+  | `__Host-ny_session`（`HttpOnly`） | `sub`（LINE 使用者 ID）、`role`（`organizer`/`recipient`）、`csrf`、`exp`、`purpose`、`v` | LINE 登入成功 | 登出，或 4 小時到期 |
+  | `__Host-ny_csrf`（JavaScript 可讀） | CSRF token（隨機字串） | 同上 | 同上 |
+  | `__Host-ny_oauth`（`HttpOnly`） | `state`、`nonce`、`flow`、`invitation`（邀請 token 雜湊）、`panel`、`exp`、`purpose`、`v` | 開始 LINE 登入 | 登入 callback 結束，或 10 分鐘到期 |
+
+  | localStorage 鍵 | 存什麼 | 建立 | 刪除 |
+  |---|---|---|---|
+  | `next-is-you.organizer-sign-in` | `signed-in` 或 `signed-out`，用來決定登入畫面的提示 | 設定者頁面登入、登出時 | 程式不刪，只覆寫 |
+
+  伺服器端不存 session。LINE 的 access token 與 ID token 只在登入請求中使用，不保存。
+  '''
+}
+
+Note cloudflare_platform {
+  '''
+  # Cloudflare 平台保存的資料
+
+  - Workers Logs：Production 與 Staging 的兩種 Worker 都開 `observability`。內容是程式 `print` 的 JSON 事件
+    （例如 `scheduled_tick`、`hospital_request_failed`、`schedule_page_read`、`ntuh_unobserved_situation`、`niy_pre_live_read` 標記的紀錄）
+    以及平台自己的呼叫紀錄。程式的 `print` 沒有主動寫入 LINE ID、token、看診號碼（`error` 欄位帶例外內容的事件除外，內容不固定）。
+    平台呼叫紀錄含哪些欄位（例如帶邀請 token 的網址）與保存天數由 Cloudflare 決定，repo 內沒有設定，本文件未驗證。
+  - D1 Time Travel：D1 的歷史版本。上面寫「刪除」的 D1 資料，在 Time Travel 保存期內仍可經 restore 還原。
+  - Worker secrets（只列名稱，值由人手動設定與刪除）：`ORGANIZER_LINE_SUBJECTS`（可當設定者的 LINE ID 清單）、
+    `CAPTAIN_LINE_ID`（負責人 LINE ID）、`SESSION_SIGNING_SECRET`、`LINE_LOGIN_CHANNEL_SECRET`、`LINE_CHANNEL_ACCESS_TOKEN`。
+  - Worker vars（非個資設定）：`LINE_LOGIN_REDIRECT_URI` 不 commit，部署時設定一次；其他 vars 在 `wrangler.*.jsonc`。
+
+  LINE 平台上已送出的訊息由 LINE 保存，不在本系統控制範圍。
+  '''
+}

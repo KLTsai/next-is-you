@@ -1,6 +1,6 @@
 # Truth 改動紀錄：007-once-cap-and-cancel
 
-**對照基準**: `BASE`
+**對照基準**: `1893847`
 
 ## /technical-research
 

@@ -16,6 +16,7 @@ from next_is_you.domain import (
     NumberState,
     NumberStatus,
     QueueObservation,
+    ReadFailed,
     ReadSkipped,
 )
 
@@ -35,6 +36,7 @@ class HospitalPage:
     def __init__(self) -> None:
         self._facts: dict[str, Any] | None = None
         self._age = timedelta()
+        self._fails = False
         self.reads = 0
 
     def show(self, numbers: tuple[NumberStatus, ...] | None, **facts: Any) -> None:
@@ -46,6 +48,7 @@ class HospitalPage:
             **facts,
         }
         self._age = timedelta()
+        self._fails = False
 
     def show_queue(self, number: int, ahead: int) -> None:
         self.show(
@@ -66,6 +69,15 @@ class HospitalPage:
             check_in_order=True,
             check_in_position=clinic,
         )
+
+    def show_check_in_order_list(
+        self, numbers: tuple[NumberStatus, ...] | None, *, clinic: int
+    ) -> None:
+        self.show(numbers, check_in_order=True, check_in_position=clinic)
+
+    def fail(self) -> None:
+        """The hospital does not answer until another page is shown."""
+        self._fails = True
 
     def show_seeing(self, number: int, order: int) -> None:
         """A check-in-order clinic whose number being seen is `number`."""
@@ -98,6 +110,8 @@ class HospitalPage:
 
     def answer(self, scope: ClinicScope, now: datetime) -> Any:
         """The read result, with the same reasons as the hospital's own reader."""
+        if self._fails:
+            return ReadFailed("unavailable", "timeout")
         assert self._facts is not None, "no page is shown yet"
         page = QueueObservation(
             scope=scope, observed_at=(now - self._age).isoformat(), **self._facts

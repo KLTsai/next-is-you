@@ -18,7 +18,6 @@ from next_is_you.domain import (
     NumberState,
     NumberStatus,
     QueueObservation,
-    ReadSkipped,
 )
 from next_is_you.persistence import CloudflareD1Store, VisitRepository
 from next_is_you.storage import Statement
@@ -54,22 +53,6 @@ def listing(
             numbers=(NumberStatus(patient, own),),
             called_in_session=in_session,
         )
-
-    return read
-
-
-def not_started(own: NumberState):
-    """A mid-session first read: a skipped read that carries a page listing numbers."""
-
-    def read(scope, now):
-        page = QueueObservation(
-            scope,
-            now.isoformat(),
-            None,
-            numbers=(NumberStatus(35, own),),
-            called_in_session=False,
-        )
-        return ReadSkipped("clinic_not_started", progress=page)
 
     return read
 
@@ -111,81 +94,6 @@ async def test_the_soon_and_passed_messages_each_go_out_once_as_the_clinic_calls
     assert (await texts(gate))[1].endswith(
         "35 號已經叫過了，但還沒報到。請盡快到診間插卡報到，報到後會再安排看診。"
     )
-
-
-@pytest.mark.asyncio
-async def test_a_jump_past_the_number_in_one_read_sends_only_the_passed_message():
-    _, _, after = await run_ticks(
-        listing("not_checked_in", 20), listing("not_checked_in", 40)
-    )
-
-    assert after[1] == [("r1", "passed")]
-
-
-@pytest.mark.asyncio
-async def test_being_seen_after_a_not_checked_in_read_sends_its_message_once():
-    gate, repository, after = await run_ticks(
-        listing("not_checked_in", 20),
-        listing("in_consultation", 35),
-        listing("in_consultation", 35),
-    )
-
-    assert after[0] == []
-    assert after[1] == [("r1", "passed")]
-    assert after[2] == after[1]
-    assert "診間正在叫 35 號，系統剛才看到還沒報到" in (await texts(gate))[0]
-    assert (
-        await repository.reminder_state("v1")
-    ).memory.own_status == "in_consultation"
-
-
-@pytest.mark.asyncio
-async def test_a_skipped_read_that_lists_the_number_records_its_status():
-    _, repository, after = await run_ticks(not_started("first_visit"))
-    assert after[0] == []
-    assert (await repository.reminder_state("v1")).memory.own_status == "first_visit"
-
-    _, repository, after = await run_ticks(
-        not_started("first_visit"), listing("in_consultation", 35)
-    )
-    assert after[1] == [("r1", "passed")]
-
-
-@pytest.mark.asyncio
-async def test_being_seen_after_the_passed_message_sends_nothing_more():
-    _, _, after = await run_ticks(
-        listing("not_checked_in", 40), listing("in_consultation", 40)
-    )
-
-    assert after[0] == [("r1", "passed")]
-    assert after[1] == after[0]
-
-
-@pytest.mark.asyncio
-async def test_being_seen_with_no_earlier_read_or_after_checking_in_sends_nothing():
-    _, _, no_earlier = await run_ticks(listing("in_consultation", 35))
-    _, _, checked_in = await run_ticks(
-        listing("checked_in", 30), listing("in_consultation", 35)
-    )
-
-    assert no_earlier[0] == []
-    # Checking in at the clinic owes the checked-in reminder, never the being-seen one.
-    assert ("r1", "passed") not in checked_in[1]
-
-
-@pytest.mark.asyncio
-async def test_a_frozen_highest_called_from_an_earlier_session_sends_nothing():
-    _, _, after = await run_ticks(listing("not_checked_in", 80, in_session=False))
-
-    assert after[0] == []
-
-
-@pytest.mark.asyncio
-async def test_the_own_status_is_stored_on_the_visit_in_its_typed_column():
-    _, repository, _ = await run_ticks(listing("first_visit", None))
-    database_state = await repository.reminder_state("v1")
-
-    assert database_state.memory.own_status == "first_visit"
 
 
 @pytest.mark.asyncio

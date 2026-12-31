@@ -77,3 +77,21 @@ def step_no_reminder(context: Any, name: str) -> None:
     assert world.reads_in_check, "the check read no page"
     assert world.texts_sent_to(name) == [], world.texts_sent_to(name)
     assert world.is_followed_for(name)
+
+
+@then('這次檢查發給 "{name}" 1 則進度通知，內容是 "{text}"')
+def step_one_reminder_in_check(context: Any, name: str, text: str) -> None:
+    world = context.world
+    sent = world.requests_in_check()
+    assert len(sent) == 1, sent
+    assert world.texts_sent_to(name, sent) == [text], sent
+    assert world.is_followed_for(name)
+
+
+@then('這次檢查沒有發進度通知給 "{name}"')
+def step_no_reminder_in_check(context: Any, name: str) -> None:
+    world = context.world
+    assert world.reads_in_check, "the check read no page"
+    sent = world.requests_in_check()
+    assert world.texts_sent_to(name, sent) == [], sent
+    assert world.is_followed_for(name)

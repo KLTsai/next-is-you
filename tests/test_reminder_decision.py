@@ -415,57 +415,6 @@ def decide35(scope, read, *, current=None, recipients=("family-a",)):
     return decide(scope, read, recipients, patient=35, current=current)
 
 
-def test_a_number_not_checked_in_is_told_it_will_be_called_soon(scope):
-    decision = decide35(scope, not_checked_in(scope, 27))
-
-    assert owed(decision) == (("family-a", "check_in_soon"),)
-    assert decision.reminders[0].text == (
-        "台大內科 07診：35 號快叫到了（已叫最大號 27），請先到診間插卡報到。"
-    )
-
-
-@pytest.mark.parametrize("own", ["not_checked_in", "first_visit"])
-def test_a_first_visit_number_is_not_checked_in_either(scope, own):
-    decision = decide35(scope, not_checked_in(scope, 27, own=own))
-
-    assert owed(decision) == (("family-a", "check_in_soon"),)
-
-
-@pytest.mark.parametrize(
-    ("highest", "kinds"),
-    [
-        (24, ()),
-        (25, ("check_in_soon",)),
-        (34, ("check_in_soon",)),
-        (35, ()),
-        (36, ("passed",)),
-    ],
-)
-def test_check_in_soon_is_within_10_below_and_passed_is_past_the_number(
-    scope, highest, kinds
-):
-    decision = decide35(scope, not_checked_in(scope, highest))
-
-    assert tuple(kind for _, kind in owed(decision)) == kinds
-
-
-def test_a_number_the_clinic_has_called_past_is_told_to_check_in_now(scope):
-    decision = decide35(scope, not_checked_in(scope, 40))
-
-    assert owed(decision) == (("family-a", "passed"),)
-    assert decision.reminders[0].text == (
-        "台大內科 07診：35 號已經叫過了，但還沒報到。"
-        "請盡快到診間插卡報到，報到後會再安排看診。"
-    )
-
-
-def test_a_jump_past_the_number_in_one_read_sends_only_the_passed_message(scope):
-    decision = decide35(scope, not_checked_in(scope, 40))
-
-    assert owed(decision) == (("family-a", "passed"),)
-    assert skipped(decision) == ()
-
-
 def test_each_of_them_is_sent_once_and_a_later_read_sends_the_next(scope):
     first = decide35(scope, not_checked_in(scope, 30))
     assert owed(first) == (("family-a", "check_in_soon"),)
@@ -486,94 +435,6 @@ def test_each_of_them_is_sent_once_and_a_later_read_sends_the_next(scope):
         decide35(scope, not_checked_in(scope, 50), current=state(stored=both)).reminders
         == ()
     )
-
-
-def test_a_page_frozen_from_an_earlier_session_sends_neither(scope):
-    read = replace(not_checked_in(scope, 40), called_in_session=False)
-
-    assert decide35(scope, read).reminders == ()
-
-
-def test_no_highest_called_sends_neither(scope):
-    assert decide35(scope, not_checked_in(scope, None)).reminders == ()
-
-
-def test_a_check_in_order_clinic_gets_neither(scope):
-    read = replace(not_checked_in(scope, 40), check_in_order=True)
-
-    assert decide35(scope, read).reminders == ()
-
-
-def test_a_number_the_page_does_not_list_gets_neither(scope):
-    read = replace(not_checked_in(scope, 40), numbers=queue(2, patient=20))
-    seen = ReminderState(ReminderMemory(number_seen=True), StoredReminders(()))
-
-    assert decide35(scope, read, current=seen).reminders == ()
-
-
-def test_a_read_that_lists_no_numbers_gets_neither(scope):
-    read = replace(not_checked_in(scope, 40), numbers=None)
-
-    assert decide35(scope, read).reminders == ()
-
-
-BEING_SEEN_TEXT = (
-    "台大內科 07診：診間正在叫 35 號，系統剛才看到還沒報到。"
-    "如果還沒插卡，請盡快到診間報到。"
-)
-
-
-@pytest.mark.parametrize("before", ["not_checked_in", "first_visit"])
-def test_being_seen_on_a_number_last_read_as_not_checked_in_sends_one_message(
-    scope, before
-):
-    read = not_checked_in(scope, 33, own="in_consultation")
-
-    decision = decide35(scope, read, current=state(own=before))
-
-    assert owed(decision) == (("family-a", "passed"),)
-    assert decision.reminders[0].text == BEING_SEEN_TEXT
-
-
-def test_a_later_pass_after_the_being_seen_message_sends_nothing_more(scope):
-    stored = (sent("passed"),)
-
-    still_seen = decide35(
-        scope,
-        not_checked_in(scope, 33, own="in_consultation"),
-        current=state(own="in_consultation", stored=stored),
-    )
-    passed_later = decide35(
-        scope,
-        not_checked_in(scope, 40),
-        current=state(own="not_checked_in", stored=stored),
-    )
-
-    assert still_seen.reminders == ()
-    assert passed_later.reminders == ()
-
-
-@pytest.mark.parametrize("before", [None, "checked_in", "in_consultation"])
-def test_being_seen_sends_nothing_without_a_not_checked_in_read_before(scope, before):
-    read = not_checked_in(scope, 33, own="in_consultation")
-
-    assert decide35(scope, read, current=state(own=before)).reminders == ()
-
-
-def test_after_the_passed_message_a_later_being_seen_read_sends_nothing(scope):
-    decision = decide35(
-        scope,
-        not_checked_in(scope, 40, own="in_consultation"),
-        current=state(own="not_checked_in", stored=(sent("passed"),)),
-    )
-
-    assert decision.reminders == ()
-
-
-def test_being_seen_on_a_checked_in_number_sends_nothing(scope):
-    read = observation(scope, 40, numbers=queue(0, patient=35, own="in_consultation"))
-
-    assert decide35(scope, read, current=state(own="checked_in")).reminders == ()
 
 
 def test_the_cap_of_8_stops_the_not_checked_in_messages_too(scope):
@@ -618,25 +479,6 @@ def test_a_number_labelled_highest_called_may_have_been_called(scope, own):
     assert decision.highest_called is None
 
 
-@pytest.mark.parametrize(
-    "changes",
-    [
-        {"expected": (ExpectedCall(35, "sequential"),)},
-        {"check_in_order": True},
-        # A label left from an earlier session is left out by the reader.
-        {"labelled_highest_called": None},
-        {"labelled_highest_called": 34},
-        {"called_in_session": False},
-        {"current_number": 35},
-        {"numbers": queue(0, patient=35, own="checked_in")},
-    ],
-)
-def test_the_may_have_been_called_message_needs_every_condition(scope, changes):
-    decision = decide35(scope, labelled(scope, **changes))
-
-    assert "passed" not in [kind for _, kind in owed(decision)]
-
-
 def test_a_blank_light_after_the_last_call_still_may_have_been_called(scope):
     blank = ReadSkipped("blank_after_call", progress=labelled(scope, light=None))
 
@@ -653,13 +495,6 @@ def test_may_have_been_called_is_more_urgent_than_check_in_soon(scope):
 
     assert owed(decision) == (("family-a", "passed"),)
     assert skipped(decision) == ("check_in_soon",)
-
-
-def test_after_the_passed_kind_the_label_and_a_later_call_send_nothing(scope):
-    told = state(own="not_checked_in", stored=(sent("passed"),))
-
-    assert decide35(scope, labelled(scope), current=told).reminders == ()
-    assert decide35(scope, not_checked_in(scope, 40), current=told).reminders == ()
 
 
 # The patient's own status on the latest read that listed numbers is the memory the
@@ -789,36 +624,6 @@ def test_a_number_not_checked_in_is_told_once_the_clinic_calls_by_check_in_order
     assert again.reminders == ()
 
 
-@pytest.mark.parametrize("reason", ["clinic_not_started", "check_in_order"])
-def test_the_check_in_order_reminder_may_come_before_the_clinic_calls(scope, reason):
-    # Today's list card says check-in order and lists no numbers.
-    card = check_in_order_page(scope, numbers=None, position=None, called=False)
-    decision = decide(scope, waiting(scope, card, reason))
-
-    assert owed(decision) == (("family-a", "check_in_order"),)
-
-
-def test_the_check_in_order_reminder_is_sent_when_the_page_does_not_list_the_number(
-    scope,
-):
-    page = check_in_order_page(scope, numbers=(NumberStatus(7, "checked_in", 3),))
-    assert owed(decide(scope, waiting(scope, page))) == (
-        ("family-a", "check_in_order"),
-    )
-
-
-def test_a_number_already_checked_in_is_not_told_to_check_in(scope):
-    page = check_in_order_page(scope, 22, called=False)
-    assert decide(scope, waiting(scope, page, "clinic_not_started")).reminders == ()
-
-
-def test_a_check_in_order_clinic_never_sends_a_or_b(scope):
-    page = check_in_order_page(scope, own="not_checked_in")
-    page = replace(page, highest_called_number=90)
-    decision = decide(scope, waiting(scope, page))
-    assert {item.kind for item in decision.reminders} == {"check_in_order"}
-
-
 @pytest.mark.parametrize(
     ("check_in", "kinds"),
     [
@@ -889,18 +694,6 @@ def test_the_cap_of_8_stops_a_check_in_order_reminder_too(scope):
     assert decision.cap_blocked == ("family-a",)
 
 
-def test_a_number_remembered_as_checked_in_is_not_told_to_check_in_by_a_list_card(
-    scope,
-):
-    card = check_in_order_page(scope, numbers=None, position=None, called=False)
-    decision = decide(
-        scope,
-        waiting(scope, card, "clinic_not_started"),
-        current=state(own="checked_in"),
-    )
-    assert decision.reminders == ()
-
-
 def test_a_check_in_is_remembered_after_reads_that_leave_the_number_out(scope):
     seen = check_in_order_page(scope, 27, own="in_consultation", position=27)
     absent = check_in_order_page(scope, numbers=(NumberStatus(7, "checked_in", 3),))
@@ -918,14 +711,6 @@ def test_a_check_in_is_remembered_after_reads_that_leave_the_number_out(scope):
         clinic_called=True,
         listed_absent_reads=3,
     )
-
-
-def test_nothing_is_sent_before_the_sessions_published_start(scope):
-    card = check_in_order_page(scope, numbers=None, position=None, called=False)
-    early = replace(card, before_published_start=True)
-    decision = decide(scope, waiting(scope, early, "clinic_not_started"))
-    assert decision.reminders == ()
-    assert decision.memory == ReminderMemory(0, None)
 
 
 def unusable_for(reason: str) -> ReadFailed:

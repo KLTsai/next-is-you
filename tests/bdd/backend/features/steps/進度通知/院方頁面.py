@@ -2,7 +2,11 @@ from typing import Any
 
 from behave import given
 
+from next_is_you.domain import NumberStatus, ReadFailed
+from support.hospital_page import STATES
+
 BEING_SEEN_ORDER = 27
+CLINIC_ORDER = 20
 
 
 @given("院方頁面顯示 {number:d} 號已報到，前面還有 {ahead:d} 人")
@@ -95,3 +99,43 @@ def step_call_unknown(context: Any) -> None:
 @given("還沒到這一診公告的開診時間")
 def step_before_published_start(context: Any) -> None:
     context.world.hospital_page.change(before_published_start=True)
+
+
+@given('院方頁面顯示 {number:d} 號的狀態是 "{state}"')
+def step_status(context: Any, number: int, state: str) -> None:
+    context.world.show_page().show_numbers([(number, state)])
+    assert len(context.world.next_read_page().numbers) == 1
+
+
+@given("院方頁面把 {number:d} 號標示成已叫最大號，但不能確定是否叫過")
+def step_labelled(context: Any, number: int) -> None:
+    context.world.hospital_page.change(labelled_highest_called=number)
+
+
+@given('院方頁面顯示此診依報到順序看診，{number:d} 號的狀態是 "{state}"')
+def step_order_status(context: Any, number: int, state: str) -> None:
+    numbers = (NumberStatus(number, STATES[state]),)
+    page = context.world.show_page()
+    page.show_check_in_order_list(numbers, clinic=CLINIC_ORDER)
+    assert context.world.next_read().reason == "check_in_order"
+
+
+@given("院方頁面顯示此診依報到順序看診，沒有列出 {number:d} 號")
+def step_order_without(context: Any, number: int) -> None:
+    numbers = (NumberStatus(90, "checked_in", 30),)
+    page = context.world.show_page()
+    page.show_check_in_order_list(numbers, clinic=CLINIC_ORDER)
+    listed = context.world.next_read_page().numbers
+    assert number not in [item.number for item in listed]
+
+
+@given("院方頁面顯示此診依報到順序看診，沒有列出任何看診號碼")
+def step_order_no_numbers(context: Any) -> None:
+    context.world.show_page().show_check_in_order_list(None, clinic=CLINIC_ORDER)
+    assert context.world.next_read_page().numbers is None
+
+
+@given("這次讀不到院方頁面")
+def step_read_fails(context: Any) -> None:
+    context.world.show_page().fail()
+    assert isinstance(context.world.next_read(), ReadFailed)

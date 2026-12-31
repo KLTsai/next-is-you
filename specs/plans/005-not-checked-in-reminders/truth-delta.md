@@ -1,4 +1,4 @@
-# Truth 改動紀錄：004-checked-in-reminders
+# Truth 改動紀錄：005-not-checked-in-reminders
 
 **對照基準**: `30e691f`
 

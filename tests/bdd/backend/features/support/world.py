@@ -111,6 +111,8 @@ class World:
         self.hospital_page = HospitalPage()
         # 這次檢查讀取的次數.
         self.reads_in_check: int | None = None
+        # 檢查前的 LINE 請求數.
+        self.requests_before_check = 0
         self.background_tick: asyncio.Task[Any] | None = None
         self.answered_before_release: bool | None = None
         # What the service printed during a When; None until one collected it.
@@ -344,6 +346,7 @@ class World:
         return getattr(read, "progress", read)
 
     def tick(self) -> None:
+        self.requests_before_check = len(self.line_requests())
         before = self.hospital_page.reads
         self.run(self.gate.scheduled_tick(self.clock.now.isoformat()))
         self.reads_in_check = self.hospital_page.reads - before
@@ -351,13 +354,17 @@ class World:
     def check_without_reminding(self) -> None:
         self.tick()
         assert self.reads_in_check
-        assert self.line_requests() == []
+        assert self.requests_in_check() == []
         self.clock.set(self.clock.now + CHECK_EVERY)
 
-    def texts_sent_to(self, name: str) -> list[str]:
+    def requests_in_check(self) -> list[Any]:
+        """What the fake LINE got during the latest check."""
+        return self.line_requests()[self.requests_before_check :]
+
+    def texts_sent_to(self, name: str, requests: list[Any] | None = None) -> list[str]:
         return [
             message["text"]
-            for request in self.line_requests()
+            for request in (self.line_requests() if requests is None else requests)
             if self.sent_to(request) == line_id(name)
             for message in json.loads(request["body"])["messages"]
         ]
@@ -371,9 +378,12 @@ class World:
 
     def tick_and_expect_reminders(self) -> None:
         self.tick()
-        assert self.line_requests()
+        assert self.requests_in_check()
         events = storage.outbound_events(self.database)
-        assert events and all(e["outcome"] == "accepted" for e in events), events
+        # A less urgent reminder due in the same check is stored as skipped.
+        sent = [e for e in events if e["outcome"] != "skipped"]
+        assert sent and all(e["outcome"] == "accepted" for e in sent), events
+        self.clock.set(self.clock.now + CHECK_EVERY)
 
     def tick_without_line_answer(self) -> None:
         self.run(self.gate.set_test_line_mode("unknown"))

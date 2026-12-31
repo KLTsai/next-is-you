@@ -51,7 +51,7 @@
 | 功能 | 端點 | 入口 | 去留 | 理由 | 依據 | 舊測試 | 狀態 |
 |---|---|---|---|---|---|---|---|
 | 每分鐘的檢查 | backend | `Default.scheduled` (cron `*/5 * * * *`)、`SystemSendGate.alarm`、`alarm_tick`、`scheduled_tick`、`ensure_alarm`、`last_tick_at` | 保留 |  | ADR 0005、#455 | `test_tick_read_flow.py`、`test_last_tick.py`、`test_d1_store.py`、`test_d1_query_budget.py` | 未反推 |
-| 進度通知規則：已報到的家人 | backend | `decide_reminders`、`reminder_text`；代碼：`checked_in`、`getting_close`、`almost_turn` | 保留 |  | #164、`src/next_is_you/reminder_decision.py` | `test_reminder_decision.py`、`test_reminder_kinds.py` | 未反推 |
+| 進度通知規則：已報到的家人 | backend | `decide_reminders`、`reminder_text`；代碼：`checked_in`、`getting_close`、`almost_turn` | 保留 |  | #136、#164、#165、#166、#167、#249、#329、#454、ADR 0003、`GLOSSARY.md`、`src/next_is_you/reminder_decision.py` | `test_reminder_decision.py`、`test_scheduler_outbox.py`、`test_tick_read_flow.py`、`test_ntuh_detail_reading.py`、`test_ntuh_read_window.py`、`test_ntuh_afternoon_replay.py`、`test_not_checked_in_flow.py`、`test_number_left_list.py`、`test_reminder_kinds.py`、`test_start_stop_during_interruption.py`、`test_local_acceptance.py`、`test_rehearsal.py`；逐一對照見 `specs/plans/004-checked-in-reminders/test-mapping.md` | 已接手 |
 | 進度通知規則：還沒報到的家人 | backend | `decide_reminders`；代碼：`check_in_soon`、`passed`、`being_seen`、`may_have_been_called`、`check_in_order` | 保留 |  | #166、#487 | `test_not_checked_in_flow.py`、`test_may_have_been_called_replay.py`、`test_reminder_decision.py`、`test_reminder_kinds.py` | 未反推 |
 | 進度通知規則：讀不到看診進度 | backend | `decide_reminders` 的 `unavailable`；代碼：`unavailable` | 保留 |  | `GLOSSARY.md`、`UNAVAILABLE_FAILURE_THRESHOLD` | `test_reminder_decision.py`、`test_ntuh_read_window.py`、`test_scheduler_outbox.py` | 未反推 |
 | 進度通知規則：每則只發一次、最多 8 則、取消過時的進度通知 | backend | `commit_reminders`、`owed_events`、`retryable_events` | 保留 |  | #294、#485 | `test_scheduler_outbox.py`、`test_cancel_unsupported_messages.py`、`test_resend_after_return.py`、`test_reminder_kinds.py` | 未反推 |
@@ -126,3 +126,5 @@
 | 現在的移除一批寫完停用與刪除。以後若讓紀錄停用但先不刪除，要先寫下規則：停用的人收不到進度通知、不能按確認加入、重新登入不回到名單，有結果後刪除紀錄且不動受邀者 | 接手「從通知名單移除」的舊測試時發現這些狀態現在做不出來 | 還沒有 Issue |
 | 放回只刪掉移出紀錄。以後若讓停用的舊紀錄留到放回之後，要先寫下規則：舊紀錄不能因登入恢復、也不能帶回舊追蹤，刪除後的下一次登入才建立新紀錄，在那之前設定者看到的是查不到好友狀態 | 接手「放回被移除的設定者」的舊測試時發現這個狀態現在做不出來 | 還沒有 Issue |
 | 要停止的追蹤已經刪除時，畫面說「找不到這筆追蹤，請重新載入。」，其實頁面已重新讀過，不必再重新載入 (和「停止失敗時叫人重新載入」同一個原因) | 反推「停止追蹤」時在本機執行確認 | 還沒有 Issue |
+| 依報到順序看診的診，開始叫號後目前燈號變成空白時，仍會發已報到的進度通知，例如「快輪到了，請回到診間門口等候」；號碼順序的診不會。#136 (2026-11-22) 已決定空白時都不發，恢復後再依當時人數發 (使用者判定是 bug) | 反推「進度通知規則：已報到的家人」時，用改成空白的擷取資料在本機執行確認；醫院實際會不會這樣顯示，還沒擷取到 | 還沒有 Issue |
+| 依報到順序看診的診，已報到的看診號碼已經列在預計叫號，但不知道診間看到報到順序幾號時，什麼通知都收不到。#136、#167 已決定要通知快輪到了；通知裡不寫報到順序 (使用者判定是 bug) | 反推「進度通知規則：已報到的家人」時，用擷取到的骨科 02診與內科 10診資料在本機執行確認 | 還沒有 Issue |

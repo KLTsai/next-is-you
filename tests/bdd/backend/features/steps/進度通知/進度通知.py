@@ -6,14 +6,14 @@ from support.storage import outbound_events
 from support.world import line_id
 
 
-@given("院方頁面顯示 {number:d} 號已報到，前面還有 {ahead:d} 人")
-def step_hospital_page(context: Any, number: int, ahead: int) -> None:
-    context.world.page_shows_checked_in(number, ahead)
-
-
 @given("系統已檢查看診進度並發出進度通知")
 def step_reminded(context: Any) -> None:
     context.world.tick_and_expect_reminders()
+
+
+@given("系統已檢查過看診進度，沒有發出進度通知")
+def step_checked_without_reminding(context: Any) -> None:
+    context.world.check_without_reminding()
 
 
 @given("上一次檢查發出的進度通知，LINE 都沒有回覆是否收到")
@@ -61,3 +61,19 @@ def step_sent_after_removal(context: Any, name: str, count: int) -> None:
     after = world.line_requests()[world.line_requests_at_removal :]
     mine = [item for item in after if world.sent_to(item) == line_id(name)]
     assert len(mine) == count, after
+
+
+@then('"{name}" 只收到 1 則進度通知，內容是 "{text}"')
+def step_one_reminder(context: Any, name: str, text: str) -> None:
+    world = context.world
+    assert len(world.line_requests()) == 1, world.line_requests()
+    assert world.texts_sent_to(name) == [text], world.texts_sent_to(name)
+    assert world.is_followed_for(name)
+
+
+@then('"{name}" 沒有收到進度通知')
+def step_no_reminder(context: Any, name: str) -> None:
+    world = context.world
+    assert world.reads_in_check, "the check read no page"
+    assert world.texts_sent_to(name) == [], world.texts_sent_to(name)
+    assert world.is_followed_for(name)

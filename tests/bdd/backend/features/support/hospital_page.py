@@ -1,0 +1,118 @@
+"""What the hospital's page says at the next check, given as a read result.
+
+The one fake at the hospital edge: no page is written by hand, so what a page
+nobody captured would hold is stated as the reader's answer.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import datetime, timedelta
+from typing import Any
+
+from next_is_you.domain import (
+    ClinicScope,
+    ExpectedCall,
+    NumberState,
+    NumberStatus,
+    QueueObservation,
+    ReadSkipped,
+)
+
+# What `dsl.md` calls 目前燈號.
+LIGHT = 40
+STATES: dict[str, NumberState] = {
+    "未報到": "not_checked_in",
+    "初診": "first_visit",
+    "已報到": "checked_in",
+    "看診中": "in_consultation",
+}
+
+
+class HospitalPage:
+    """A hospital reader that answers every read with the page the steps built."""
+
+    def __init__(self) -> None:
+        self._facts: dict[str, Any] | None = None
+        self._age = timedelta()
+        self.reads = 0
+
+    def show(self, numbers: tuple[NumberStatus, ...] | None, **facts: Any) -> None:
+        """A page of a clinic that is calling, in place of any page shown before."""
+        self._facts = {
+            "current_number": LIGHT,
+            "called_in_session": True,
+            "numbers": numbers,
+            **facts,
+        }
+        self._age = timedelta()
+
+    def show_queue(self, number: int, ahead: int) -> None:
+        self.show(
+            tuple(
+                NumberStatus(listed, "checked_in")
+                for listed in range(number - ahead, number + 1)
+            )
+        )
+
+    def show_numbers(self, rows: list[tuple[int, str]]) -> None:
+        self.show(tuple(NumberStatus(number, STATES[state]) for number, state in rows))
+
+    def show_check_in_order(
+        self, number: int, order: int, *, clinic: int | None
+    ) -> None:
+        self.show(
+            (NumberStatus(number, "checked_in", order),),
+            check_in_order=True,
+            check_in_position=clinic,
+        )
+
+    def show_seeing(self, number: int, order: int) -> None:
+        """A check-in-order clinic whose number being seen is `number`."""
+        self.show(
+            (NumberStatus(number, "in_consultation", order),),
+            current_number=number,
+            check_in_order=True,
+            check_in_position=order,
+        )
+
+    def change(self, **facts: Any) -> None:
+        assert self._facts is not None, "no page is shown yet"
+        self._facts |= facts
+
+    def expect_call(self, number: int) -> None:
+        self.change(expected=(ExpectedCall(number, None),))
+
+    def call_a_senior(self) -> None:
+        """The page shows 敬老號 where it showed the clinic's 報到順序."""
+        assert self._facts is not None and self._facts["check_in_position"]
+        self.change(
+            last_check_in_position=self._facts["check_in_position"],
+            check_in_position=None,
+            current_flag="senior",
+        )
+
+    def read_earlier(self, minutes: int) -> None:
+        self.change()
+        self._age = timedelta(minutes=minutes)
+
+    def answer(self, scope: ClinicScope, now: datetime) -> Any:
+        """The read result, with the same reasons as the hospital's own reader."""
+        assert self._facts is not None, "no page is shown yet"
+        page = QueueObservation(
+            scope=scope, observed_at=(now - self._age).isoformat(), **self._facts
+        )
+        if not page.called_in_session:
+            return ReadSkipped("clinic_not_started", progress=page)
+        if page.check_in_order:
+            return ReadSkipped("check_in_order", progress=page)
+        if page.current_number is None:
+            return ReadSkipped("blank_after_call", progress=page)
+        return replace(page, trustworthy_current=True)
+
+    async def observe(self, scope: ClinicScope, now: datetime) -> Any:
+        self.reads += 1
+        return self.answer(scope, now)
+
+    async def observe_for_start(self, scope: ClinicScope, now: datetime) -> Any:
+        return await self.observe(scope, now)

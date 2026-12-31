@@ -62,3 +62,17 @@ def withdrawn_line_ids(database: LocalD1) -> list[str]:
         row["line_subject"]
         for row in rows(database, "SELECT line_subject FROM withdrawn_organizers")
     ]
+
+
+def insert_received_reminders(
+    database: LocalD1, visit_id: str, recipient_id: str, kinds: list[str], now: str
+) -> None:
+    for kind in kinds:
+        name = f"{recipient_id}-{kind}"
+        database.connection.execute(
+            """INSERT INTO outbound_events (
+                id, visit_id, recipient_id, event_kind, retry_key,
+                payload_json, outcome, attempt_count, created_at
+            ) VALUES (?, ?, ?, ?, ?, '{}', 'accepted', 1, ?)""",
+            (name, visit_id, recipient_id, kind, name, now),
+        )

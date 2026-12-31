@@ -24,11 +24,9 @@ from send_gate_support import (
     seed,
     tick,
 )
-from visit_states import store_reminder
 
 PATIENT = 35
 CALLED_SOON = "快叫到了"
-ALREADY_CALLED = "已經叫過了"
 
 
 def at(minute: int) -> str:
@@ -83,28 +81,6 @@ async def requested_texts(gate: SystemSendGate) -> list[str]:
     ]
 
 
-@pytest.mark.asyncio
-async def test_after_an_interruption_only_the_passed_message_is_sent():
-    database, gate, repository = await a_visit()
-    await show(gate, 27)
-    await queue_without_sending(gate, repository, 0)
-    # The send interruption, and the captain's resume.
-    await accept_database_edits(gate)
-
-    await show(gate, 38)
-    await tick(gate, at(30))
-
-    (text,) = await requested_texts(gate)
-    assert ALREADY_CALLED in text
-    assert [(row["event_kind"], row["outcome"]) for row in await events(gate)] == [
-        ("check_in_soon", "cancelled"),
-        ("passed", "accepted"),
-    ]
-
-
-UNAVAILABLE_TEXT = "目前無法取得診間候診進度"
-
-
 async def lose_the_page(gate: SystemSendGate) -> None:
     assert await gate.set_test_observation(None, False)
 
@@ -117,85 +93,6 @@ async def queue_unavailable(
     for minute in range(first_minute, first_minute + 3):
         await queue_without_sending(gate, repository, minute)
     await accept_database_edits(gate)
-
-
-@pytest.mark.asyncio
-async def test_a_queued_unavailable_message_is_not_sent_once_the_page_is_back():
-    database, gate, repository = await a_visit()
-    await queue_unavailable(gate, repository, 0)
-
-    await show(gate, 2)
-    await tick(gate, at(3))
-
-    assert await requested_texts(gate) == []
-    assert [(row["event_kind"], row["outcome"]) for row in await events(gate)] == [
-        ("unavailable", "cancelled")
-    ]
-
-
-@pytest.mark.asyncio
-async def test_an_unavailable_message_cancelled_before_any_request_is_sent_later():
-    database, gate, repository = await a_visit()
-    await queue_unavailable(gate, repository, 0)
-    await show(gate, 2)
-    await tick(gate, at(3))
-
-    await lose_the_page(gate)
-    for minute in range(10, 15):
-        await tick(gate, at(minute))
-
-    (text,) = await requested_texts(gate)
-    assert UNAVAILABLE_TEXT in text
-    assert [row["outcome"] for row in await events(gate)] == ["cancelled", "accepted"]
-
-
-@pytest.mark.asyncio
-async def test_an_unavailable_message_cancelled_after_a_request_is_not_sent_again():
-    database, gate, _ = await a_visit()
-    await gate.set_test_line_mode("unknown")
-    await lose_the_page(gate)
-    for minute in range(3):
-        await tick(gate, at(minute))
-    await show(gate, 2)
-    await tick(gate, at(3))
-    await gate.set_test_line_mode("accepted")
-
-    await lose_the_page(gate)
-    for minute in range(10, 15):
-        await tick(gate, at(minute))
-
-    assert len(await requested_texts(gate)) == 1
-    assert [row["outcome"] for row in await events(gate)] == ["cancelled"]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("requested", [0, 1])
-async def test_only_a_requested_cancelled_message_counts_toward_the_cap(requested):
-    database, _, repository = await a_visit()
-    database.connection.execute(
-        "INSERT INTO outbound_events (id, visit_id, recipient_id, event_kind, "
-        "retry_key, payload_json, outcome, created_at, attempt_count) VALUES "
-        "('gone', 'v1', 'r1', 'unavailable', 'k-gone', '{}', 'cancelled', ?, ?)",
-        (at(0), requested),
-    )
-    kinds = (
-        "check_in_soon",
-        "passed",
-        "checked_in",
-        "getting_close",
-        "almost_turn",
-        "check_in_order",
-        "left_list_not_checked_in",
-    )
-    stored = [await store_reminder(repository, kind) for kind in kinds]
-    # The eighth: the cancelled one took a place only if it was requested.
-    eighth = await store_reminder(repository, "left_list")
-
-    assert stored == [1] * 7
-    assert eighth == 1 - requested
-    state = await repository.reminder_state("v1")
-    assert state.stored.counted("r1") == 8
-    assert state.stored.has("r1", "unavailable") is bool(requested)
 
 
 @pytest.mark.asyncio

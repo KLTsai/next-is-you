@@ -8,7 +8,6 @@ number-order clinic.
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
 
 import pytest
@@ -31,7 +30,7 @@ from ntuh_reader_support import (
 )
 from ntuh_reads import progress
 from send_gate_support import make_gate
-from tick_read_support import ScriptedReader, minute, queued, running_visit
+from tick_read_support import ScriptedReader, queued
 
 
 def listing(
@@ -55,45 +54,6 @@ def listing(
         )
 
     return read
-
-
-async def run_ticks(*script, patient_number: int = 35):
-    gate, repository = await running_visit(
-        ScriptedReader(*script), patient_number=patient_number
-    )
-    results = []
-    for index in range(len(script)):
-        await gate.scheduled_tick(minute(index))
-        results.append(await queued(gate))
-    return gate, repository, results
-
-
-async def texts(gate) -> list[str]:
-    snapshot = await gate.test_snapshot()
-    return [json.loads(event["payload_json"])["text"] for event in snapshot["events"]]
-
-
-@pytest.mark.asyncio
-async def test_the_soon_and_passed_messages_each_go_out_once_as_the_clinic_calls_on():
-    gate, _, after = await run_ticks(
-        listing("not_checked_in", 20),
-        listing("not_checked_in", 27),
-        listing("not_checked_in", 31),
-        listing("not_checked_in", 40),
-        listing("not_checked_in", 41),
-    )
-
-    assert after[0] == []
-    assert after[1] == [("r1", "check_in_soon")]
-    assert after[2] == after[1]
-    assert after[3] == [("r1", "check_in_soon"), ("r1", "passed")]
-    assert after[4] == after[3]
-    assert (await texts(gate))[0].endswith(
-        "35 號快叫到了（已叫最大號 27），請先到診間插卡報到。"
-    )
-    assert (await texts(gate))[1].endswith(
-        "35 號已經叫過了，但還沒報到。請盡快到診間插卡報到，報到後會再安排看診。"
-    )
 
 
 @pytest.mark.asyncio

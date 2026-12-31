@@ -201,57 +201,6 @@ async def test_cleanup_does_not_delete_a_terminal_visit_with_an_inflight_event()
 
 
 @pytest.mark.asyncio
-async def test_withdrawal_disables_recipient_then_erases_after_inflight_send_settles() -> (
-    None
-):
-    store, repo = await seeded_repository()
-    await make_draft(repo)
-    await repo.add_recipient("v1", "r1", at("2026-09-27T00:01:00Z"))
-    await repo.lifecycle.start("v1", at("2026-09-27T00:02:00Z"))
-    store.connection.execute(
-        """INSERT INTO outbound_events (
-            id, visit_id, recipient_id, event_kind, retry_key, payload_json, outcome, created_at
-        ) VALUES ('e1', 'v1', 'r1', 'passed', 'retry-1', '{}', 'in_flight', '2026-09-27T00:04:00Z')"""
-    )
-
-    assert await repo.recipients.withdraw("r1")
-    assert (
-        store.connection.execute(
-            "SELECT active FROM recipients WHERE id = 'r1'"
-        ).fetchone()[0]
-        == 0
-    )
-    assert (
-        store.connection.execute(
-            "SELECT COUNT(*) FROM outbound_events WHERE recipient_id = 'r1'"
-        ).fetchone()[0]
-        == 1
-    )
-    store.connection.execute(
-        "UPDATE outbound_events SET outcome = 'accepted' WHERE id = 'e1'"
-    )
-    assert await repo.recipients.erase_settled_withdrawals() == 1
-    assert (
-        store.connection.execute(
-            "SELECT COUNT(*) FROM recipients WHERE id = 'r1'"
-        ).fetchone()[0]
-        == 0
-    )
-    assert (
-        store.connection.execute(
-            "SELECT COUNT(*) FROM visit_recipients WHERE recipient_id = 'r1'"
-        ).fetchone()[0]
-        == 0
-    )
-    assert (
-        store.connection.execute(
-            "SELECT COUNT(*) FROM outbound_events WHERE recipient_id = 'r1'"
-        ).fetchone()[0]
-        == 0
-    )
-
-
-@pytest.mark.asyncio
 async def test_stop_rejects_naive_timestamp_without_changing_visit_state() -> None:
     store, repo = await seeded_repository()
     await make_draft(repo)

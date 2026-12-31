@@ -516,41 +516,6 @@ async def test_stop_transitions_to_stopping_during_active_request_and_blocks_lat
 
 
 @pytest.mark.asyncio
-async def test_withdrawal_waits_for_active_request_then_erases_identity_and_events() -> (
-    None
-):
-    database = LocalD1()
-    gate = make_gate(database)
-    await seed(gate)
-    await set_checked_in(gate, 12)
-    await gate.set_test_line_mode("wait")
-
-    sending = asyncio.create_task(tick(gate))
-    await gate.wait_test_request_started()
-    withdrawing = asyncio.create_task(
-        gate.withdraw_recipient("r1", "2026-09-27T13:01:00Z")
-    )
-    await asyncio.sleep(0)
-    assert not withdrawing.done()
-    await gate.release_test_request()
-
-    await sending
-    assert await withdrawing
-    assert (
-        database.connection.execute("SELECT COUNT(*) FROM recipients").fetchone()[0]
-        == 0
-    )
-    assert (
-        database.connection.execute("SELECT COUNT(*) FROM outbound_events").fetchone()[
-            0
-        ]
-        == 0
-    )
-    await tick(gate, "2026-09-27T13:02:00Z")
-    assert len((await gate.test_snapshot())["line_requests"]) == 1
-
-
-@pytest.mark.asyncio
 async def test_visit_recipient_removal_cannot_remove_the_last_recipient() -> None:
     database = LocalD1()
     gate = make_gate(database)
@@ -699,20 +664,6 @@ async def test_close_wins_ordering_and_no_request_begins_after_close() -> None:
     await set_checked_in(gate, 12)
 
     assert await gate.stop_visit("v1", "2026-09-27T13:00:00Z") == "ended"
-    await tick(gate, "2026-09-27T13:01:00Z")
-    snapshot = await gate.test_snapshot()
-    assert snapshot["line_requests"] == []
-    assert snapshot["events"] == []
-
-
-@pytest.mark.asyncio
-async def test_withdrawal_wins_ordering_and_no_request_begins_after_close() -> None:
-    database = LocalD1()
-    gate = make_gate(database)
-    await seed(gate)
-    await set_checked_in(gate, 12)
-
-    assert await gate.withdraw_recipient("r1", "2026-09-27T13:00:00Z")
     await tick(gate, "2026-09-27T13:01:00Z")
     snapshot = await gate.test_snapshot()
     assert snapshot["line_requests"] == []

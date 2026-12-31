@@ -1,4 +1,4 @@
-"""One Example's system: the real API and send gate over the shared local fakes.
+"""One Example's service and the people who use it.
 
 Fixture/mock evidence: the database, Durable Object storage, LINE, hospital page
 and clock are stand-ins; everything else is this repository's own code.
@@ -7,113 +7,468 @@ and clock are stand-ins; everything else is this repository's own code.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
-from typing import Any, Coroutine
+import contextlib
+import hashlib
+import io
+import json
+import logging
+from dataclasses import replace
+from datetime import datetime, timedelta
+from typing import Any, Coroutine, Iterator
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from httpx import ASGITransport, AsyncClient, Response
 
-from local_d1 import LocalD1
-from next_is_you.auth import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME, issue_session
+from line_identity_support import FakeFriendship, FakeOAuth, SECRET, csrf, set_session
+from local_acceptance_support import LocalTestBindingApp
+from local_d1 import LocalStore
 from next_is_you.identity import IdentityRepository
-from next_is_you.persistence import CloudflareD1Store, VisitRepository
-from send_gate_support import Clock, LocalDurableStorage, make_gate
+from next_is_you.persistence import VisitRepository
+from send_gate_support import Clock, accept_database_edits, make_gate, set_checked_in
+from support import storage
 from worker import create_app
 
-SESSION_SECRET = "bdd-backend-secret-with-at-least-32-bytes"
-ORGANIZER = "organizer"
-START = "2026-09-27T21:00:00+08:00"
+# What `dsl.md` calls 現在時間.
+NOW = "2026-09-27T21:00:00+08:00"
 VISIT_DAY = "2026-09-27"
 # Longest a single operation may take before the Example fails.
 TIMEOUT_SECONDS = 5
+ORIGIN = "https://family.example"
+# What `dsl.md` calls 醫院與門診.
+VISIT = {
+    "hospital": "ntuh-main",
+    "date": VISIT_DAY,
+    "department_code": "MED",
+    # The clinic code of 醫生 MED-A, in the form the NTUH reader parses.
+    "clinic_code": "01/MED-A/OPD",
+    "session": "afternoon",
+}
+STATES = {"草稿": "draft", "追蹤中": "active", "停止中": "stopping", "已結束": "ended"}
+RESEND_AFTER = timedelta(minutes=5)
+
+
+def at(text: str) -> datetime:
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
+def line_id(name: str) -> str:
+    return "U" + hashlib.sha256(name.encode()).hexdigest()[:32]
 
 
 class World:
     def __init__(self) -> None:
-        self.loop = asyncio.new_event_loop()
-        self.clock = Clock(START)
-        self.monkeypatch = pytest.MonkeyPatch()
-        self.clock.freeze_gate(self.monkeypatch)
-        database = LocalD1()
-        self.gate = make_gate(database, LocalDurableStorage())
-        store = CloudflareD1Store(database)
-        self.app = create_app(
+        self.runner = asyncio.Runner()
+        self.clock = Clock(NOW)
+        self._patch = pytest.MonkeyPatch()
+        self.clock.freeze_gate(self._patch)
+        self.store = LocalStore()
+        self.database = self.store.database
+        self.gate = make_gate(self.database)
+        self.oauth = FakeOAuth()
+        self.web = create_app(
             settings={
-                "session_secret": SESSION_SECRET,
-                "organizer_subjects": {ORGANIZER},
-                "line_login_channel_id": "local",
-                "line_login_channel_secret": "local-secret",
-                "line_login_redirect_uri": "https://family.example/auth/line/callback",
+                "line_login_channel_id": "local-channel",
+                "line_login_channel_secret": "local-channel-secret",
+                "line_login_redirect_uri": f"{ORIGIN}/auth/line/callback",
+                "session_secret": SECRET,
+                "organizer_subjects": set(),
             },
-            identity_repository=IdentityRepository(store),
-            visit_repository=VisitRepository(store),
+            line_client=self.oauth,
+            friendship_client=FakeFriendship(True),
+            identity_repository=IdentityRepository(self.store),
+            visit_repository=VisitRepository(self.store),
             send_gate=self.gate,
-            clock=lambda: int(self.clock()),
+            clock=self.clock,
         )
-        self.session: Any = None
-        # Patient number to visit ID.
+        self.clients: dict[str, AsyncClient] = {}
+        self.organizers: list[str] = []
+        # Everyone who has a LINE id in this Example.
+        self.people: set[str] = set()
+        # 通知對象對照: name -> recipient id (LINE ids come from `line_id`).
+        self.ids: dict[str, str] = {}
+        # 追蹤對照: patient number -> visit id.
         self.visit_ids: dict[int, str] = {}
-        # The answer to the last request a When step sent.
+        # What a When or a background step leaves for later steps.
         self.answer: Response | None = None
-        # The visits as they were just before the When step.
-        self.before: dict[str, dict[str, Any]] = {}
+        self.opt_in_answer: Response | None = None
+        self.before: dict[str, Any] = {}
+        self.line_requests_at_removal: int | None = None
+        self.background_tick: asyncio.Task[Any] | None = None
+        self.answered_before_release: bool | None = None
+        # What the service printed during a When; None until one collected it.
+        self.service_log: str | None = None
 
     def close(self) -> None:
-        self.monkeypatch.undo()
-        self.loop.close()
+        for client in self.clients.values():
+            self.run(client.aclose())
+        self.runner.close()
+        self._patch.undo()
 
     def run(self, work: Coroutine[Any, Any, Any]) -> Any:
-        return self.loop.run_until_complete(asyncio.wait_for(work, TIMEOUT_SECONDS))
+        async def limited() -> Any:
+            async with asyncio.timeout(TIMEOUT_SECONDS):
+                return await work
 
-    # Organizer API
+        return self.runner.run(limited())
 
-    def sign_in(self) -> None:
-        self.session = issue_session(
-            ORGANIZER, "organizer", SESSION_SECRET, now=int(self.clock())
+    @contextlib.contextmanager
+    def collecting_service_log(self) -> Iterator[None]:
+        """Keep what the service prints or logs meanwhile in `service_log`."""
+        output = io.StringIO()
+        handler = logging.StreamHandler(output)
+        logging.getLogger().addHandler(handler)
+        try:
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                yield
+        finally:
+            logging.getLogger().removeHandler(handler)
+            self.service_log = output.getvalue()
+
+    def now_text(self) -> str:
+        return self.clock.now.isoformat().replace("+00:00", "Z")
+
+    # --- people ---------------------------------------------------------
+
+    def client(self, name: str) -> AsyncClient:
+        if name not in self.clients:
+            self.clients[name] = AsyncClient(
+                transport=ASGITransport(
+                    app=LocalTestBindingApp(self.web), raise_app_exceptions=False
+                ),
+                base_url=ORIGIN,
+            )
+        return self.clients[name]
+
+    def add_organizer(self, name: str, *, captain: bool = False) -> None:
+        if name not in self.organizers:
+            self.organizers.append(name)
+        self.people.add(name)
+        settings = self.web.state.line_login_settings
+        self.web.state.line_login_settings = replace(
+            settings,
+            organizer_subjects=settings.organizer_subjects | {line_id(name)},
+            captain_subject=line_id(name) if captain else settings.captain_subject,
         )
 
-    def request(self, method: str, path: str) -> Response:
-        async def send() -> Response:
-            async with AsyncClient(
-                # A real server answers 500 where the app raises.
-                transport=ASGITransport(app=self.app, raise_app_exceptions=False),
-                base_url="https://family.example",
-                cookies={
-                    SESSION_COOKIE_NAME: self.session.value,
-                    CSRF_COOKIE_NAME: self.session.csrf_token,
-                },
-                headers={"x-csrf-token": self.session.csrf_token},
-            ) as http:
-                return await http.request(method, path)
+    def give_organizer_session(self, name: str) -> None:
+        set_session(
+            self.client(name), line_id(name), "organizer", now=int(self.clock())
+        )
 
-        return self.run(send())
+    async def request(
+        self, name: str, method: str, path: str, **kwargs: Any
+    ) -> Response:
+        client = self.client(name)
+        headers = csrf(client) if method != "GET" else {}
+        return await client.request(method, path, headers=headers, **kwargs)
+
+    def organizer(self) -> str:
+        return self.organizers[0]
+
+    def recipient_id(self, name: str) -> str:
+        return self.ids[name]
+
+    def add_family(self, labels: list[str]) -> None:
+        for label in labels:
+            self.people.add(label)
+            self.ids[label] = f"family-{len(self.ids) + 1}"
+            storage.insert_family_member(
+                self.database, self.ids[label], line_id(label), label, self.now_text()
+            )
+        self.run(accept_database_edits(self.gate))
+        stored = {
+            (row["id"], row["display_name"])
+            for row in storage.reachable_recipients(self.database)
+        }
+        assert stored == {(self.ids[label], label) for label in labels}, stored
+
+    def sign_in_as_recipient_organizer(self, name: str, *, captain: bool) -> None:
+        """An organizer whose own recipient record is on the list."""
+        self.add_organizer(name, captain=captain)
+        self.run(
+            self.gate.organizer_signed_in(line_id(name), self.now_text(), "friend")
+        )
+        self.give_organizer_session(name)
+        found = [
+            row["id"]
+            for row in storage.reachable_recipients(self.database)
+            if row["line_subject"] == line_id(name)
+        ]
+        assert len(found) == 1, found
+        self.ids[name] = found[0]
+        assert self.ids[name] in self.roster()
+
+    # --- reads ----------------------------------------------------------
+
+    def roster(self) -> list[str]:
+        response = self.run(
+            self.request(self.organizer(), "GET", "/api/organizer/recipients")
+        )
+        assert response.status_code == 200, response.text
+        return sorted(item["id"] for item in response.json()["recipients"])
 
     def visits(self) -> dict[str, dict[str, Any]]:
-        response = self.request("GET", "/api/organizer/visits")
+        response = self.run(
+            self.request(self.organizer(), "GET", "/api/organizer/visits")
+        )
         assert response.status_code == 200, response.text
         return {visit["id"]: visit for visit in response.json()["visits"]}
 
-    def stop(self, number: int) -> Response:
-        return self.request(
-            "POST", f"/api/organizer/visits/{self.visit_ids[number]}/stop"
+    def visit_recipients(self) -> dict[str, tuple[str, list[str]]]:
+        """Each visit's state and the IDs of its recipients."""
+        return {
+            visit_id: (
+                visit["state"],
+                sorted(person["id"] for person in visit["recipients"]),
+            )
+            for visit_id, visit in self.visits().items()
+        }
+
+    def data_now(self) -> dict[str, Any]:
+        return {"roster": self.roster(), "visits": self.visit_recipients()}
+
+    def line_requests(self) -> list[dict[str, Any]]:
+        return self.run(self.gate.test_snapshot())["line_requests"]
+
+    def sent_to(self, request: dict[str, Any]) -> str:
+        return json.loads(request["body"])["to"]
+
+    # --- visits and reminders -------------------------------------------
+
+    async def _post_ok(self, path: str, expected: int, **kwargs: Any) -> Any:
+        response = await self.request(self.organizer(), "POST", path, **kwargs)
+        assert response.status_code == expected, response.text
+        return response.json()
+
+    def add_visits(self, wanted: list[tuple[int, str, list[str]]]) -> None:
+        # Ended visits go first: only one visit can be running at a time.
+        order = {"已結束": 0, "草稿": 1, "追蹤中": 2, "停止中": 2}
+        for number, state, names in sorted(wanted, key=lambda row: order[row[1]]):
+            self._add_visit(number, state, names)
+        stored = self.visit_recipients()
+        for number, state, names in wanted:
+            expected = (STATES[state], sorted(self.ids[name] for name in names))
+            assert stored[self.visit_ids[number]] == expected, (number, stored)
+
+    def _add_visit(self, number: int, state: str, names: list[str]) -> None:
+        body = VISIT | {
+            "patient_number": number,
+            "recipient_ids": [self.ids[name] for name in names],
+        }
+        visit_id = self.run(self._post_ok("/api/organizer/visits", 201, json=body))[
+            "id"
+        ]
+        self.visit_ids[number] = visit_id
+        if state == "草稿":
+            return
+        assert self.run(self.gate.set_test_observation(1))
+        self.run(
+            self._post_ok(
+                f"/api/organizer/visits/{visit_id}/start", 200, json={"version": 1}
+            )
         )
-
-    # Test setup through the gate's local test mode
-
-    def script_line(self, mode: str) -> None:
-        assert self.run(self.gate.set_test_line_mode(mode))
+        if state == "已結束":
+            self.run(self._post_ok(f"/api/organizer/visits/{visit_id}/stop", 200))
+        elif state == "停止中":
+            storage.set_visit_state(self.database, visit_id, "stopping")
+            self.run(accept_database_edits(self.gate))
 
     def seed_running_visit(self, number: int) -> str:
         """Starts a visit with one recipient; answers the recipient's ID."""
         visit_id, recipient_id = f"visit-{number}", "recipient-1"
         assert self.run(
             self.gate.seed_test_visit(
-                visit_id, recipient_id, VISIT_DAY, number, self.clock.now.isoformat()
+                visit_id, recipient_id, VISIT_DAY, number, self.now_text()
             )
         )
         self.visit_ids[number] = visit_id
         return recipient_id
 
+    def stop(self, number: int) -> Response:
+        return self.run(
+            self.request(
+                self.organizer(),
+                "POST",
+                f"/api/organizer/visits/{self.visit_ids[number]}/stop",
+            )
+        )
 
-def at(text: str) -> datetime:
-    return datetime.fromisoformat(text.replace("Z", "+00:00"))
+    def page_shows_checked_in(self, number: int, ahead: int) -> None:
+        self.run(set_checked_in(self.gate, ahead, patient=number, current=40))
+
+    def tick(self) -> None:
+        self.run(self.gate.scheduled_tick(self.clock.now.isoformat()))
+
+    def tick_and_expect_reminders(self) -> None:
+        self.tick()
+        assert self.line_requests()
+        events = storage.outbound_events(self.database)
+        assert events and all(e["outcome"] == "accepted" for e in events), events
+
+    def tick_without_line_answer(self) -> None:
+        self.run(self.gate.set_test_line_mode("unknown"))
+        self.tick()
+        self.run(self.gate.set_test_line_mode("accepted"))
+        events = storage.outbound_events(self.database)
+        assert all(e["outcome"] == "unknown" for e in events), events
+        running = {
+            recipient
+            for state, recipients in self.visit_recipients().values()
+            if state == "active"
+            for recipient in recipients
+        }
+        assert running and {e["recipient_id"] for e in events} == running, events
+        self.clock.set(self.clock.now + RESEND_AFTER)
+
+    def start_sending_to(self, name: str) -> None:
+        async def start() -> None:
+            await self.gate.set_test_line_mode("wait")
+            self.background_tick = asyncio.create_task(
+                self.gate.scheduled_tick(self.clock.now.isoformat())
+            )
+            await self.gate.wait_test_request_started()
+
+        self.run(start())
+        assert self.sent_to(self.line_requests()[-1]) == line_id(name)
+
+    # --- removal ---------------------------------------------------------
+
+    async def send_removal(self, organizer: str, recipient_id: str) -> Response:
+        return await self.request(
+            organizer,
+            "POST",
+            f"/api/organizer/recipients/{recipient_id}/withdraw",
+        )
+
+    def remember_before_removal(self) -> None:
+        self.before = self.data_now() | {
+            "rows": storage.recipient_rows(self.database),
+            "events": storage.outbound_events(self.database),
+        }
+        self.line_requests_at_removal = len(self.line_requests())
+
+    def remove(self, organizer: str, recipient_id: str) -> None:
+        self.remember_before_removal()
+        with self.collecting_service_log():
+            self.answer = self.run(self.send_removal(organizer, recipient_id))
+
+    def ensure_removed(self, name: str) -> None:
+        response = self.run(self.send_removal(self.organizer(), self.ids[name]))
+        assert response.status_code == 204, response.text
+        assert self.ids[name] not in self.roster()
+        self.line_requests_at_removal = len(self.line_requests())
+
+    def remove_during_send(self, organizer: str, name: str) -> None:
+        self.remember_before_removal()
+
+        async def scenario() -> None:
+            removal = asyncio.create_task(self.send_removal(organizer, self.ids[name]))
+            await asyncio.sleep(0.5)
+            self.answered_before_release = removal.done()
+            await self.gate.release_test_request()
+            assert self.background_tick is not None
+            await self.background_tick
+            self.answer = await removal
+
+        self.run(scenario())
+
+    def remove_while_opting_in(self, organizer: str, name: str) -> None:
+        self.remember_before_removal()
+        sent = False
+
+        async def opt_in() -> None:
+            nonlocal sent
+            if not sent:
+                sent = True
+                self.opt_in_answer = await self.send_opt_in(name)
+
+        async def scenario() -> None:
+            # Lands between the removal's statements when it sends them one by
+            # one; a removal written as one batch leaves no such gap.
+            self.database.run_after("UPDATE recipients SET active = 0", opt_in)
+            self.answer = await self.send_removal(organizer, self.ids[name])
+            await opt_in()
+
+        self.run(scenario())
+
+    def edit_outside_the_gate(self) -> None:
+        """A running visit, which the send record covers, changes under it."""
+        (visit_id,) = [
+            visit
+            for visit, (state, _) in self.visit_recipients().items()
+            if state == "active"
+        ]
+        storage.set_last_current_number(self.database, visit_id, 70)
+        assert not self.run(self.gate.send_interruption_rpc())
+
+    def fail_removal_writes(self) -> None:
+        """The batch that erases a withdrawn recipient fails from now on."""
+        statement = "DELETE FROM recipients"
+        self.database.fail_batches(statement)
+
+        async def probe() -> None:
+            await self.database.batch(
+                [self.database.prepare(f"{statement} WHERE id = ?").bind("nobody")]
+            )
+
+        with pytest.raises(RuntimeError):
+            self.run(probe())
+
+    # --- joining ----------------------------------------------------------
+
+    async def send_opt_in(self, name: str) -> Response:
+        return await self.request(name, "POST", "/api/recipient/opt-in")
+
+    def opt_in(self, name: str) -> None:
+        self.before = self.data_now()
+        self.opt_in_answer = self.run(self.send_opt_in(name))
+
+    async def _line_login(self, name: str, **params: str) -> Response:
+        client = self.client(name)
+        self.oauth.subject = line_id(name)
+        start = await client.get("/auth/line", params=params)
+        assert start.status_code == 302, start.text
+        state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
+        response = await client.get(
+            "/auth/line/callback", params={"code": "local-code", "state": state}
+        )
+        assert response.status_code == 303, response.text
+        return response
+
+    def accept_invitation(self, name: str) -> None:
+        """A new invitation and this person's LINE login, up to the consent page."""
+        self.people.add(name)
+        invitation = self.run(
+            self._post_ok(
+                "/api/organizer/invitations", 201, json={"member_label": name}
+            )
+        )
+        token = parse_qs(urlparse(invitation["invitation_url"]).query)["invite"][0]
+        response = self.run(self._line_login(name, invite=token))
+        assert response.headers["location"] == "/recipient/consent"
+        found = [
+            row["id"]
+            for row in storage.recipient_rows(self.database)
+            if row["line_subject"] == line_id(name)
+        ]
+        assert len(found) == 1, found
+        self.ids[name] = found[0]
+
+    def join_by_invitation(self, name: str) -> None:
+        self.accept_invitation(name)
+        self.opt_in_answer = self.run(self.send_opt_in(name))
+
+    def sign_in_again(self, name: str) -> None:
+        self.run(self._line_login(name))
+        # A record made by this sign-in has a new recipient id.
+        for row in storage.reachable_recipients(self.database):
+            if row["line_subject"] == line_id(name):
+                self.ids[name] = row["id"]
+
+    # --- the service log ---------------------------------------------------
+
+    def assert_no_line_id(self, text: str) -> None:
+        assert self.people
+        leaked = [name for name in self.people if line_id(name) in text]
+        assert not leaked, (leaked, text)

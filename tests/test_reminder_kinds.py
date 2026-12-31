@@ -192,13 +192,6 @@ async def test_a_retry_under_the_same_key_never_counts_again():
 
 
 @pytest.mark.asyncio
-async def test_a_removed_recipient_gets_no_reminder():
-    database, _, repository = await visit_for()
-    database.connection.execute("UPDATE recipients SET active = 0 WHERE id = 'r1'")
-    assert await create(repository, "passed") == 0
-
-
-@pytest.mark.asyncio
 async def test_a_decision_commits_its_reminders_and_memory_together():
     _, _, repository = await visit_for()
     state = await repository.reminder_state("v1")

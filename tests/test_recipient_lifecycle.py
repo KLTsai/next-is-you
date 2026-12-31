@@ -114,18 +114,6 @@ async def test_friendship_confirmation_from_the_wrong_state_writes_nothing() -> 
 
 
 @pytest.mark.asyncio
-async def test_withdrawing_erases_the_recipient_and_a_second_withdrawal_does_nothing() -> (
-    None
-):
-    identity = IdentityRepository(LocalStore())
-    recipient_id = await _recipient(identity)
-
-    assert await identity.recipients.withdraw(recipient_id)
-    assert await identity.recipient_id(SUBJECT) is None
-    assert not await identity.recipients.withdraw(recipient_id)
-
-
-@pytest.mark.asyncio
 async def test_a_pending_invitee_cannot_be_withdrawn_and_is_erased_after_the_limit() -> (
     None
 ):
@@ -165,43 +153,6 @@ def test_may_receive_names_the_three_columns_once_for_any_table_alias() -> None:
         "r.active = 1 AND r.consented_at IS NOT NULL "
         "AND r.friendship_checked_at IS NOT NULL"
     )
-
-
-@pytest.mark.asyncio
-async def test_a_withdrawn_recipient_cannot_opt_back_in_and_is_erased_by_the_next_sweep() -> (
-    None
-):
-    store = LocalStore()
-    identity = IdentityRepository(store)
-    recipient_id = await _recipient(identity)
-    # A withdrawal whose erase was held back by a send in flight.
-    store.connection.execute("UPDATE recipients SET active = 0")
-
-    assert not await identity.recipients.opt_in(SUBJECT, T1)
-    assert not await identity.recipient_is_active(SUBJECT)
-    assert await identity.recipient_id(SUBJECT) == recipient_id
-    assert (
-        await identity.recipients.erase_lapsed_pending_invitees(
-            T1 + PENDING_INVITEE_LIMIT
-        )
-        == 0
-    )
-    assert await identity.recipients.erase_settled_withdrawals() == 1
-    assert await identity.recipient_id(SUBJECT) is None
-
-
-@pytest.mark.asyncio
-async def test_erasing_settled_withdrawals_leaves_pending_invitees_and_recipients() -> (
-    None
-):
-    identity = IdentityRepository(LocalStore())
-    await _pending(identity)
-
-    assert await identity.recipients.erase_settled_withdrawals() == 0
-    assert await identity.recipient_is_pending(SUBJECT)
-    await identity.recipients.opt_in(SUBJECT, T1)
-    assert await identity.recipients.erase_settled_withdrawals() == 0
-    assert await identity.recipient_is_active(SUBJECT)
 
 
 ORGANIZER = "line-organizer"
@@ -266,45 +217,6 @@ async def test_an_organizer_who_is_not_a_friend_gets_a_record_that_cannot_be_sen
 
 
 @pytest.mark.asyncio
-async def test_an_organizer_who_withdrew_stays_withdrawn_after_later_sign_ins() -> None:
-    store = LocalStore()
-    identity = IdentityRepository(store)
-    await identity.recipients.organizer_signed_in(ORGANIZER, T0, FriendshipCheck.FRIEND)
-    assert await identity.recipients.withdraw(_organizer_row(store)["id"])
-    assert _organizer_row(store) is None
-
-    await identity.recipients.organizer_signed_in(ORGANIZER, T1, FriendshipCheck.FRIEND)
-
-    assert _organizer_row(store) is None
-    assert not await identity.recipient_is_active(ORGANIZER)
-
-
-@pytest.mark.asyncio
-async def test_an_organizer_withdrawal_with_a_send_in_flight_is_not_undone_by_sign_in() -> (
-    None
-):
-    store = LocalStore()
-    identity = IdentityRepository(store)
-    await identity.recipients.organizer_signed_in(ORGANIZER, T0, FriendshipCheck.FRIEND)
-    recipient_id = _organizer_row(store)["id"]
-    store.connection.execute("PRAGMA foreign_keys = OFF")
-    store.connection.execute(
-        "INSERT INTO outbound_events (id, visit_id, recipient_id, event_kind,"
-        " retry_key, payload_json, outcome, created_at)"
-        " VALUES ('e1', 'v1', ?, 'getting_close', 'k1', '{}', 'in_flight',"
-        " '2026-09-27T09:00:00Z')",
-        (recipient_id,),
-    )
-    assert await identity.recipients.withdraw(recipient_id)
-
-    await identity.recipients.organizer_signed_in(ORGANIZER, T1, FriendshipCheck.FRIEND)
-
-    row = _organizer_row(store)
-    assert row["active"] == 0
-    assert not await identity.recipient_is_active(ORGANIZER)
-
-
-@pytest.mark.asyncio
 async def test_an_organizer_put_back_while_a_send_is_in_flight_gets_a_new_record_later() -> (
     None
 ):
@@ -339,18 +251,6 @@ async def test_an_organizer_put_back_while_a_send_is_in_flight_gets_a_new_record
 
     assert await identity.recipient_is_active(ORGANIZER)
     assert _organizer_row(store)["id"] != recipient_id
-
-
-@pytest.mark.asyncio
-async def test_withdrawing_a_family_member_keeps_no_trace_of_their_line_id() -> None:
-    store = LocalStore()
-    identity = IdentityRepository(store)
-    recipient_id = await _recipient(identity)
-    assert await identity.recipients.withdraw(recipient_id)
-
-    assert (
-        store.connection.execute("SELECT * FROM withdrawn_organizers").fetchall() == []
-    )
 
 
 @pytest.mark.asyncio

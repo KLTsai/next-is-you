@@ -2,14 +2,14 @@
 
 | 測試檔 | 測試名稱 | 去處 | 說明 | 接手結果 |
 |---|---|---|---|---|
-| test_reminder_decision.py | test_a_read_that_lists_no_numbers_is_never_counted_as_nobody_ahead | backend：讀不到 2 次後讀到沒有看診號碼清單的頁面，接著又讀不到、backend：還沒到 13:30 開診但已開始叫號，之後連續 3 次讀不到院方頁面 |  | 刪：改成讀到沒有清單的頁面後不重算次數、忘記已開始叫號，各自的 Example 失敗 |
+| test_reminder_decision.py | test_a_read_that_lists_no_numbers_is_never_counted_as_nobody_ahead | backend：讀不到 2 次後讀到沒有看診號碼清單的頁面，接著又讀不到、backend：讀不到 2 次後讀到沒有看診號碼清單的頁面，之後又讀不到 2 次、backend：還沒到 13:30 開診但已開始叫號，之後連續 3 次讀不到院方頁面 |  | 刪：改成讀到沒有清單的頁面後不重算次數、忘記已開始叫號，各自的 Example 失敗 |
 | test_reminder_decision.py | test_untrusted_or_wrong_scope_read_owes_no_checked_in_reminder | 不寫 | 沒有 Example：不可信或別診的進度算讀不到。屬於「判定這次讀到的進度能不能用」 | 留：等「判定這次讀到的進度能不能用」，不可信或別診的進度算讀不到 |
 | test_reminder_decision.py | test_third_unusable_read_owes_one_warning_to_those_not_yet_warned | backend：連續第 3 次讀不到院方頁面 | 沒有 Example：已經收過這則的通知對象不再收到。屬於「進度通知規則：每則只發一次、最多 8 則、取消過時的進度通知」 | 刪：改成有一位收過就都不發、只發給第一位，各自的 Example 失敗 |
 | test_reminder_decision.py | test_fourth_unusable_read_does_not_repeat_the_warning | 不寫 | 沒有 Example：第 4 次讀不到時不再發。屬於「進度通知規則：每則只發一次、最多 8 則、取消過時的進度通知」 | 刪：改成同一種可以再發，Example 失敗 |
 | test_reminder_decision.py | test_valid_read_resets_the_unusable_run_and_equality_is_display_only | backend：讀不到 2 次後讀到 85 號未報到，接著又讀不到 | 沒有 Example：沒有已叫最大號可以顯示。屬於「記住已叫最大號與診間狀態」 | 留：等「記住已叫最大號與診間狀態」，沒有已叫最大號可以顯示 |
 | test_reminder_decision.py | test_an_understood_page_without_a_number_ends_the_unusable_run | backend：讀不到 2 次後讀到還沒開始叫號的頁面，接著又讀不到、backend：讀不到 2 次後讀到還沒開始叫號的頁面，之後又讀不到 2 次 |  | 刪：改成讀到還沒開始叫號的頁面後不重算次數，Example 失敗 |
 | test_reminder_decision.py | test_a_start_read_ends_the_unusable_run | 不寫 | 沒有 Example：開始追蹤時讀到後次數從 0 開始，以及顯示已叫最大號。屬於「開始追蹤」「記住已叫最大號與診間狀態」 | 留：等「開始追蹤」「記住已叫最大號與診間狀態」，開始追蹤時讀到後次數從 0 開始，以及顯示已叫最大號 |
-| test_reminder_decision.py | test_a_skipped_read_with_a_page_ends_a_run_of_unusable_reads | backend：讀不到 2 次後讀到目前燈號空白的頁面，接著又讀不到 | 沒有 Example：目前燈號空白時仍顯示已叫最大號。屬於「記住已叫最大號與診間狀態」 | 留：等「記住已叫最大號與診間狀態」，目前燈號空白時仍顯示已叫最大號 |
+| test_reminder_decision.py | test_a_skipped_read_with_a_page_ends_a_run_of_unusable_reads | backend：讀不到 2 次後讀到目前燈號空白的頁面，接著又讀不到、backend：讀不到 2 次後讀到目前燈號空白的頁面，之後又讀不到 2 次 | 沒有 Example：目前燈號空白時仍顯示已叫最大號。屬於「記住已叫最大號與診間狀態」 | 留：等「記住已叫最大號與診間狀態」，目前燈號空白時仍顯示已叫最大號 |
 | test_reminder_decision.py | test_a_skipped_read_without_a_page_decides_nothing | backend：讀不到 2 次後，這次還不到讀取時間、backend：讀不到 2 次後，隔了一次還不到讀取時間，接著又讀不到 |  | 刪：改成沒有讀取也算讀不到、也算讀到，各自的 Example 失敗 |
 | test_reminder_decision.py | test_a_read_that_lists_the_number_remembers_its_status | backend：85 號從<狀態>變成看診中、backend：讀不到 2 次後讀到 85 號未報到，接著又讀不到、backend：85 號列出過，之後頁面只列出 90 號，已叫最大號是 86、backend：還沒到 13:30 開診但已開始叫號，之後連續 3 次讀不到院方頁面 |  | 刪：改成讀到後不重算次數、忘記出現過、忘記已開始叫號，各自的 Example 失敗 |
 | test_reminder_decision.py | test_a_read_that_lists_numbers_without_the_patients_forgets_the_status | backend：85 號未報到，接著有一次頁面只列出 90 號，然後看診中、backend：85 號列出過，之後頁面只列出 90 號，已叫最大號是 86 | 沒有 Example：算出這個號碼沒列出幾次。屬於「自動結束追蹤」 | 留：等「自動結束追蹤」，算出這個號碼沒列出幾次 |
@@ -37,7 +37,7 @@
 | test_scheduler_outbox.py | test_no_reminder_is_sent_while_the_page_is_blank_after_a_call | backend：讀不到 2 次後讀到目前燈號空白的頁面，接著又讀不到、backend：目前燈號變成空白，85 號前面還有 5 人 |  | 刪：改成目前燈號空白時算讀不到，Example 失敗 |
 | test_scheduler_outbox.py | test_unavailable_alert_is_created_once_on_third_bad_read | backend：連續第 3 次讀不到院方頁面、backend：連續第 2 次讀不到院方頁面 | 沒有 Example：第 4 次讀不到時不再發。屬於「進度通知規則：每則只發一次、最多 8 則、取消過時的進度通知」 | 刪：改成同一種可以再發，Example 失敗 |
 | test_tick_read_flow.py | test_a_stale_read_is_stored_stale_and_still_owes_the_checked_in_reminder | backend：讀不到 2 次後讀到 30 分鐘前的頁面，接著又讀不到 | 沒有 Example：記下讀到的是舊的進度。屬於「判定這次讀到的進度能不能用」 | 留：等「判定這次讀到的進度能不能用」，記下讀到的是舊的進度 |
-| test_tick_read_flow.py | test_a_stale_read_ends_a_run_of_failed_reads | backend：讀不到 2 次後讀到 30 分鐘前的頁面，接著又讀不到 |  | 刪：改成讀到舊的進度後不重算次數，Example 失敗 |
+| test_tick_read_flow.py | test_a_stale_read_ends_a_run_of_failed_reads | backend：讀不到 2 次後讀到 30 分鐘前的頁面，接著又讀不到、backend：讀不到 2 次後讀到 30 分鐘前的頁面，之後又讀不到 2 次 |  | 刪：改成讀到舊的進度後不重算次數，Example 失敗 |
 | test_tick_read_flow.py | test_a_clinic_not_started_skip_is_stored_and_ends_a_run_of_failed_reads | backend：讀不到 2 次後讀到還沒開始叫號的頁面，接著又讀不到、backend：讀不到 2 次後讀到還沒開始叫號的頁面，之後又讀不到 2 次 | 沒有 Example：讀取的結果與原因存下來給設定者看。屬於「判定這次讀到的進度能不能用」 | 留：等「判定這次讀到的進度能不能用」，讀取的結果與原因存下來給設定者看 |
 | test_tick_read_flow.py | test_a_not_due_skip_without_a_page_changes_nothing | backend：讀不到 2 次後，這次還不到讀取時間、backend：讀不到 2 次後，隔了一次還不到讀取時間，接著又讀不到 | 沒有 Example：沒有讀取時不改讀取的結果與原因存下來給設定者看。屬於「判定這次讀到的進度能不能用」 | 留：等「判定這次讀到的進度能不能用」，沒有讀取時不改讀取的結果與原因存下來給設定者看 |
 | test_tick_read_flow.py | test_a_read_without_a_page_stores_its_status_and_raises_the_failed_run | backend：連續第 2 次讀不到院方頁面 | 沒有 Example：各種讀取失敗都算讀不到，以及讀取的結果與原因存下來給設定者看。屬於「判定這次讀到的進度能不能用」 | 留：等「判定這次讀到的進度能不能用」，各種讀取失敗都算讀不到，以及讀取的結果與原因存下來給設定者看 |

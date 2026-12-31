@@ -13,7 +13,7 @@ import io
 import json
 import logging
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Coroutine, Iterator
 from urllib.parse import parse_qs, urlparse
 
@@ -23,10 +23,12 @@ from httpx import ASGITransport, AsyncClient, Response
 from line_identity_support import FakeFriendship, FakeOAuth, SECRET, csrf, set_session
 from local_acceptance_support import LocalTestBindingApp
 from local_d1 import LocalStore
+from next_is_you.domain import ClinicScope, ClinicSession
 from next_is_you.identity import IdentityRepository
 from next_is_you.persistence import VisitRepository
-from send_gate_support import Clock, accept_database_edits, make_gate, set_checked_in
+from send_gate_support import Clock, accept_database_edits, make_gate
 from support import storage
+from support.hospital_page import HospitalPage
 from worker import create_app
 
 # What `dsl.md` calls 現在時間.
@@ -44,8 +46,16 @@ VISIT = {
     "clinic_code": "01/MED-A/OPD",
     "session": "afternoon",
 }
+VISIT_SCOPE = ClinicScope(
+    hospital=VISIT["hospital"],
+    visit_date=date.fromisoformat(VISIT_DAY),
+    department_code=VISIT["department_code"],
+    clinic_code=VISIT["clinic_code"],
+    session=ClinicSession(VISIT["session"]),
+)
 STATES = {"草稿": "draft", "追蹤中": "active", "停止中": "stopping", "已結束": "ended"}
 RESEND_AFTER = timedelta(minutes=5)
+CHECK_EVERY = timedelta(minutes=1)
 
 
 def at(text: str) -> datetime:
@@ -97,6 +107,10 @@ class World:
         self.visits_before_stop: dict[str, dict[str, Any]] = {}
         self.stopped: int | None = None
         self.line_requests_at_stop: int | None = None
+        # 院方頁面: what the next check reads, once a step has shown one.
+        self.hospital_page = HospitalPage()
+        # 這次檢查讀取的次數.
+        self.reads_in_check: int | None = None
         self.background_tick: asyncio.Task[Any] | None = None
         self.answered_before_release: bool | None = None
         # What the service printed during a When; None until one collected it.
@@ -316,11 +330,44 @@ class World:
         self.tick()
         self.give_organizer_session(self.organizer())
 
-    def page_shows_checked_in(self, number: int, ahead: int) -> None:
-        self.run(set_checked_in(self.gate, ahead, patient=number, current=40))
+    def show_page(self) -> HospitalPage:
+        """The page the hospital answers with from now on, for a step to fill."""
+        self.gate.hospital_reader_override = self.hospital_page
+        return self.hospital_page
+
+    def next_read(self) -> Any:
+        """What the next check will be answered, without counting as a read."""
+        return self.hospital_page.answer(VISIT_SCOPE, self.clock.now)
+
+    def next_read_page(self) -> Any:
+        read = self.next_read()
+        return getattr(read, "progress", read)
 
     def tick(self) -> None:
+        before = self.hospital_page.reads
         self.run(self.gate.scheduled_tick(self.clock.now.isoformat()))
+        self.reads_in_check = self.hospital_page.reads - before
+
+    def check_without_reminding(self) -> None:
+        self.tick()
+        assert self.reads_in_check
+        assert self.line_requests() == []
+        self.clock.set(self.clock.now + CHECK_EVERY)
+
+    def texts_sent_to(self, name: str) -> list[str]:
+        return [
+            message["text"]
+            for request in self.line_requests()
+            if self.sent_to(request) == line_id(name)
+            for message in json.loads(request["body"])["messages"]
+        ]
+
+    def is_followed_for(self, name: str) -> bool:
+        """Whether a running visit tells `name`."""
+        return any(
+            state == "active" and self.ids[name] in recipients
+            for state, recipients in self.visit_recipients().values()
+        )
 
     def tick_and_expect_reminders(self) -> None:
         self.tick()

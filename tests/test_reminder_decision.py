@@ -146,22 +146,6 @@ CHECKED_IN_12_AHEAD = (
 )
 
 
-def test_a_checked_in_number_is_told_how_many_people_are_ahead(scope):
-    decision = decide(scope, observation(scope, numbers=queue(12)))
-
-    assert owed(decision) == (("family-a", "checked_in"),)
-    assert decision.reminders[0].text == CHECKED_IN_12_AHEAD
-
-
-def test_the_checked_in_text_names_the_highest_called_only_when_the_read_has_one(scope):
-    decision = decide(scope, observation(scope, highest=27, numbers=queue(12)))
-
-    assert decision.reminders[0].text == (
-        "台大內科 07診：85 號已報到，已叫最大號 27，前面約 12 人。"
-        "叫號順序可能變動，系統會盡量在快輪到時通知你，但可能來不及，離開診間附近前請留意。"
-    )
-
-
 def test_getting_close_comes_at_8_people_ahead_and_almost_turn_at_5(scope):
     getting_close = decide(
         scope,
@@ -182,30 +166,6 @@ def test_getting_close_comes_at_8_people_ahead_and_almost_turn_at_5(scope):
     assert almost.reminders[0].text == (
         "台大內科 07診：85 號快輪到了，已叫最大號 27，請回到診間門口等候。"
     )
-
-
-def test_getting_close_names_the_highest_called_when_the_read_has_one(scope):
-    decision = decide(
-        scope,
-        observation(scope, highest=27, numbers=queue(7)),
-        current=state(stored=(sent("checked_in"),)),
-    )
-
-    assert decision.reminders[0].text == (
-        "台大內科 07診：85 號前面約剩 7 人，已叫最大號 27，可以開始往診間走了。"
-    )
-
-
-def test_a_number_listed_in_expected_calls_is_almost_turn_whatever_is_ahead(scope):
-    decision = decide(
-        scope,
-        observation(
-            scope, numbers=queue(12), expected=(ExpectedCall(85, "sequential"),)
-        ),
-        current=state(stored=(sent("checked_in"), sent("getting_close"))),
-    )
-
-    assert owed(decision) == (("family-a", "almost_turn"),)
 
 
 def test_only_the_most_urgent_is_sent_and_the_others_count_as_sent(scope):
@@ -245,55 +205,11 @@ def test_each_reminder_is_sent_once_and_a_later_rise_does_not_re_arm_it(scope):
     )
 
 
-def test_people_ahead_are_the_checked_in_and_being_seen_numbers_below_the_patients(
-    scope,
-):
-    numbers = (
-        NumberStatus(80, "in_consultation"),
-        NumberStatus(81, "checked_in"),
-        NumberStatus(82, "not_checked_in"),
-        NumberStatus(83, "first_visit"),
-        NumberStatus(86, "checked_in"),
-        NumberStatus(85, "checked_in"),
-    )
-    decision = decide(scope, observation(scope, numbers=numbers))
-
-    assert "前面約 2 人" in decision.reminders[0].text
-
-
-def test_the_current_light_alone_never_triggers_a_reminder(scope):
-    for light in (60, 82, 84, 85):
-        assert (
-            decide(
-                scope,
-                observation(scope, light, numbers=queue(12, own="not_checked_in")),
-            ).reminders
-            == ()
-        )
-
-
 def test_a_read_that_lists_no_numbers_is_never_counted_as_nobody_ahead(scope):
     decision = decide(scope, observation(scope, 84, numbers=None))
 
     assert decision.reminders == ()
     assert decision.memory == ReminderMemory(0, clinic_called=True)
-
-
-@pytest.mark.parametrize("own", ["not_checked_in", "first_visit", "in_consultation"])
-def test_a_number_that_is_not_checked_in_gets_none_of_them(scope, own):
-    assert decide(scope, observation(scope, numbers=queue(3, own=own))).reminders == ()
-
-
-def test_a_number_the_page_does_not_list_gets_none_of_them(scope):
-    numbers = tuple(item for item in queue(3) if item.number != 85)
-
-    assert decide(scope, observation(scope, numbers=numbers)).reminders == ()
-
-
-def test_a_check_in_order_clinic_gets_none_of_them(scope):
-    read = replace(observation(scope, numbers=queue(3)), check_in_order=True)
-
-    assert decide(scope, read).reminders == ()
 
 
 def test_a_recipient_already_told_is_not_told_again_while_another_is(scope):
@@ -903,17 +819,6 @@ def test_a_check_in_order_clinic_never_sends_a_or_b(scope):
     assert {item.kind for item in decision.reminders} == {"check_in_order"}
 
 
-def test_people_ahead_are_the_patients_check_in_minus_the_clinics_position(scope):
-    page = check_in_order_page(scope, 32, position=20)
-    decision = decide(scope, waiting(scope, page))
-
-    assert owed(decision) == (("family-a", "checked_in"),)
-    assert decision.reminders[0].text == (
-        "台大內科 07診：85 號已報到，診間目前看到報到順序 20，前面約 12 人。"
-        "叫號順序可能變動，系統會盡量在快輪到時通知你，但可能來不及，離開診間附近前請留意。"
-    )
-
-
 @pytest.mark.parametrize(
     ("check_in", "kinds"),
     [
@@ -942,14 +847,6 @@ def test_getting_close_and_almost_turn_follow_the_people_ahead(scope, check_in, 
     )
 
 
-def test_a_number_in_the_expected_calls_is_almost_turn_whatever_is_ahead(scope):
-    page = check_in_order_page(
-        scope, 40, position=20, expected=(ExpectedCall(85, "check_in", 40),)
-    )
-    kinds = [item.kind for item in decide(scope, waiting(scope, page)).reminders]
-    assert kinds[-1] == "almost_turn"
-
-
 def test_a_senior_read_counts_from_the_last_known_check_in_position(scope):
     page = check_in_order_page(scope, 25, position=None, last_known=20, flag="senior")
     decision = decide(scope, waiting(scope, page))
@@ -962,11 +859,6 @@ def test_a_senior_read_counts_from_the_last_known_check_in_position(scope):
     assert "診間目前看到報到順序 20，" in decision.reminders[-1].text
 
 
-def test_a_senior_read_with_no_known_check_in_position_owes_nothing(scope):
-    page = check_in_order_page(scope, 26, position=None, last_known=None)
-    assert decide(scope, waiting(scope, page)).reminders == ()
-
-
 def test_a_check_in_order_clinic_whose_position_never_moved_sends_nothing(scope):
     page = check_in_order_page(scope, 22, called=None)
     decision = decide(scope, waiting(scope, page, "clinic_not_started"))
@@ -975,17 +867,6 @@ def test_a_check_in_order_clinic_whose_position_never_moved_sends_nothing(scope)
     assert decision.memory == replace(
         remembered(0, "checked_in", called=False), listed_absent_reads=None
     )
-
-
-def test_a_number_being_seen_in_a_check_in_order_clinic_sends_none(scope):
-    page = check_in_order_page(scope, 27, own="in_consultation", position=27)
-    assert decide(scope, waiting(scope, page)).reminders == ()
-
-
-def test_a_patient_ahead_of_the_clinic_is_not_told_a_negative_count(scope):
-    page = check_in_order_page(scope, 18, position=20)
-    decision = decide(scope, waiting(scope, page))
-    assert "前面約 0 人" in decision.reminders[0].text
 
 
 def test_the_cap_of_8_stops_a_check_in_order_reminder_too(scope):

@@ -158,42 +158,6 @@ async def test_checking_in_with_4_people_ahead_sends_only_the_last_reminder() ->
 
 
 @pytest.mark.asyncio
-async def test_the_current_light_alone_sends_nothing() -> None:
-    database = LocalD1()
-    gate = make_gate(database)
-    await seed(gate, patient_number=85)
-
-    for minute, light in enumerate((51, 82, 83, 84, 85, 86)):
-        await gate.set_test_observation(light)
-        result = await tick(gate, f"2026-09-27T13:{minute:02d}:00Z")
-        assert result["events_created"] == 0
-    assert (await gate.test_snapshot())["line_requests"] == []
-
-
-@pytest.mark.asyncio
-async def test_a_read_that_lists_no_numbers_sends_nothing_from_people_ahead() -> None:
-    database = LocalD1()
-    gate = make_gate(database)
-    await seed(gate, patient_number=85)
-    await gate.set_test_observation(84, progress={"called_in_session": True})
-
-    assert (await tick(gate))["events_created"] == 0
-    assert await reminder_count(database) == 0
-
-
-@pytest.mark.asyncio
-async def test_a_number_being_seen_gets_none_of_the_checked_in_reminders() -> None:
-    database = LocalD1()
-    gate = make_gate(database)
-    await seed(gate, patient_number=85)
-    progress = checked_in(3)
-    progress["numbers"][-1][1] = "in_consultation"
-    await gate.set_test_observation(85, progress=progress)
-
-    assert (await tick(gate))["events_created"] == 0
-
-
-@pytest.mark.asyncio
 async def test_a_number_checked_in_before_the_clinic_calls_is_told_once_it_has() -> (
     None
 ):

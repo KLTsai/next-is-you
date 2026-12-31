@@ -107,23 +107,6 @@ async def test_after_resume_a_visit_started_while_interrupted_sends_from_a_fresh
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("interrupt", INTERRUPTIONS)
-async def test_stop_under_an_interruption_ends_the_visit_for_good(interrupt) -> None:
-    database = LocalD1()
-    gate = make_gate(database)
-    await seed(gate)
-    await set_checked_in(gate, 12)
-    await interrupt(database, gate)
-
-    assert await gate.stop_visit("v1", NOW) == "ended"
-
-    assert await visit(database) == ("ended", "organizer_stopped")
-    assert await gate.resume_after_reconciliation(True)
-    await tick(gate, LATER)
-    assert await line_requests(gate) == []
-
-
-@pytest.mark.asyncio
 async def test_stop_with_a_message_left_in_flight_ends_the_visit_after_resume() -> None:
     database = LocalD1()
     gate = make_gate(database)

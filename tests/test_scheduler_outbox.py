@@ -478,44 +478,6 @@ async def test_taipei_cutoff_blocks_new_request_at_and_after_boundary(
 
 
 @pytest.mark.asyncio
-async def test_stop_transitions_to_stopping_during_active_request_and_blocks_later_sends() -> (
-    None
-):
-    database = LocalD1()
-    gate = make_gate(database)
-    await seed(gate)
-    await set_checked_in(gate, 12)
-    await gate.set_test_line_mode("wait")
-
-    sending = asyncio.create_task(tick(gate))
-    await gate.wait_test_request_started()
-    stopping = asyncio.create_task(gate.stop_visit("v1", "2026-09-27T13:01:00Z"))
-    await asyncio.sleep(0)
-    assert await asyncio.wait_for(stopping, timeout=1) == "stopping"
-    duplicate_stop = asyncio.create_task(gate.stop_visit("v1", "2026-09-27T13:01:01Z"))
-    await asyncio.sleep(0)
-    assert await asyncio.wait_for(duplicate_stop, timeout=1) == "stopping"
-    assert (
-        database.connection.execute(
-            "SELECT state FROM visits WHERE id = 'v1'"
-        ).fetchone()[0]
-        == "stopping"
-    )
-    await gate.release_test_request()
-
-    result = await sending
-    assert result["held"] is False
-    assert (
-        database.connection.execute(
-            "SELECT state FROM visits WHERE id = 'v1'"
-        ).fetchone()[0]
-        == "ended"
-    )
-    assert (await tick(gate, "2026-09-27T13:02:00Z"))["held"] is False
-    assert len((await gate.test_snapshot())["line_requests"]) == 1
-
-
-@pytest.mark.asyncio
 async def test_visit_recipient_removal_cannot_remove_the_last_recipient() -> None:
     database = LocalD1()
     gate = make_gate(database)
@@ -654,20 +616,6 @@ async def test_removal_waits_for_draft_update_and_wins_roster_ordering() -> None
     assert await updating == {}
     assert await removing == "done"
     assert await repository.selected_recipient_ids("draft-v1") == {"r2"}
-
-
-@pytest.mark.asyncio
-async def test_close_wins_ordering_and_no_request_begins_after_close() -> None:
-    database = LocalD1()
-    gate = make_gate(database)
-    await seed(gate)
-    await set_checked_in(gate, 12)
-
-    assert await gate.stop_visit("v1", "2026-09-27T13:00:00Z") == "ended"
-    await tick(gate, "2026-09-27T13:01:00Z")
-    snapshot = await gate.test_snapshot()
-    assert snapshot["line_requests"] == []
-    assert snapshot["events"] == []
 
 
 @pytest.mark.asyncio

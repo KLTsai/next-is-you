@@ -94,6 +94,9 @@ class World:
         self.opt_in_answer: Response | None = None
         self.before: dict[str, Any] = {}
         self.line_requests_at_removal: int | None = None
+        self.visits_before_stop: dict[str, dict[str, Any]] = {}
+        self.stopped: int | None = None
+        self.line_requests_at_stop: int | None = None
         self.background_tick: asyncio.Task[Any] | None = None
         self.answered_before_release: bool | None = None
         # What the service printed during a When; None until one collected it.
@@ -274,25 +277,44 @@ class World:
             storage.set_visit_state(self.database, visit_id, "stopping")
             self.run(accept_database_edits(self.gate))
 
-    def seed_running_visit(self, number: int) -> str:
-        """Starts a visit with one recipient; answers the recipient's ID."""
-        visit_id, recipient_id = f"visit-{number}", "recipient-1"
-        assert self.run(
-            self.gate.seed_test_visit(
-                visit_id, recipient_id, VISIT_DAY, number, self.now_text()
-            )
-        )
-        self.visit_ids[number] = visit_id
-        return recipient_id
+    def visit(self, number: int) -> dict[str, Any] | None:
+        """The visit as the list now shows it, or None once it is deleted."""
+        return self.visits().get(self.visit_ids[number])
 
-    def stop(self, number: int) -> Response:
-        return self.run(
-            self.request(
-                self.organizer(),
-                "POST",
-                f"/api/organizer/visits/{self.visit_ids[number]}/stop",
-            )
+    async def _send_stop(self, organizer: str, number: int) -> Response:
+        return await self.request(
+            organizer, "POST", f"/api/organizer/visits/{self.visit_ids[number]}/stop"
         )
+
+    def stop(self, organizer: str, number: int) -> None:
+        self.visits_before_stop = self.visits()
+        self.stopped = number
+        # A send in flight stays the one request made before the Stop.
+        self.line_requests_at_stop = len(self.line_requests())
+        self.answer = self.run(self._send_stop(organizer, number))
+
+    def ensure_stopped(self, organizer: str, number: int) -> None:
+        self.stop(organizer, number)
+        assert self.answer is not None
+        assert self.answer.status_code == 200, self.answer.text
+        state = self.answer.json()["state"]
+        visit = self.visit(number)
+        assert state in {"stopping", "ended"} and visit is not None
+        assert visit["state"] == state, visit
+
+    def stop_saved_halfway(self, organizer: str, number: int) -> None:
+        """The Stop saves `stopping`, and the write that ends the visit fails."""
+        with self.database.failing_batches("SET state = 'ended'"):
+            response = self.run(self._send_stop(organizer, number))
+        assert response.status_code == 500, response.text
+        visit = self.visit(number)
+        assert visit is not None and visit["state"] == "stopping", visit
+
+    def move_clock_to(self, moment: datetime) -> None:
+        """A tick at `moment`; the organizer signs in again, as a session is short."""
+        self.clock.set(moment)
+        self.tick()
+        self.give_organizer_session(self.organizer())
 
     def page_shows_checked_in(self, number: int, ahead: int) -> None:
         self.run(set_checked_in(self.gate, ahead, patient=number, current=40))
@@ -321,7 +343,9 @@ class World:
         assert running and {e["recipient_id"] for e in events} == running, events
         self.clock.set(self.clock.now + RESEND_AFTER)
 
-    def start_sending_to(self, name: str) -> None:
+    def start_sending(self) -> str:
+        """A tick holds its first LINE request open; answers whose it is."""
+
         async def start() -> None:
             await self.gate.set_test_line_mode("wait")
             self.background_tick = asyncio.create_task(
@@ -330,7 +354,48 @@ class World:
             await self.gate.wait_test_request_started()
 
         self.run(start())
-        assert self.sent_to(self.line_requests()[-1]) == line_id(name)
+        return self.sent_to(self.line_requests()[-1])
+
+    def start_sending_to(self, name: str) -> None:
+        assert self.start_sending() == line_id(name)
+
+    def start_sending_to_the_first_of_two(self) -> None:
+        ((_, recipients),) = [
+            item for item in self.visit_recipients().values() if item[0] == "active"
+        ]
+        assert len(recipients) == 2, recipients
+        first = self.start_sending()
+        assert len(self.line_requests()) == 1
+        assert first in {
+            line_id(name) for name, own_id in self.ids.items() if own_id in recipients
+        }
+
+    def interrupt_a_send(self) -> None:
+        """A tick dies during its first LINE request, so no result is saved."""
+
+        async def cut_off() -> None:
+            await self.gate.set_test_line_mode("crash_once")
+            try:
+                await self.gate.scheduled_tick(self.clock.now.isoformat())
+            except asyncio.CancelledError:
+                return
+            raise AssertionError("the tick was not cut off")
+
+        self.run(cut_off())
+        assert len(self.line_requests()) == 1
+        events = storage.outbound_events(self.database)
+        assert sorted(e["outcome"] for e in events) == ["in_flight", "pending"], events
+
+    def let_line_accept(self) -> None:
+        """LINE accepts the request held open, and the tick around it ends."""
+
+        async def accept() -> None:
+            await self.gate.release_test_request()
+            assert self.background_tick is not None
+            await self.background_tick
+            await self.gate.set_test_line_mode("accepted")
+
+        self.run(accept())
 
     # --- removal ---------------------------------------------------------
 

@@ -45,8 +45,8 @@
 | test_send_record_failed_step.py | test_tick_fails_after_ending_a_visit_whose_day_is_over | 不寫 | 沒有 Example：失敗點是清理已移除紀錄的寫入，斷言是追蹤照常結束、發送沒有暫停。屬於「暫停與恢復發送」 | 留：等「暫停與恢復發送」，清理寫入失敗時追蹤照常結束、發送不暫停 |
 | test_send_record_failed_step.py | test_recipient_removal_fails_after_removing_the_recipient | 不寫 | 沒有 Example：移除的是一筆追蹤的通知對象，走另一個操作。屬於「移除單筆追蹤的通知對象」 | 留：等「移除單筆追蹤的通知對象」，整個測試 |
 | test_send_record_failed_step.py | test_recipient_removal_fails_after_recovering_an_interrupted_send | 不寫 | 沒有 Example：移除的是一筆追蹤的通知對象，走另一個操作。屬於「移除單筆追蹤的通知對象」 | 留：等「移除單筆追蹤的通知對象」，整個測試 |
-| test_send_record_guard.py | test_an_action_goes_ahead_on_a_send_record_that_no_longer_matches | backend：LINE 通知被手動暫停發送、backend：小美移除名單上的媽媽、backend：資料在系統外被改過，系統還沒發現 | 沒有 Example：發送紀錄和資料對不上時，這次操作之後發送被中斷 (屬於「暫停與恢復發送」)。參數裡的停止、單筆移除、設定者登入屬於各自的功能 | 留：等「暫停與恢復發送」「停止追蹤」「移除單筆追蹤的通知對象」「設定者登入與登出」，紀錄對不上時發送被中斷，以及停止、單筆移除、設定者登入三個參數 |
-| test_send_record_guard.py | test_an_action_writes_the_send_record_inside_the_guard | 不寫 | 沒有 Example：寫入前後各檢查一次發送紀錄。只驗證內部做法，使用者看得到的中斷屬於「暫停與恢復發送」 | 留：等「暫停與恢復發送」「停止追蹤」「移除單筆追蹤的通知對象」「設定者登入與登出」，每個操作寫入前後各檢查一次發送紀錄 |
+| test_send_record_guard.py | test_an_action_goes_ahead_on_a_send_record_that_no_longer_matches | backend：LINE 通知被手動暫停發送、backend：小美移除名單上的媽媽、backend：資料在系統外被改過，系統還沒發現 | 沒有 Example：發送紀錄和資料對不上時，這次操作之後發送被中斷 (屬於「暫停與恢復發送」)。參數裡的停止、單筆移除、設定者登入屬於各自的功能 | 留：等「暫停與恢復發送」「移除單筆追蹤的通知對象」「設定者登入與登出」，紀錄對不上時發送被中斷，以及單筆移除、設定者登入兩個參數 |
+| test_send_record_guard.py | test_an_action_writes_the_send_record_inside_the_guard | 不寫 | 沒有 Example：寫入前後各檢查一次發送紀錄。只驗證內部做法，使用者看得到的中斷屬於「暫停與恢復發送」 | 留：等「暫停與恢復發送」「移除單筆追蹤的通知對象」「設定者登入與登出」，每個操作寫入前後各檢查一次發送紀錄 |
 | test_organizer_error_codes.py | test_removing_someone_who_is_not_on_the_recipient_list_answers_done | backend：小美移除一個從來沒有在名單上的對象 |  | 刪：改成不在名單回 404，Example 失敗 |
 | test_organizer_error_codes.py | test_removal_from_the_recipient_list_answers_service_unavailable_without_the_gate | 不寫 | 沒有 Example：每個需要發送閘門的操作都回同一個 503。屬於「操作權限與被拒絕時的說明」 | 留：等「操作權限與被拒絕時的說明」，沒有發送閘門回 503 |
 | test_organizer_error_codes.py | test_the_wrong_method_on_a_live_api_route_answers_405_not_404 | 不寫 | 沒有 Example：斷言是用錯方法得到 405，畫面不會發出這種要求。屬於「操作權限與被拒絕時的說明」 | 留：等「操作權限與被拒絕時的說明」，用錯方法回 405 |
@@ -83,8 +83,8 @@
 | test_start_match_outcomes.py | test_only_a_matched_start_clears_a_confirmed_mismatch | 不寫 | 沒有 Example：移除只是讓開始追蹤沒有通知對象的前置步驟。屬於「開始追蹤」 | 留：等「開始追蹤」，整個測試 |
 | test_recipient_consent_journeys.py | test_a_refusal_with_a_code_reads_the_text_for_that_code | 不寫 | 沒有 Example：斷言是同意頁對每種拒絕顯示的文字。屬於「同意接收通知」 | 留：等「同意接收通知」，同意頁的拒絕文字 |
 | test_organizer_api.py | test_organizer_reads_eligible_roster_and_creates_draft_with_auth_and_csrf | 不寫 | 沒有 Example：名單資料只列能收通知的人與欄位 (屬於「同意接收通知」「設定者自己也收通知」)，未登入與缺 CSRF 被拒 (屬於「操作權限與被拒絕時的說明」)，其餘屬於「建立與修正草稿」「查看追蹤清單」 | 留：等「同意接收通知」「設定者自己也收通知」「操作權限與被拒絕時的說明」「建立與修正草稿」「查看追蹤清單」，名單欄位、權限拒絕、建立草稿與清單 |
-| test_local_acceptance.py | test_local_http_acceptance_journey | 不寫 | 沒有 Example：名單資料列出兩位家人 (屬於「邀請家人」)，其餘屬於「建立與修正草稿」「開始追蹤」「停止追蹤」與進度通知功能，沒有移除 | 留：等「邀請家人」「建立與修正草稿」「開始追蹤」「停止追蹤」，整條本機流程 |
-| test_organizer_page.py | test_a_running_visit_is_named_with_the_agreed_words_through_its_stop | 不寫 | 沒有 Example：「通知名單」標題只斷言維持一行。屬於「停止追蹤」 | 留：等「停止追蹤」，追蹤的用詞與版面 |
+| test_local_acceptance.py | test_local_http_acceptance_journey | 不寫 | 沒有 Example：名單資料列出兩位家人 (屬於「邀請家人」)，其餘屬於「建立與修正草稿」「開始追蹤」「停止追蹤」與進度通知功能，沒有移除 | 留：等「邀請家人」「建立與修正草稿」「開始追蹤」，整條本機流程 |
+| test_organizer_page.py | test_a_running_visit_is_named_with_the_agreed_words_through_its_stop | 不寫 | 沒有 Example：「通知名單」標題只斷言維持一行。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，標題的用詞，以及按鈕與說明的版面 |
 | test_organizer_page.py | test_the_dashboard_fits_the_screen_width_with_no_clipped_control | 不寫 | 沒有 Example：斷言是整頁在手機寬度不橫向捲動、沒有被切掉的控制項，包含通知名單區塊。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，手機寬度不橫向捲動 |
 | organizer-api.test.js | member withdrawal uses the organizer removal route with CSRF | frontend：小美移除媽媽 | 沒有 Example：路徑裡的 ID 有編碼 (只驗證內部做法)；帶 CSRF 標頭 (屬於「操作權限與被拒絕時的說明」) | 刪：拿掉 CSRF 後前端 Example 失敗；ID 編碼只是內部做法 (ID 只含網址安全字元) |
 | organizer-api.test.js | GET clients use the approved organizer list routes and response envelopes | frontend：名單上有兩位家人和小美自己 | 沒有 Example：讀名單與追蹤清單用的路徑、方法、標頭與外層欄位。只驗證內部做法，改壞時名單讀不出來由這個 Example 發現；追蹤清單部分屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，讀追蹤清單的路徑、標頭與外層欄位 |

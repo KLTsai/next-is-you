@@ -35,7 +35,9 @@ from send_gate_support import (
     accept_database_edits,
     make_gate,
 )
+from ntuh_reads import accept_reader_values
 from support import storage
+from support.eye_clinic import VISIT_FIELDS, EyeClinicSite
 from support.hospital_page import HospitalPage
 from worker import create_app
 
@@ -121,6 +123,11 @@ class World:
         self.line_requests_at_stop: int | None = None
         # 院方頁面: what the next check reads, once a step has shown one.
         self.hospital_page = HospitalPage()
+        # The website of the one real clinic, which only its own steps use.
+        self.eye_clinic = EyeClinicSite()
+        # 結束的時間 and 結束時的讀取次數, once a run of checks saw the end.
+        self.ended_at: datetime | None = None
+        self.reads_at_end: int | None = None
         # 這次檢查讀取的次數.
         self.reads_in_check: int | None = None
         # 檢查前的清單.
@@ -286,8 +293,51 @@ class World:
             expected = (STATES[state], sorted(self.ids[name] for name in names))
             assert stored[self.visit_ids[number]] == expected, (number, stored)
 
-    def _add_visit(self, number: int, state: str, names: list[str]) -> None:
-        body = VISIT | {
+    def follow_eye_clinic(self, number: int, name: str) -> None:
+        """A running visit whose clinic the product's own reader reads."""
+        self._add_visit(number, "追蹤中", [name], clinic=VISIT_FIELDS)
+        accept_reader_values(self._patch)
+        self.gate.env["NTUH_READER_ENABLED"] = "1"
+        self.gate.ntuh_fetcher = self.eye_clinic
+        assert self.followed()["state"] == "active"
+
+    def check_until(self, last: datetime) -> None:
+        """A check every minute from now to `last`; the clock ends a minute later."""
+        assert self.clock.now <= last
+        while self.clock.now <= last:
+            self.tick()
+            if self.ended_at is None and self.followed()["state"] == "ended":
+                self.ended_at = self.clock.now
+                self.reads_at_end = len(self.eye_clinic.requests)
+            self.clock.set(self.clock.now + CHECK_EVERY)
+
+    def check_until_still_running(self, last: datetime) -> None:
+        requests = len(self.eye_clinic.requests)
+        self.check_until(last)
+        assert self.followed()["state"] == "active"
+        assert len(self.eye_clinic.requests) > requests
+
+    def start_calling(self, moment: datetime) -> None:
+        """Checks see the clinic before its first call, then the call at `moment`."""
+        self.check_until_still_running(moment - CHECK_EVERY)
+        self.eye_clinic.start_calling()
+        self.check_until_still_running(moment)
+
+    def fail_to_save_the_end(self) -> None:
+        with self.database.failing_batches("SET state = 'ended'"):
+            with pytest.raises(RuntimeError):
+                self.tick()
+        assert self.followed()["state"] == "active"
+        self.clock.set(self.clock.now + CHECK_EVERY)
+
+    def _add_visit(
+        self,
+        number: int,
+        state: str,
+        names: list[str],
+        clinic: dict[str, str] | None = None,
+    ) -> None:
+        body = (VISIT | (clinic or {})) | {
             "patient_number": number,
             "recipient_ids": [self.ids[name] for name in names],
         }

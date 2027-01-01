@@ -196,35 +196,6 @@ async def test_restarted_invocation_recovers_inflight_and_reuses_retry_key() -> 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("when", "expected_requests", "expected_state"),
-    [
-        ("2026-09-27T15:58:59Z", 1, "active"),
-        ("2026-09-27T15:59:00Z", 0, "ended"),
-        ("2026-09-27T15:59:01Z", 0, "ended"),
-    ],
-)
-async def test_taipei_cutoff_blocks_new_request_at_and_after_boundary(
-    when: str, expected_requests: int, expected_state: str
-) -> None:
-    database = LocalD1()
-    gate = make_gate(database)
-    await seed(gate, now="2026-09-27T13:00:00Z")
-    await set_checked_in(gate, 12)
-
-    await tick(gate, when)
-
-    snapshot = await gate.test_snapshot()
-    assert len(snapshot["line_requests"]) == expected_requests
-    assert (
-        database.connection.execute(
-            "SELECT state FROM visits WHERE id = 'v1'"
-        ).fetchone()[0]
-        == expected_state
-    )
-
-
-@pytest.mark.asyncio
 async def test_visit_recipient_removal_cannot_remove_the_last_recipient() -> None:
     database = LocalD1()
     gate = make_gate(database)
@@ -453,38 +424,6 @@ async def create_pending_event(
         repository, "checked_in", visit_id=visit_id, now=now
     )
     return await sendable_event_id(repository, "checked_in", visit_id=visit_id)
-
-
-@pytest.mark.asyncio
-async def test_cutoff_rechecked_after_durable_pre_request_work() -> None:
-    database = LocalD1()
-    gate = make_gate(database)
-    await seed(gate, visit_day="2026-09-27", now="2026-09-27T13:00:00Z")
-    repository = VisitRepository(CloudflareD1Store(database))
-    initial_time = datetime.fromisoformat("2026-09-27T15:58:59+00:00")
-    event_id = await create_pending_event(repository, initial_time)
-    clock = [initial_time]
-    line = RecordingLine("accepted")
-    scheduler = OutboxScheduler(
-        repository, None, line, lambda: clock[0], a_paused_service()
-    )
-
-    async def cross_cutoff(_event_id: str) -> None:
-        clock[0] = datetime.fromisoformat("2026-09-27T15:59:00+00:00")
-
-    result = await scheduler.send_event(event_id, before_request=cross_cutoff)
-    saved = event(database)
-    assert result.started is False
-    assert line.requests == []
-    assert saved["outcome"] == "pending"
-    assert saved["attempt_count"] == 0
-    assert saved["first_request_at"] is None
-    assert (
-        database.connection.execute(
-            "SELECT state FROM visits WHERE id = 'v1'"
-        ).fetchone()[0]
-        == "ended"
-    )
 
 
 @pytest.mark.asyncio

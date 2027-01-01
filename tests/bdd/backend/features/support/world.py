@@ -324,9 +324,13 @@ class World:
         self.check_until_still_running(moment)
 
     def fail_to_save_the_end(self) -> None:
+        stopped = False
         with self.database.failing_batches("SET state = 'ended'"):
-            with pytest.raises(RuntimeError):
+            try:
                 self.tick()
+            except RuntimeError:
+                stopped = True
+        assert stopped, "the check ended no visit"
         assert self.followed()["state"] == "active"
         self.clock.set(self.clock.now + CHECK_EVERY)
 

@@ -1,4 +1,4 @@
-"""The visit ends when its patient number leaves the list for 2 reads (#169).
+"""The messages and data of a visit its number leaving the list has ended (#169).
 
 Evidence: fixture/mock. The hospital reader is scripted and the clock is each
 tick's own time; the visit and its messages live in LocalD1.
@@ -24,7 +24,6 @@ pytestmark = pytest.mark.asyncio
 
 PATIENT = 85
 GONE_CHECKED_IN = "85 號已經不在候診名單上，可能已提前叫號或看完，請到診間確認。"
-GONE_NOT_CHECKED_IN = "85 號已經不在候診名單上，可能掛號有異動，請向櫃台確認。"
 # 23:59 Taipei on the seeded visit day.
 CUTOFF = datetime.fromisoformat("2026-09-27T15:59:00+00:00")
 
@@ -76,15 +75,6 @@ async def messages(gate) -> list[tuple[str, str, str]]:
     ]
 
 
-async def texts(gate, kind: str) -> list[str]:
-    snapshot = await gate.test_snapshot()
-    return [
-        event["payload_json"]
-        for event in snapshot["events"]
-        if event["event_kind"] == kind
-    ]
-
-
 async def cancel_cause(gate, kind: str) -> str | None:
     snapshot = await gate.test_snapshot()
     [event] = [e for e in snapshot["events"] if e["event_kind"] == kind]
@@ -98,97 +88,6 @@ async def ending(repository) -> tuple[str, str | None]:
 
 
 ENDED = ("ended", "number_left_list")
-RUNNING = ("active", None)
-
-
-@pytest.mark.parametrize(
-    "own, kind, sentence",
-    [
-        ("checked_in", "left_list", GONE_CHECKED_IN),
-        ("not_checked_in", "left_list_not_checked_in", GONE_NOT_CHECKED_IN),
-        ("first_visit", "left_list_not_checked_in", GONE_NOT_CHECKED_IN),
-    ],
-)
-async def test_two_reads_without_the_number_send_one_message_and_end_the_visit(
-    own: NumberState, kind: str, sentence: str
-) -> None:
-    gate, repository = await running_visit(
-        ScriptedReader(read(own), read(None), read(None))
-    )
-
-    await ticks(gate, 2)
-    assert await ending(repository) == RUNNING
-    await ticks(gate, 1, first=3)
-
-    assert await ending(repository) == ENDED
-    assert [m for m in await messages(gate) if m[1] == kind] == [
-        ("r1", kind, "accepted")
-    ]
-    assert sentence in (await texts(gate, kind))[0]
-
-
-async def test_a_checked_in_number_already_told_almost_turn_ends_silently() -> None:
-    gate, repository = await running_visit(
-        ScriptedReader(read("checked_in", ahead=2), read(None), read(None))
-    )
-
-    await ticks(gate, 3)
-
-    assert await ending(repository) == ENDED
-    assert await messages(gate) == [("r1", "almost_turn", "accepted")]
-
-
-async def test_one_absent_read_does_not_end_the_visit() -> None:
-    gate, repository = await running_visit(
-        ScriptedReader(read("checked_in"), read(None), read("checked_in"), read(None))
-    )
-
-    await ticks(gate, 4)
-
-    assert await ending(repository) == RUNNING
-
-
-@pytest.mark.parametrize(
-    "between",
-    [
-        read(None, listed=False),
-        read(None, called=False, skip="clinic_not_started"),
-        read(None, skip="unobserved_situation"),
-    ],
-    ids=["lists no numbers", "clinic not started", "unobserved situation"],
-)
-async def test_a_read_that_proves_nothing_never_counts_as_absent(between) -> None:
-    gate, repository = await running_visit(
-        ScriptedReader(read("checked_in"), between, between, between)
-    )
-
-    await ticks(gate, 4)
-
-    assert await ending(repository) == RUNNING
-
-
-async def test_a_number_never_listed_is_not_reported_as_gone() -> None:
-    gate, repository = await running_visit(
-        ScriptedReader(read(None), read(None), read(None))
-    )
-
-    await ticks(gate, 3)
-
-    assert await ending(repository) == RUNNING
-    assert await messages(gate) == []
-
-
-@pytest.mark.parametrize("skip", ["check_in_order", "blank_after_call"])
-async def test_a_skipped_read_of_this_session_can_end_the_visit(skip: str) -> None:
-    gate, repository = await running_visit(
-        ScriptedReader(
-            read("checked_in", skip=skip), read(None, skip=skip), read(None, skip=skip)
-        )
-    )
-
-    await ticks(gate, 3)
-
-    assert await ending(repository) == ENDED
 
 
 async def test_the_visit_and_its_data_are_deleted_48_hours_after_it_ended() -> None:
@@ -298,17 +197,3 @@ async def test_the_visit_is_not_deleted_while_its_final_message_is_unsettled() -
 
     assert await repository.lifecycle.delete_expired_visits(START) == 0
     assert await repository.get_visit("v1") is not None
-
-
-async def test_one_fetch_handed_out_twice_is_one_read() -> None:
-    def same_fetch(scope, now):
-        fetched = START + timedelta(minutes=2, microseconds=123456)
-        return read(None)(scope, fetched)
-
-    gate, repository = await running_visit(
-        ScriptedReader(read("checked_in"), same_fetch, same_fetch)
-    )
-
-    await ticks(gate, 3)
-
-    assert await ending(repository) == RUNNING

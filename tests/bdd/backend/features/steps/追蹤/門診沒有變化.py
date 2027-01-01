@@ -63,12 +63,18 @@ def step_number_dropped(context: Any, number: int) -> None:
 
 @given("醫院網站沒有回應")
 def step_site_down(context: Any) -> None:
-    context.world.eye_clinic.go_down()
+    site = context.world.eye_clinic
+    assert not site.is_down()
+    site.go_down()
+    assert site.is_down()
 
 
 @given("醫院網站恢復回應，頁面和之前相同")
 def step_site_back(context: Any) -> None:
-    context.world.eye_clinic.come_back()
+    site = context.world.eye_clinic
+    assert site.is_down()
+    site.come_back()
+    assert site.page().current_light is not None
 
 
 @given("系統失去了讀過的門診資料")

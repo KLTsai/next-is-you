@@ -18,6 +18,7 @@ from ntuh_reader_support import TwoPageSource
 LIST = "list_oph_pm_midway_2026-11-25_1500.html"
 NOT_CALLED = "detail_oph07_checked_in_not_called_2026-11-25_1350.html"
 CALLING = "detail_oph07_midway_2026-11-25_1500.html"
+OUT_OF_SERVICE = FetchedPage(503, "")
 # What `dsl.md` calls 眼科門診.
 VISIT_FIELDS = {
     "department_code": "OPH",
@@ -70,8 +71,11 @@ class EyeClinicSite(TwoPageSource):
         assert len(left) == len(page.numbers) - 1
         self.detail = replace(page, numbers=left)
 
+    def is_down(self) -> bool:
+        return self.detail == self.listed == OUT_OF_SERVICE
+
     def go_down(self) -> None:
-        self.detail = self.listed = FetchedPage(503, "")
+        self.detail = self.listed = OUT_OF_SERVICE
 
     def come_back(self) -> None:
         self.listed = capture(LIST)

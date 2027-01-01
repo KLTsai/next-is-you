@@ -41,7 +41,7 @@ Project next_is_you {
   '''
 }
 
-TableGroup d1 {
+TableGroup d1 [note: '存在 Cloudflare D1：叫號追蹤、通知對象、邀請與發送紀錄。只有這一組的表之間有外鍵。'] {
   visits
   visit_recipients
   recipients
@@ -52,7 +52,7 @@ TableGroup d1 {
   no_change_records
 }
 
-TableGroup clinic_schedule_reader {
+TableGroup clinic_schedule_reader [note: '存在讀取 Worker 的 Durable Object SQLite：讀臺大門診表的暫存與進度。和 D1 是不同的資料庫，不能設外鍵；表之間靠程式維護。'] {
   page_reads
   page_rows
   page_scans
@@ -580,6 +580,11 @@ Ref: visit_recipients.recipient_id > recipients.id [delete: cascade]
 Ref: outbound_events.visit_id > visits.id [delete: cascade]
 Ref: outbound_events.recipient_id > recipients.id [delete: cascade]
 Ref: visit_attention_reasons.visit_id > visits.id [delete: cascade]
+
+// 程式維護的關係，資料庫沒有設外鍵
+Ref: page_rows.read_id > page_reads.id [inactive]
+Ref: page_scans.read_id > page_reads.id [inactive]
+Ref: scan_cards.read_id > page_scans.read_id [inactive]
 
 // ───────────────────── 不是資料表的資料 ─────────────────────
 

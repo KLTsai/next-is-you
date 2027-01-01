@@ -23,7 +23,7 @@
 | test_recipient_lifecycle.py | test_withdrawing_a_family_member_keeps_no_trace_of_their_line_id | backend：媽媽已經收過一則進度通知、backend：媽媽有一則已送達的進度通知 |  | 刪：改成把家人的 LINE ID 記進 `withdrawn_organizers`，Example 失敗 |
 | test_recipient_lifecycle.py | test_an_organizer_who_withdrew_stays_withdrawn_after_later_sign_ins | backend：小美移除自己後重新登入、backend：小美自己有一則已送達的進度通知 |  | 刪：改成不記住移出的設定者、不刪設定者的紀錄，Example 失敗 |
 | test_recipient_lifecycle.py | test_an_organizer_withdrawal_with_a_send_in_flight_is_not_undone_by_sign_in | backend：小美移除自己後重新登入、backend：給媽媽的進度通知正在送出 | 沒有 Example：送出中移除後紀錄先停用不刪。只驗證內部做法：經過服務的移除會等送出有結果，使用者看到的仍是移除完成、重新登入不回名單 | 刪：測試直接寫出「停用但還沒刪除」的狀態，現在的移除做不出來；開放這件事時要寫的規則已記進地圖 |
-| test_recipient_lifecycle.py | test_an_organizer_put_back_while_a_send_is_in_flight_gets_a_new_record_later | 不寫 | 沒有 Example：屬於「放回被移除的設定者」 | 留：等「放回被移除的設定者」，整個測試 |
+| test_recipient_lifecycle.py | test_an_organizer_put_back_while_a_send_is_in_flight_gets_a_new_record_later | 不寫 | 沒有 Example：屬於「放回被移除的設定者」 | 刪：接手「放回被移除的設定者」時已刪除 |
 | test_recipient_lifecycle.py | test_a_pending_invitee_cannot_be_withdrawn_and_is_erased_after_the_limit | backend：小妹還在同意頁，小美對小妹送出移除 | 沒有 Example：超過時限的受邀者被清掉。屬於「同意接收通知」 | 留：等「同意接收通知」，超過時限的受邀者被清掉 |
 | test_recipient_lifecycle.py | test_a_withdrawn_recipient_cannot_opt_back_in_and_is_erased_by_the_next_sweep | backend：小妹用邀請加入後被移除 | 沒有 Example：停用但還沒刪除的紀錄由下一次清理刪掉。只驗證內部做法：現在的移除當下就刪除，產品做不出這個狀態 | 刪：測試直接寫出「停用但還沒刪除」的狀態，現在的移除做不出來；開放這件事時要寫的規則已記進地圖 |
 | test_recipient_lifecycle.py | test_erasing_settled_withdrawals_leaves_pending_invitees_and_recipients | 不寫 | 沒有 Example：清理只刪已移除的紀錄。只驗證內部做法 (清理的挑選條件)；受邀者仍能加入、其他人仍收進度通知是別的測試驗的結果 | 刪：改成清理連受邀者或已加入的人一起刪，Example 失敗 |
@@ -53,10 +53,10 @@
 | test_organizer_error_codes.py | test_a_domain_refusal_answers_its_catalog_code | 不寫 | 沒有 Example：建立草稿選到不能收通知的人得到 ineligible_recipients (屬於「建立與修正草稿」)，對不存在的追蹤做單筆移除得到 visit_not_found (屬於「移除單筆追蹤的通知對象」)，其他參數屬於各自的追蹤操作 | 留：等「建立與修正草稿」「移除單筆追蹤的通知對象」，各種拒絕的說明代碼 |
 | test_request_errors.py | test_each_access_refusal_answers_its_request_error_code_and_status | 不寫 | 沒有 Example：讀名單的權限拒絕和其他操作相同。屬於「操作權限與被拒絕時的說明」 | 留：等「操作權限與被拒絕時的說明」，整個測試 |
 | test_request_errors.py | test_the_three_403_causes_answer_three_different_codes | 不寫 | 沒有 Example：屬於「操作權限與被拒絕時的說明」 | 留：等「操作權限與被拒絕時的說明」，整個測試 |
-| test_organizer_own_record.py | test_the_captain_puts_back_themselves_and_another_organizer | backend：小美自己也在通知名單上、backend：設定者小華在通知名單上，由小美移出 | 沒有 Example：自己移出後名單資料的 own_record 是 withdrawn (屬於「設定者自己也收通知」)；只有服務負責人看得到可放回的人、放回、放回後登入重新出現、紀錄不印出 LINE ID (屬於「放回被移除的設定者」) | 留：等「放回被移除的設定者」「設定者自己也收通知」，服務負責人放回設定者、`own_record` 是 `withdrawn`、放回與登入時服務紀錄不印出 LINE ID |
-| test_organizer_own_record.py | test_an_organizer_who_is_not_the_captain_cannot_put_anyone_back | 不寫 | 沒有 Example：移除只是這個測試的前置步驟。屬於「放回被移除的設定者」 | 留：等「放回被移除的設定者」，整個測試 |
+| test_organizer_own_record.py | test_the_captain_puts_back_themselves_and_another_organizer | backend：小美自己也在通知名單上、backend：設定者小華在通知名單上，由小美移出 | 沒有 Example：自己移出後名單資料的 own_record 是 withdrawn (屬於「設定者自己也收通知」)；只有服務負責人看得到可放回的人、放回、放回後登入重新出現、紀錄不印出 LINE ID (屬於「放回被移除的設定者」) | 留：等「設定者自己也收通知」，`own_record` 是 `withdrawn`、登入時服務紀錄不印出 LINE ID |
+| test_organizer_own_record.py | test_an_organizer_who_is_not_the_captain_cannot_put_anyone_back | 不寫 | 沒有 Example：移除只是這個測試的前置步驟。屬於「放回被移除的設定者」 | 刪：接手「放回被移除的設定者」時已刪除 |
 | test_organizer_own_record_journey.py | test_an_organizer_off_the_list_who_is_not_the_captain_is_given_no_action | 不寫 | 沒有 Example：斷言是移出後的提示文字，而且沒有加回按鈕。屬於「設定者自己也收通知」 | 留：等「設定者自己也收通知」，移出後的提示文字 |
-| test_organizer_own_record_journey.py | test_the_captain_puts_themselves_back_with_pending_and_failure_shown | 不寫 | 沒有 Example：屬於「放回被移除的設定者」 | 留：等「放回被移除的設定者」，整個測試 |
+| test_organizer_own_record_journey.py | test_the_captain_puts_themselves_back_with_pending_and_failure_shown | 不寫 | 沒有 Example：加回屬於「放回被移除的設定者」，移出提示的文字屬於「設定者自己也收通知」 | 留：等「設定者自己也收通知」，移出提示的文字 |
 | test_organizer_notice.py | test_an_organizer_who_cannot_be_sent_to_reads_it_on_the_page_only | 不寫 | 沒有 Example：被移出名單的設定者只在卡片上看到需要處理的事項，不收 LINE。屬於「給設定者的 LINE 通知」 | 留：等「給設定者的 LINE 通知」，整個測試 |
 | test_organizer_notice.py | test_an_organizer_taken_off_a_visit_is_not_told_a_second_time | 不寫 | 沒有 Example：移除的是一筆追蹤的通知對象。屬於「給設定者的 LINE 通知」 | 留：等「給設定者的 LINE 通知」，整個測試 |
 | test_visit_lifecycle.py | test_a_recipient_can_be_removed_while_another_remains | 不寫 | 沒有 Example：移除的是一筆追蹤的通知對象，走另一個操作。屬於「移除單筆追蹤的通知對象」 | 留：等「移除單筆追蹤的通知對象」，整個測試 |

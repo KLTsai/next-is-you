@@ -11,7 +11,6 @@ from next_is_you.identity import IdentityRepository, hash_invitation
 from next_is_you.recipient_lifecycle import (
     PENDING_INVITEE_LIMIT,
     FriendshipCheck,
-    OwnRecordProblem,
     may_receive,
 )
 
@@ -214,43 +213,6 @@ async def test_an_organizer_who_is_not_a_friend_gets_a_record_that_cannot_be_sen
     assert row["is_organizer"] == 1
     assert row["friendship_checked_at"] is None
     assert not await identity.recipient_is_active(ORGANIZER)
-
-
-@pytest.mark.asyncio
-async def test_an_organizer_put_back_while_a_send_is_in_flight_gets_a_new_record_later() -> (
-    None
-):
-    store = LocalStore()
-    identity = IdentityRepository(store)
-    await identity.recipients.organizer_signed_in(ORGANIZER, T0, FriendshipCheck.FRIEND)
-    recipient_id = _organizer_row(store)["id"]
-    store.connection.execute("PRAGMA foreign_keys = OFF")
-    store.connection.execute(
-        "INSERT INTO outbound_events (id, visit_id, recipient_id, event_kind,"
-        " retry_key, payload_json, outcome, created_at)"
-        " VALUES ('e1', 'v1', ?, 'getting_close', 'k1', '{}', 'in_flight',"
-        " '2026-09-27T09:00:00Z')",
-        (recipient_id,),
-    )
-    assert await identity.recipients.withdraw(recipient_id)
-    await identity.recipients.put_back_organizer(ORGANIZER)
-
-    # The old row, and its visits, is not revived while it waits to be erased.
-    await identity.recipients.organizer_signed_in(
-        ORGANIZER, T1, FriendshipCheck.UNKNOWN
-    )
-    assert not await identity.recipient_is_active(ORGANIZER)
-    assert (
-        await identity.recipients.own_record_problem(ORGANIZER)
-        is OwnRecordProblem.NEVER_VERIFIED
-    )
-
-    store.connection.execute("UPDATE outbound_events SET outcome = 'accepted'")
-    await identity.recipients.erase_settled_withdrawals()
-    await identity.recipients.organizer_signed_in(ORGANIZER, T1, FriendshipCheck.FRIEND)
-
-    assert await identity.recipient_is_active(ORGANIZER)
-    assert _organizer_row(store)["id"] != recipient_id
 
 
 @pytest.mark.asyncio

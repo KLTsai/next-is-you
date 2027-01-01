@@ -1,0 +1,1 @@
+../../../../specs/truth/features/backend/看診號碼離開候診名單時結束追蹤.feature

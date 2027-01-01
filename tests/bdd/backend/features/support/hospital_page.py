@@ -37,6 +37,9 @@ class HospitalPage:
     def __init__(self) -> None:
         self._facts: dict[str, Any] | None = None
         self._age = timedelta()
+        # When a page the reader hands out again was fetched.
+        self._fetched_at: datetime | None = None
+        self._unobserved = False
         # The answer in place of a page, until another page is shown.
         self._no_page: ReadFailed | ReadSkipped | None = None
         self.reads = 0
@@ -52,6 +55,8 @@ class HospitalPage:
             **facts,
         }
         self._age = timedelta()
+        self._fetched_at = None
+        self._unobserved = False
         self._no_page = None
 
     def show_queue(self, number: int, ahead: int) -> None:
@@ -123,6 +128,16 @@ class HospitalPage:
         self.change()
         self._age = timedelta(minutes=minutes)
 
+    def hand_out_again(self, fetched_at: datetime) -> None:
+        """The reader answers with the page it fetched at `fetched_at`."""
+        self.change()
+        self._fetched_at = fetched_at
+
+    def show_something_unobserved(self) -> None:
+        """A situation nobody has seen on a real page of this kind."""
+        self.change()
+        self._unobserved = True
+
     def answer(self, scope: ClinicScope, now: datetime) -> Any:
         """The read result, with the same reasons as the hospital's own reader."""
         if self._no_page is not None:
@@ -132,8 +147,12 @@ class HospitalPage:
             return self._no_page
         assert self._facts is not None, "no page is shown yet"
         page = QueueObservation(
-            scope=scope, observed_at=(now - self._age).isoformat(), **self._facts
+            scope=scope,
+            observed_at=(self._fetched_at or now - self._age).isoformat(),
+            **self._facts,
         )
+        if self._unobserved:
+            return ReadSkipped("unobserved_situation", progress=page)
         if not page.called_in_session:
             return ReadSkipped("clinic_not_started", progress=page)
         if page.check_in_order:

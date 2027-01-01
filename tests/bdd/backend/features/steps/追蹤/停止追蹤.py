@@ -5,7 +5,11 @@ from behave import given, then, when
 
 from support.world import STATES, at, line_id
 
-END_REASONS = {"設定者停止": "organizer_stopped", "看診日期已過": "day_over"}
+END_REASONS = {
+    "設定者停止": "organizer_stopped",
+    "看診日期已過": "day_over",
+    "看診號碼已不在候診名單上": "number_left_list",
+}
 REFUSALS = {
     "目前的狀態不能停止": (409, "visit_action_not_allowed"),
     "找不到這筆追蹤": (404, "visit_not_found"),

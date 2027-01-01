@@ -2,7 +2,7 @@ from typing import Any
 
 from behave import given, then, when
 
-from support.storage import insert_received_reminders, outbound_events
+from support.storage import insert_received_reminders, outbound_events, received_by
 from support.world import line_id
 from send_gate_support import accept_database_edits
 
@@ -39,20 +39,30 @@ def step_reminder_waiting(context: Any) -> None:
     context.world.prepare_without_sending()
 
 
-@given('"{name}" 已收到 {count:d} 則進度通知')
-def step_received_before(context: Any, name: str, count: int) -> None:
-    world = context.world
+def receive_before(world: Any, name: str, kinds: list[str]) -> None:
     (visit_id,) = [
         visit_id
         for visit_id, (state, _) in world.visit_recipients().items()
         if state == "active"
     ]
-    kinds = RECEIVED_BEFORE[:count]
-    assert len(kinds) == count
     insert_received_reminders(
         world.database, visit_id, world.ids[name], kinds, world.now_text()
     )
     world.run(accept_database_edits(world.gate))
+
+
+@given('"{name}" 已收到 {count:d} 則進度通知')
+def step_received_before(context: Any, name: str, count: int) -> None:
+    kinds = RECEIVED_BEFORE[:count]
+    assert len(kinds) == count
+    receive_before(context.world, name, kinds)
+
+
+@given('"{name}" 已收到快輪到了的進度通知')
+def step_received_almost_turn(context: Any, name: str) -> None:
+    world = context.world
+    receive_before(world, name, ["almost_turn"])
+    assert received_by(world.database, "almost_turn") == [world.ids[name]]
 
 
 @given('系統正在送出給 "{name}" 的進度通知')

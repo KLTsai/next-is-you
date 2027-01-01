@@ -470,6 +470,28 @@ class World:
         assert running and {e["recipient_id"] for e in events} == running, events
         self.clock.set(self.clock.now + RESEND_AFTER)
 
+    def followed(self) -> dict[str, Any]:
+        """The one visit that was ever started."""
+        (visit,) = [v for v in self.visits().values() if v["state"] != "draft"]
+        return visit
+
+    def end_while_telling(self, mode: str) -> None:
+        """A check ends the visit and tells everyone; LINE answers as `mode`."""
+        self.run(self.gate.set_test_line_mode(mode))
+        self.tick()
+        self.run(self.gate.set_test_line_mode("accepted"))
+        visit = self.followed()
+        assert visit["state"] == "ended", visit
+        told = sorted(self.sent_to(request) for request in self.requests_in_check())
+        names = {self.ids[name]: name for name in self.people if name in self.ids}
+        everyone = [line_id(names[person["id"]]) for person in visit["recipients"]]
+        assert told == sorted(everyone), told
+        outcomes = [e["outcome"] for e in storage.outbound_events(self.database)]
+        assert outcomes.count("unknown") == (len(told) if mode == "unknown" else 0)
+        self.clock.set(
+            self.clock.now + (RESEND_AFTER if mode == "unknown" else CHECK_EVERY)
+        )
+
     def start_sending(self) -> str:
         """A tick holds its first LINE request open; answers whose it is."""
 

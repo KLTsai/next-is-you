@@ -76,3 +76,16 @@ def insert_received_reminders(
             ) VALUES (?, ?, ?, ?, ?, '{}', 'accepted', 1, ?)""",
             (name, visit_id, recipient_id, kind, name, now),
         )
+
+
+def received_by(database: LocalD1, kind: str) -> list[str]:
+    """Who LINE has accepted a reminder of this kind for."""
+    return [
+        row["recipient_id"]
+        for row in rows(
+            database,
+            """SELECT recipient_id FROM outbound_events
+            WHERE event_kind = ? AND outcome = 'accepted'""",
+            kind,
+        )
+    ]

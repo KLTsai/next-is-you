@@ -130,13 +130,3 @@ async def test_a_clinic_that_first_calls_late_in_its_session_is_still_followed()
     source.detail = progress(current=25, highest=25, numbers=QUEUE_28)
     await tick_every_minute(gate, taipei(18, 0), taipei(18, 2))
     assert await kinds(gate) == ["checked_in"]
-
-
-@pytest.mark.asyncio
-async def test_a_visit_whose_clinic_never_called_ends_at_the_end_of_the_day():
-    source = TwoPageSource(BLANK_LIST, progress())
-    database, gate = await running_visit(source)
-    await tick_every_minute(gate, taipei(12, 30), taipei(23, 59))
-    (state,) = database.connection.execute("SELECT state FROM visits").fetchone()
-    assert state == "ended"
-    assert await kinds(gate) == []

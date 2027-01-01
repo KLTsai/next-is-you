@@ -23,8 +23,8 @@
 | test_visit_lifecycle.py | test_finalizing_a_stop_waits_for_the_send_and_writes_nothing | backend：小美停止時，LINE 還沒回覆一則進度通知 | 沒有 Example：還在傳送時，結束停止的步驟不改資料。只驗證內部做法：發送閘門一次只做一件事，走到這一步時傳送已經有結果 | 刪：只驗證內部做法，檢查先處理完傳送才結束停止 |
 | test_visit_lifecycle.py | test_finalizing_leaves_a_visit_that_is_not_stopping | backend：看診號碼 90 還是草稿，小美停止看診號碼 85 後，系統又檢查一次、backend：看診號碼 85 已因看診日期已過而結束 |  | 刪：改成檢查時把草稿結束、把沒停止的也結束、改寫已結束的原因，Example 都失敗 |
 | test_visit_lifecycle.py | test_a_stop_rule_without_active_leaves_a_running_visit | 不寫 | 沒有 Example：把 `STOP_ACCEPTS` 改掉後停止跟著改變。只驗證內部做法：檢查的是規則只寫在一處，使用者看得到的規則由其他 Example 證明 | 刪：只驗證內部做法，測試改寫了程式的常數 |
-| test_visit_lifecycle.py | test_ending_a_visit_cancels_its_pending_and_unknown_reminders | backend：上一則進度通知沒有得到 LINE 的確認，原本會重送、backend：小美停止時，兩位通知對象中還有一位的進度通知沒送出 | 沒有 Example：取消時記下原因 (屬於「傳送與重試 LINE 通知」)；看診日期已過時的取消 (屬於「自動結束追蹤」) | 留：等「傳送與重試 LINE 通知」「自動結束追蹤」，取消的進度通知記下原因，以及看診日期已過時的取消 |
-| test_visit_lifecycle.py | test_ending_a_visit_records_when_each_reminder_was_cancelled | 不寫 | 沒有 Example：取消時記下時間 (屬於「傳送與重試 LINE 通知」)；看診日期已過時的取消 (屬於「自動結束追蹤」) | 留：等「傳送與重試 LINE 通知」「自動結束追蹤」，取消的進度通知記下時間，以及看診日期已過時的取消 |
+| test_visit_lifecycle.py | test_ending_a_visit_cancels_its_pending_and_unknown_reminders | backend：上一則進度通知沒有得到 LINE 的確認，原本會重送、backend：小美停止時，兩位通知對象中還有一位的進度通知沒送出 | 沒有 Example：取消時記下原因 (屬於「傳送與重試 LINE 通知」)；看診日期已過時的取消 (屬於「自動結束追蹤」) | 留：等「傳送與重試 LINE 通知」，取消的進度通知記下原因 |
+| test_visit_lifecycle.py | test_ending_a_visit_records_when_each_reminder_was_cancelled | 不寫 | 沒有 Example：取消時記下時間 (屬於「傳送與重試 LINE 通知」)；看診日期已過時的取消 (屬於「自動結束追蹤」) | 留：等「傳送與重試 LINE 通知」，取消的進度通知記下時間 |
 | test_visit_lifecycle.py | test_a_stop_waiting_for_a_send_cancels_nothing_until_the_visit_ends | backend：小美停止時，兩位通知對象中還有一位的進度通知沒送出 | 沒有 Example：停止中先不取消，結束時才記下取消與原因。屬於「傳送與重試 LINE 通知」 | 留：等「傳送與重試 LINE 通知」，停止中不取消進度通知，結束時才取消並記下原因 |
 | test_visit_lifecycle.py | test_another_visits_reminders_are_not_cancelled | 不寫 | 沒有 Example：其他追蹤的進度通知不被取消。屬於「傳送與重試 LINE 通知」 | 留：等「傳送與重試 LINE 通知」，其他追蹤的進度通知不被取消 |
 | test_visit_lifecycle.py | test_an_ended_visit_is_deleted_once_its_48_hours_run_out | 不寫 | 沒有 Example：斷言是已結束的追蹤什麼時候刪除。屬於「刪除過期資料」 | 留：等「刪除過期資料」，整個測試 |
@@ -75,10 +75,10 @@
 | test_held_cleanup.py | test_send_hold_tick_reports_and_logs_what_it_cleaned_up | 不寫 | 沒有 Example：停止只是準備資料，斷言是刪除。屬於「刪除過期資料」 | 留：等「刪除過期資料」，整個測試 |
 | test_clinic_quiet.py | test_start_whose_own_read_finds_the_clinic_quiet_is_refused_the_same | 不寫 | 沒有 Example：停止只是這個測試的前置步驟。屬於「開始追蹤」 | 留：等「開始追蹤」，整個測試 |
 | test_clinic_quiet.py | test_start_on_a_blank_clinic_not_yet_decided_as_ended_is_accepted | 不寫 | 沒有 Example：停止只是這個測試的前置步驟。屬於「開始追蹤」 | 留：等「開始追蹤」，整個測試 |
-| test_clinic_quiet.py | test_a_visit_records_only_what_happened_during_it | 不寫 | 沒有 Example：結束時記下門診多久沒有變化。屬於「自動結束追蹤」 | 留：等「自動結束追蹤」，結束時記下門診多久沒有變化 |
-| test_clinic_quiet.py | test_time_the_page_could_not_be_read_is_not_counted_as_standing_still | 不寫 | 沒有 Example：結束時記下門診多久沒有變化。屬於「自動結束追蹤」 | 留：等「自動結束追蹤」，結束時記下門診多久沒有變化 |
-| test_clinic_quiet.py | test_the_record_outlives_the_visit_and_names_no_one | 不寫 | 沒有 Example：結束時記下門診多久沒有變化。屬於「自動結束追蹤」 | 留：等「自動結束追蹤」，結束時記下門診多久沒有變化 |
-| test_clinic_quiet.py | test_a_visit_whose_clinic_never_called_records_nothing | 不寫 | 沒有 Example：結束時記下門診多久沒有變化。屬於「自動結束追蹤」 | 留：等「自動結束追蹤」，結束時記下門診多久沒有變化 |
+| test_clinic_quiet.py | test_a_visit_records_only_what_happened_during_it | 不寫 | 沒有 Example：結束時記下門診多久沒有變化。屬於「自動結束追蹤」 | 留：等「門診最長沒有變化的紀錄」，只記追蹤期間的時間 |
+| test_clinic_quiet.py | test_time_the_page_could_not_be_read_is_not_counted_as_standing_still | 不寫 | 沒有 Example：結束時記下門診多久沒有變化。屬於「自動結束追蹤」 | 留：等「門診最長沒有變化的紀錄」，讀不到的時間不算 |
+| test_clinic_quiet.py | test_the_record_outlives_the_visit_and_names_no_one | 不寫 | 沒有 Example：結束時記下門診多久沒有變化。屬於「自動結束追蹤」 | 留：等「門診最長沒有變化的紀錄」，追蹤刪除後紀錄仍在，而且認不出是誰 |
+| test_clinic_quiet.py | test_a_visit_whose_clinic_never_called_records_nothing | 不寫 | 沒有 Example：結束時記下門診多久沒有變化。屬於「自動結束追蹤」 | 留：等「門診最長沒有變化的紀錄」，沒有開始叫號就不留紀錄 |
 | test_duplicate_and_stale_visits.py | test_a_second_visit_of_an_open_one_is_refused_with_its_identity | 不寫 | 沒有 Example：停止中的追蹤仍擋住相同的草稿。屬於「拒絕重複與過期的草稿」 | 留：等「拒絕重複與過期的草稿」，停止中的追蹤仍擋住相同的草稿 |
 | test_duplicate_and_stale_visits.py | test_an_ended_visit_never_blocks | 不寫 | 沒有 Example：已結束的追蹤不擋住相同的草稿。屬於「拒絕重複與過期的草稿」 | 留：等「拒絕重複與過期的草稿」，已結束的追蹤不擋住相同的草稿 |
 | test_live_switch.py | test_resume_on_a_live_environment_carries_on_only_running_visits | backend：小美在 LINE 通知暫停發送時停止，之後恢復發送 | 沒有 Example：開通的環境恢復後，只有追蹤中的追蹤繼續讀取與發送。屬於「開通前不讀取也不發送」 | 留：等「開通前不讀取也不發送」，恢復後只繼續追蹤中的追蹤 |
@@ -131,7 +131,7 @@
 | test_refusal_catalog.py | test_the_lifecycle_ends_visits_only_with_catalog_end_reasons | 不寫 | 只檢查原始碼的寫法，不執行產品行為 | 留：不轉成 BDD |
 | test_visit_ended_migration.py | test_every_stopped_and_expired_row_becomes_ended_with_its_reason | 不寫 | 只檢查資料庫遷移 | 留：不轉成 BDD |
 | organizer-api.test.js | draft create, edit, Start, and Stop use approved routes and CSRF | frontend：小美在詢問時選擇確定停止 | 沒有 Example：建立、修正草稿與開始追蹤。屬於「建立與修正草稿」「開始追蹤」 | 留：等「建立與修正草稿」「開始追蹤」，建立、修正草稿與開始追蹤送到正確的路由 |
-| visit-state.test.js | an ended visit says why it ended, in the organizer's words | frontend：小美在詢問時選擇確定停止、frontend：小美還沒選擇，看診日期已過 | 沒有 Example：還在追蹤中時沒有結束原因的文字。屬於「自動結束追蹤」 | 留：等「自動結束追蹤」，每種結束原因的文字 |
+| visit-state.test.js | an ended visit says why it ended, in the organizer's words | frontend：小美在詢問時選擇確定停止、frontend：小美還沒選擇，看診日期已過 | 沒有 Example：還在追蹤中時沒有結束原因的文字。屬於「自動結束追蹤」 | 留：等「查看追蹤清單」，每種結束原因的文字 |
 | visit-state.test.js | source availability and lifecycle state remain distinct in the UI | 不寫 | 沒有 Example：每種狀態的名稱。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，每種狀態的名稱 |
 | dashboard-projection.test.js | running and ended visits are listed apart, drafts in neither | 不寫 | 沒有 Example：停止中列在進行中。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，停止中列在進行中 |
 | visits-poller.test.js | while a visit stays stopping the waits are 2, 4, 8, 16, 32, then 60 seconds | 不寫 | 沒有 Example：停止中多久更新一次畫面。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，停止中多久更新一次畫面 |
@@ -142,7 +142,7 @@
 | visits-poller.test.js | at most 1,500 polls in 24 hours while a visit stays stopping | 不寫 | 沒有 Example：停止中多久更新一次畫面。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，停止中多久更新一次畫面 |
 | refusal-texts.test.js | a refused Start while another visit runs tells the organizer to stop it first | 不寫 | 沒有 Example：斷言是開始被拒絕時的文字。屬於「開始追蹤」 | 留：等「開始追蹤」，整個測試 |
 | test_visit_lifecycle.py | test_start_is_refused_outside_draft_and_writes_nothing | 不寫 | 沒有 Example：停止中的追蹤不能開始。屬於「開始追蹤」 | 留：等「開始追蹤」，停止中的追蹤不能開始 |
-| test_visit_lifecycle.py | test_the_day_over_end_leaves_a_visit_that_is_not_active | 不寫 | 沒有 Example：看診日期已過時不動停止中的追蹤。屬於「自動結束追蹤」 | 留：等「自動結束追蹤」，看診日期已過時不動停止中的追蹤 |
+| test_visit_lifecycle.py | test_the_day_over_end_leaves_a_visit_that_is_not_active | 不寫 | 沒有 Example：看診日期已過時不動停止中的追蹤。屬於「自動結束追蹤」 | 刪：草稿、停止中、已結束三種狀態各自改壞後，對應的 Example 都失敗 |
 | test_send_record_failed_step.py | test_tick_fails_after_deleting_an_ended_visit | 不寫 | 沒有 Example：停止只是準備資料。刪除屬於「刪除過期資料」，發送沒有暫停屬於「暫停與恢復發送」 | 留：等「刪除過期資料」「暫停與恢復發送」，刪除後檢查中途失敗，發送沒有暫停 |
 | test_visits_polling.py | test_a_hidden_page_sends_nothing_and_polls_at_once_when_shown_again | 不寫 | 沒有 Example：頁面隱藏時不更新，再打開時立刻更新。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，頁面隱藏時不更新，再打開時立刻更新 |
 | test_visits_polling.py | test_a_failed_poll_shows_the_notice_the_waits_go_on_and_the_next_success_clears_it | 不寫 | 沒有 Example：更新失敗時的說明。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，更新失敗時的說明 |

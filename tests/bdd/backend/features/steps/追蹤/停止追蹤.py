@@ -5,7 +5,12 @@ from behave import given, then, when
 
 from support.world import STATES, at, line_id
 
-END_REASONS = {"設定者停止": "organizer_stopped", "看診日期已過": "day_over"}
+END_REASONS = {
+    "設定者停止": "organizer_stopped",
+    "看診日期已過": "day_over",
+    "看診號碼已不在候診名單上": "number_left_list",
+    "門診一小時沒有變化": "clinic_quiet",
+}
 REFUSALS = {
     "目前的狀態不能停止": (409, "visit_action_not_allowed"),
     "找不到這筆追蹤": (404, "visit_not_found"),
@@ -62,7 +67,9 @@ def step_ended(context: Any, number: int, reason: str) -> None:
     assert (visit["state"], visit["end_reason"]) == ("ended", END_REASONS[reason])
     assert visit["actions"] == []
     ended_at: datetime = (
-        at(END_OF_THE_VISIT_DAY) if reason == "看診日期已過" else world.clock.now
+        at(END_OF_THE_VISIT_DAY)
+        if reason == "看診日期已過"
+        else world.ended_at or world.clock.now
     )
     assert at(visit["delete_after"]) == ended_at + KEPT_AFTER_THE_END, visit
 

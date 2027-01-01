@@ -54,7 +54,7 @@
 | test_reminder_decision.py | test_may_have_been_called_is_more_urgent_than_check_in_soon | 不寫 | 沒有 Example：全部斷言。屬於「進度通知規則：還沒報到的家人」 | 刪：改成沒有發出的種類之後可以補發，Example 失敗 |
 | test_reminder_decision.py | test_after_the_passed_kind_the_label_and_a_later_call_send_nothing | 不寫 | 沒有 Example：全部斷言。屬於「進度通知規則：還沒報到的家人」 | 刪：改成可能已經叫過另算一種，Example 失敗 |
 | test_reminder_decision.py | test_a_read_that_lists_the_number_remembers_its_status | 不寫 | 沒有 Example：全部斷言。屬於「進度通知規則：還沒報到的家人」 | 刪：改成讀到後不重算次數、忘記出現過、忘記已開始叫號，各自的 Example 失敗 |
-| test_reminder_decision.py | test_a_read_that_lists_numbers_without_the_patients_forgets_the_status | 不寫 | 沒有 Example：全部斷言。屬於「進度通知規則：還沒報到的家人」 | 留：等「自動結束追蹤」，算出這個號碼沒列出幾次 |
+| test_reminder_decision.py | test_a_read_that_lists_numbers_without_the_patients_forgets_the_status | 不寫 | 沒有 Example：全部斷言。屬於「進度通知規則：還沒報到的家人」 | 刪：沒列出幾次由「85 號未報到，之後連續 2 次名單只有 90 號」接手，其餘斷言在進度通知規則的功能已接手 |
 | test_reminder_decision.py | test_a_read_that_lists_no_numbers_keeps_the_status | 不寫 | 沒有 Example：全部斷言。屬於「進度通知規則：還沒報到的家人」 | 刪：改成讀到後不重算次數、忘記出現過、忘記已開始叫號，各自的 Example 失敗 |
 | test_reminder_decision.py | test_an_unusable_read_that_lists_numbers_still_records_the_status | 不寫 | 沒有 Example：全部斷言。屬於「進度通知規則：還沒報到的家人」 | 留：等「判定這次讀到的進度能不能用」，不能用的進度仍記下看診號碼的狀態，並算一次讀不到 |
 | test_reminder_decision.py | test_an_unusable_read_of_another_clinic_keeps_the_status | 不寫 | 沒有 Example：全部斷言。屬於「進度通知規則：還沒報到的家人」 | 留：等「判定這次讀到的進度能不能用」，讀到別的診時不改狀態，並算一次讀不到 |
@@ -71,12 +71,12 @@
 | test_reminder_decision.py | test_a_number_in_the_expected_calls_is_almost_turn_whatever_is_ahead | backend：85 號是報到順序 40，已經列在預計叫號 |  | 刪：改成不看預計叫號，Example 失敗 |
 | test_reminder_decision.py | test_a_senior_read_counts_from_the_last_known_check_in_position | backend：85 號是報到順序 32，診間看到報到順序 20 後改叫敬老號 | 沒有 Example：沒有發出的種類算已發過。屬於「進度通知規則：每則只發一次、最多 8 則、取消過時的進度通知」 | 刪：改成沒有發出的種類之後可以補發，Example 失敗 |
 | test_reminder_decision.py | test_a_senior_read_with_no_known_check_in_position_owes_nothing | backend：85 號是報到順序 26，頁面還沒有顯示過診間的報到順序 |  | 刪：改成不知道診間的報到順序也發，Example 失敗 |
-| test_reminder_decision.py | test_a_check_in_order_clinic_whose_position_never_moved_sends_nothing | backend：85 號是報到順序 22，診間的報到順序可能是上一診留下的 | 沒有 Example：還不把頁面當成這一診的號碼清單。屬於「自動結束追蹤」 | 留：等「自動結束追蹤」，還不把頁面當成這一診的號碼清單 |
+| test_reminder_decision.py | test_a_check_in_order_clinic_whose_position_never_moved_sends_nothing | backend：85 號是報到順序 22，診間的報到順序可能是上一診留下的 | 沒有 Example：還不把頁面當成這一診的號碼清單。屬於「自動結束追蹤」 | 刪：改成還不能確定開始叫號也計算後，這個 Example 失敗 |
 | test_reminder_decision.py | test_a_number_being_seen_in_a_check_in_order_clinic_sends_none | backend：診間正在看 85 號 |  | 刪：改成看診中也發，Example 失敗 |
 | test_reminder_decision.py | test_a_patient_ahead_of_the_clinic_is_not_told_a_negative_count | backend：85 號是報到順序 <順序>，診間已看到報到順序 20 | 沒有 Example：已報到通知的文字是「前面約 0 人」。只驗證內部做法：同時符合快輪到了，這則已報到通知不會發出，使用者看不到這段文字 | 刪：改壞後沒有 Example 失敗，只驗證內部做法：檢查的是不會發出的文字 |
 | test_reminder_decision.py | test_the_cap_of_8_stops_a_check_in_order_reminder_too | 不寫 | 沒有 Example：全部斷言。屬於「進度通知規則：每則只發一次、最多 8 則、取消過時的進度通知」 | 留：等「處理需要處理的事項」，回報哪位通知對象已達 8 則的上限 |
 | test_reminder_decision.py | test_a_number_remembered_as_checked_in_is_not_told_to_check_in_by_a_list_card | 不寫 | 沒有 Example：全部斷言。屬於「進度通知規則：還沒報到的家人」 | 刪：改成忘記報到過，Example 失敗 |
-| test_reminder_decision.py | test_a_check_in_is_remembered_after_reads_that_leave_the_number_out | 不寫 | 沒有 Example：全部斷言。屬於「進度通知規則：還沒報到的家人」 | 留：等「自動結束追蹤」，算出這個號碼沒列出幾次 |
+| test_reminder_decision.py | test_a_check_in_is_remembered_after_reads_that_leave_the_number_out | 不寫 | 沒有 Example：全部斷言。屬於「進度通知規則：還沒報到的家人」 | 刪：沒列出幾次由「依報到順序看診，85 號已報到，之後連續 2 次名單沒有 85 號」接手，其餘斷言在進度通知規則的功能已接手 |
 | test_reminder_decision.py | test_nothing_is_sent_before_the_sessions_published_start | backend：還沒到公告的開診時間，85 號是報到順序 25 | 沒有 Example：還沒報到的看診號碼在開診時間前也不發。屬於「進度通知規則：還沒報到的家人」 | 刪：改成開診時間前就請家人報到，Example 失敗 |
 | test_reminder_decision.py | test_a_card_not_found_or_matched_twice_warns_on_the_first_read | 不寫 | 沒有 Example：全部斷言。屬於「進度通知規則：讀不到看診進度」 | 刪：改成同一種可以再發，Example 失敗 |
 | test_reminder_decision.py | test_an_unreadable_source_sends_nothing_before_the_published_start | 不寫 | 沒有 Example：全部斷言。屬於「進度通知規則：讀不到看診進度」 | 刪：改成開診前也通知、開診前讀不到不計次數，各自的 Example 失敗 |
@@ -133,9 +133,9 @@
 | test_ntuh_afternoon_replay.py | test_a_visit_for_the_number_being_seen_in_a_check_in_order_clinic_is_told_nothing | backend：診間正在看 85 號、backend：85 號是報到順序 <順序>，診間已看到報到順序 20 | 沒有 Example：從擷取到的頁面讀出這些資料。屬於「讀取看診進度」；還沒報到的號碼收到請盡早報到。屬於「進度通知規則：還沒報到的家人」 | 留：等「讀取看診進度」，從擷取到的頁面讀出這些資料 |
 | test_ntuh_afternoon_replay.py | test_a_read_an_hour_before_the_published_start_is_marked_early | backend：還沒到公告的開診時間，85 號是報到順序 25 | 沒有 Example：讀取程式標出這次讀取早於開診時間。屬於「讀取看診進度」 | 留：等「讀取看診進度」，讀取程式標出這次讀取早於開診時間 |
 | test_not_checked_in_flow.py | test_being_seen_with_no_earlier_read_or_after_checking_in_sends_nothing | backend：85 號看診中，前面有 3 人已報到 | 沒有 Example：沒有收到診間正在叫號的通知。屬於「進度通知規則：還沒報到的家人」 | 刪：改成第一次讀到、報到過也發，各自的 Example 失敗 |
-| test_number_left_list.py | test_a_checked_in_number_already_told_almost_turn_ends_silently | backend：85 號已報到，前面不到 6 人，還有 <人數> 人 | 沒有 Example：收過快輪到了之後，號碼離開清單就直接結束。屬於「自動結束追蹤」 | 留：等「自動結束追蹤」，收過快輪到了之後，號碼離開清單就直接結束 |
-| test_reminder_kinds.py | test_a_number_once_shown_checked_in_is_never_told_to_check_in | 不寫 | 沒有 Example：全部斷言。屬於「進度通知規則：還沒報到的家人」「自動結束追蹤」 | 留：等「自動結束追蹤」，離開清單後結束追蹤 |
+| test_number_left_list.py | test_a_checked_in_number_already_told_almost_turn_ends_silently | backend：85 號已報到，前面不到 6 人，還有 <人數> 人 | 沒有 Example：收過快輪到了之後，號碼離開清單就直接結束。屬於「自動結束追蹤」 | 刪：改成收到過快輪到了也通知後，「兩人都收到過快輪到了」失敗 |
+| test_reminder_kinds.py | test_a_number_once_shown_checked_in_is_never_told_to_check_in | 不寫 | 沒有 Example：全部斷言。屬於「進度通知規則：還沒報到的家人」「自動結束追蹤」 | 刪：改成不結束、或收到過快輪到了也通知後，去處的 Example 失敗 |
 | test_start_stop_during_interruption.py | test_after_resume_a_visit_started_while_interrupted_sends_from_a_fresh_read | backend：85 號已報到，前面還有 <人數> 人 | 沒有 Example：恢復發送後，依最新讀到的進度才發。屬於「暫停與恢復發送」 | 留：等「暫停與恢復發送」，恢復發送後，依最新讀到的進度才發 |
 | test_local_acceptance.py | test_local_http_acceptance_journey | backend：85 號已報到，前面還有 <人數> 人 | 沒有 Example：從登入、建立草稿、開始追蹤的整段流程，以及同一頁不重複發。屬於「設定者登入與登出」「邀請家人」「建立與修正草稿」「開始追蹤」「進度通知規則：每則只發一次、最多 8 則、取消過時的進度通知」 | 留：等「設定者登入與登出」「邀請家人」「建立與修正草稿」「開始追蹤」，從登入、建立草稿、開始追蹤的整段流程 |
 | test_local_acceptance.py | test_local_browser_acceptance_journey | backend：85 號已報到，前面還有 <人數> 人 | 沒有 Example：瀏覽器上從登入、建立草稿到開始追蹤的整段流程。屬於「設定者登入與登出」「邀請家人」「建立與修正草稿」「開始追蹤」「查看追蹤清單」 | 留：等「設定者登入與登出」「邀請家人」「建立與修正草稿」「開始追蹤」「查看追蹤清單」，瀏覽器上從登入、建立草稿到開始追蹤的整段流程 |
-| test_rehearsal.py | test_rehearsal_expired_reminder_offers_no_correction | backend：85 號已報到，前面還有 <人數> 人 | 沒有 Example：看診日期已過的卡片不能修正。屬於「自動結束追蹤」「查看追蹤清單」 | 留：等「自動結束追蹤」「查看追蹤清單」，看診日期已過的卡片不能修正 |
+| test_rehearsal.py | test_rehearsal_expired_reminder_offers_no_correction | backend：85 號已報到，前面還有 <人數> 人 | 沒有 Example：看診日期已過的卡片不能修正。屬於「自動結束追蹤」「查看追蹤清單」 | 留：等「查看追蹤清單」，看診日期已過的卡片不能修正 |

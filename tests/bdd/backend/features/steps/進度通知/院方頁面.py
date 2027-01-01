@@ -4,7 +4,7 @@ from behave import given
 
 from next_is_you.domain import NumberStatus, ReadFailed, ReadSkipped
 from support.hospital_page import STATES
-from support.world import VISIT_DAY, at
+from support.world import CHECK_EVERY, VISIT_SCOPE
 
 BEING_SEEN_ORDER = 27
 CLINIC_ORDER = 20
@@ -173,9 +173,16 @@ def step_reads_failed(context: Any, times: int) -> None:
         context.world.check_without_reminding()
 
 
-@given('現在是看診日的 "{time}"')
-def step_time_of_day(context: Any, time: str) -> None:
+@given("這次拿到的是上一次檢查讀到的同一份頁面")
+def step_same_page_again(context: Any) -> None:
     world = context.world
-    world.clock.set(at(f"{VISIT_DAY}T{time}:00+08:00"))
-    world.give_organizer_session(world.organizer())
-    assert {visit["state"] for visit in world.visits().values()} == {"active"}
+    last_check = world.clock.now - CHECK_EVERY
+    before = world.hospital_page.answer(VISIT_SCOPE, last_check)
+    world.hospital_page.hand_out_again(last_check)
+    assert world.next_read() == before
+
+
+@given("院方頁面出現系統看不懂的情況")
+def step_unobserved(context: Any) -> None:
+    context.world.hospital_page.show_something_unobserved()
+    assert context.world.next_read().reason == "unobserved_situation"

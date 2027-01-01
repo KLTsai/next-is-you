@@ -41,7 +41,6 @@ tests/test_migration_rehearsal_0011_0012.py::sql-in-test_the_seed_holds_the_edge
 tests/test_migration_rehearsal_seeds.py::sql-in-_rows
 tests/test_ntuh_detail_reading.py::sql-in-stored_number
 tests/test_ntuh_detail_reading.py::sql-in-test_a_failing_cleanup_never_stops_the_tick
-tests/test_ntuh_read_window.py::sql-in-test_a_visit_whose_clinic_never_called_ends_at_the_end_of_the_day
 tests/test_ntuh_reader.py::sql-in-test_a_blank_type_card_is_picked_saved_started_and_read
 tests/test_one_running_visit.py::sql-in-_state
 tests/test_one_running_visit.py::sql-in-test_two_starts_at_the_same_moment_leave_one_active_visit
@@ -68,9 +67,7 @@ tests/test_schedule_page_scan.py::sql-in-test_every_step_holds_its_byte_bound_an
 tests/test_scheduler_outbox.py::sql-in-all
 tests/test_scheduler_outbox.py::sql-in-event
 tests/test_scheduler_outbox.py::sql-in-stored
-tests/test_scheduler_outbox.py::sql-in-test_cutoff_rechecked_after_durable_pre_request_work
 tests/test_scheduler_outbox.py::sql-in-test_draft_deletes_exactly_forty_eight_hours_after_taipei_cutoff
-tests/test_scheduler_outbox.py::sql-in-test_taipei_cutoff_blocks_new_request_at_and_after_boundary
 tests/test_scheduler_outbox.py::sql-in-test_visit_recipient_removal_cannot_remove_the_last_recipient
 tests/test_schema.py::sql-in-test_schema_admits_the_superseded_outcome
 tests/test_schema.py::sql-in-test_the_schema_has_the_product_tables

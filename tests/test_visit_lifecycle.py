@@ -29,8 +29,6 @@ NOW = datetime(2026, 9, 27, 1, 0, tzinfo=timezone.utc)
 CUTOFF = datetime(2026, 9, 27, 15, 59, tzinfo=timezone.utc)
 DUE = datetime(2026, 9, 29, 15, 59, tzinfo=timezone.utc)
 SECOND = timedelta(seconds=1)
-# state, end reason, ended-at and deletion time of the two ends that exist today.
-DAY_OVER_END = ("ended", "day_over", "2026-09-27T15:59:00Z", "2026-09-29T15:59:00Z")
 
 
 def others(*allowed: str) -> list[str]:
@@ -114,59 +112,6 @@ async def test_start_is_refused_without_a_recipient_and_writes_nothing() -> None
     before = stored(store)
 
     assert not await repository.lifecycle.start("v1", SEEDED_AT)
-
-    assert stored(store) == before
-
-
-# Stop
-
-
-# Finalizing a stop
-
-
-# The day-over end
-
-
-@pytest.mark.asyncio
-async def test_the_day_over_end_starts_at_the_cutoff() -> None:
-    store, repository = await visit_in("active")
-    before = stored(store)
-    assert await repository.lifecycle.end_day_over_visits(CUTOFF - SECOND) == 0
-    assert stored(store) == before
-
-    assert await repository.lifecycle.end_day_over_visits(CUTOFF) == 1
-
-    assert ended(store) == DAY_OVER_END
-
-
-@pytest.mark.asyncio
-async def test_a_day_over_end_found_late_counts_from_the_visit_days_cutoff() -> None:
-    store, repository = await visit_in("active")
-
-    late = CUTOFF + timedelta(days=1)
-    assert await repository.lifecycle.end_day_over_visits(late) == 1
-
-    assert ended(store) == DAY_OVER_END
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("state", others("active"))
-async def test_the_day_over_end_leaves_a_visit_that_is_not_active(state: str) -> None:
-    store, repository = await visit_in(state)
-    before = stored(store)
-
-    assert await repository.lifecycle.end_day_over_visits(CUTOFF) == 0
-
-    assert stored(store) == before
-
-
-@pytest.mark.asyncio
-async def test_the_day_over_end_rejects_a_naive_time_and_writes_nothing() -> None:
-    store, repository = await visit_in("active")
-    before = stored(store)
-
-    with pytest.raises(ValueError, match="timezone-aware"):
-        await repository.lifecycle.end_day_over_visits(datetime(2026, 9, 28, 0, 0))
 
     assert stored(store) == before
 

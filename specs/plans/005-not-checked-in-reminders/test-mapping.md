@@ -24,7 +24,7 @@
 | test_reminder_decision.py | test_may_have_been_called_is_more_urgent_than_check_in_soon | backend：85 號未報到，已叫最大號是 80，頁面把 85 標示成已叫最大號 | 沒有 Example：沒有發出的快叫到了算已發過。屬於「進度通知規則：每則只發一次、最多 8 則、取消過時的進度通知」 | 刪：改成沒有發出的種類之後可以補發，Example 失敗 |
 | test_reminder_decision.py | test_after_the_passed_kind_the_label_and_a_later_call_send_nothing | backend：85 號通知過可能已經叫過，之後已叫最大號是 86、backend：85 號通知過診間正在叫，之後又變回未報到，頁面把 85 標示成已叫最大號 |  | 刪：改成可能已經叫過另算一種，Example 失敗 |
 | test_reminder_decision.py | test_a_read_that_lists_the_number_remembers_its_status | backend：85 號從<狀態>變成看診中 | 沒有 Example：讀不到的次數、記住這個號碼出現過、記住這一診已開始叫號。屬於「進度通知規則：讀不到看診進度」 | 刪：改成讀到後不重算次數、忘記出現過、忘記已開始叫號，各自的 Example 失敗 |
-| test_reminder_decision.py | test_a_read_that_lists_numbers_without_the_patients_forgets_the_status | backend：85 號未報到，接著有一次頁面只列出 90 號，然後看診中 | 沒有 Example：讀不到的次數、記住這個號碼出現過、記住這一診已開始叫號，以及算出這個號碼沒列出幾次。屬於「進度通知規則：讀不到看診進度」「自動結束追蹤」 | 留：等「自動結束追蹤」，算出這個號碼沒列出幾次 |
+| test_reminder_decision.py | test_a_read_that_lists_numbers_without_the_patients_forgets_the_status | backend：85 號未報到，接著有一次頁面只列出 90 號，然後看診中 | 沒有 Example：讀不到的次數、記住這個號碼出現過、記住這一診已開始叫號，以及算出這個號碼沒列出幾次。屬於「進度通知規則：讀不到看診進度」「自動結束追蹤」 | 刪：沒列出幾次由「85 號未報到，之後連續 2 次名單只有 90 號」接手，其餘斷言在進度通知規則的功能已接手 |
 | test_reminder_decision.py | test_a_read_that_lists_no_numbers_keeps_the_status | backend：85 號未報到，接著有一次頁面沒有看診號碼的清單，然後看診中 | 沒有 Example：讀不到的次數、記住這個號碼出現過、記住這一診已開始叫號。屬於「進度通知規則：讀不到看診進度」 | 刪：改成讀到後不重算次數、忘記出現過、忘記已開始叫號，各自的 Example 失敗 |
 | test_reminder_decision.py | test_an_unusable_read_that_lists_numbers_still_records_the_status | 不寫 | 沒有 Example：不能用的進度仍記下看診號碼的狀態，以及讀不到的次數。屬於「判定這次讀到的進度能不能用」「進度通知規則：讀不到看診進度」 | 留：等「判定這次讀到的進度能不能用」，不能用的進度仍記下看診號碼的狀態，並算一次讀不到 |
 | test_reminder_decision.py | test_an_unusable_read_of_another_clinic_keeps_the_status | 不寫 | 沒有 Example：讀到別的診時不改狀態，以及讀不到的次數。屬於「判定這次讀到的進度能不能用」「進度通知規則：讀不到看診進度」 | 留：等「判定這次讀到的進度能不能用」，讀到別的診時不改狀態，並算一次讀不到 |
@@ -39,7 +39,7 @@
 | test_reminder_decision.py | test_nothing_is_sent_before_the_sessions_published_start | backend：依報到順序看診，還沒到公告的開診時間，85 號未報到、backend：還沒到公告的開診時間，85 號是報到順序 25 |  | 刪：改成開診時間前就請家人報到，Example 失敗 |
 | test_reminder_decision.py | test_no_line_message_holds_markup_and_a_line_break_is_a_newline | backend：85 號<狀態>，已叫最大號是 <號碼>、backend：85 號<狀態>，已叫最大號是 <號碼>，已經超過 85、backend：85 號從<狀態>變成看診中、backend：85 號<狀態>，頁面把 85 標示成已叫最大號、backend：依報到順序看診，85 號<狀態> | 沒有 Example：讀不到看診進度的通知與給服務負責人的警示，文字沒有標記與錯誤的換行。屬於「進度通知規則：讀不到看診進度」「給服務負責人的 LINE 警示」 | 留：等「給服務負責人的 LINE 警示」，給服務負責人的警示，文字沒有標記與錯誤的換行 |
 | test_reminder_decision.py | test_a_number_remembered_as_checked_in_is_not_told_to_check_in_by_a_list_card | backend：85 號報到過，頁面先沒有列出 85 號，再變成沒有清單 |  | 刪：改成忘記報到過，Example 失敗 |
-| test_reminder_decision.py | test_a_check_in_is_remembered_after_reads_that_leave_the_number_out | backend：85 號看診過，之後頁面沒有列出 85 號 | 沒有 Example：算出這個號碼沒列出幾次，以及記住它出現過。屬於「自動結束追蹤」「進度通知規則：讀不到看診進度」 | 留：等「自動結束追蹤」，算出這個號碼沒列出幾次 |
+| test_reminder_decision.py | test_a_check_in_is_remembered_after_reads_that_leave_the_number_out | backend：85 號看診過，之後頁面沒有列出 85 號 | 沒有 Example：算出這個號碼沒列出幾次，以及記住它出現過。屬於「自動結束追蹤」「進度通知規則：讀不到看診進度」 | 刪：沒列出幾次由「依報到順序看診，85 號已報到，之後連續 2 次名單沒有 85 號」接手，其餘斷言在進度通知規則的功能已接手 |
 | test_not_checked_in_flow.py | test_the_soon_and_passed_messages_each_go_out_once_as_the_clinic_calls_on | backend：85 號<狀態>，已叫最大號是 <號碼>、backend：85 號未報到，已叫最大號從 84 變成 86 | 沒有 Example：每種只發一次。屬於「進度通知規則：每則只發一次、最多 8 則、取消過時的進度通知」 | 刪：改成同一種可以再發，Example 失敗 |
 | test_not_checked_in_flow.py | test_a_jump_past_the_number_in_one_read_sends_only_the_passed_message | backend：85 號<狀態>，已叫最大號是 <號碼>，已經超過 85 |  | 刪：改成不通知已經叫過，Example 失敗 |
 | test_not_checked_in_flow.py | test_being_seen_after_a_not_checked_in_read_sends_its_message_once | backend：85 號從<狀態>變成看診中、backend：85 號連續兩次讀到都是看診中 |  | 刪：改成上次未報到時不發，Example 失敗 |
@@ -56,4 +56,4 @@
 | test_ntuh_detail_reading.py | test_a_label_with_no_frozen_values_to_compare_is_not_trusted | 不寫 | 沒有 Example：沒有更早的頁面可以比對時，不採用標示的已叫最大號。屬於「讀取看診進度」 | 留：等「讀取看診進度」，沒有更早的頁面可以比對時，不採用標示的已叫最大號 |
 | test_ntuh_detail_reading.py | test_a_check_in_order_clinic_delivers_its_position_and_reminds_from_it | backend：依報到順序看診，85 號<狀態> | 沒有 Example：報到順序往前後不重複發；讀出報到順序與號碼。屬於「進度通知規則：每則只發一次、最多 8 則、取消過時的進度通知」「讀取看診進度」 | 留：等「讀取看診進度」，讀出報到順序與號碼 |
 | test_ntuh_afternoon_replay.py | test_a_visit_for_the_number_being_seen_in_a_check_in_order_clinic_is_told_nothing | backend：依報到順序看診，85 號<狀態> | 沒有 Example：從擷取到的頁面讀出這些資料。屬於「讀取看診進度」 | 留：等「讀取看診進度」，從擷取到的頁面讀出這些資料 |
-| test_reminder_kinds.py | test_a_number_once_shown_checked_in_is_never_told_to_check_in | backend：85 號報到過，之後頁面又顯示未報到、backend：85 號看診過，之後頁面沒有列出 85 號 | 沒有 Example：離開清單後結束追蹤。屬於「自動結束追蹤」 | 留：等「自動結束追蹤」，離開清單後結束追蹤 |
+| test_reminder_kinds.py | test_a_number_once_shown_checked_in_is_never_told_to_check_in | backend：85 號報到過，之後頁面又顯示未報到、backend：85 號看診過，之後頁面沒有列出 85 號 | 沒有 Example：離開清單後結束追蹤。屬於「自動結束追蹤」 | 刪：改成不結束、或收到過快輪到了也通知後，去處的 Example 失敗 |

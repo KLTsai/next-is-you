@@ -249,8 +249,8 @@ async def _again(first: bytes, rest: AsyncIterator[bytes]) -> AsyncIterator[byte
         yield chunk
 
 
-@pytest.fixture
-def serve_reader_values(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def accept_reader_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the reader take a `served` value where it would parse a page."""
     real_list = ntuh_reader.parse_light_table
     real_detail = ntuh_reader.parse_detail_page
 
@@ -264,5 +264,10 @@ def serve_reader_values(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
     monkeypatch.setattr(ntuh_reader, "parse_light_table", light_table)
     monkeypatch.setattr(ntuh_reader, "parse_detail_page", detail)
+
+
+@pytest.fixture
+def serve_reader_values(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    accept_reader_values(monkeypatch)
     yield
     _SERVED.clear()

@@ -35,7 +35,9 @@ from send_gate_support import (
     accept_database_edits,
     make_gate,
 )
+from ntuh_reads import accept_reader_values
 from support import storage
+from support.eye_clinic import VISIT_FIELDS, EyeClinicSite
 from support.hospital_page import HospitalPage
 from worker import create_app
 
@@ -121,8 +123,15 @@ class World:
         self.line_requests_at_stop: int | None = None
         # 院方頁面: what the next check reads, once a step has shown one.
         self.hospital_page = HospitalPage()
+        # The website of the one real clinic, which only its own steps use.
+        self.eye_clinic = EyeClinicSite()
+        # 結束的時間 and 結束時的讀取次數, once a run of checks saw the end.
+        self.ended_at: datetime | None = None
+        self.reads_at_end: int | None = None
         # 這次檢查讀取的次數.
         self.reads_in_check: int | None = None
+        # 檢查前的清單.
+        self.visits_before_check: dict[str, dict[str, Any]] = {}
         # 檢查前的 LINE 請求數.
         self.requests_before_check = 0
         self.background_tick: asyncio.Task[Any] | None = None
@@ -284,8 +293,55 @@ class World:
             expected = (STATES[state], sorted(self.ids[name] for name in names))
             assert stored[self.visit_ids[number]] == expected, (number, stored)
 
-    def _add_visit(self, number: int, state: str, names: list[str]) -> None:
-        body = VISIT | {
+    def follow_eye_clinic(self, number: int, name: str) -> None:
+        """A running visit whose clinic the product's own reader reads."""
+        self._add_visit(number, "追蹤中", [name], clinic=VISIT_FIELDS)
+        accept_reader_values(self._patch)
+        self.gate.env["NTUH_READER_ENABLED"] = "1"
+        self.gate.ntuh_fetcher = self.eye_clinic
+        assert self.followed()["state"] == "active"
+
+    def check_until(self, last: datetime) -> None:
+        """A check every minute from now to `last`; the clock ends a minute later."""
+        assert self.clock.now <= last
+        while self.clock.now <= last:
+            self.tick()
+            if self.ended_at is None and self.followed()["state"] == "ended":
+                self.ended_at = self.clock.now
+                self.reads_at_end = len(self.eye_clinic.requests)
+            self.clock.set(self.clock.now + CHECK_EVERY)
+
+    def check_until_still_running(self, last: datetime) -> None:
+        requests = len(self.eye_clinic.requests)
+        self.check_until(last)
+        assert self.followed()["state"] == "active"
+        assert len(self.eye_clinic.requests) > requests
+
+    def start_calling(self, moment: datetime) -> None:
+        """Checks see the clinic before its first call, then the call at `moment`."""
+        self.check_until_still_running(moment - CHECK_EVERY)
+        self.eye_clinic.start_calling()
+        self.check_until_still_running(moment)
+
+    def fail_to_save_the_end(self) -> None:
+        stopped = False
+        with self.database.failing_batches("SET state = 'ended'"):
+            try:
+                self.tick()
+            except RuntimeError:
+                stopped = True
+        assert stopped, "the check ended no visit"
+        assert self.followed()["state"] == "active"
+        self.clock.set(self.clock.now + CHECK_EVERY)
+
+    def _add_visit(
+        self,
+        number: int,
+        state: str,
+        names: list[str],
+        clinic: dict[str, str] | None = None,
+    ) -> None:
+        body = (VISIT | (clinic or {})) | {
             "patient_number": number,
             "recipient_ids": [self.ids[name] for name in names],
         }
@@ -345,6 +401,29 @@ class World:
         self.clock.set(moment)
         self.tick()
         self.give_organizer_session(self.organizer())
+
+    def set_time(self, moment: datetime) -> None:
+        """Only the clock moves: no check runs in between."""
+        before = self.visits()
+        self.clock.set(moment)
+        # A session is short.
+        self.give_organizer_session(self.organizer())
+        assert self.visits() == before
+
+    def reach_during_check(self, stage: str, moment: datetime) -> None:
+        """The next check starts now and finds the clock at `moment` from `stage` on."""
+        assert self.clock.now < moment
+        # A tick given its time reads that one time throughout otherwise.
+        self.gate.clock = lambda: self.clock.now
+
+        async def arrive() -> None:
+            self.clock.set(moment)
+
+        if stage == "讀完院方頁面時":
+            self.hospital_page.after_read = lambda: self.clock.set(moment)
+        else:
+            assert stage == "向 LINE 送出前一刻", stage
+            self.database.run_after("SET outcome = 'in_flight'", arrive)
 
     def show_page(self) -> HospitalPage:
         """The page the hospital answers with from now on, for a step to fill."""
@@ -444,6 +523,28 @@ class World:
         running = self.told_recipients()
         assert running and {e["recipient_id"] for e in events} == running, events
         self.clock.set(self.clock.now + RESEND_AFTER)
+
+    def followed(self) -> dict[str, Any]:
+        """The one visit that was ever started."""
+        (visit,) = [v for v in self.visits().values() if v["state"] != "draft"]
+        return visit
+
+    def end_while_telling(self, mode: str) -> None:
+        """A check ends the visit and tells everyone; LINE answers as `mode`."""
+        self.run(self.gate.set_test_line_mode(mode))
+        self.tick()
+        self.run(self.gate.set_test_line_mode("accepted"))
+        visit = self.followed()
+        assert visit["state"] == "ended", visit
+        told = sorted(self.sent_to(request) for request in self.requests_in_check())
+        names = {self.ids[name]: name for name in self.people if name in self.ids}
+        everyone = [line_id(names[person["id"]]) for person in visit["recipients"]]
+        assert told == sorted(everyone), told
+        outcomes = [e["outcome"] for e in storage.outbound_events(self.database)]
+        assert outcomes.count("unknown") == (len(told) if mode == "unknown" else 0)
+        self.clock.set(
+            self.clock.now + (RESEND_AFTER if mode == "unknown" else CHECK_EVERY)
+        )
 
     def start_sending(self) -> str:
         """A tick holds its first LINE request open; answers whose it is."""

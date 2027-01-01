@@ -138,12 +138,6 @@ def sent(kind: str, recipient: str = "family-a", outcome: str = "accepted"):
     return (recipient, kind, outcome)
 
 
-CHECKED_IN_12_AHEAD = (
-    "台大內科 07診：85 號已報到，前面約 12 人。"
-    "叫號順序可能變動，系統會盡量在快輪到時通知你，但可能來不及，離開診間附近前請留意。"
-)
-
-
 def test_a_recipient_at_the_cap_of_8_gets_no_reminder_and_is_reported(scope):
     kinds = (
         "check_in_soon",
@@ -337,16 +331,6 @@ def test_a_number_labelled_highest_called_may_have_been_called(scope, own):
 # being-seen message reads.
 
 
-def test_a_read_that_lists_numbers_without_the_patients_forgets_the_status(scope):
-    read = replace(not_checked_in(scope, None), numbers=queue(2, patient=20))
-
-    decision = decide35(scope, read, current=state(own="not_checked_in"))
-
-    assert decision.memory == ReminderMemory(
-        0, None, number_seen=True, clinic_called=True, listed_absent_reads=1
-    )
-
-
 def test_an_unusable_read_that_lists_numbers_still_records_the_status(scope):
     read = replace(
         not_checked_in(scope, None, own="in_consultation"), trustworthy_current=False
@@ -408,16 +392,6 @@ def waiting(scope, page, reason="check_in_order"):
     return ReadSkipped(reason, progress=page)
 
 
-def test_a_check_in_order_clinic_whose_position_never_moved_sends_nothing(scope):
-    page = check_in_order_page(scope, 22, called=None)
-    decision = decide(scope, waiting(scope, page, "clinic_not_started"))
-    assert decision.reminders == ()
-    # Nothing says this page is this session's, so it lists nobody yet (#169).
-    assert decision.memory == replace(
-        remembered(0, "checked_in", called=False), listed_absent_reads=None
-    )
-
-
 def test_the_cap_of_8_stops_a_check_in_order_reminder_too(scope):
     stored = tuple(
         sent(kind)
@@ -436,33 +410,6 @@ def test_the_cap_of_8_stops_a_check_in_order_reminder_too(scope):
     decision = decide(scope, waiting(scope, page), current=state(stored=stored))
     assert decision.reminders == ()
     assert decision.cap_blocked == ("family-a",)
-
-
-def test_a_check_in_is_remembered_after_reads_that_leave_the_number_out(scope):
-    seen = check_in_order_page(scope, 27, own="in_consultation", position=27)
-    absent = check_in_order_page(scope, numbers=(NumberStatus(7, "checked_in", 3),))
-    memory = state()
-    for page in (seen, absent, absent, absent):
-        decision = decide(scope, waiting(scope, page), current=memory)
-        assert "check_in_order" not in [item.kind for item in decision.reminders]
-        memory = ReminderState(decision.memory, memory.stored)
-
-    assert memory.memory == ReminderMemory(
-        0,
-        None,
-        checked_in_shown=True,
-        number_seen=True,
-        clinic_called=True,
-        listed_absent_reads=3,
-    )
-
-
-def absent(scope, highest: int | None, **changes):
-    """A page that lists other numbers and not the patient's 35."""
-    page = observation(
-        scope, highest=highest, numbers=(NumberStatus(60, "not_checked_in"),)
-    )
-    return replace(page, **changes)
 
 
 def test_the_warning_takes_one_of_the_8_messages(scope):

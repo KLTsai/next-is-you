@@ -325,7 +325,7 @@ recipient, and #399 closes when they pass (captain, 2026-12-08).
 - There is no backup outside Cloudflare. D1 Time Travel (7 days) is the only
   restore path, and it does not roll back the send gate Durable Object, so any
   restore is followed by a send interruption.
-- The browser tests (`tests/test_organizer_page.py`, `tests/test_background_repaint.py`)
+- The browser tests (`tests/bdd/frontend/`, `tests/test_background_repaint.py`)
   run in Chromium and cannot show how a real phone behaves. The page waits for an
   open calendar or dropdown only where the browser reports it open (`:open`), and
   an input method is simulated, not real: both are checked by hand in the

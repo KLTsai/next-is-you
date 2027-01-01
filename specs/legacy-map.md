@@ -37,7 +37,8 @@
 | 自動結束追蹤：看診號碼離開候診名單 | backend | `decide_reminders` 的 `_left_list`、`VisitLifecycle.number_left_list`；代碼：`number_left_list`、`left_list`、`left_list_not_checked_in` | 保留 |  | #169、#136、ADR 0009、`docs/END-REASONS.md`、`src/next_is_you/reminder_decision.py` | `test_number_left_list.py`、`test_reminder_decision.py`、`test_reminder_kinds.py`、`visit-state.test.js` | 已接手 |
 | 自動結束追蹤：門診一小時沒有變化 | backend | `ClinicMemory.quiet`、`decide_reminders`、`VisitLifecycle.clinic_quiet`；代碼：`clinic_quiet` | 保留 |  | #138、#507、ADR 0009、`docs/END-REASONS.md`、`src/next_is_you/clinic_memory.py` | `test_clinic_quiet.py`、`test_clinic_memory.py`、`test_ntuh_reader.py`、`visit-state.test.js` | 已接手 |
 | 刪除過期資料 | backend | tick 內的 `run_lifecycle`、`delete_expired_drafts`、`delete_expired_visits` | 保留 |  | #117、`src/next_is_you/visit_lifecycle.py` | `test_persistence.py`、`test_held_cleanup.py` | 未反推 |
-| 查看追蹤清單 | backend、frontend | `GET /api/organizer/visits`、`organizer_visit_view`、`progress_link`、`/`、`loadDashboard`、`renderDashboard`、`visitCard`、`endedCard`、`projectDashboardVisits`、`listVisits`、`createVisitsPoller`、`pollVisits`、`repaintInBackground`、`captureFieldFocus`、`restoreFieldFocus`、`endComposition` | 保留 |  | #394、`src/next_is_you/visit_view.py`、`src/next_is_you/progress_links.py`、#182、`frontend/src/dashboard-projection.js`、`frontend/src/visit-state.js`、#192、`frontend/src/visits-poller.js`、`frontend/src/main.ts` | `test_visit_view.py`、`test_organizer_api.py`、`test_organizer_page.py`、`dashboard-projection.test.js`、`visit-state.test.js`、`source-link.test.js`、`taipei-day.test.js`、`footer.test.js`、`test_visits_polling.py`、`visits-poller.test.js`、`test_background_repaint.py`、`test_member_label_typing.py` | 未反推 |
+| 查看追蹤清單 | backend、frontend | `GET /api/organizer/visits`、`organizer_visit_view`、`progress_link`、`/`、`loadDashboard`、`renderDashboard`、`visitCard`、`endedCard`、`projectDashboardVisits`、`listVisits` | 保留 |  | ADR 0009、`GLOSSARY.md`、`src/next_is_you/visit_view.py`、`src/next_is_you/progress_links.py`、`frontend/src/dashboard-projection.js`、`frontend/src/visit-state.js`、#45、#252、#294、#359、#432、#437 | `test_visit_view.py`、`test_organizer_api.py`、`test_cancel_unsupported_messages.py`、`test_reminder_kinds.py`、`test_rehearsal.py`、`test_organizer_page.py`、`dashboard-projection.test.js`、`visit-state.test.js`、`source-link.test.js`、`organizer-api.test.js`、`footer.test.js`、`taipei-day.test.js`、`test_local_acceptance.py` | 已接手 |
+| 自動更新追蹤清單 | frontend | `createVisitsPoller`、`pollVisits`、`repaintInBackground`、`captureFieldFocus`、`restoreFieldFocus`、`endComposition` | 保留 |  | `GLOSSARY.md`、`frontend/src/visits-poller.js`、`frontend/src/main.ts`、#182、#192 | `test_visits_polling.py`、`visits-poller.test.js`、`test_background_repaint.py`、`test_organizer_page.py`、`test_rehearsal.py`、`test_member_label_typing.py` | 已接手 |
 
 ### 讀取醫院資料
 
@@ -136,3 +137,7 @@
 | 儲存草稿失敗時，畫面叫人重新載入，其實可以直接再按一次，重新載入反而會清掉填好的內容 (和「停止失敗時叫人重新載入」同一個原因) | 反推「建立草稿」時在本機執行確認 | 還沒有 Issue |
 | 現在只有一家支援的醫院，修正草稿不能換醫院。以後支援第二家時，要先寫下規則：換醫院後不再列出原門診的問題，也算還沒儲存的內容 | 接手「修正草稿」的舊測試時發現這個狀態現在做不出來 | 還沒有 Issue |
 | 現在移出通知名單會一併移出草稿，所以沒有人可以選時，草稿也沒有通知對象。以後若讓草稿留著不能收通知的人，要先寫下規則：表單沒有人可以選時，不算有還沒儲存的內容 | 接手「修正草稿」的舊測試時發現這個狀態現在做不出來 | 還沒有 Issue |
+| 看診日期打到一半，停下超過 1 秒時，如果追蹤剛好有變化，自動更新會清掉還沒打完的日期 | 反推「自動更新追蹤清單」時在本機執行確認 | 還沒有 Issue |
+| 讀取看診進度失敗時，卡片的「最近檢查」仍改成失敗的時間，已叫最大號卻是上次讀到的；還沒檢查過的草稿也說「來源暫不可用」 | 反推「查看追蹤清單」時在本機執行確認 | #489 |
+| 追蹤結束時取消、從來沒有送出的進度通知，仍算在卡片「發出」的則數裡 | 反推「查看追蹤清單」時讀程式 | #489 |
+| 現在只有一家支援的醫院，它有固定的官方網址。以後支援沒有官方網址的醫院時，要先寫下規則：卡片說明來源連結尚未提供，不安全的網址也不能點 | 接手「查看追蹤清單」的舊測試時發現這個狀態現在做不出來 | 還沒有 Issue |

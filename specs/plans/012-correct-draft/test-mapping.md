@@ -17,7 +17,7 @@
 | test_organizer_page.py | test_the_outcome_of_saving_an_edited_draft_is_in_view | frontend：小美把看診號碼 86 改成 87 後儲存 |  | 刪：改成不說結果，或一直停在儲存中後，Example 失敗 |
 | test_organizer_page.py | test_a_refused_correction_replaces_the_failure_of_the_last_save | frontend：新草稿儲存失敗後，小美要修正看診號碼 86、frontend：新草稿只填了看診號碼 88，小美要修正看診號碼 86 |  | 刪：改成留著舊警示，或不擋下修正後，對應的 Example 失敗 |
 | test_organizer_page.py | test_an_ended_visit_offers_no_correction | frontend：看診號碼 85 已經停止並結束 |  | 刪：在已結束的卡片加上修正的按鈕後，Example 失敗 |
-| test_organizer_page.py | test_every_card_offers_only_its_own_actions | frontend：看診號碼 85 正在追蹤中、frontend：看診號碼 85 已經停止並結束 | 沒有 Example：每種卡片上剛好有哪些按鈕。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，每種卡片上剛好有哪些按鈕 |
+| test_organizer_page.py | test_every_card_offers_only_its_own_actions | frontend：看診號碼 85 正在追蹤中、frontend：看診號碼 85 已經停止並結束 | 沒有 Example：每種卡片上剛好有哪些按鈕。屬於「查看追蹤清單」 | 留：等「處理需要處理的事項」，已結束的卡片仍可以按知道了，不再列出額度的問題 |
 | test_rehearsal.py | test_rehearsal_ui_retains_drafts_and_deduplicates_after_process_restart | frontend：小美把看診號碼 86 改成 87 後取消、frontend：看診號碼、醫師與通知對象都改掉，看診號碼 90 沒有修正 | 沒有 Example：服務重新啟動後草稿還在，開始後不重複發送。屬於「開始追蹤」「傳送與重試 LINE 通知」 | 留：等「開始追蹤」「傳送與重試 LINE 通知」，服務重新啟動後草稿還在，開始後不重複發送 |
 | test_attention_reason_journeys.py | test_a_draft_card_shows_the_reason_until_the_organizer_corrects_it | backend：院方公告停診後，小美改了<欄位> | 沒有 Example：卡片上每種原因的文字與下一步。屬於「處理需要處理的事項」 | 留：等「處理需要處理的事項」，卡片上每種原因的文字與下一步 |
 | test_attention_reason_journeys.py | test_adding_a_recipient_while_the_clinic_list_is_unreadable_keeps_the_reason | backend：院方公告停診後，小美只把通知對象改成小妹 | 沒有 Example：讀不到門診名單時仍可以修正通知對象，卡片留著原因。屬於「選擇門診」「處理需要處理的事項」 | 留：等「選擇門診」「處理需要處理的事項」，讀不到門診名單時仍可以修正通知對象，卡片留著原因 |

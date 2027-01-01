@@ -47,82 +47,6 @@ def a_row(**changes: Any) -> dict[str, Any]:
     return row
 
 
-def test_one_item_per_visit_in_row_order_with_its_recipients() -> None:
-    rows = [
-        a_row(),
-        a_row(recipient_id="r2", display_name="Family B"),
-        a_row(id="v0", recipient_id=None, display_name=None),
-    ]
-
-    visits = organizer_visit_view(rows, {})
-
-    assert [visit["id"] for visit in visits] == ["v1", "v0"]
-    assert visits[0]["recipients"] == [
-        {"id": "r1", "display_name": "Family A", "is_organizer": False, "actions": []},
-        {"id": "r2", "display_name": "Family B", "is_organizer": False, "actions": []},
-    ]
-    assert visits[1]["recipients"] == []
-
-
-def test_a_row_becomes_the_item_the_organizer_page_reads() -> None:
-    row = a_row(
-        state="active",
-        near_last_current_number=17,
-        latest_observed_at="2026-11-27T01:00:00Z",
-        latest_source_read_status="usable",
-        latest_source_read_reason="none",
-        notification_count=3,
-        accepted_count=2,
-        issue_count=1,
-    )
-
-    (visit,) = organizer_visit_view([row], {})
-
-    assert visit == {
-        "id": "v1",
-        "hospital": "ntuh-main",
-        "date": "2026-11-27",
-        "department_code": "OPH",
-        "clinic_code": "11/總醫師/普通門診",
-        "clinic_picker_name": "11 · 總醫師",
-        "session": "morning",
-        "state": "active",
-        "version": 1,
-        "end_reason": None,
-        "delete_after": None,
-        "actions": ["stop"],
-        "observation": {"highest_called": 17, "checked_at": "2026-11-27T01:00:00Z"},
-        "source_read": {"status": "usable", "reason": "none"},
-        "notification": {"count": 3, "accepted": 2, "issues": 1},
-        "recipients": [
-            {
-                "id": "r1",
-                "display_name": "Family A",
-                "is_organizer": False,
-                "actions": [],
-            }
-        ],
-        "attention_reasons": [],
-        "patient_number": 42,
-        "source_url": (
-            "https://registration.ntuh.gov.tw/WebReg/WebReg/"
-            "ClinicCurrentLightNo?vHospCode=T0"
-        ),
-    }
-
-
-def test_a_hospital_with_no_link_has_no_source_url() -> None:
-    (visit,) = organizer_visit_view([a_row(hospital="nowhere")], {})
-
-    assert "source_url" not in visit
-
-
-def test_a_clinic_still_to_be_chosen_has_a_null_clinic_code() -> None:
-    (visit,) = organizer_visit_view([a_row(clinic_code=None)], {})
-
-    assert visit["clinic_code"] is None
-
-
 def test_each_visit_carries_its_own_reasons_in_the_order_given() -> None:
     attention = {
         "v1": (
@@ -212,14 +136,3 @@ def test_only_an_informational_reason_offers_acknowledge(state: str) -> None:
     (visit,) = organizer_visit_view([a_row(state=state)], reasons)
 
     assert [r["actions"] for r in visit["attention_reasons"]] == [["acknowledge"], []]
-
-
-@pytest.mark.parametrize("end_reason", [reason.value for reason in EndReason])
-def test_an_ended_visit_carries_the_time_it_will_be_deleted(end_reason: str) -> None:
-    row = a_row(
-        state="ended", end_reason=end_reason, delete_after="2026-11-29T06:30:00Z"
-    )
-
-    (visit,) = organizer_visit_view([row], {})
-
-    assert visit["delete_after"] == "2026-11-29T06:30:00Z"

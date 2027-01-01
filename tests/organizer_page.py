@@ -33,7 +33,6 @@ RECIPIENT_ID = "synthetic-recipient"
 CLINIC = "SYN-1 診/合成醫師甲/門診約診"
 # CLINIC as the picker names it, the session aside.
 CLINIC_NAME = "SYN-1 診 · 合成醫師甲"
-UNLISTED_DEPARTMENT = "GONE"
 STOPPED_TEXT = "已停止追蹤，不會再發新的 LINE 通知。"
 # Longer than the page ignores a second press for (#241).
 SECOND_PRESS_WAIT_MS = 700
@@ -328,12 +327,6 @@ class FakeBackend:
         )
         return visit_id
 
-    def add_unlisted_department_draft(self) -> str:
-        """A draft of a department the hospital list no longer has."""
-        visit_id = self.add_visit("draft")
-        self._find(visit_id)["department_code"] = UNLISTED_DEPARTMENT
-        return visit_id
-
     def add_lapsing_draft(self) -> str:
         visit_id = self.add_visit("draft")
         self._find(visit_id)["date"] = lapsing_day()
@@ -354,32 +347,12 @@ class FakeBackend:
             {"code": "line_may_not_have_delivered", "detail": {"recipient": "媽媽"}},
         ]
 
-    def add_day_over_candidate(self) -> str:
-        """A running visit the scheduler can end as day-over."""
-        return self.add_visit("active")
-
-    def end_day_over_before_stop(self, visit_id: str) -> None:
-        """The scheduler ends the visit at 23:59, just before the next Stop arrives."""
-        self.day_over_before_stop = visit_id
-
     def end_day_over_now(self, visit_id: str) -> None:
         visit = self._find(visit_id)
         visit["state"], visit["end_reason"] = "ended", "day_over"
 
     def set_source_readable(self, readable: bool) -> None:
         self.source_readable = readable
-
-    def take_number_off_the_list(self, visit_id: str) -> None:
-        visit = self._find(visit_id)
-        visit["state"], visit["end_reason"] = "ended", "number_left_list"
-
-    def end_as_quiet(self, visit_id: str) -> None:
-        visit = self._find(visit_id)
-        visit["state"], visit["end_reason"] = "ended", "clinic_quiet"
-
-    def show_highest_called(self, visit_id: str, number: int) -> None:
-        """The visit has read a page whose highest called is `number`."""
-        self._find(visit_id)["observation"]["highest_called"] = number
 
     def hold_stop(self) -> None:
         """The running visit has a send in flight: Stop leaves it stopping."""
@@ -485,10 +458,6 @@ class RehearsalBackend:
             },
         )["id"]
 
-    def add_unlisted_department_draft(self) -> str:
-        """A draft of a department the hospital list no longer has."""
-        return self._add_draft(visit_day(), UNLISTED_DEPARTMENT)
-
     def add_lapsing_draft(self) -> str:
         return self._add_draft(lapsing_day())
 
@@ -522,26 +491,8 @@ class RehearsalBackend:
             assert self._stop(visit_id) == state
         return visit_id
 
-    def add_day_over_candidate(self) -> str:
-        """A visit of yesterday, still running because no tick has ended it."""
-        visit_id = next_id()
-        yesterday = datetime.now(timezone.utc) - timedelta(days=1)
-        self.control(
-            "seed",
-            visit_id=visit_id,
-            recipient_id=RECIPIENT_ID,
-            visit_day=taipei_day(-1).isoformat(),
-            patient_number=85,
-            now=yesterday.isoformat(),
-        )
-        return visit_id
-
     def end_day_over_now(self, visit_id: str) -> None:
         self.control("tick", now=now())
-
-    def end_day_over_before_stop(self, visit_id: str) -> None:
-        """The page still shows it running: nothing has asked for the list since."""
-        self.end_day_over_now(visit_id)
 
     def set_source_readable(self, readable: bool) -> None:
         self.control(
@@ -549,49 +500,6 @@ class RehearsalBackend:
             current_number=70 if readable else None,
             trustworthy=readable,
         )
-
-    def show_highest_called(self, visit_id: str, number: int) -> None:
-        """A scheduled read of the visit sees a page whose highest called is `number`."""
-        self.control(
-            "observation",
-            current_number=number,
-            trustworthy=True,
-            progress={
-                "called_in_session": True,
-                "highest_called_number": number,
-                "numbers": [[number, "in_consultation", None]],
-            },
-        )
-        visit_day_noon = datetime.fromisoformat(visit_day()).replace(
-            hour=4, tzinfo=timezone.utc
-        )
-        self.control("tick", now=visit_day_noon.isoformat())
-
-    def take_number_off_the_list(self, visit_id: str) -> None:
-        """Scheduled reads list patient 85, then twice leave the number out."""
-        noon = datetime.fromisoformat(visit_day()).replace(hour=4, tzinfo=timezone.utc)
-        for minute, listed in enumerate((85, 84, 84)):
-            self.control(
-                "observation",
-                current_number=70,
-                trustworthy=True,
-                progress={
-                    "called_in_session": True,
-                    "numbers": [[listed, "checked_in", None]],
-                },
-            )
-            self.control("tick", now=(noon + timedelta(minutes=minute)).isoformat())
-
-    def end_as_quiet(self, visit_id: str) -> None:
-        """A scheduled read on which the reader finds the clinic has gone quiet."""
-        noon = datetime.fromisoformat(visit_day()).replace(hour=4, tzinfo=timezone.utc)
-        self.control(
-            "observation",
-            current_number=70,
-            trustworthy=True,
-            progress={"called_in_session": True, "clinic_quiet": True},
-        )
-        self.control("tick", now=noon.isoformat())
 
     def hold_stop(self) -> None:
         """Put a fake LINE send in flight for the running visit: Stop has to wait."""
@@ -817,15 +725,6 @@ class OrganizerPage:
         self.page.evaluate("() => { window.neverReloaded = true; }")
         return ids
 
-    def open_day_over_candidate(self) -> str:
-        """Open the dashboard on a running visit the scheduler can end as day-over."""
-        self.backend.open(self.page)
-        expect(self.button("重新整理")).to_be_visible()
-        visit_id = self.backend.add_day_over_candidate()
-        self.press(self.button("重新整理"))
-        expect(self.stop_button(visit_id)).to_be_visible()
-        return visit_id
-
     def wait_for_repaints(self, count: int) -> None:
         """Wait until the page has repainted itself `count` times in the background.
 
@@ -907,9 +806,6 @@ class OrganizerPage:
     def confirm_stop_button(self, visit_id: str):
         return self.page.locator(f'[data-stop-confirm="{visit_id}"]')
 
-    def cancel_stop_button(self, visit_id: str):
-        return self.page.locator(f'[data-stop-cancel="{visit_id}"]')
-
     def ended_card(self, visit_id: str):
         """The visit's card, only while the 已結束 section holds it."""
         return self.page.locator("#ended-visits-list").locator(
@@ -924,10 +820,6 @@ class OrganizerPage:
     def expect_status(self, text: str) -> None:
         status = self.page.locator("#app").get_by_role("status")
         expect(status.filter(has_text=text)).to_be_visible()
-
-    def expect_status_gone(self, text: str) -> None:
-        status = self.page.locator("#app").get_by_role("status")
-        expect(status.filter(has_text=text)).to_have_count(0)
 
     def expect_repeat_presses_ignored(self, button, method: str, path: str) -> None:
         expect(button).to_be_disabled()
@@ -997,18 +889,6 @@ class OrganizerPage:
             locator, "element => element.getBoundingClientRect().toJSON()"
         )
 
-    def stop_layout(self, visit_id: str) -> dict:
-        """The Stop button's height and the gap to its hint, from one paint."""
-        return self._on_page(
-            self.card(visit_id),
-            """card => {
-                const button = card.querySelector(".stop-button");
-                const hint = card.querySelector(".stop-action small");
-                const box = button.getBoundingClientRect();
-                return { height: box.height, gap: hint.getBoundingClientRect().top - box.bottom };
-            }""",
-        )
-
     def overflow(self) -> dict:
         """What the page pushes past the screen's width, from one paint.
 
@@ -1049,15 +929,6 @@ class OrganizerPage:
                 }
                 return { scroll: root.scrollWidth - width, clipped };
             }"""
-        )
-
-    def is_off_screen(self, locator) -> bool:
-        return self._on_page(
-            locator,
-            """element => {
-                const box = element.getBoundingClientRect();
-                return box.bottom <= 0 || box.top >= window.innerHeight;
-            }""",
         )
 
     @property
@@ -1101,33 +972,3 @@ class OrganizerPage:
 
     def take_scroll_trail(self) -> list[float]:
         return self.page.evaluate("() => window.scrollTrail.splice(0)")
-
-    def scroll_slowly(self, distance: int) -> None:
-        """Scroll down (positive) or up by wheel or finger, across repaints."""
-        size = self.page.viewport_size
-        sign = 1 if distance > 0 else -1
-        if not self.touch:
-            self.page.mouse.move(size["width"] / 2, size["height"] / 2)
-            for _ in range(abs(distance) // 60):
-                self.page.mouse.wheel(0, 60 * sign)
-                self.wait_for_repaints(1)
-                self.page.wait_for_timeout(50)
-            return
-        cdp = self.page.context.new_cdp_session(self.page)
-        x, middle = size["width"] / 2, size["height"] / 2
-        y = middle + sign * abs(distance) / 2
-        touch = lambda kind, points: cdp.send(  # noqa: E731
-            "Input.dispatchTouchEvent", {"type": kind, "touchPoints": points}
-        )
-        touch("touchStart", [{"x": x, "y": y}])
-        for move in range(abs(distance) // 12):
-            y -= 12 * sign
-            touch("touchMove", [{"x": x, "y": y}])
-            self.page.wait_for_timeout(20)
-            if move % 8 == 7:
-                self.wait_for_repaints(1)
-        # Hold still before lifting, so the swipe does not fling the page on.
-        self.page.wait_for_timeout(300)
-        touch("touchMove", [{"x": x, "y": y}])
-        touch("touchEnd", [])
-        self.page.wait_for_timeout(100)

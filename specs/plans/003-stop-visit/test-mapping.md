@@ -85,7 +85,7 @@
 | test_reading_stop.py | test_after_a_refused_read_no_read_requests_the_hospital_until_cleared | 不寫 | 沒有 Example：停止只是這個測試的前置步驟。屬於「暫停讀取醫院」 | 留：等「暫停讀取醫院」，整個測試 |
 | test_attention_reason_journeys.py | test_a_running_visit_returned_to_draft_is_corrected_and_started_again | 不寫 | 沒有 Example：「停止追蹤」按鈕只用來確認追蹤中。屬於「門診確認看不成時退回草稿」 | 留：等「門診確認看不成時退回草稿」，整個測試 |
 | test_attention_reason_journeys.py | test_a_visit_returned_for_a_moved_doctor_names_the_room_until_restarted | 不寫 | 沒有 Example：「停止追蹤」按鈕只用來確認追蹤中。屬於「看診當天核對門診與改診間通知」 | 留：等「看診當天核對門診與改診間通知」，整個測試 |
-| test_visit_view.py | test_a_row_becomes_the_item_the_organizer_page_reads | 不寫 | 沒有 Example：斷言是清單的資料格式。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，整個測試 |
+| test_visit_view.py | test_a_row_becomes_the_item_the_organizer_page_reads | 不寫 | 沒有 Example：斷言是清單的資料格式。屬於「查看追蹤清單」 | 刪：拿掉網址、號碼、時間、門診的稱呼或傳送結果後，對應的 Example 各自失敗；其餘是資料格式，只驗證內部做法 |
 | test_organizer_error_codes.py | test_the_wrong_method_on_a_live_api_route_answers_405_not_404 | 不寫 | 沒有 Example：用錯方法回 405。屬於「操作權限與被拒絕時的說明」 | 留：等「操作權限與被拒絕時的說明」，用錯方法回 405 |
 | test_organizer_error_codes.py | test_a_domain_refusal_answers_its_catalog_code | backend：看診號碼 85 結束滿 48 小時，已經刪除 | 沒有 Example：其他操作的參數屬於「修正草稿」「移除單筆追蹤的通知對象」「開始追蹤」 | 留：等「開始追蹤」「移除單筆追蹤的通知對象」，開始已經不存在的追蹤、移除它的通知對象時的說明代碼 |
 | test_organizer_page.py | test_one_press_on_stop_sends_nothing_and_cancel_goes_back | frontend：小美按一次停止追蹤、frontend：小美沒有選擇，直接按 Enter、frontend：小美還沒選擇，先更新了叫號追蹤的資料、frontend：小美在詢問時選擇取消 |  | 刪：改成沒有確認的說明、按 Enter 會停止、更新資料後不再詢問、取消後仍在詢問，Example 都失敗 |
@@ -95,55 +95,55 @@
 | test_organizer_page.py | test_the_confirm_step_goes_when_the_visit_stops_running_meanwhile | frontend：小美還沒選擇，看診日期已過 |  | 刪：改成詢問時結束了還能確定、卡片的原因寫錯，Example 都失敗 |
 | test_organizer_page.py | test_stop_on_a_visit_the_day_already_ended_names_the_day_over | frontend：小美確定停止前，看診日期已過 |  | 刪：改成上方訊息不看真正原因、卡片的原因寫錯，Example 都失敗 |
 | test_organizer_page.py | test_a_pending_stop_request_says_so_and_ignores_repeat_presses | frontend：小美確定停止後，服務還沒回覆、frontend：服務還沒回覆，小美先更新了叫號追蹤的資料 |  | 刪：改成處理中不標停止中、更新資料後忘記正在處理、處理中還能再送，Example 都失敗 |
-| test_organizer_page.py | test_a_running_visit_is_named_with_the_agreed_words_through_its_stop | frontend：小美打開叫號追蹤頁面、frontend：小美在詢問時選擇確定停止 | 沒有 Example：「叫號追蹤」「進行中」「通知名單」標題，以及按鈕與說明的版面。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，標題的用詞，以及按鈕與說明的版面 |
-| test_organizer_page.py | test_the_confirm_step_keeps_its_focus_through_a_background_repaint | 不寫 | 沒有 Example：背景更新畫面時保留焦點。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，背景更新畫面時保留焦點 |
-| test_organizer_page.py | test_stopping_a_running_visit_follows_it_until_it_has_stopped | frontend：小美確定停止時，一則進度通知正在送出、frontend：看診號碼 85 停止中，LINE 收下進度通知 | 沒有 Example：更新失敗時的說明、保留表單內容、停止的結果留在上方。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，更新失敗時的說明、保留表單內容，以及停止的結果留在上方 |
-| test_organizer_page.py | test_a_stop_that_finishes_leaves_the_outcome_of_a_later_action | 不寫 | 沒有 Example：背景更新時保留後來操作的結果。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，背景更新時保留後來操作的結果 |
-| test_organizer_page.py | test_ended_visits_sit_in_their_own_section_and_collapse_to_a_count | 不寫 | 沒有 Example：已結束區塊的收合與刪除時間。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，已結束區塊的收合與刪除時間 |
-| test_organizer_page.py | test_every_card_offers_only_its_own_actions | 不寫 | 沒有 Example：每種卡片有哪些按鈕。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，每種卡片有哪些按鈕 |
+| test_organizer_page.py | test_a_running_visit_is_named_with_the_agreed_words_through_its_stop | frontend：小美打開叫號追蹤頁面、frontend：小美在詢問時選擇確定停止 | 沒有 Example：「叫號追蹤」「進行中」「通知名單」標題，以及按鈕與說明的版面。屬於「查看追蹤清單」 | 刪：改成標題或按鈕換行後，第一個 Example 失敗；用詞與停止的結果由其他 Example 證明 |
+| test_organizer_page.py | test_the_confirm_step_keeps_its_focus_through_a_background_repaint | 不寫 | 沒有 Example：背景更新畫面時保留焦點。屬於「自動更新追蹤清單」 | 刪：改成更新後詢問消失，或失去焦點後，Example 失敗 |
+| test_organizer_page.py | test_stopping_a_running_visit_follows_it_until_it_has_stopped | frontend：小美確定停止時，一則進度通知正在送出、frontend：看診號碼 85 停止中，LINE 收下進度通知 | 沒有 Example：更新失敗時的說明、保留表單內容、停止的結果留在上方。屬於「自動更新追蹤清單」 | 刪：改成不說明更新失敗、更新時清掉表單後，對應的 Example 各自失敗；停止的結果由最後一個證明 |
+| test_organizer_page.py | test_a_stop_that_finishes_leaves_the_outcome_of_a_later_action | 不寫 | 沒有 Example：背景更新時保留後來操作的結果。屬於「自動更新追蹤清單」 | 刪：改成更新時清掉結果後，Example 失敗 |
+| test_organizer_page.py | test_ended_visits_sit_in_their_own_section_and_collapse_to_a_count | 不寫 | 沒有 Example：已結束區塊的收合與刪除時間。屬於「查看追蹤清單」 | 刪：改成一開始收合、按了沒有反應、更新後又展開後，對應的 Example 各自失敗 |
+| test_organizer_page.py | test_every_card_offers_only_its_own_actions | 不寫 | 沒有 Example：每種卡片有哪些按鈕。屬於「查看追蹤清單」 | 留：等「處理需要處理的事項」，已結束的卡片仍可以按知道了，不再列出額度的問題 |
 | test_organizer_page.py | test_an_ended_visit_offers_no_correction | 不寫 | 沒有 Example：已結束的追蹤不能修正。屬於「修正草稿」 | 刪：在已結束的卡片加上修正的按鈕後，Example 失敗 |
-| test_organizer_page.py | test_choices_survive_repaints | 不寫 | 沒有 Example：停止中只用來讓畫面持續更新。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，整個測試 |
+| test_organizer_page.py | test_choices_survive_repaints | 不寫 | 沒有 Example：停止中只用來讓畫面持續更新。屬於「自動更新追蹤清單」 | 刪：改成更新時不記住表單後，Example 失敗 |
 | test_organizer_page.py | test_a_pending_start_check_says_so_and_ignores_repeat_presses | 不寫 | 沒有 Example：停止中只用來讓畫面持續更新。屬於「開始追蹤」 | 留：等「開始追蹤」，整個測試 |
 | test_organizer_page.py | test_a_pending_invitation_says_so_and_ignores_repeat_presses | 不寫 | 沒有 Example：停止中只用來讓畫面持續更新。屬於「邀請家人」 | 留：等「邀請家人」，整個測試 |
 | test_organizer_page.py | test_an_unreachable_service_is_said_in_the_picker_and_what_was_typed_stays | 不寫 | 沒有 Example：停止中只用來讓畫面持續更新。屬於「選擇門診」 | 留：等「選擇門診」，整個測試 |
-| test_organizer_page.py | test_the_dashboard_fits_the_screen_width_with_no_clipped_control | 不寫 | 沒有 Example：停止只用來收尾，斷言是畫面寬度。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，整個測試 |
+| test_organizer_page.py | test_the_dashboard_fits_the_screen_width_with_no_clipped_control | 不寫 | 沒有 Example：停止只用來收尾，斷言是畫面寬度。屬於「查看追蹤清單」 | 刪：把卡片改寬後，Example 失敗；電腦與手機的畫面都會執行 |
 | test_background_repaint.py | test_visit_that_finishes_stopping_is_shown_without_a_reload | frontend：看診號碼 85 停止中，LINE 收下進度通知 |  | 刪：改成停止中不自動更新，Example 失敗 |
-| test_background_repaint.py | test_calendar_stays_open_when_the_visit_finishes_stopping | 不寫 | 沒有 Example：背景更新時不關掉打開的選單。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，背景更新時不關掉打開的選單 |
-| test_background_repaint.py | test_calendar_stays_open_while_a_visit_is_stopping | 不寫 | 沒有 Example：背景更新時不關掉打開的選單。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，背景更新時不關掉打開的選單 |
-| test_background_repaint.py | test_dropdown_stays_open_while_a_visit_is_stopping | 不寫 | 沒有 Example：背景更新時不關掉打開的選單。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，背景更新時不關掉打開的選單 |
-| test_visits_polling.py | test_a_stuck_stopping_visit_is_polled_after_2_4_8_16_32_60_60_seconds_with_one_request_each | 不寫 | 沒有 Example：停止中多久更新一次畫面。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，停止中多久更新一次畫面 |
-| test_visits_polling.py | test_an_open_page_with_a_stuck_stopping_visit_makes_at_most_1500_requests_in_a_day | 不寫 | 沒有 Example：停止中一天最多讀取幾次。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，停止中一天最多讀取幾次 |
-| test_visits_polling.py | test_pressing_stop_starts_the_waits_again_at_2_seconds | 不寫 | 沒有 Example：再停止另一筆時重新從 2 秒開始更新。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，再停止另一筆時重新從 2 秒開始更新 |
-| test_visits_polling.py | test_during_a_send_interruption_every_wait_is_60_seconds | 不寫 | 沒有 Example：暫停發送中每 60 秒更新一次。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，暫停發送中每 60 秒更新一次 |
-| test_visits_polling.py | test_the_paused_state_arrives_with_the_visits_list_and_costs_no_request | 不寫 | 沒有 Example：暫停發送的狀態隨清單更新。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，暫停發送的狀態隨清單更新 |
-| test_visits_polling.py | test_a_background_poll_answering_401_signs_the_page_out | 不寫 | 沒有 Example：背景更新時登入過期。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，背景更新時登入過期 |
+| test_background_repaint.py | test_calendar_stays_open_when_the_visit_finishes_stopping | 不寫 | 沒有 Example：背景更新時不關掉打開的選單。屬於「自動更新追蹤清單」 | 刪：改成月曆打開時照樣更新，或關上後不更新後，對應的 Example 各自失敗 |
+| test_background_repaint.py | test_calendar_stays_open_while_a_visit_is_stopping | 不寫 | 沒有 Example：背景更新時不關掉打開的選單。屬於「自動更新追蹤清單」 | 刪：改成月曆打開時照樣更新後，Example 失敗 |
+| test_background_repaint.py | test_dropdown_stays_open_while_a_visit_is_stopping | 不寫 | 沒有 Example：背景更新時不關掉打開的選單。屬於「自動更新追蹤清單」 | 刪：改成選單打開時照樣更新後，Example 失敗 |
+| test_visits_polling.py | test_a_stuck_stopping_visit_is_polled_after_2_4_8_16_32_60_60_seconds_with_one_request_each | 不寫 | 沒有 Example：停止中多久更新一次畫面。屬於「自動更新追蹤清單」 | 刪：改掉任何一段間隔，或多讀一份名單後，Example 失敗 |
+| test_visits_polling.py | test_an_open_page_with_a_stuck_stopping_visit_makes_at_most_1500_requests_in_a_day | 不寫 | 沒有 Example：停止中一天最多讀取幾次。屬於「自動更新追蹤清單」 | 刪：間隔固定在 60 秒時，一天最多 1440 次加上開頭幾次；改短最長的間隔後，Example 失敗 |
+| test_visits_polling.py | test_pressing_stop_starts_the_waits_again_at_2_seconds | 不寫 | 沒有 Example：再停止另一筆時重新從 2 秒開始更新。屬於「自動更新追蹤清單」 | 刪：改成不重新開始後，Example 失敗 |
+| test_visits_polling.py | test_during_a_send_interruption_every_wait_is_60_seconds | 不寫 | 沒有 Example：暫停發送中每 60 秒更新一次。屬於「自動更新追蹤清單」 | 刪：改成照平常的間隔後，Example 失敗 |
+| test_visits_polling.py | test_the_paused_state_arrives_with_the_visits_list_and_costs_no_request | 不寫 | 沒有 Example：暫停發送的狀態隨清單更新。屬於「自動更新追蹤清單」 | 留：等「暫停與恢復發送」，按下暫停的標示後打開說明，恢復發送後標示消失 |
+| test_visits_polling.py | test_a_background_poll_answering_401_signs_the_page_out | 不寫 | 沒有 Example：背景更新時登入過期。屬於「自動更新追蹤清單」 | 刪：改成不回到登入畫面，或繼續更新後，Example 失敗 |
 | test_send_interruption_page.py | test_during_an_interruption_each_card_keeps_exactly_one_sentence | 不寫 | 沒有 Example：暫停發送中每張卡片的說明。屬於「暫停與恢復發送」 | 留：等「暫停與恢復發送」，暫停發送中每張卡片的說明 |
 | test_send_interruption_page.py | test_a_stop_during_an_interruption_says_it_has_stopped_not_that_it_waits | frontend：小美確定停止時，一則進度通知正在送出 | 沒有 Example：暫停發送中，停止中卡片與頁首的說明。屬於「暫停與恢復發送」 | 留：等「暫停與恢復發送」，暫停發送中，停止中卡片與頁首的說明 |
 | test_send_interruption_page.py | test_the_open_panel_keeps_focus_and_scroll_through_refreshes_and_polls | 不寫 | 沒有 Example：停止中只用來讓畫面持續更新。屬於「暫停與恢復發送」 | 留：等「暫停與恢復發送」，整個測試 |
 | test_organizer_action_error_journeys.py | test_a_stop_on_a_visit_whose_state_changed_reads_the_state_changed_text | 不寫 | 沒有 Example：狀態已經變了而被拒絕時的說明與樣式。屬於「操作權限與被拒絕時的說明」 | 留：等「操作權限與被拒絕時的說明」，狀態已經變了而被拒絕時的說明與樣式 |
-| test_rehearsal.py | test_rehearsal_stop_shows_stopping_while_fake_line_request_is_in_flight | backend：小美停止時，LINE 還沒回覆一則進度通知、backend：小美停止後，LINE 才收下那則進度通知、frontend：小美確定停止時，一則進度通知正在送出 | 沒有 Example：更新失敗時說會自動重試。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，更新失敗時說會自動重試 |
+| test_rehearsal.py | test_rehearsal_stop_shows_stopping_while_fake_line_request_is_in_flight | backend：小美停止時，LINE 還沒回覆一則進度通知、backend：小美停止後，LINE 才收下那則進度通知、frontend：小美確定停止時，一則進度通知正在送出 | 沒有 Example：更新失敗時說會自動重試。屬於「自動更新追蹤清單」 | 刪：改成不說明更新失敗後，第一個 Example 失敗；停止中的其餘行為由「停止追蹤」的 Example 證明 |
 | test_rehearsal.py | test_rehearsal_promotes_started_drafts_to_running_reminders_and_stops_them | frontend：小美在詢問時選擇確定停止 | 沒有 Example：建立草稿並開始追蹤。屬於「建立草稿」「開始追蹤」 | 留：等「開始追蹤」，開始追蹤後，草稿移到進行中 |
 | test_rehearsal.py | test_rehearsal_ui_retains_drafts_and_deduplicates_after_process_restart | frontend：小美在詢問時選擇確定停止 | 沒有 Example：重新啟動後草稿還在、不重複發送。屬於「修正草稿」「開始追蹤」「傳送與重試 LINE 通知」 | 留：等「開始追蹤」「傳送與重試 LINE 通知」，服務重新啟動後草稿還在，開始後不重複發送 |
 | test_rehearsal.py | test_rehearsal_failed_start_explains_reason_on_the_draft_card_and_aligns_fields | 不寫 | 沒有 Example：開始失敗時的說明與表單版面。屬於「修正草稿」「開始追蹤」 | 留：等「選擇門診」「開始追蹤」，開始失敗時的說明，以及科別與看診日期對齊 |
 | test_local_acceptance.py | test_local_http_acceptance_journey | 不寫 | 沒有 Example：名單、建立草稿與開始追蹤。屬於「邀請家人」「建立草稿」「開始追蹤」 | 留：等「邀請家人」「設定者自己也收通知」「選擇門診」「開始追蹤」，名單、門診清單與開始追蹤，整條本機流程 |
-| test_local_acceptance.py | test_local_browser_acceptance_journey | 不寫 | 沒有 Example：名單、建立草稿與開始追蹤。屬於「邀請家人」「建立草稿」「開始追蹤」 | 留：等「設定者登入與登出」「邀請家人」「選擇門診」「開始追蹤」「查看追蹤清單」，展開與收合草稿、門診名單與開始追蹤，整條瀏覽器流程 |
+| test_local_acceptance.py | test_local_browser_acceptance_journey | 不寫 | 沒有 Example：名單、建立草稿與開始追蹤。屬於「邀請家人」「建立草稿」「開始追蹤」 | 留：等「設定者登入與登出」「邀請家人」「選擇門診」「開始追蹤」，門診名單與開始追蹤，整條瀏覽器流程 |
 | test_refusal_catalog.py | test_the_catalog_holds_the_end_reasons_that_have_a_sentence | 不寫 | 只檢查原始碼的寫法，不執行產品行為 | 留：不轉成 BDD |
 | test_refusal_catalog.py | test_the_lifecycle_ends_visits_only_with_catalog_end_reasons | 不寫 | 只檢查原始碼的寫法，不執行產品行為 | 留：不轉成 BDD |
 | test_visit_ended_migration.py | test_every_stopped_and_expired_row_becomes_ended_with_its_reason | 不寫 | 只檢查資料庫遷移 | 留：不轉成 BDD |
 | organizer-api.test.js | draft create, edit, Start, and Stop use approved routes and CSRF | frontend：小美在詢問時選擇確定停止 | 沒有 Example：建立、修正草稿與開始追蹤。屬於「建立草稿」「開始追蹤」 | 留：等「開始追蹤」，開始追蹤送到正確的路由，並帶著畫面看到的版本 |
-| visit-state.test.js | an ended visit says why it ended, in the organizer's words | frontend：小美在詢問時選擇確定停止、frontend：小美還沒選擇，看診日期已過 | 沒有 Example：還在追蹤中時沒有結束原因的文字。屬於「自動結束追蹤」 | 留：等「查看追蹤清單」，每種結束原因的文字 |
-| visit-state.test.js | source availability and lifecycle state remain distinct in the UI | 不寫 | 沒有 Example：每種狀態的名稱。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，每種狀態的名稱 |
-| dashboard-projection.test.js | running and ended visits are listed apart, drafts in neither | 不寫 | 沒有 Example：停止中列在進行中。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，停止中列在進行中 |
-| visits-poller.test.js | while a visit stays stopping the waits are 2, 4, 8, 16, 32, then 60 seconds | 不寫 | 沒有 Example：停止中多久更新一次畫面。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，停止中多久更新一次畫面 |
-| visits-poller.test.js | no timer runs while no visit is stopping | 不寫 | 沒有 Example：停止中多久更新一次畫面。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，停止中多久更新一次畫面 |
-| visits-poller.test.js | a stopping visit that finished ends the polling and resets the waits | 不寫 | 沒有 Example：停止中多久更新一次畫面。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，停止中多久更新一次畫面 |
-| visits-poller.test.js | pressing Stop starts again at 2 seconds | 不寫 | 沒有 Example：停止中多久更新一次畫面。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，停止中多久更新一次畫面 |
-| visits-poller.test.js | shown again without a stopping visit still polls once, and then stays quiet | 不寫 | 沒有 Example：停止中多久更新一次畫面。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，停止中多久更新一次畫面 |
-| visits-poller.test.js | at most 1,500 polls in 24 hours while a visit stays stopping | 不寫 | 沒有 Example：停止中多久更新一次畫面。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，停止中多久更新一次畫面 |
+| visit-state.test.js | an ended visit says why it ended, in the organizer's words | frontend：小美在詢問時選擇確定停止、frontend：小美還沒選擇，看診日期已過 | 沒有 Example：還在追蹤中時沒有結束原因的文字。屬於「自動結束追蹤」 | 刪：改成每種原因說同一句後，第二個 Example 失敗；由設定者停止的文字由第一個證明 |
+| visit-state.test.js | source availability and lifecycle state remain distinct in the UI | 不寫 | 沒有 Example：每種狀態的名稱。屬於「查看追蹤清單」 | 刪：把來源狀態的文字互換後，對應的 Example 失敗 |
+| dashboard-projection.test.js | running and ended visits are listed apart, drafts in neither | 不寫 | 沒有 Example：停止中列在進行中。屬於「查看追蹤清單」 | 刪：改成停止中列在已結束，或已結束列在進行中後，Example 失敗 |
+| visits-poller.test.js | while a visit stays stopping the waits are 2, 4, 8, 16, 32, then 60 seconds | 不寫 | 沒有 Example：停止中多久更新一次畫面。屬於「自動更新追蹤清單」 | 刪：改掉任何一段間隔後，Example 失敗 |
+| visits-poller.test.js | no timer runs while no visit is stopping | 不寫 | 沒有 Example：停止中多久更新一次畫面。屬於「自動更新追蹤清單」 | 刪：改成一律自動更新後，Example 失敗 |
+| visits-poller.test.js | a stopping visit that finished ends the polling and resets the waits | 不寫 | 沒有 Example：停止中多久更新一次畫面。屬於「自動更新追蹤清單」 | 刪：改成結束後繼續更新後，第一個 Example 失敗；改成結束後不重新計算間隔後，第二個失敗 |
+| visits-poller.test.js | pressing Stop starts again at 2 seconds | 不寫 | 沒有 Example：停止中多久更新一次畫面。屬於「自動更新追蹤清單」 | 刪：改成不重新開始後，Example 失敗 |
+| visits-poller.test.js | shown again without a stopping visit still polls once, and then stays quiet | 不寫 | 沒有 Example：停止中多久更新一次畫面。屬於「自動更新追蹤清單」 | 刪：改成只有停止中時才在回來時更新，或一律自動更新後，對應的 Example 各自失敗 |
+| visits-poller.test.js | at most 1,500 polls in 24 hours while a visit stays stopping | 不寫 | 沒有 Example：停止中多久更新一次畫面。屬於「自動更新追蹤清單」 | 刪：間隔固定在 60 秒時，一天最多 1440 次加上開頭幾次；改短最長的間隔後，Example 失敗 |
 | refusal-texts.test.js | a refused Start while another visit runs tells the organizer to stop it first | 不寫 | 沒有 Example：斷言是開始被拒絕時的文字。屬於「開始追蹤」 | 留：等「開始追蹤」，整個測試 |
 | test_visit_lifecycle.py | test_start_is_refused_outside_draft_and_writes_nothing | 不寫 | 沒有 Example：停止中的追蹤不能開始。屬於「開始追蹤」 | 留：等「開始追蹤」，停止中的追蹤不能開始 |
 | test_visit_lifecycle.py | test_the_day_over_end_leaves_a_visit_that_is_not_active | 不寫 | 沒有 Example：看診日期已過時不動停止中的追蹤。屬於「自動結束追蹤」 | 刪：草稿、停止中、已結束三種狀態各自改壞後，對應的 Example 都失敗 |
 | test_send_record_failed_step.py | test_tick_fails_after_deleting_an_ended_visit | 不寫 | 沒有 Example：停止只是準備資料。刪除屬於「刪除過期資料」，發送沒有暫停屬於「暫停與恢復發送」 | 留：等「刪除過期資料」「暫停與恢復發送」，刪除後檢查中途失敗，發送沒有暫停 |
-| test_visits_polling.py | test_a_hidden_page_sends_nothing_and_polls_at_once_when_shown_again | 不寫 | 沒有 Example：頁面隱藏時不更新，再打開時立刻更新。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，頁面隱藏時不更新，再打開時立刻更新 |
-| test_visits_polling.py | test_a_failed_poll_shows_the_notice_the_waits_go_on_and_the_next_success_clears_it | 不寫 | 沒有 Example：更新失敗時的說明。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，更新失敗時的說明 |
-| test_visits_polling.py | test_shown_again_while_typing_chinese_keeps_the_text_and_the_caret | 不寫 | 沒有 Example：背景更新時保留輸入中的文字。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，背景更新時保留輸入中的文字 |
+| test_visits_polling.py | test_a_hidden_page_sends_nothing_and_polls_at_once_when_shown_again | 不寫 | 沒有 Example：頁面隱藏時不更新，再打開時立刻更新。屬於「自動更新追蹤清單」 | 刪：改成看不到時也更新，或回來時再等一段時間後，對應的 Example 各自失敗 |
+| test_visits_polling.py | test_a_failed_poll_shows_the_notice_the_waits_go_on_and_the_next_success_clears_it | 不寫 | 沒有 Example：更新失敗時的說明。屬於「自動更新追蹤清單」 | 刪：改成不說明、失敗後不再更新、清掉卡片、留著舊說明後，對應的 Example 各自失敗 |
+| test_visits_polling.py | test_shown_again_while_typing_chinese_keeps_the_text_and_the_caret | 不寫 | 沒有 Example：背景更新時保留輸入中的文字。屬於「自動更新追蹤清單」 | 刪：改成選字時照樣更新、輸入位置跳到最後、選好後不更新後，對應的 Example 各自失敗 |

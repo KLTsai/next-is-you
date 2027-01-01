@@ -5,8 +5,6 @@ import {
   createInvitation,
   createVisit,
   listClinics,
-  listRecipients,
-  listVisits,
   acknowledgeAttentionReason,
   removeVisitRecipient,
   signOut,
@@ -29,22 +27,6 @@ function response(payload, status = 200) {
   return { ok: status >= 200 && status < 300, status, json: async () => payload };
 }
 
-test("GET clients use the approved organizer list routes and response envelopes", async () => {
-  const calls = [];
-  const fetcher = async (path, options) => {
-    calls.push([path, options]);
-    return response(path.endsWith("recipients")
-      ? { recipients: [{ id: "r1", display_name: "Family" }] }
-      : { visits: [{ id: "v1", state: "draft", source_read: { status: "unavailable", reason: "no_observation" } }] });
-  };
-  assert.deepEqual(await listRecipients({ fetcher }), { recipients: [{ id: "r1", display_name: "Family" }] });
-  assert.deepEqual(await listVisits({ fetcher }), { visits: [{ id: "v1", state: "draft", source_read: { status: "unavailable", reason: "no_observation" } }] });
-  assert.deepEqual(calls.map(([path, options]) => [path, options.method, options.headers.accept]), [
-    ["/api/organizer/recipients", "GET", "application/json"],
-    ["/api/organizer/visits", "GET", "application/json"],
-  ]);
-});
-
 test("the clinics request says how the read ended and since when only after one", async () => {
   const sent = [];
   const fetcher = async (path) => {
@@ -56,21 +38,6 @@ test("the clinics request says how the read ended and since when only after one"
   assert.deepEqual(sent, [
     { department: "OPH", date: "2026-11-26" },
     { department: "OPH", date: "2026-11-26", schedule_read: "done", since: "2026-11-25T02:15:00+00:00" },
-  ]);
-});
-
-test("visit projection preserves trusted source links for both supported hospitals", async () => {
-  const sourceUrls = [
-    "https://registration.ntuh.gov.tw/WebReg/WebReg/ClinicCurrentLightNo?vHospCode=T0",
-    "https://reg.skh.org.tw/",
-  ];
-  const visits = ["ntuh-main", "shin-kong-taipei"].map((hospital, index) => ({
-    id: `v${index}`, hospital, source_url: sourceUrls[index],
-  }));
-  const projection = await listVisits({ fetcher: async () => response({ visits }) });
-  assert.deepEqual(projection.visits.map(({ hospital, source_url }) => [hospital, source_url]), [
-    ["ntuh-main", sourceUrls[0]],
-    ["shin-kong-taipei", sourceUrls[1]],
   ]);
 });
 

@@ -82,11 +82,11 @@
 | test_held_cleanup.py | test_send_hold_tick_reports_and_logs_what_it_cleaned_up | 不寫 | 沒有 Example：斷言是暫停中檢查回報與記錄的清理筆數。屬於「刪除過期資料」 | 留：等「刪除過期資料」，暫停中檢查回報的清理筆數 |
 | test_start_match_outcomes.py | test_only_a_matched_start_clears_a_confirmed_mismatch | 不寫 | 沒有 Example：移除只是讓開始追蹤沒有通知對象的前置步驟。屬於「開始追蹤」 | 留：等「開始追蹤」，整個測試 |
 | test_recipient_consent_journeys.py | test_a_refusal_with_a_code_reads_the_text_for_that_code | 不寫 | 沒有 Example：斷言是同意頁對每種拒絕顯示的文字。屬於「同意接收通知」 | 留：等「同意接收通知」，同意頁的拒絕文字 |
-| test_organizer_api.py | test_organizer_reads_eligible_roster_and_creates_draft_with_auth_and_csrf | 不寫 | 沒有 Example：名單資料只列能收通知的人與欄位 (屬於「同意接收通知」「設定者自己也收通知」)，未登入與缺 CSRF 被拒 (屬於「操作權限與被拒絕時的說明」)，其餘屬於「修正草稿」「查看追蹤清單」 | 留：等「同意接收通知」「設定者自己也收通知」「操作權限與被拒絕時的說明」「查看追蹤清單」，名單的欄位、權限拒絕、夾帶其他欄位被拒絕，以及清單上的來源連結與讀取狀態 |
+| test_organizer_api.py | test_organizer_reads_eligible_roster_and_creates_draft_with_auth_and_csrf | 不寫 | 沒有 Example：名單資料只列能收通知的人與欄位 (屬於「同意接收通知」「設定者自己也收通知」)，未登入與缺 CSRF 被拒 (屬於「操作權限與被拒絕時的說明」)，其餘屬於「修正草稿」「查看追蹤清單」 | 留：等「同意接收通知」「設定者自己也收通知」「操作權限與被拒絕時的說明」，名單的欄位、權限拒絕，以及夾帶其他欄位被拒絕 |
 | test_local_acceptance.py | test_local_http_acceptance_journey | 不寫 | 沒有 Example：名單資料列出兩位家人 (屬於「邀請家人」)，其餘屬於「修正草稿」「開始追蹤」「停止追蹤」與進度通知功能，沒有移除 | 留：等「邀請家人」「設定者自己也收通知」「選擇門診」「開始追蹤」，名單、門診清單與開始追蹤，整條本機流程 |
-| test_organizer_page.py | test_a_running_visit_is_named_with_the_agreed_words_through_its_stop | 不寫 | 沒有 Example：「通知名單」標題只斷言維持一行。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，標題的用詞，以及按鈕與說明的版面 |
-| test_organizer_page.py | test_the_dashboard_fits_the_screen_width_with_no_clipped_control | 不寫 | 沒有 Example：斷言是整頁在手機寬度不橫向捲動、沒有被切掉的控制項，包含通知名單區塊。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，手機寬度不橫向捲動 |
+| test_organizer_page.py | test_a_running_visit_is_named_with_the_agreed_words_through_its_stop | 不寫 | 沒有 Example：「通知名單」標題只斷言維持一行。屬於「查看追蹤清單」 | 刪：改成標題或按鈕換行後，第一個 Example 失敗；用詞與停止的結果由其他 Example 證明 |
+| test_organizer_page.py | test_the_dashboard_fits_the_screen_width_with_no_clipped_control | 不寫 | 沒有 Example：斷言是整頁在手機寬度不橫向捲動、沒有被切掉的控制項，包含通知名單區塊。屬於「查看追蹤清單」 | 刪：把卡片改寬後，Example 失敗；電腦與手機的畫面都會執行 |
 | organizer-api.test.js | member withdrawal uses the organizer removal route with CSRF | frontend：小美移除媽媽 | 沒有 Example：路徑裡的 ID 有編碼 (只驗證內部做法)；帶 CSRF 標頭 (屬於「操作權限與被拒絕時的說明」) | 刪：拿掉 CSRF 後前端 Example 失敗；ID 編碼只是內部做法 (ID 只含網址安全字元) |
-| organizer-api.test.js | GET clients use the approved organizer list routes and response envelopes | frontend：名單上有兩位家人和小美自己 | 沒有 Example：讀名單與追蹤清單用的路徑、方法、標頭與外層欄位。只驗證內部做法，改壞時名單讀不出來由這個 Example 發現；追蹤清單部分屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，讀追蹤清單的路徑、標頭與外層欄位 |
+| organizer-api.test.js | GET clients use the approved organizer list routes and response envelopes | frontend：名單上有兩位家人和小美自己 | 沒有 Example：讀名單與追蹤清單用的路徑、方法、標頭與外層欄位。只驗證內部做法，改壞時名單讀不出來由這個 Example 發現；追蹤清單部分屬於「查看追蹤清單」 | 刪：讀名單或讀追蹤清單的路徑錯了，兩個 Example 的畫面都讀不出來 |
 | organizer-api.test.js | recipient removal uses the existing ordered route with CSRF | 不寫 | 沒有 Example：移除的是一筆追蹤的通知對象，走另一個操作。屬於「移除單筆追蹤的通知對象」 | 留：等「移除單筆追蹤的通知對象」，整個測試 |
 | visit-state.test.js | Start can only be requested for a complete draft and a selected recipient | 不寫 | 沒有 Example：屬於「開始追蹤」 | 留：等「開始追蹤」，整個測試 |

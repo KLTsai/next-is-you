@@ -28,8 +28,6 @@ from organizer_page import (
     CLINIC,
     CLINIC_NAME,
     RECIPIENT_ID,
-    STOPPED_TEXT,
-    UNLISTED_DEPARTMENT,
     UNREADABLE_SOURCE_TEXT,
     FakeBackend,
     OrganizerPage,
@@ -44,9 +42,7 @@ from worktree_bootstrap import require_frontend_toolchain
 
 REQUEST_FAILED_TEXT = "操作未完成，請重新載入後再試。"
 SIGN_OUT_FAILED_TEXT = "登出未完成，請再按一次登出。"
-OUT_OF_DATE_TEXT = "畫面可能不是最新狀態，將自動重試。"
 INVITATION_LINK = re.compile(r"/auth/line\?invite=.+")
-STOP_HINT = "看完診或不需要時按，停止後無法恢復。"
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -166,20 +162,6 @@ def test_the_page_clock_stays_inside_the_taipei_day_whatever_the_time_is(organiz
     assert now.hour == 12, now
 
 
-FIELDS = [
-    ("member_label", False),
-    ("hospital", False),
-    ("department_code", False),
-    ("date", False),
-    ("clinic_code", False),
-    ("session", False),
-    ("patient_number", False),
-    ("recipient_ids", False),
-    pytest.param("clinic_code", True, id="published-clinic_code"),
-]
-each_field = pytest.mark.parametrize(("name", "published"), FIELDS)
-
-
 def open_with_field(organizer, name, published=False):
     """The dashboard repainting every second, with every form field shown."""
     if published:
@@ -191,120 +173,6 @@ def open_with_field(organizer, name, published=False):
     organizer.field("date").fill(visit_day())
     organizer.field("clinic_code").wait_for()
     return organizer.field(name)
-
-
-@each_field
-def test_slow_scrolling_with_a_focused_field_is_never_pulled_back(
-    organizer, name, published
-):
-    field = open_with_field(organizer, name, published)
-    # At the screen edge it leaves by, so the scroll takes it off screen. More
-    # room than the scroll needs, so that a jump ahead cannot hide there.
-    organizer.bring_to(field, "start")
-    down = organizer.scroll_max - organizer.scroll_y >= 600
-    if not down:
-        organizer.bring_to(field, "end")
-        assert organizer.scroll_y >= 600
-    field.focus()
-    start = organizer.scroll_y
-    organizer.take_scroll_trail()
-
-    organizer.scroll_slowly(480 if down else -480)
-    organizer.wait_for_repaints(1)
-
-    trail = [start, *organizer.take_scroll_trail()]
-    ahead = [y - start if down else start - y for y in trail]
-    assert ahead == sorted(ahead), trail
-    # A finger moves a few pixels before the page starts to follow it.
-    assert 440 <= ahead[-1] <= 480, trail
-    assert organizer.is_off_screen(field)
-    expect(field).to_be_focused()
-
-
-@each_field
-def test_a_focused_field_that_is_off_screen_does_not_move_the_page(
-    organizer, name, published
-):
-    field = open_with_field(organizer, name, published)
-    field.focus()
-    off_screen = 0
-    for target in (0, organizer.scroll_max):
-        rest = organizer.scroll_to(target)
-        off_screen += organizer.is_off_screen(field)
-        organizer.wait_for_repaints(1)
-        assert organizer.scroll_y == rest
-        expect(field).to_be_focused()
-    assert off_screen, "the field was never off screen"
-
-
-@pytest.mark.parametrize("name", ["member_label", "clinic_code", "patient_number"])
-def test_typing_across_repaints_keeps_every_character_and_the_caret(organizer, name):
-    field = open_with_field(organizer, name)
-    organizer.press(field)
-    for digit in "12345":
-        organizer.type(digit)
-        organizer.wait_for_repaints(1)
-    expect(field).to_have_value("12345")
-
-    for _ in range(3):
-        organizer.page.keyboard.press("ArrowLeft")
-    organizer.wait_for_repaints(1)
-    organizer.type("9")
-    organizer.wait_for_repaints(1)
-    expect(field).to_have_value("129345")
-
-    # The "93" after the caret's two digits, selected and then typed over.
-    organizer.page.keyboard.press("ArrowLeft")
-    organizer.page.keyboard.press("Shift+ArrowRight")
-    organizer.page.keyboard.press("Shift+ArrowRight")
-    organizer.wait_for_repaints(1)
-    organizer.type("7")
-    expect(field).to_have_value("12745")
-    expect(field).to_be_focused()
-
-
-@pytest.mark.parametrize("name", ["member_label", "clinic_code"])
-def test_a_word_being_composed_keeps_its_candidates_across_polls(organizer, name):
-    """With an input method (Chinese, Japanese, Korean), the typed sounds stay
-    open for a pick of the word until it is committed; a repaint ends that."""
-    field = open_with_field(organizer, name)
-    organizer.press(field)
-    field.evaluate("field => { field.sameElement = true; }")
-    ime = organizer.page.context.new_cdp_session(organizer.page)
-    ime.send(
-        "Input.imeSetComposition",
-        {"text": "ㄇㄚ", "selectionStart": 2, "selectionEnd": 2},
-    )
-    organizer.wait_for_polls(3)
-    # Still the same field, still composing: the candidates can be picked from.
-    assert field.evaluate("field => field.sameElement === true")
-    expect(field).to_be_focused()
-    expect(field).to_have_value("ㄇㄚ")
-
-    ime.send("Input.insertText", {"text": "媽"})
-    expect(field).to_have_value("媽")
-    organizer.wait_for_repaints(1)
-    expect(field).to_have_value("媽")
-    expect(field).to_be_focused()
-
-
-def test_choices_survive_repaints(organizer):
-    organizer.open("stopping")
-    entered = organizer.enter_everything()
-    organizer.wait_for_repaints(2)
-    assert organizer.entered() == entered
-
-
-def test_a_doctor_chosen_from_the_published_clinics_survives_repaints(organizer):
-    doctors = open_with_field(organizer, "clinic_code", published=True)
-    # The last of them: the form never starts on it.
-    chosen = doctors.locator("option").last.get_attribute("value")
-    expect(doctors).not_to_have_value(chosen)
-    doctors.select_option(chosen)
-    entered = organizer.form_values()
-    organizer.wait_for_repaints(2)
-    expect(doctors).to_have_value(chosen)
-    assert organizer.form_values() == entered
 
 
 # Setup form
@@ -509,41 +377,6 @@ def test_the_reason_a_start_was_refused_is_in_view(organizer):
     expect(organizer.state(draft)).to_have_text("追蹤中")
 
 
-def test_the_running_list_counts_only_running_visits(organizer):
-    [ended, running] = organizer.open("ended", "active")
-
-    section = organizer.page.get_by_role("region", name="進行中 1", exact=True)
-    expect(section.get_by_role("article")).to_have_count(1)
-    expect(organizer.card(running)).to_be_visible()
-    expect(section.locator(f'[aria-labelledby="visit-{ended}"]')).to_have_count(0)
-    expect(organizer.page.get_by_text("叫號追蹤清單")).to_have_count(0)
-
-
-def test_ended_visits_sit_in_their_own_section_and_collapse_to_a_count(organizer):
-    [ended, running] = organizer.open("ended", "active")
-    section = organizer.page.get_by_role("region", name=re.compile(r"^已結束 \d+$"))
-    card = organizer.ended_card(ended)
-
-    # Open to begin with, and nothing on an ended card to act on.
-    expect(card).to_be_visible()
-    expect(card.get_by_role("button")).to_have_count(0)
-    expect(card).to_contain_text("看診號碼")
-    expect(card).to_contain_text(re.compile(r"\d\d/\d\d \d\d:\d\d 清除"))
-    expect(organizer.page.get_by_text("已停止", exact=True)).to_have_count(0)
-    cards = section.get_by_role("article").count()
-
-    organizer.press(organizer.button("收合已結束"))
-
-    expect(card).to_be_hidden()
-    expect(organizer.heading(f"已結束 {cards}")).to_be_visible()
-    with organizer.repainting():
-        organizer.press(organizer.button("重新整理"))
-    expect(card).to_be_hidden()
-
-    organizer.press(organizer.button("展開已結束"))
-    expect(card).to_be_visible()
-
-
 def test_every_card_offers_only_its_own_actions(organizer):
     if not isinstance(organizer.backend, FakeBackend):
         pytest.skip("only the fake backend adds every end reason and its reasons")
@@ -595,27 +428,6 @@ def test_the_link_to_a_visit_that_has_since_ended_opens_the_ended_list(organizer
     expect(organizer.ended_card(other)).to_be_in_viewport()
 
 
-def test_the_deletion_time_is_shown_in_taipei_time(organizer):
-    if not isinstance(organizer.backend, FakeBackend):
-        pytest.skip("only the fake backend fixes the deletion time")
-    [visit] = organizer.open("ended")
-
-    # 06:30 UTC.
-    expect(organizer.ended_card(visit)).to_contain_text("11/28 14:30 清除")
-
-
-def test_the_confirm_step_keeps_its_focus_through_a_background_repaint(organizer):
-    if not isinstance(organizer.backend, FakeBackend):
-        pytest.skip("only the fake backend holds a running and a stopping visit")
-    # A stopping visit keeps the page polling, and so repainting.
-    [visit, _] = organizer.open("active", "stopping")
-
-    organizer.press(organizer.stop_button(visit))
-    organizer.wait_for_repaints(2)
-
-    expect(organizer.cancel_stop_button(visit)).to_be_focused()
-
-
 def test_a_draft_offers_check_and_start_before_and_after_a_first_check(organizer):
     [draft] = organizer.open("draft")
     organizer.press(organizer.button("展開草稿"))
@@ -629,80 +441,6 @@ def test_a_draft_offers_check_and_start_before_and_after_a_first_check(organizer
     organizer.backend.set_source_readable(True)
     organizer.press(organizer.start_button(draft))
     expect(organizer.state(draft)).to_have_text("追蹤中")
-
-
-def test_a_running_visit_is_named_with_the_agreed_words_through_its_stop(organizer):
-    [visit] = organizer.open("active")
-    expect(organizer.heading("叫號追蹤")).to_be_visible()
-    running = organizer.page.get_by_role("heading", name=re.compile(r"^進行中 \d+$"))
-    expect(running).to_be_visible()
-    members_heading = organizer.heading("通知名單")
-    # One line, also on a phone.
-    assert organizer.box(members_heading)["height"] <= 40
-    expect(organizer.state(visit)).to_have_text("追蹤中")
-    stop = organizer.stop_button(visit)
-    expect(stop).to_have_text("停止追蹤")
-    expect(stop).to_have_accessible_description(STOP_HINT)
-    hint = organizer.card(visit).get_by_text(STOP_HINT, exact=True)
-    expect(hint).to_be_visible()
-    layout = organizer.stop_layout(visit)
-    # The button keeps one line's height, with the hint directly under it.
-    assert layout["height"] <= 60, layout
-    assert 0 <= layout["gap"] <= 12, layout
-
-    organizer.stop(visit)
-    organizer.expect_ended(visit)
-    expect(organizer.page.locator("#app > .outcomes > .message")).to_have_text(
-        STOPPED_TEXT
-    )
-    expect(organizer.card(visit).get_by_role("status")).to_have_text(STOPPED_TEXT)
-
-
-def test_a_day_over_visit_shows_its_own_sentence(organizer):
-    visit = organizer.open_day_over_candidate()
-    organizer.backend.end_day_over_now(visit)
-    organizer.press(organizer.button("重新整理"))
-
-    organizer.expect_ended(visit, "看診日期已過")
-
-
-def test_a_visit_whose_number_left_the_list_says_so_and_asks_for_no_correction(
-    organizer,
-):
-    [visit] = organizer.open("active")
-    organizer.backend.take_number_off_the_list(visit)
-    organizer.press(organizer.button("重新整理"))
-
-    card = organizer.ended_card(visit)
-    expect(card.locator(".state")).to_have_count(0)
-    expect(card.get_by_role("status")).to_have_text("看診號碼已不在候診名單上。")
-    for prompt in ("確認日期", "診次是否正確", "修正"):
-        expect(card).not_to_contain_text(prompt)
-
-
-def test_a_visit_whose_clinic_went_quiet_says_so_and_asks_for_no_correction(
-    organizer,
-):
-    [visit] = organizer.open("active")
-    organizer.backend.end_as_quiet(visit)
-    organizer.press(organizer.button("重新整理"))
-
-    card = organizer.ended_card(visit)
-    expect(card.locator(".state")).to_have_count(0)
-    expect(card.get_by_role("status")).to_have_text(
-        "門診看起來已結束（一小時沒有變化）。"
-    )
-    for prompt in ("確認日期", "診次是否正確", "修正"):
-        expect(card).not_to_contain_text(prompt)
-
-
-def test_a_running_visit_shows_the_highest_called_on_its_card(organizer):
-    [visit] = organizer.open("active")
-    expect(organizer.card(visit)).to_contain_text("尚無可用的號碼觀察")
-    organizer.backend.show_highest_called(visit, 27)
-    organizer.page.reload()
-    expect(organizer.card(visit)).to_contain_text("已叫最大號 27")
-    expect(organizer.card(visit)).not_to_contain_text("尚無可用的號碼觀察")
 
 
 def test_creating_an_invitation_shows_the_link_and_keeps_the_scroll_position(organizer):
@@ -849,24 +587,6 @@ def test_starting_a_draft_that_was_started_meanwhile_shows_it_started(organizer)
     organizer.expect_status("服務已回覆啟動成功。")
     expect(organizer.state(draft)).to_have_text("追蹤中")
     expect(organizer.page.get_by_role("alert")).to_have_count(0)
-
-
-def test_a_failed_refresh_says_so_and_the_next_refresh_works(organizer):
-    [visit] = organizer.open("ended")
-    entered = organizer.enter_everything()
-    service = organizer.page.locator("#service-status")
-    with organizer.failing("GET", "/api/organizer/visits"):
-        organizer.press(organizer.button("重新整理"))
-        organizer.expect_status(REQUEST_FAILED_TEXT)
-        expect(service).to_have_text("服務不可用")
-        assert organizer.entered() == entered
-
-    organizer.press(organizer.button("重新整理"))
-    expect(service).to_have_text("服務正常")
-    expect(organizer.page.get_by_text(REQUEST_FAILED_TEXT)).to_have_count(0)
-    organizer.expect_ended(visit)
-    assert organizer.entered() == entered
-    organizer.expect_never_reloaded()
 
 
 def test_a_failed_invitation_says_so_and_the_next_invitation_works(organizer):
@@ -1060,45 +780,6 @@ def test_a_picker_with_no_read_shows_why_and_saves_the_clinic_to_be_chosen(organ
 # Cancellation and stop
 
 
-def expect_card_names(organizer, visit_id, department: str) -> None:
-    card = organizer.card(visit_id)
-    expect(card.locator("h3")).to_have_text(
-        f"{visit_day()} · {department} · {CLINIC_NAME}"
-    )
-    expect(card.locator(".visit-session")).to_have_text("午診")
-    row = card.locator("dt", has_text="科別・診間・診次").locator("xpath=..")
-    expect(row.locator("dd")).to_have_text(f"{department}・{CLINIC_NAME}・午診")
-    # No internal code on any card: department, session or composite clinic.
-    for text in organizer.page.locator(".visit-card").all_inner_texts():
-        # A slash before anything but a digit: the dates of 最近檢查 have some.
-        assert not re.search(r"OPH|morning|afternoon|evening|/(?!\d)", text), text
-
-
-def test_a_card_names_its_department_and_session_in_chinese(organizer):
-    [draft] = organizer.open("draft")
-    organizer.press(organizer.button("展開草稿"))
-    department = organizer.listed_department()
-    expect_card_names(organizer, draft, department)
-
-    organizer.press(organizer.start_button(draft))
-
-    expect(organizer.state(draft)).to_have_text("追蹤中")
-    expect_card_names(organizer, draft, department)
-
-
-def test_a_department_missing_from_the_hospital_list_is_shown_as_stored(organizer):
-    organizer.open("ended")
-    draft = organizer.backend.add_unlisted_department_draft()
-    organizer.press(organizer.button("重新整理"))
-    organizer.press(organizer.button("展開草稿"))
-    try:
-        expect_card_names(organizer, draft, UNLISTED_DEPARTMENT)
-    finally:
-        # The rehearsal Worker is shared: a draft left behind refuses the
-        # same draft of the next screen.
-        organizer.backend.start_elsewhere(draft)
-
-
 def test_only_a_running_visit_says_its_last_recipient_keeps_it_going(organizer):
     # ADR 0009: an ended visit is never restarted, so only a running card
     # explains why its last recipient stays.
@@ -1110,89 +791,7 @@ def test_only_a_running_visit_says_its_last_recipient_keeps_it_going(organizer):
     expect(organizer.card(stopped)).not_to_contain_text(hint)
 
 
-def test_stopping_a_running_visit_follows_it_until_it_has_stopped(organizer):
-    [visit] = organizer.open("active")
-    entered = organizer.enter_everything()
-    organizer.backend.hold_stop()
-    organizer.stop(visit)
-    expect(organizer.page.locator("#app > .outcomes > .message")).to_have_text(
-        STOPPED_TEXT
-    )
-    expect(organizer.state(visit)).to_have_text("停止中")
-    organizer.wait_for_repaints(2)
-    expect(organizer.state(visit)).to_have_text("停止中")
-
-    with organizer.failing("GET", "/api/organizer/visits"):
-        organizer.wait_for_polls(1)
-        organizer.expect_status(OUT_OF_DATE_TEXT)
-        expect(organizer.state(visit)).to_have_text("停止中")
-
-    organizer.backend.settle_stop()
-    organizer.wait_for_polls(1)
-    organizer.expect_status_gone(OUT_OF_DATE_TEXT)
-    organizer.expect_ended(visit)
-    # The outcome said so from the press, and still does.
-    outcome = organizer.page.locator("#app > .outcomes > .message")
-    expect(outcome).to_have_text(STOPPED_TEXT)
-    expect(outcome).to_be_in_viewport(ratio=1)
-    expect(organizer.stop_button(visit)).to_have_count(0)
-    assert organizer.entered() == entered
-    organizer.expect_never_reloaded()
-
-
-def test_a_stop_that_finishes_leaves_the_outcome_of_a_later_action(organizer):
-    [visit] = organizer.open("active")
-    organizer.enter_everything()
-    organizer.backend.hold_stop()
-    organizer.stop(visit)
-    expect(organizer.page.locator("#app > .outcomes > .message")).to_have_text(
-        STOPPED_TEXT
-    )
-    expect(organizer.state(visit)).to_have_text("停止中")
-    fail_a_save(organizer)
-
-    organizer.backend.settle_stop()
-    organizer.wait_for_polls(1)
-    organizer.expect_ended(visit)
-    expect(organizer.page.locator("#app > .outcomes > .message")).to_have_text(
-        REQUEST_FAILED_TEXT
-    )
-
-
 # Layout
-
-
-def test_the_dashboard_fits_the_screen_width_with_no_clipped_control(organizer):
-    # Family members read the organizer page on a 390px phone (#432): the page
-    # never scrolls sideways and no button, link or field leaves the screen.
-    [draft, running] = organizer.open("draft", "active")
-    try:
-        # The recipient list (通知名單) and the form are on the page too.
-        expect(organizer.heading("通知名單")).to_be_visible()
-        organizer.enter_everything()
-        organizer.press(organizer.button("展開草稿"))
-        expect(organizer.card(draft)).to_be_visible()
-        expect(organizer.start_button(draft)).to_be_visible()
-        expect(organizer.stop_button(running)).to_be_visible()
-
-        overflow = organizer.overflow()
-        assert overflow["scroll"] <= 0, overflow
-        assert overflow["clipped"] == [], overflow
-    finally:
-        # The rehearsal Worker is shared: a draft left behind refuses the
-        # same draft of the next screen. Starting it needs the other visit of
-        # its clinic stopped first.
-        organizer.stop(running)
-        organizer.expect_ended(running)
-        organizer.backend.start_elsewhere(draft)
-
-
-def test_the_recipient_list_adds_no_divider_inside_its_field(organizer):
-    [visit] = organizer.open("ended")
-    wrapper = organizer.card(visit).locator(".recipient-summary").locator("xpath=..")
-
-    expect(wrapper).to_have_css("border-top-width", "0px")
-    expect(wrapper).to_have_css("padding-top", "0px")
 
 
 def test_typed_clinic_entry_offers_only_the_sessions_the_hospital_offers(organizer):
@@ -1212,33 +811,6 @@ def test_the_note_under_the_form_makes_no_claim_about_running_visits(organizer):
     expect(organizer.page.locator("#visit-form + .gate-note")).to_have_text(
         "儲存只會建立或更新草稿。連結不代表已查詢院方資料。"
     )
-
-
-def test_a_card_heading_never_breaks_inside_the_doctors_name(organizer):
-    [draft] = organizer.open("draft")
-    try:
-        organizer.press(organizer.button("展開草稿"))
-        heading = organizer.card(draft).locator("h3")
-        expect(heading).to_contain_text("合成醫師甲")
-        lines = heading.evaluate(
-            """(heading, name) => {
-                const walker = document.createTreeWalker(heading, 4);
-                for (let node; (node = walker.nextNode()); ) {
-                    const at = node.data.indexOf(name);
-                    if (at < 0) continue;
-                    const range = document.createRange();
-                    range.setStart(node, at);
-                    range.setEnd(node, at + name.length);
-                    return range.getClientRects().length;
-                }
-            }""",
-            "合成醫師甲",
-        )
-        assert lines == 1
-    finally:
-        # The rehearsal Worker is shared: a draft left behind refuses the
-        # same draft of the next screen.
-        organizer.backend.start_elsewhere(draft)
 
 
 @pytest.mark.parametrize("path", ["/", "/recipient-consent.html"])

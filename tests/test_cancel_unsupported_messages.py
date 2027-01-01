@@ -122,36 +122,6 @@ async def test_a_cancelled_retry_is_not_retried_counts_and_raises_no_reason():
 
 
 @pytest.mark.asyncio
-async def test_a_cancellation_is_recorded_with_its_cause_and_time_and_not_shown():
-    """Local integration: the columns of migration 0012."""
-    database, gate, repository = await a_visit()
-    await show(gate, 27)
-    await queue_without_sending(gate, repository, 0)
-    await accept_database_edits(gate)
-
-    await show(gate, 27, own="checked_in")
-    await tick(gate, at(5))
-
-    # No public interface shows the cancel time.
-    cancelled = database.connection.execute(
-        "SELECT outcome, cancel_cause, cancelled_at FROM outbound_events "
-        "WHERE event_kind = 'check_in_soon'"
-    ).fetchone()
-    assert (
-        cancelled["outcome"],
-        cancelled["cancel_cause"],
-        cancelled["cancelled_at"],
-    ) == ("cancelled", "read_no_longer_supports", at(5))
-    # The card counts the message sent, and nothing of the cancelled one.
-    (card,) = await repository.organizer_visits()
-    assert (
-        card["notification_count"],
-        card["accepted_count"],
-        card["issue_count"],
-    ) == (1, 1, 0)
-
-
-@pytest.mark.asyncio
 async def test_a_cancellation_or_new_figures_do_not_interrupt_sending():
     database, gate, repository = await a_visit()
     await gate.set_test_line_mode("unknown")

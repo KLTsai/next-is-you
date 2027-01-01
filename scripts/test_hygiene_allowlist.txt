@@ -5,7 +5,6 @@ tests/test_attention_reason_migration.py::sql-in-_rows
 tests/test_attention_reason_migration.py::sql-in-test_a_visit_carries_several_reasons_and_each_once
 tests/test_attention_reasons_repository.py::sql-in-found_at
 tests/test_cancel_unsupported_messages.py::sql-in-rows
-tests/test_cancel_unsupported_messages.py::sql-in-test_a_cancellation_is_recorded_with_its_cause_and_time_and_not_shown
 tests/test_clinic_not_started_reason.py::sql-in-_stored_reason
 tests/test_clinic_not_started_reason.py::sql-in-test_a_page_that_cannot_be_read_keeps_its_existing_reason
 tests/test_clinic_not_started_reason.py::sql-in-ticks

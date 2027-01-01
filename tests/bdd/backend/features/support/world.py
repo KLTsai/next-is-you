@@ -139,6 +139,8 @@ class World:
         self.reads_at_end: int | None = None
         # 這次檢查讀取的次數.
         self.reads_in_check: int | None = None
+        # 看到的清單, in the order the service listed it.
+        self.viewed: list[dict[str, Any]] = []
         # 儲存前的清單.
         self.visits_before_save: dict[str, dict[str, Any]] = {}
         # 檢查前的清單.
@@ -269,6 +271,15 @@ class World:
         )
         assert response.status_code == 200, response.text
         return {visit["id"]: visit for visit in response.json()["visits"]}
+
+    def view_visits(self, organizer: str) -> None:
+        response = self.run(self.request(organizer, "GET", "/api/organizer/visits"))
+        assert response.status_code == 200, response.text
+        self.viewed = response.json()["visits"]
+
+    def viewed_visit(self, number: int) -> dict[str, Any]:
+        (visit,) = [v for v in self.viewed if v["patient_number"] == number]
+        return visit
 
     def visit_recipients(self) -> dict[str, tuple[str, list[str]]]:
         """Each visit's state and the IDs of its recipients."""

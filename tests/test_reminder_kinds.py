@@ -84,26 +84,6 @@ async def test_a_second_reminder_of_one_kind_is_refused():
 
 
 @pytest.mark.asyncio
-async def test_skipped_reminders_hold_their_kind_and_never_count_or_send():
-    _, _, repository = await visit_for()
-    for kind in KINDS[:3]:
-        assert await create(repository, kind, skipped=True) == 1
-        assert await create(repository, kind) == 0
-    for kind in KINDS[3:]:
-        assert await create(repository, kind) == 1
-    stored = await outcomes(repository)
-    assert len(KINDS) == 9 and len(stored) == 9
-    assert {kind for kind in KINDS[:3] if stored[kind] == ("skipped",)} == set(
-        KINDS[:3]
-    )
-    sendable = {row["event_kind"] for row in await repository.retryable_events("v1")}
-    assert sendable == set(KINDS[3:])
-    (visit,) = [v for v in await repository.organizer_visits() if v["id"] == "v1"]
-    # The organizer's count of reminders does not include the skipped ones.
-    assert visit["notification_count"] == len(KINDS[3:])
-
-
-@pytest.mark.asyncio
 async def test_a_skipped_reminder_stays_skipped_and_no_other_outcome_becomes_it():
     database, _, repository = await visit_for()
     await create(repository, "checked_in", skipped=True)

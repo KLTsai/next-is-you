@@ -4,7 +4,6 @@ from behave import given
 
 from next_is_you.domain import NumberStatus, ReadFailed, ReadSkipped
 from support.hospital_page import STATES
-from support.world import VISIT_DAY, at
 
 BEING_SEEN_ORDER = 27
 CLINIC_ORDER = 20
@@ -171,11 +170,3 @@ def step_reads_failed(context: Any, times: int) -> None:
     context.world.show_page().fail()
     for _ in range(times):
         context.world.check_without_reminding()
-
-
-@given('現在是看診日的 "{time}"')
-def step_time_of_day(context: Any, time: str) -> None:
-    world = context.world
-    world.clock.set(at(f"{VISIT_DAY}T{time}:00+08:00"))
-    world.give_organizer_session(world.organizer())
-    assert {visit["state"] for visit in world.visits().values()} == {"active"}

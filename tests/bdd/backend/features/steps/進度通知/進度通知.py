@@ -85,6 +85,7 @@ def step_line_accepts(context: Any) -> None:
 
 @when("系統檢查看診進度")
 def step_tick(context: Any) -> None:
+    context.world.visits_before_check = context.world.visits()
     context.world.tick()
 
 

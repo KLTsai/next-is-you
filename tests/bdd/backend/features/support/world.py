@@ -123,6 +123,8 @@ class World:
         self.hospital_page = HospitalPage()
         # 這次檢查讀取的次數.
         self.reads_in_check: int | None = None
+        # 檢查前的清單.
+        self.visits_before_check: dict[str, dict[str, Any]] = {}
         # 檢查前的 LINE 請求數.
         self.requests_before_check = 0
         self.background_tick: asyncio.Task[Any] | None = None
@@ -345,6 +347,29 @@ class World:
         self.clock.set(moment)
         self.tick()
         self.give_organizer_session(self.organizer())
+
+    def set_time(self, moment: datetime) -> None:
+        """Only the clock moves: no check runs in between."""
+        before = self.visits()
+        self.clock.set(moment)
+        # A session is short.
+        self.give_organizer_session(self.organizer())
+        assert self.visits() == before
+
+    def reach_during_check(self, stage: str, moment: datetime) -> None:
+        """The next check starts now and finds the clock at `moment` from `stage` on."""
+        assert self.clock.now < moment
+        # A tick given its time reads that one time throughout otherwise.
+        self.gate.clock = lambda: self.clock.now
+
+        async def arrive() -> None:
+            self.clock.set(moment)
+
+        if stage == "讀完院方頁面時":
+            self.hospital_page.after_read = lambda: self.clock.set(moment)
+        else:
+            assert stage == "向 LINE 送出前一刻", stage
+            self.database.run_after("SET outcome = 'in_flight'", arrive)
 
     def show_page(self) -> HospitalPage:
         """The page the hospital answers with from now on, for a step to fill."""

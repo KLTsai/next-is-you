@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Callable
 
 from next_is_you.domain import (
     ClinicScope,
@@ -40,6 +40,8 @@ class HospitalPage:
         # The answer in place of a page, until another page is shown.
         self._no_page: ReadFailed | ReadSkipped | None = None
         self.reads = 0
+        # Called once the hospital has answered a read.
+        self.after_read: Callable[[], None] = lambda: None
 
     def show(self, numbers: tuple[NumberStatus, ...] | None, **facts: Any) -> None:
         """A page of a clinic that is calling, in place of any page shown before."""
@@ -142,7 +144,9 @@ class HospitalPage:
 
     async def observe(self, scope: ClinicScope, now: datetime) -> Any:
         self.reads += 1
-        return self.answer(scope, now)
+        answer = self.answer(scope, now)
+        self.after_read()
+        return answer
 
     async def observe_for_start(self, scope: ClinicScope, now: datetime) -> Any:
         return await self.observe(scope, now)

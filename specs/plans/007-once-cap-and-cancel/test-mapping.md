@@ -64,13 +64,13 @@
 | test_cancel_unsupported_messages.py | test_an_unavailable_message_cancelled_after_a_request_is_not_sent_again | backend：無法取得進度沒有回覆就取消，之後又連續第 3 次讀不到院方頁面、backend：無法取得進度沒有回覆，之後讀到 85 號未報到 |  | 刪：改成取消後都可以再發、不取消送出過的，各自的 Example 失敗 |
 | test_cancel_unsupported_messages.py | test_only_a_requested_cancelled_message_counts_toward_the_cap | backend：兩人都收到 7 則，快叫到了還沒送出，已叫最大號就變成 86、backend：兩人都收到 7 則，快叫到了送出後沒有回覆，已叫最大號變成 86 |  | 刪：改成還沒送出的也算進 8 則、送出過的不算，各自的 Example 失敗 |
 | test_cancel_unsupported_messages.py | test_a_cancelled_retry_is_not_retried_counts_and_raises_no_reason | backend：快叫到了沒有回覆，已叫最大號從 84 變成 86 | 沒有 Example：取消重送不算送不出去，不需要設定者處理。屬於「處理需要處理的事項」 | 留：等「處理需要處理的事項」，取消重送不算送不出去，不需要設定者處理 |
-| test_cancel_unsupported_messages.py | test_a_cancellation_is_recorded_with_its_cause_and_time_and_not_shown | backend：已經叫過還沒送出，85 號就已報到，前面還有 12 人 | 沒有 Example：追蹤卡片不計入取消的通知，並記下取消的原因與時間。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，追蹤卡片不計入取消的通知，並記下取消的原因與時間 |
+| test_cancel_unsupported_messages.py | test_a_cancellation_is_recorded_with_its_cause_and_time_and_not_shown | backend：已經叫過還沒送出，85 號就已報到，前面還有 12 人 | 沒有 Example：追蹤卡片不計入取消的通知，並記下取消的原因與時間。屬於「查看追蹤清單」 | 刪：改成把取消的算進去後，Example 失敗 |
 | test_cancel_unsupported_messages.py | test_a_cancellation_or_new_figures_do_not_interrupt_sending | backend：快叫到了沒有回覆，已叫最大號從 84 變成 86 | 沒有 Example：取消不會讓發送暫停。屬於「暫停與恢復發送」 | 留：等「暫停與恢復發送」，取消不會讓發送暫停 |
 | test_cancel_unsupported_messages.py | test_a_queued_message_goes_out_with_the_latest_figures | backend：已報到還沒送出，前面從 12 人變成 10 人 | 沒有 Example：更新內容不會讓發送暫停。屬於「暫停與恢復發送」 | 留：等「暫停與恢復發送」，更新內容不會讓發送暫停 |
 | test_cancel_unsupported_messages.py | test_the_migration_keeps_every_reminder_and_frees_only_unrequested_ones | 不寫 | 沒有 Example：資料庫遷移 | 留：不轉成 BDD |
 | test_reminder_kinds.py | test_the_ninth_reminder_is_refused_for_that_recipient_only | backend：媽媽已收到 8 則，85 號未報到，已叫最大號是 84、backend：媽媽已收到 8 則，爸爸還沒收過，85 號未報到，已叫最大號是 84 |  | 刪：改成上限 9 則、所有通知對象合計 8 則，各自的 Example 失敗 |
 | test_reminder_kinds.py | test_a_second_reminder_of_one_kind_is_refused | backend：通知過已報到，前面從 12 人變成 11 人 | 沒有 Example：資料庫自己也拒絕同一種的第二則 | 留：不轉成 BDD |
-| test_reminder_kinds.py | test_skipped_reminders_hold_their_kind_and_never_count_or_send | backend：前面 4 人時只通知快輪到了，之後前面變成 12 人、backend：兩人都收到 6 則，再收到 1 則而另 1 種沒有發出，之後已報到，前面還有 8 人 | 沒有 Example：追蹤卡片不計入沒有發出的通知。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，追蹤卡片不計入沒有發出的通知 |
+| test_reminder_kinds.py | test_skipped_reminders_hold_their_kind_and_never_count_or_send | backend：前面 4 人時只通知快輪到了，之後前面變成 12 人、backend：兩人都收到 6 則，再收到 1 則而另 1 種沒有發出，之後已報到，前面還有 8 人 | 沒有 Example：追蹤卡片不計入沒有發出的通知。屬於「查看追蹤清單」 | 刪：改成把沒有發出的算進去後，Example 失敗 |
 | test_reminder_kinds.py | test_at_the_cap_a_skipped_reminder_is_still_stored | 不寫 | 沒有 Example：收滿後仍存下沒有發出的種類。只驗證內部做法 | 刪：只驗證內部做法：收滿 8 則後不會再發，沒有發出的有沒有存下來，家人看不出來 |
 | test_reminder_kinds.py | test_a_skipped_reminder_stays_skipped_and_no_other_outcome_becomes_it | 不寫 | 沒有 Example：資料庫自己拒絕改變沒有發出的紀錄 | 留：不轉成 BDD |
 | test_reminder_kinds.py | test_the_schema_refuses_the_ninth_and_an_unknown_kind | 不寫 | 沒有 Example：資料庫自己拒絕第 9 則與不認得的種類 | 留：不轉成 BDD |

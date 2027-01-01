@@ -15,7 +15,6 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from playwright.sync_api import expect, sync_playwright
 
-from organizer_page import POLL_JUMP_MS, taipei_noon
 from worktree_bootstrap import require_frontend_toolchain
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,36 +44,9 @@ class Organizer:
     def __init__(self, page, dist: Path) -> None:
         self.page = page
         self.dist = dist
-        self.visits: list[dict] = []
-        self.polls = 0
         self.hold_clinics = False
         self.held: list = []
         self.clinic_days: list[str] = []
-
-    def add_stopping_visit(self) -> None:
-        # The page waits 2 to 60 seconds between polls of a stopping visit
-        # (#192): the test jumps the clock to the next poll instead of waiting.
-        self.page.clock.install(time=taipei_noon())
-        self.visits.append(
-            {
-                "id": "synthetic-visit",
-                "state": "stopping",
-                "actions": [],
-                "delete_after": None,
-                "hospital": "synthetic",
-                "date": "2099-01-04",
-                "department_code": "SYN",
-                "clinic_code": "SYN-1 診/合成醫師甲/門診約診",
-                "session": "afternoon",
-                "patient_number": 85,
-                "recipients": [
-                    {"id": "synthetic-recipient", "display_name": "Synthetic"}
-                ],
-                "observation": {"current_number": None, "checked_at": None},
-                "source_read": {"status": "unavailable", "reason": "no_observation"},
-                "notification": {"count": 0, "accepted": 0, "issues": 0},
-            }
-        )
 
     def answer(self, route) -> None:
         path = urlsplit(route.request.url).path
@@ -95,8 +67,7 @@ class Organizer:
                 self._json(route, {"available": False, "reason": "no_observation"})
             return
         if path == "/api/organizer/visits":
-            self.polls += 1
-            self._json(route, {"visits": self.visits, "paused_services": []})
+            self._json(route, {"visits": [], "paused_services": []})
             return
         self._json(
             route,
@@ -137,15 +108,6 @@ class Organizer:
         page = self.page.context.new_page()
         page.set_content(f'<input type="date" value="{value}">')
         return page
-
-    def wait_for_polls(self, count: int) -> None:
-        seen = self.polls
-        for _ in range(100):
-            if self.polls >= seen + count:
-                return
-            self.page.clock.fast_forward(POLL_JUMP_MS)
-            self.page.wait_for_timeout(100)
-        raise AssertionError(f"the page polled {self.polls - seen} times")
 
     def open_calendar(self) -> None:
         field = self.page.locator(DATE)
@@ -204,29 +166,6 @@ def organizer(dist: Path, screen: dict):
             browser.close()
 
 
-def test_calendar_stays_open_while_a_visit_is_stopping(dist, screen):
-    with organizer(dist, screen) as app:
-        app.add_stopping_visit()
-        app.open()
-        app.open_calendar()
-        app.wait_for_polls(3)
-        assert app.calendar_is_open()
-
-
-def test_calendar_stays_open_when_the_visit_finishes_stopping(dist, screen):
-    with organizer(dist, screen) as app:
-        app.add_stopping_visit()
-        app.open()
-        app.open_calendar()
-        app.visits[0]["state"] = "ended"
-        app.visits[0]["end_reason"] = "organizer_stopped"
-        app.wait_for_polls(1)
-        app.page.wait_for_timeout(600)
-        assert app.calendar_is_open()
-        app.page.keyboard.press("Escape")
-        expect(app.page.get_by_role("heading", name="已結束 1")).to_be_visible()
-
-
 def test_calendar_stays_open_when_the_clinics_arrive(dist, screen):
     with organizer(dist, screen) as app:
         app.open()
@@ -237,21 +176,6 @@ def test_calendar_stays_open_when_the_clinics_arrive(dist, screen):
         assert app.calendar_is_open()
         app.page.keyboard.press("Escape")
         expect(app.page.get_by_text("合成醫師乙").first).to_be_attached()
-
-
-def test_half_typed_date_is_kept_while_a_visit_is_stopping(dist, screen):
-    def type_date(page, pause) -> str:
-        page.locator('input[type="date"]').focus()
-        page.keyboard.type("01", delay=50)
-        pause()
-        page.keyboard.type("052099", delay=50)
-        return page.locator('input[type="date"]').input_value()
-
-    with organizer(dist, screen) as app:
-        expected = type_date(app.plain_date_page(), lambda: None)
-        app.add_stopping_visit()
-        app.open()
-        assert type_date(app.page, lambda: app.wait_for_polls(2)) == expected != ""
 
 
 def test_last_part_of_a_date_can_be_typed(dist, screen):
@@ -286,40 +210,3 @@ def test_number_typed_while_the_clinics_load_is_kept(dist, screen):
         app.clinics_arrive()
         expect(app.page.get_by_text("合成醫師乙").first).to_be_attached()
         assert app.page.locator(NUMBER).input_value() == "85"
-
-
-def test_dropdown_stays_open_while_a_visit_is_stopping(dist, screen):
-    with organizer(dist, screen) as app:
-        app.add_stopping_visit()
-        app.open()
-        dropdown = app.page.locator('#visit-form select[name="department_code"]')
-        dropdown.click()
-        assert dropdown.evaluate("field => field.matches(':open')")
-        app.visits[0]["state"] = "ended"
-        app.visits[0]["end_reason"] = "organizer_stopped"
-        app.wait_for_polls(1)
-        app.page.wait_for_timeout(600)
-        assert dropdown.evaluate("field => field.matches(':open')")
-
-
-@pytest.mark.parametrize(
-    ("reason", "text"),
-    [
-        ("clinic_not_started", "來源暫不可用 · 還沒開始叫號"),
-        ("no_observation", "來源暫不可用 · 尚無院方觀察"),
-    ],
-)
-def test_running_visit_card_tells_why_the_source_is_unavailable(
-    dist, screen, tmp_path, reason, text
-):
-    # Local integration (#330): the card's source line for each reason.
-    with organizer(dist, screen) as app:
-        app.add_stopping_visit()
-        app.visits[0]["state"] = "active"
-        app.visits[0]["source_read"]["reason"] = reason
-        app.open()
-        line = app.page.locator("article.visit-card dd").filter(has_text="來源暫不可用")
-        expect(line).to_have_text(text)
-        app.page.locator("article.visit-card").first.screenshot(
-            path=tmp_path / f"card-{reason}.png"
-        )

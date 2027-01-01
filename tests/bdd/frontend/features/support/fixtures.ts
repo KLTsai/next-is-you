@@ -6,8 +6,10 @@ import { expect, type APIRequestContext, type Locator, type Page } from "@playwr
 import { createBdd, test as base } from "playwright-bdd";
 
 import { DraftForm } from "./draft-form";
+import { PageTime } from "./page-time";
 import { PutBack } from "./put-back";
 import { RecipientList } from "./recipient-list";
+import { VisitList } from "./visit-list";
 import { VisitStop } from "./visit-stop";
 
 const CONTROL = "/__niy006_test";
@@ -170,6 +172,8 @@ export const test = base.extend<{
   putBack: PutBack;
   draftForm: DraftForm;
   stopping: VisitStop;
+  visitList: VisitList;
+  pageTime: PageTime;
 }>({
   resettable: [false, { option: true }],
   world: async ({ page, request, resettable, hasTouch }, use) => {
@@ -182,7 +186,7 @@ export const test = base.extend<{
     await use(new RecipientList(world));
     await page.unrouteAll({ behavior: "ignoreErrors" });
   },
-  // `recipients` takes down the routes of all three.
+  // `recipients` takes down the routes of those below that use it.
   putBack: async ({ world, recipients }, use) => {
     await use(new PutBack(world, recipients));
   },
@@ -194,6 +198,12 @@ export const test = base.extend<{
     await use(stopping);
     await page.unrouteAll({ behavior: "ignoreErrors" });
     await stopping.releaseLine();
+  },
+  visitList: async ({ world, recipients }, use) => {
+    await use(new VisitList(world, recipients));
+  },
+  pageTime: async ({ world, visitList }, use) => {
+    await use(new PageTime(world, visitList));
   },
 });
 

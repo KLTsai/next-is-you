@@ -4,7 +4,7 @@ import type { World } from "./fixtures";
 import { PageRequests } from "./page-requests";
 
 /** 現在時間 in `dsl.md`. */
-const NOW = "2026-09-27T21:01:00+08:00";
+export const NOW = "2026-09-27T21:01:00+08:00";
 const REMOVE_PATH = /\/api\/organizer\/recipients\/[^/]+\/withdraw$/;
 export const OWN_LABEL = "設定者（你）";
 

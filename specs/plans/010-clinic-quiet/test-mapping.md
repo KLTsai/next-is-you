@@ -33,4 +33,4 @@
 | test_clinic_memory.py | test_more_than_10_minutes_with_no_read_is_not_standing_still | 不寫 | 沒有 Example：全部斷言。屬於「門診最長沒有變化的紀錄」 | 留：等「門診最長沒有變化的紀錄」，超過 10 分鐘沒有讀取就不算 |
 | test_ntuh_reader.py | test_a_list_read_never_decides_the_clinic_ended | 不寫 | 沒有 Example：門診名單沒有號碼時算讀不到，也不結束追蹤。屬於「讀取看診進度」 | 留：等「讀取看診進度」，門診名單沒有號碼時算讀不到，也不結束追蹤 |
 | test_ntuh_reader.py | test_blank_list_reads_count_as_unusable_reads_and_never_end_the_clinic | 不寫 | 沒有 Example：門診名單沒有號碼時算讀不到，也不結束追蹤。屬於「讀取看診進度」 | 留：等「讀取看診進度」，門診名單沒有號碼時算讀不到，也不結束追蹤 |
-| visit-state.test.js | an ended visit says why it ended, in the organizer's words | 不寫 | 沒有 Example：每種結束原因在畫面上的文字。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，每種結束原因的文字 |
+| visit-state.test.js | an ended visit says why it ended, in the organizer's words | 不寫 | 沒有 Example：每種結束原因在畫面上的文字。屬於「查看追蹤清單」 | 刪：改成每種原因說同一句後，第二個 Example 失敗；由設定者停止的文字由第一個證明 |

@@ -2,7 +2,7 @@
 
 | 測試檔 | 測試名稱 | 去處 | 說明 | 接手結果 |
 |---|---|---|---|---|
-| test_organizer_api.py | test_organizer_reads_eligible_roster_and_creates_draft_with_auth_and_csrf | backend：看診號碼 90 已有草稿，小美再建立看診號碼 85、backend：看診號碼 85 的每一項內容都改掉，看診號碼 90 沒有修正 | 沒有 Example：名單的欄位、權限拒絕、夾帶其他欄位被拒絕，以及清單上的來源連結與讀取狀態。屬於「同意接收通知」「設定者自己也收通知」「操作權限與被拒絕時的說明」「查看追蹤清單」 | 留：等「同意接收通知」「設定者自己也收通知」「操作權限與被拒絕時的說明」「查看追蹤清單」，名單的欄位、權限拒絕、夾帶其他欄位被拒絕，以及清單上的來源連結與讀取狀態 |
+| test_organizer_api.py | test_organizer_reads_eligible_roster_and_creates_draft_with_auth_and_csrf | backend：看診號碼 90 已有草稿，小美再建立看診號碼 85、backend：看診號碼 85 的每一項內容都改掉，看診號碼 90 沒有修正 | 沒有 Example：名單的欄位、權限拒絕、夾帶其他欄位被拒絕，以及清單上的來源連結與讀取狀態。屬於「同意接收通知」「設定者自己也收通知」「操作權限與被拒絕時的說明」「查看追蹤清單」 | 留：等「同意接收通知」「設定者自己也收通知」「操作權限與被拒絕時的說明」，名單的欄位、權限拒絕，以及夾帶其他欄位被拒絕 |
 | test_organizer_api.py | test_unknown_hospital_id_is_rejected_on_every_accepting_path_with_no_write | backend：醫院是<醫院>、backend：把<欄位>改成<內容> | 沒有 Example：向沒有登記的醫院查門診名單被拒絕。屬於「選擇門診」 | 留：等「選擇門診」，向沒有登記的醫院查門診名單被拒絕 |
 | test_organizer_api.py | test_unsupported_hospital_is_refused_on_every_draft_path_with_no_write | backend：醫院是<醫院>、backend：把<欄位>改成<內容> |  | 刪：改成接受還沒支援的醫院後，兩個 Example 的新光醫院都失敗 |
 | test_organizer_error_codes.py | test_a_domain_refusal_answers_its_catalog_code | backend：媽媽已被移出通知名單、backend：看診號碼 70 已刪除，小美開啟修正、backend：看診號碼 70 已刪除，小美儲存修正 | 沒有 Example：開始已經不存在的追蹤、移除它的通知對象時的說明代碼。屬於「開始追蹤」「移除單筆追蹤的通知對象」 | 留：等「開始追蹤」「移除單筆追蹤的通知對象」，開始已經不存在的追蹤、移除它的通知對象時的說明代碼 |
@@ -26,10 +26,10 @@
 | test_organizer_page.py | test_the_typed_clinic_and_number_fields_are_named_by_their_names_alone | 不寫 | 沒有 Example：欄位的名稱不夾帶說明文字；手動輸入診間代碼時才有的欄位。屬於「追蹤只公布目前號碼的醫院」 | 留：等「追蹤只公布目前號碼的醫院」，欄位的名稱不夾帶說明文字；手動輸入診間代碼時才有的欄位 |
 | test_organizer_page.py | test_the_department_date_and_session_fields_are_named_by_their_names_alone | frontend：今天是 2026-09-27，看診日期是 2026-09-26 | 沒有 Example：欄位的名稱不夾帶說明文字；手動輸入診間代碼時才有的診次欄位。屬於「追蹤只公布目前號碼的醫院」 | 留：等「追蹤只公布目前號碼的醫院」，欄位的名稱不夾帶說明文字；手動輸入診間代碼時才有的診次欄位 |
 | test_organizer_page.py | test_the_published_doctor_field_is_named_by_its_name_alone | frontend：沒有選醫師 | 沒有 Example：醫師欄位的名稱不夾帶說明文字，以及所選門診的資料。屬於「選擇門診」 | 留：等「選擇門診」，醫師欄位的名稱不夾帶說明文字，以及所選門診的資料 |
-| test_organizer_page.py | test_choices_survive_repaints | 不寫 | 沒有 Example：系統自己更新清單時，不清掉正在填的內容。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，系統自己更新清單時，不清掉正在填的內容 |
-| test_organizer_page.py | test_a_doctor_chosen_from_the_published_clinics_survives_repaints | 不寫 | 沒有 Example：系統自己更新清單時，不清掉選好的醫師。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，系統自己更新清單時，不清掉選好的醫師 |
+| test_organizer_page.py | test_choices_survive_repaints | 不寫 | 沒有 Example：系統自己更新清單時，不清掉正在填的內容。屬於「自動更新追蹤清單」 | 刪：改成更新時不記住表單後，Example 失敗 |
+| test_organizer_page.py | test_a_doctor_chosen_from_the_published_clinics_survives_repaints | 不寫 | 沒有 Example：系統自己更新清單時，不清掉選好的醫師。屬於「自動更新追蹤清單」 | 刪：改成更新時不記住表單後，Example 失敗 |
 | test_local_acceptance.py | test_local_http_acceptance_journey | backend：看診號碼 90 已有草稿，小美再建立看診號碼 85 | 沒有 Example：名單、門診清單與開始追蹤，整條本機流程。屬於「邀請家人」「設定者自己也收通知」「選擇門診」「開始追蹤」 | 留：等「邀請家人」「設定者自己也收通知」「選擇門診」「開始追蹤」，名單、門診清單與開始追蹤，整條本機流程 |
-| test_local_acceptance.py | test_local_browser_acceptance_journey | frontend：看診號碼 85 是第一筆草稿、frontend：小美開啟看診號碼 90 的修正、frontend：小美把看診號碼 86 改成 87 後取消 | 沒有 Example：展開與收合草稿、門診名單與開始追蹤，整條瀏覽器流程。屬於「設定者登入與登出」「邀請家人」「選擇門診」「開始追蹤」「查看追蹤清單」 | 留：等「設定者登入與登出」「邀請家人」「選擇門診」「開始追蹤」「查看追蹤清單」，展開與收合草稿、門診名單與開始追蹤，整條瀏覽器流程 |
+| test_local_acceptance.py | test_local_browser_acceptance_journey | frontend：看診號碼 85 是第一筆草稿、frontend：小美開啟看診號碼 90 的修正、frontend：小美把看診號碼 86 改成 87 後取消 | 沒有 Example：展開與收合草稿、門診名單與開始追蹤，整條瀏覽器流程。屬於「設定者登入與登出」「邀請家人」「選擇門診」「開始追蹤」「查看追蹤清單」 | 留：等「設定者登入與登出」「邀請家人」「選擇門診」「開始追蹤」，門診名單與開始追蹤，整條瀏覽器流程 |
 | test_local_acceptance_hospital_fallbacks.py | test_unsupported_hospital_cannot_be_selected_or_saved | 不寫 | 沒有 Example：畫面上不能選還沒支援的醫院。屬於「選擇門診」 | 留：等「選擇門診」，畫面上不能選還沒支援的醫院 |
 | test_local_acceptance_hospital_fallbacks.py | test_an_unreadable_clinic_list_saves_a_draft_with_its_clinic_to_be_chosen | 不寫 | 沒有 Example：讀不到門診名單時存成待選門診，之後選好再開始。屬於「選擇門診」「開始追蹤」 | 留：等「選擇門診」「開始追蹤」，讀不到門診名單時存成待選門診，之後選好再開始 |
 | test_local_acceptance_current_number_only.py | test_current_number_only_hospital_goes_straight_to_manual_entry | 不寫 | 沒有 Example：只公布目前號碼的醫院手動輸入診間代碼。屬於「追蹤只公布目前號碼的醫院」 | 留：等「追蹤只公布目前號碼的醫院」，只公布目前號碼的醫院手動輸入診間代碼 |

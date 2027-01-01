@@ -14,7 +14,6 @@ from next_is_you.domain import ClinicSession, MatchQuery
 from next_is_you.auth import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME, issue_session
 from next_is_you.identity import IdentityRepository
 from next_is_you.persistence import VisitRepository
-from next_is_you.progress_links import progress_link
 from worker import create_app
 
 
@@ -221,16 +220,6 @@ def test_organizer_reads_eligible_roster_and_creates_draft_with_auth_and_csrf(
             await http.aclose()
 
     asyncio.run(scenario())
-
-
-def test_progress_link_catalog_is_limited_to_fixed_https_hospitals():
-    assert (
-        progress_link("ntuh-main")
-        == "https://registration.ntuh.gov.tw/WebReg/WebReg/ClinicCurrentLightNo?vHospCode=T0"
-    )
-    assert progress_link("shin-kong-taipei") == "https://reg.skh.org.tw/"
-    assert progress_link("unsupported-hospital") is None
-    assert progress_link("https://attacker.invalid") is None
 
 
 def test_correction_patient_number_is_single_visit_authorized_csrf_protected_data():
@@ -623,46 +612,6 @@ def test_start_with_several_matching_cards_returns_the_typed_refusal():
             )
             assert refused.status_code == 409
             assert refused.json() == {"error": {"code": "clinic_ambiguous"}}
-        finally:
-            await http.aclose()
-
-    asyncio.run(scenario())
-
-
-def test_the_visit_list_carries_the_visit_day_card_reasons():
-    async def scenario():
-        store, http = make_client()
-        try:
-            headers = authorize(http)
-            body = {
-                "hospital": "ntuh-main",
-                "date": "2026-09-29",
-                "department_code": "OPH",
-                "clinic_code": "03/合成醫師甲/角膜",
-                "session": "morning",
-                "patient_number": 14,
-                "recipient_ids": ["eligible"],
-            }
-            created = await http.post(
-                "/api/organizer/visits", json=body, headers=headers
-            )
-            assert created.status_code == 201
-            for status, reason in (
-                ("unavailable", "card_not_found"),
-                ("usable", "substitute_doctor"),
-                ("invalid", "ambiguous_match"),
-                ("unavailable", "clinic_not_started"),
-            ):
-                store.connection.execute(
-                    "UPDATE visits SET latest_source_read_status = ?, "
-                    "latest_source_read_reason = ? WHERE id = ?",
-                    (status, reason, created.json()["id"]),
-                )
-                listing = await http.get("/api/organizer/visits")
-                assert listing.json()["visits"][0]["source_read"] == {
-                    "status": status,
-                    "reason": reason,
-                }
         finally:
             await http.aclose()
 

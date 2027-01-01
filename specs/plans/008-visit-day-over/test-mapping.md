@@ -19,5 +19,5 @@
 | test_send_record_failed_step.py | test_tick_fails_after_ending_a_visit_instead_of_sending | backend：系統在 23:58 開始檢查，<時刻>到了 23:59 | 沒有 Example：這次檢查在結束追蹤後中斷，之後發送紀錄仍然一致，不會暫停發送。屬於「暫停與恢復發送」 | 留：等「暫停與恢復發送」，檢查中斷後發送紀錄仍然一致 |
 | test_send_record_failed_step.py | test_tick_fails_while_abandoning_an_attempt_at_the_cutoff | backend：系統在 23:58 開始檢查，<時刻>到了 23:59 | 沒有 Example：這次檢查在結束追蹤後中斷，之後發送紀錄仍然一致，不會暫停發送。屬於「暫停與恢復發送」 | 留：等「暫停與恢復發送」，檢查中斷後發送紀錄仍然一致 |
 | test_ntuh_read_window.py | test_a_visit_whose_clinic_never_called_ends_at_the_end_of_the_day | backend：系統在 23:59 檢查、backend：頁面一直顯示還沒叫號，檢查到 17:00 | 第二個 Example 在「自動結束追蹤：門診一小時沒有變化」 | 刪：改成沒叫號也會因為沒有變化而結束後，「頁面一直顯示還沒叫號，檢查到 17:00」失敗；改成 23:59:30 才結束後，「系統在 23:59 檢查」失敗 |
-| visit-state.test.js | an ended visit says why it ended, in the organizer's words | 不寫 | 沒有 Example：每種結束原因在畫面上的文字。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，每種結束原因的文字 |
-| test_rehearsal.py | test_rehearsal_expired_reminder_offers_no_correction | backend：系統隔天 10:00 才檢查 | 沒有 Example：看診日期已過的卡片不能修正。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，看診日期已過的卡片不能修正 |
+| visit-state.test.js | an ended visit says why it ended, in the organizer's words | 不寫 | 沒有 Example：每種結束原因在畫面上的文字。屬於「查看追蹤清單」 | 刪：改成每種原因說同一句後，第二個 Example 失敗；由設定者停止的文字由第一個證明 |
+| test_rehearsal.py | test_rehearsal_expired_reminder_offers_no_correction | backend：系統隔天 10:00 才檢查 | 沒有 Example：看診日期已過的卡片不能修正。屬於「查看追蹤清單」 | 刪：在已結束的卡片加上按鈕後，第一個 Example 失敗；改成已結束還有動作後，第二個失敗 |

@@ -119,9 +119,10 @@ Where each number comes from:
   stopping visit about every second with four requests: 1,490 Worker requests in
   1,017 s on Staging, read only with `wrangler tail` on 2026-11-22, about 126,000
   a day. Now a poll is one request, the visits list, and the waits run 2, 4, 8,
-  16, 32, then 60 seconds (`frontend/src/visits-poller.js`). The browser test
-  with a fake clock (`tests/test_visits_polling.py`) counts 1,400 to 1,500
-  requests in 24 hours, so the table uses 1,500. During a send interruption the
+  16, 32, then 60 seconds (`frontend/src/visits-poller.js`), which
+  `specs/truth/features/frontend/自動更新追蹤清單.feature` proves with a fake
+  clock. That is at most about 1,445 requests in 24 hours, so the table uses
+  1,500. During a send interruption the
   wait is 60 seconds from the start, which is fewer. A hidden page sends nothing.
   Each poll also asks the gate whether sending is interrupted, which is one
   Durable Object request.

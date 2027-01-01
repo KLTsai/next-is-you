@@ -18,4 +18,4 @@
 | test_reminder_decision.py | test_a_check_in_order_clinic_whose_position_never_moved_sends_nothing | backend：依報到順序看診，還不能確定已開始叫號，連續 2 次名單沒有 85 號 |  | 刪：改成還不能確定開始叫號也計算後，這個 Example 失敗 |
 | test_reminder_decision.py | test_a_check_in_is_remembered_after_reads_that_leave_the_number_out | backend：依報到順序看診，85 號已報到，之後連續 2 次名單沒有 85 號 | 沒有 Example：第 3 次之後繼續累加。只驗證內部做法：第 2 次就已經結束追蹤 | 刪：沒列出幾次由「依報到順序看診，85 號已報到，之後連續 2 次名單沒有 85 號」接手，其餘斷言在進度通知規則的功能已接手 |
 | test_reminder_kinds.py | test_a_number_once_shown_checked_in_is_never_told_to_check_in | backend：依報到順序看診，85 號已報到，之後連續 2 次名單沒有 85 號、backend：結束時送出的通知，LINE 都已收下、backend：兩人都收到過快輪到了 |  | 刪：改成不結束、或收到過快輪到了也通知後，去處的 Example 失敗 |
-| visit-state.test.js | an ended visit says why it ended, in the organizer's words | 不寫 | 沒有 Example：每種結束原因在畫面上的文字。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，每種結束原因的文字 |
+| visit-state.test.js | an ended visit says why it ended, in the organizer's words | 不寫 | 沒有 Example：每種結束原因在畫面上的文字。屬於「查看追蹤清單」 | 刪：改成每種原因說同一句後，第二個 Example 失敗；由設定者停止的文字由第一個證明 |

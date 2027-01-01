@@ -10,13 +10,17 @@ adds `POST /__bdd/<operation>` for the setup that needs an environment of its ow
 - `captain` makes an organizer the captain: the local one, or another one by name.
 - `removed-organizer` puts the same organizer on the recipient list and off it again.
 - `running-visit` starts one visit for the given recipients.
+- `visits` stores visits in the states asked for, as their cards show them.
+- `visit-read`, `visit-messages` and `visit-department` change what one of them shows.
+- `stop-elsewhere` leaves a running visit stopping, as another organizer's Stop does.
+- `finish-stop` ends a visit that is stopping, as the service does once LINE answered.
 """
 
 from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import uvicorn
@@ -31,6 +35,8 @@ from send_gate_support import accept_database_edits
 # The account the local synthetic login signs in as.
 ORGANIZER = "niy006-synthetic-organizer"
 PREFIX = "/__bdd/"
+# How long an ended visit is kept.
+ENDED_KEPT_FOR = timedelta(hours=48)
 
 
 def empty_journey(now: datetime) -> Journey:
@@ -59,6 +65,12 @@ class ResettableApp:
             "captain": self.captain,
             "removed-organizer": self.removed_organizer,
             "running-visit": self.running_visit,
+            "visits": self.visits,
+            "visit-read": self.visit_read,
+            "visit-messages": self.visit_messages,
+            "visit-department": self.visit_department,
+            "stop-elsewhere": self.stop_elsewhere,
+            "finish-stop": self.finish_stop,
         }[scope["path"].removeprefix(PREFIX)]
         body, more = b"", True
         while more:
@@ -165,6 +177,88 @@ class ResettableApp:
         assert await visits.lifecycle.start(visit_id, journey.now)
         await accept_database_edits(journey.gate)
         return {"id": visit_id}
+
+    def change_visit(self, visit_id: str, **columns: Any) -> None:
+        names = ", ".join(f"{name} = ?" for name in columns)
+        changed = self.journey.database.connection.execute(
+            f"UPDATE visits SET {names} WHERE id = ?", (*columns.values(), visit_id)
+        )
+        assert changed.rowcount == 1, visit_id
+
+    def end_visit(self, visit_id: str, reason: str) -> None:
+        self.change_visit(
+            visit_id,
+            state="ended",
+            end_reason=reason,
+            ended_at=self.journey.now.isoformat(),
+            delete_after=(self.journey.now + ENDED_KEPT_FOR).isoformat(),
+        )
+
+    async def accept_edits(self) -> None:
+        # Accepting them would end an interruption that a step has set up.
+        if not await self.journey.gate.send_interruption_rpc():
+            await accept_database_edits(self.journey.gate)
+
+    async def visits(self, wanted: dict[str, Any]) -> dict[str, Any]:
+        """Cards only: the states are stored as such, and nothing was started."""
+        journey, ids = self.journey, {}
+        visits = VisitRepository(journey.database)
+        for row in wanted["visits"]:
+            visit_id = ids[row["number"]] = f"visit-{row['number']}"
+            # What `dsl.md` calls 追蹤的預設內容.
+            await visits.create_draft(
+                visit_id=visit_id,
+                hospital="ntuh-main",
+                visit_day=date(2026, 9, 27),
+                department_code="OPH",
+                clinic_code="03/合成醫師甲/角膜",
+                clinic_session="morning",
+                patient_number=row["number"],
+                now=journey.now,
+            )
+            for recipient_id in row["recipient_ids"]:
+                assert await visits.add_recipient(visit_id, recipient_id, journey.now)
+            if row["state"] == "ended":
+                self.end_visit(visit_id, row["end_reason"])
+            elif row["state"] != "draft":
+                self.change_visit(visit_id, state=row["state"])
+        await self.accept_edits()
+        return {"ids": ids}
+
+    async def visit_read(self, wanted: dict[str, Any]) -> dict[str, Any]:
+        """What the last read of a visit's clinic left on it."""
+        self.change_visit(wanted["id"], **wanted["columns"])
+        await self.accept_edits()
+        return {}
+
+    async def visit_messages(self, wanted: dict[str, Any]) -> dict[str, Any]:
+        connection = self.journey.database.connection
+        for kind, outcome in wanted["outcomes"].items():
+            connection.execute(
+                """INSERT INTO outbound_events (
+                    id, visit_id, recipient_id, event_kind, retry_key,
+                    payload_json, outcome, attempt_count, created_at
+                ) SELECT ?, visit_id, recipient_id, ?, ?, '{}', ?, 1, ?
+                FROM visit_recipients WHERE visit_id = ?""",
+                (kind, kind, kind, outcome, self.journey.now.isoformat(), wanted["id"]),
+            )
+        await self.accept_edits()
+        return {}
+
+    async def visit_department(self, wanted: dict[str, Any]) -> dict[str, Any]:
+        self.change_visit(wanted["id"], department_code=wanted["code"])
+        await self.accept_edits()
+        return {}
+
+    async def stop_elsewhere(self, wanted: dict[str, Any]) -> dict[str, Any]:
+        self.change_visit(wanted["id"], state="stopping")
+        await self.accept_edits()
+        return {}
+
+    async def finish_stop(self, wanted: dict[str, Any]) -> dict[str, Any]:
+        self.end_visit(wanted["id"], "organizer_stopped")
+        await self.accept_edits()
+        return {}
 
 
 if __name__ == "__main__":

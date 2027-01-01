@@ -40,6 +40,6 @@
 | test_organizer_page.py | test_the_confirm_step_keeps_its_focus_through_a_background_repaint | frontend：小美被詢問是否確定停止看診號碼 86 |  | 刪：改成更新後詢問消失，或失去焦點後，Example 失敗 |
 | test_organizer_page.py | test_stopping_a_running_visit_follows_it_until_it_has_stopped | frontend：看診號碼 85 停止中，服務讀不到追蹤清單 6 秒、frontend：看診號碼 85 停止中，第 2 秒更新失敗，第 6 秒恢復、frontend：表單已填好看診號碼 90 的新草稿、frontend：看診號碼 85 停止中，LINE 收下進度通知 |  | 刪：改成不說明更新失敗、更新時清掉表單後，對應的 Example 各自失敗；停止的結果由最後一個證明 |
 | test_organizer_page.py | test_a_stop_that_finishes_leaves_the_outcome_of_a_later_action | frontend：停止看診號碼 85 之後，小美儲存草稿失敗 |  | 刪：改成更新時清掉結果後，Example 失敗 |
-| test_rehearsal.py | test_rehearsal_stop_shows_stopping_while_fake_line_request_is_in_flight | frontend：看診號碼 85 停止中，服務讀不到追蹤清單 6 秒、backend：小美停止時，LINE 還沒回覆一則進度通知、backend：小美停止後，LINE 才收下那則進度通知、frontend：小美確定停止時，一則進度通知正在送出 |  | 刪：改成不說明更新失敗後，第一個 Example 失敗；停止中的其餘行為由「停止追蹤」的 Example 證明 |
+| test_rehearsal.py | test_rehearsal_stop_shows_stopping_while_fake_line_request_is_in_flight | frontend：看診號碼 85 停止中，服務讀不到追蹤清單，小美按下重新整理、backend：小美停止時，LINE 還沒回覆一則進度通知、backend：小美停止後，LINE 才收下那則進度通知、frontend：小美確定停止時，一則進度通知正在送出 |  | 刪：改成按下更新失敗時不說會自動重試後，第一個 Example 失敗；停止中的其餘行為由「停止追蹤」的 Example 證明 |
 | test_member_label_typing.py | test_rehearsal_member_label_typed_by_the_organizer_is_not_cleared | 不寫 | 沒有 Example：複製連結後的文字恢復時，不清掉下一位的稱呼。屬於「邀請家人」 | 留：等「邀請家人」，複製連結後的文字恢復時，不清掉下一位的稱呼 |
 | test_member_label_typing.py | test_rehearsal_member_label_survives_refresh_and_follows_the_invitation_result | frontend：稱呼打了小妹，輸入位置在第 1 個字後面 | 沒有 Example：邀請失敗時留著稱呼，成功後清空。屬於「邀請家人」 | 留：等「邀請家人」，邀請失敗時留著稱呼，成功後清空 |

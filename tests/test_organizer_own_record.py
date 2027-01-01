@@ -155,26 +155,3 @@ async def test_the_captain_puts_back_themselves_and_another_organizer(capsys):
             assert await deployment.identity.recipient_is_active(subject)
     out = capsys.readouterr().out
     assert CAPTAIN not in out and OTHER not in out
-
-
-@pytest.mark.asyncio
-async def test_an_organizer_who_is_not_the_captain_cannot_put_anyone_back():
-    deployment = Deployment()
-    friendship = FakeFriendship(True)
-    async with (
-        deployment.client(CAPTAIN, friendship) as captain,
-        deployment.client(OTHER, friendship) as other,
-    ):
-        await sign_in(other)
-        await remove_own(other)
-        await sign_in(captain)
-        (item,) = (await roster(captain))["withdrawn_organizers"]
-
-        refused = await other.post(
-            f"/api/organizer/withdrawn-organizers/{item['key']}/put-back",
-            headers=csrf(other),
-        )
-
-        assert refused.status_code == 403
-        assert refused.json()["error"]["code"] == "not_captain"
-        assert (await roster(captain))["withdrawn_organizers"] == [item]

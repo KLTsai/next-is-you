@@ -27,6 +27,7 @@ class Prepared:
         return Prepared(self.database, self.sql, values)
 
     async def run(self) -> dict[str, Any]:
+        self.database.check_write(self.sql)
         cursor = self.database.connection.execute(self.sql, self.values)
         changes = cursor.rowcount
         await self.database.interleave(self.sql)
@@ -51,6 +52,7 @@ class LocalD1:
         self.connection.execute("PRAGMA foreign_keys = ON")
         self._interleavings: list[tuple[str, Callable[[], Awaitable[None]]]] = []
         self._failing_batches: list[str] = []
+        self._failing_writes: list[str] = []
         for migration in MIGRATIONS:
             self.connection.executescript(migration.read_text(encoding="utf-8"))
 
@@ -70,6 +72,14 @@ class LocalD1:
         """Fail every later `batch` holding a matching statement, as D1 does when
         it cannot be reached."""
         self._failing_batches.append(sql_fragment)
+
+    def fail_writes(self, sql_fragment: str) -> None:
+        """Like `fail_batches`, for a matching statement sent on its own."""
+        self._failing_writes.append(sql_fragment)
+
+    def check_write(self, sql: str) -> None:
+        if any(fragment in sql for fragment in self._failing_writes):
+            raise RuntimeError("D1 is unavailable")
 
     @contextmanager
     def failing_batches(self, sql_fragment: str) -> Iterator[None]:

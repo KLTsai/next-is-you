@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { createBdd, test as base } from "playwright-bdd";
 
+import { PutBack } from "./put-back";
 import { RecipientList } from "./recipient-list";
 import { VisitStop } from "./visit-stop";
 
@@ -161,7 +162,13 @@ export class World {
   }
 }
 
-export const test = base.extend<{ resettable: boolean; world: World; recipients: RecipientList; stopping: VisitStop }>({
+export const test = base.extend<{
+  resettable: boolean;
+  world: World;
+  recipients: RecipientList;
+  putBack: PutBack;
+  stopping: VisitStop;
+}>({
   resettable: [false, { option: true }],
   world: async ({ page, request, resettable, hasTouch }, use) => {
     const world = new World(page, request, resettable, Boolean(hasTouch));
@@ -172,6 +179,10 @@ export const test = base.extend<{ resettable: boolean; world: World; recipients:
   recipients: async ({ world, page }, use) => {
     await use(new RecipientList(world));
     await page.unrouteAll({ behavior: "ignoreErrors" });
+  },
+  // `recipients` takes down the routes of both.
+  putBack: async ({ world, recipients }, use) => {
+    await use(new PutBack(world, recipients));
   },
   stopping: async ({ world, page }, use) => {
     const stopping = new VisitStop(world);

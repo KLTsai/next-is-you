@@ -6,8 +6,8 @@ import { Given, Then, When } from "../../support/fixtures";
 const OBSERVE_MS = 500;
 
 Given("服務還沒回覆移除結果", async ({ recipients }) => {
-  await recipients.holdRemovals();
-  expect(recipients.removals).toHaveLength(0);
+  await recipients.removals.hold();
+  expect(recipients.removals.sent).toHaveLength(0);
 });
 
 Given("{string} 已在另一個分頁被移出通知名單", async ({ recipients }, name: string) => {
@@ -16,20 +16,20 @@ Given("{string} 已在另一個分頁被移出通知名單", async ({ recipients
 });
 
 Given("服務移除時會回覆內部錯誤", async ({ recipients }) => {
-  await recipients.failRemovals();
+  await recipients.removals.fail();
 });
 
 Given("移除的要求會連不到服務", async ({ recipients }) => {
-  await recipients.cutRemovals();
+  await recipients.removals.cut();
 });
 
 Given(
   "{string} 移除 {string} 失敗過一次，服務已恢復",
   async ({ recipients }, _organizer: string, name: string) => {
-    await recipients.failRemovals();
+    await recipients.removals.fail();
     await recipients.pressRemove(name);
     await expect(recipients.alerts()).toHaveCount(1);
-    await recipients.restoreRemovals();
+    await recipients.removals.restore();
     expect(await recipients.savedIds()).toContain(recipients.id(name));
     await expect(recipients.item(name)).toHaveCount(1);
   },
@@ -58,7 +58,7 @@ Then("只有 {string} 的移除不能按", async ({ recipients }, name: string) 
   expect(others.length).toBeGreaterThan(0);
   for (const other of others) await expect(recipients.removeButton(other)).toBeEnabled();
   await recipients.page.waitForTimeout(OBSERVE_MS);
-  expect(recipients.removals).toHaveLength(1);
+  expect(recipients.removals.sent).toHaveLength(1);
 });
 
 Then("{string} 看到已從通知名單移除", async ({ recipients }, _organizer: string) => {

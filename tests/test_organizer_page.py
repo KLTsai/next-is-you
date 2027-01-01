@@ -11,9 +11,7 @@ visits they added and never count all of them.
 
 from __future__ import annotations
 
-import base64
 import json
-import itertools
 import re
 import subprocess
 import threading
@@ -395,26 +393,6 @@ def test_the_typed_clinic_and_number_fields_are_named_by_their_names_alone(organ
     press_field_name(organizer, "看診號碼", number)
 
 
-PAST_DATE_TEXT = "看診日期已過，請選擇今天或之後的日期。"
-
-
-def test_a_submitted_past_date_says_it_is_past_once(organizer):
-    organizer.open("ended")
-    form = organizer.page.locator("#visit-form")
-    sentence = form.get_by_text(PAST_DATE_TEXT, exact=True)
-    organizer.field("date").fill(lapsing_day())
-    # Before submitting, the notice is the only hint that the date is past.
-    expect(sentence).to_have_count(1)
-    expect(form.locator(".edit-notice")).to_have_text(PAST_DATE_TEXT)
-    organizer.field("patient_number").fill("88")
-    organizer.press(organizer.button("建立草稿"))
-    # Once the field's own error says it, the notice above does not repeat it.
-    error = form.get_by_role("alert")
-    expect(error).to_have_text(PAST_DATE_TEXT)
-    expect(sentence).to_have_count(1)
-    expect(sentence).to_have_attribute("role", "alert")
-
-
 def test_the_published_doctor_field_is_named_by_its_name_alone(organizer):
     doctors = open_with_field(organizer, "clinic_code", published=True)
     expect_named(doctors, "醫師 / 診間", DOCTOR_HELP)
@@ -485,26 +463,6 @@ def test_the_department_date_and_session_fields_are_named_by_their_names_alone(
 
 # Success
 
-# The rehearsal Worker keeps every saved draft, and no two open visits share an
-# appointment, so each test that saves one takes its own patient number.
-SAVED_NUMBERS = (str(number) for number in itertools.count(101))
-
-
-def test_saving_a_draft_shows_the_result_and_keeps_the_scroll_position(organizer):
-    organizer.open("ended")
-    drafts = organizer.page.locator("#saved-drafts-list article")
-    before = drafts.count()
-    number = next(SAVED_NUMBERS)
-    organizer.fill_visit_form(number)
-    with organizer.keeps_scroll_position(organizer.button("建立草稿")) as save:
-        organizer.press(save)
-        organizer.expect_status("草稿已建立。建立草稿不會開始追蹤或傳送通知。")
-        expect(drafts).to_have_count(before + 1)
-        expect(organizer.button("建立草稿")).to_be_enabled()
-    organizer.press(organizer.button("展開草稿"))
-    expect(drafts.filter(has_text=number)).to_have_count(1)
-    expect(organizer.field("patient_number")).to_have_value("")
-
 
 def test_starting_a_visit_shows_the_result_and_keeps_the_scroll_position(organizer):
     [draft, _] = organizer.open("draft", "ended")
@@ -523,34 +481,6 @@ def expect_outcome_in_view(organizer, text: str) -> None:
 def expect_start_check_texts_gone(organizer) -> None:
     for pending in ("正在確認門診表…", "正在檢查可信院方觀察…", "檢查中…"):
         expect(organizer.page.get_by_text(pending)).to_have_count(0)
-
-
-def test_the_outcome_of_saving_a_new_draft_is_in_view(organizer):
-    organizer.open("ended")
-    organizer.fill_visit_form(next(SAVED_NUMBERS))
-    organizer.press(organizer.button("建立草稿"))
-
-    expect(organizer.button("建立草稿")).to_be_enabled()
-    expect_outcome_in_view(organizer, "草稿已建立。建立草稿不會開始追蹤或傳送通知。")
-    expect(organizer.page.get_by_text("正在儲存草稿…")).to_have_count(0)
-
-
-def test_the_outcome_of_saving_an_edited_draft_is_in_view(organizer):
-    [draft] = organizer.open("draft")
-    organizer.press(organizer.button("展開草稿"))
-    organizer.press(
-        organizer.card(draft).get_by_role("button", name="修正草稿", exact=True)
-    )
-    expect(organizer.button("儲存草稿")).to_be_enabled()
-    # A number of its own: the rehearsal keeps the draft this leaves behind.
-    organizer.field("patient_number").fill(next(SAVED_NUMBERS))
-    organizer.press(organizer.button("儲存草稿"))
-
-    expect(organizer.button("建立草稿")).to_be_visible()
-    expect_outcome_in_view(
-        organizer, "草稿修改已儲存。請在已儲存草稿按「檢查並開始」。"
-    )
-    expect(organizer.page.get_by_text("正在儲存草稿…")).to_have_count(0)
 
 
 def test_the_outcome_of_starting_a_visit_is_in_view(organizer):
@@ -956,76 +886,10 @@ def test_a_failed_invitation_says_so_and_the_next_invitation_works(organizer):
     organizer.expect_never_reloaded()
 
 
-def test_a_failed_save_says_so_and_the_next_save_works(organizer):
-    organizer.open("ended")
-    entered = organizer.enter_everything(next(SAVED_NUMBERS))
-    with organizer.failing("POST", "/api/organizer/visits"):
-        organizer.press(organizer.button("建立草稿"))
-        # A failure is an alert in the warning style, not the success banner.
-        alert = organizer.page.get_by_role("alert")
-        expect(alert).to_have_text(REQUEST_FAILED_TEXT)
-        expect(alert).to_have_class("message message-warning")
-        assert organizer.entered() == entered
-
-    organizer.press(organizer.button("建立草稿"))
-    organizer.expect_status("草稿已建立。建立草稿不會開始追蹤或傳送通知。")
-    expect(organizer.page.get_by_text(REQUEST_FAILED_TEXT)).to_have_count(0)
-    organizer.expect_never_reloaded()
-
-
 def fail_a_save(organizer) -> None:
     with organizer.failing("POST", "/api/organizer/visits"):
         organizer.press(organizer.button("建立草稿"))
         expect(organizer.page.get_by_text(REQUEST_FAILED_TEXT)).to_be_visible()
-
-
-def test_a_refused_correction_replaces_the_failure_of_the_last_save(organizer):
-    [draft] = organizer.open("draft")
-    organizer.press(organizer.button("展開草稿"))
-    organizer.enter_everything()
-    fail_a_save(organizer)
-
-    organizer.press(
-        organizer.card(draft).get_by_role("button", name="修正草稿", exact=True)
-    )
-    expect_outcome_in_view(
-        organizer, "目前設定尚未儲存。請先儲存或取消修正，再開啟其他追蹤。"
-    )
-    expect(organizer.page.get_by_text(REQUEST_FAILED_TEXT)).to_have_count(0)
-
-    # Started after all: the rehearsal keeps any draft a test leaves behind.
-    organizer.press(organizer.start_button(draft))
-    expect(organizer.state(draft)).to_have_text("追蹤中")
-
-
-def test_a_save_the_form_refuses_takes_away_the_failure_of_the_last_save(organizer):
-    organizer.open("ended")
-    organizer.enter_everything()
-    failure = organizer.page.get_by_text(REQUEST_FAILED_TEXT)
-    save = organizer.button("建立草稿")
-
-    # The browser itself refuses an empty number.
-    fail_a_save(organizer)
-    organizer.field("patient_number").fill("")
-    organizer.press(save)
-    expect(failure).to_have_count(0)
-    expect(organizer.field("patient_number")).to_be_focused()
-
-    organizer.field("patient_number").fill("88")
-    fail_a_save(organizer)
-    organizer.field("recipient_ids").uncheck()
-    organizer.press(save)
-    expect_outcome_in_view(organizer, "請輸入完整診次資料並選擇至少一位通知對象。")
-    expect(failure).to_have_count(0)
-
-    organizer.field("recipient_ids").check()
-    fail_a_save(organizer)
-    organizer.field("date").fill(lapsing_day())
-    organizer.press(save)
-    expect(organizer.page.locator("#visit-form").get_by_role("alert")).to_have_text(
-        PAST_DATE_TEXT
-    )
-    expect(failure).to_have_count(0)
 
 
 def test_an_invitation_takes_away_the_failure_of_the_last_save(organizer):
@@ -1235,18 +1099,6 @@ def test_a_department_missing_from_the_hospital_list_is_shown_as_stored(organize
         organizer.backend.start_elsewhere(draft)
 
 
-def test_an_ended_visit_offers_no_correction(organizer):
-    [visit] = organizer.open("ended")
-    card = organizer.card(visit)
-
-    expect(organizer.card(visit)).to_be_visible()
-    expect(card.get_by_role("button", name="修正後重新檢查")).to_have_count(0)
-    expect(card.get_by_role("button", name="修正後重新啟動")).to_have_count(0)
-    expect(card).not_to_contain_text("修正日期或診次")
-    expect(organizer.page.get_by_text("修正已停止的追蹤")).to_have_count(0)
-    expect(organizer.page.get_by_text("修正已結束的追蹤")).to_have_count(0)
-
-
 def test_only_a_running_visit_says_its_last_recipient_keeps_it_going(organizer):
     # ADR 0009: an ended visit is never restarted, so only a running card
     # explains why its last recipient stays.
@@ -1360,84 +1212,6 @@ def test_the_note_under_the_form_makes_no_claim_about_running_visits(organizer):
     expect(organizer.page.locator("#visit-form + .gate-note")).to_have_text(
         "儲存只會建立或更新草稿。連結不代表已查詢院方資料。"
     )
-
-
-FOCUS_RING = "rgb(135, 185, 162) solid 3px"
-
-
-def test_the_date_field_keeps_one_focus_ring_on_each_of_its_keyboard_stops(organizer):
-    organizer.open("ended")
-    date = organizer.field("date")
-    # The refresh that open() pressed may still repaint, and a repaint sends the
-    # focus back to the field's year: tab only once the page is still.
-    organizer.page.evaluate(
-        """() => new Promise((still) => {
-            let timer = setTimeout(still, 500);
-            new MutationObserver(() => {
-                clearTimeout(timer);
-                timer = setTimeout(still, 500);
-            }).observe(document.querySelector("#app"), { childList: true });
-        })"""
-    )
-    organizer.field("department_code").focus()
-
-    # Year, month, day, then the calendar button inside the field.
-    for _ in range(4):
-        organizer.page.keyboard.press("Tab")
-        expect(date).to_be_focused()
-        expect(date).to_have_css("outline", FOCUS_RING)
-
-    # The button's own mark is drawn inside the browser's shadow tree, out of
-    # reach of computed styles, so it is read from the pixels.
-    # A clipped page shot: the page repaints itself, which would detach an
-    # element shot's target.
-    # Only the field's right end, where the button is: a focused year, month or
-    # day has the same highlight further left.
-    box = date.bounding_box()
-    box = {**box, "x": box["x"] + box["width"] - 48, "width": 48}
-    ring, highlight = count_blues(organizer.page, organizer.page.screenshot(clip=box))
-    assert ring == 0, "the calendar button draws a second focus ring"
-    assert highlight > 50, "nothing shows that the calendar button has focus"
-
-
-def count_blues(page, png: bytes) -> list[int]:
-    """Pixels of a solid focus-ring blue, and of the pale blue of a highlight."""
-    return page.evaluate(
-        """async (url) => {
-            const image = new Image();
-            image.src = url;
-            await image.decode();
-            const canvas = new OffscreenCanvas(image.width, image.height);
-            const context = canvas.getContext("2d");
-            context.drawImage(image, 0, 0);
-            const { data } = context.getImageData(0, 0, image.width, image.height);
-            let ring = 0;
-            let highlight = 0;
-            for (let at = 0; at < data.length; at += 4) {
-                const [red, green, blue] = data.slice(at, at + 3);
-                if (red < 80 && green < 150 && blue > 170) ring++;
-                if (red > 140 && red < 210 && green > 190 && blue > 235) highlight++;
-            }
-            return [ring, highlight];
-        }""",
-        "data:image/png;base64," + base64.b64encode(png).decode(),
-    )
-
-
-def test_the_forms_selects_look_like_its_inputs_on_keyboard_focus(organizer):
-    organizer.open("ended")
-    organizer.field("date").fill(visit_day())
-    organizer.field("clinic_code").wait_for()
-    selects = organizer.page.locator("#visit-form select")
-
-    assert selects.count() == 2
-    for select in selects.all():
-        expect(select).to_have_css("font-size", "16px")
-        select.focus()
-        organizer.page.keyboard.press("Shift+Tab")
-        organizer.page.keyboard.press("Tab")
-        expect(select).to_be_focused()
-        expect(select).to_have_css("outline", FOCUS_RING)
 
 
 def test_a_card_heading_never_breaks_inside_the_doctors_name(organizer):

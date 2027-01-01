@@ -7,7 +7,6 @@ are read back only through `attention_reasons()`. A reason no code raises yet
 
 from __future__ import annotations
 
-import sqlite3
 from datetime import date, datetime, timezone
 
 import pytest
@@ -249,98 +248,6 @@ async def test_clearing_the_confirmed_mismatch_keeps_other_classes() -> None:
     assert await repository.attention_reasons() == {
         "v1": (AttentionReason("line_monthly_limit"),),
         "v2": (AttentionReason("clinic_cancelled"),),
-    }
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "change",
-    [
-        {"hospital": "another-hospital"},
-        {"visit_day": date(2026, 11, 28)},
-        {"department_code": "NEUR"},
-        OTHER_CLINIC,
-        {"clinic_session": "afternoon"},
-    ],
-    ids=["hospital", "date", "department", "clinic", "session"],
-)
-async def test_changing_which_clinic_the_visit_is_for_clears_its_reasons(
-    change,
-) -> None:
-    store, repository = await a_repository()
-    a_stored_reason(store, "clinic_cancelled")
-
-    assert await edit(repository, **change) is True
-
-    assert await repository.attention_reasons() == {}
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "change, recipient_ids",
-    [
-        (SAVED, ("r1",)),
-        (SAVED, ("r1", "r2")),
-        ({"patient_number": 43}, ("r1",)),
-    ],
-    ids=["nothing", "recipients", "patient number"],
-)
-async def test_saving_the_same_clinic_keeps_the_reasons(change, recipient_ids) -> None:
-    """What the hospital said about the clinic is still true (captain, 2026-12-08)."""
-    store, repository = await a_repository()
-    a_stored_reason(store, "clinic_cancelled")
-
-    assert await edit(repository, recipient_ids, **change) is True
-
-    assert await repository.attention_reasons() == {
-        "v1": (AttentionReason("clinic_cancelled"),)
-    }
-
-
-@pytest.mark.asyncio
-async def test_a_setup_change_clears_that_visit_s_reasons_about_its_clinic() -> None:
-    store, repository = await a_repository()
-    await a_draft(repository, "v2")
-    a_stored_reason(store, "clinic_cancelled")
-    a_stored_reason(store, "line_monthly_limit")
-    a_stored_reason(store, "clinic_cancelled", visit_id="v2")
-
-    assert await edit(repository) is True
-
-    # LINE's limit says nothing of the clinic, so it stays (#137).
-    assert await repository.attention_reasons() == {
-        "v1": (AttentionReason("line_monthly_limit"),),
-        "v2": (AttentionReason("clinic_cancelled"),),
-    }
-
-
-@pytest.mark.asyncio
-async def test_a_refused_setup_change_clears_nothing() -> None:
-    store, repository = await a_repository()
-    a_stored_reason(store, "clinic_cancelled")
-
-    assert await edit(repository, recipient_ids=("nobody",)) is False
-
-    assert await repository.attention_reasons() == {
-        "v1": (AttentionReason("clinic_cancelled"),)
-    }
-
-
-@pytest.mark.asyncio
-async def test_the_setup_change_and_the_clear_are_one_write() -> None:
-    """The database refusing the clinic change leaves the reasons as they were."""
-    store, repository = await a_repository()
-    a_stored_reason(store, "clinic_cancelled")
-    store.connection.execute(
-        """CREATE TRIGGER refuse_change BEFORE UPDATE ON visits
-        BEGIN SELECT RAISE(ABORT, 'refused'); END"""
-    )
-
-    with pytest.raises(sqlite3.IntegrityError):
-        await edit(repository)
-
-    assert await repository.attention_reasons() == {
-        "v1": (AttentionReason("clinic_cancelled"),)
     }
 
 

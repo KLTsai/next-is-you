@@ -35,7 +35,7 @@
 | test_visit_lifecycle_callers.py | test_a_stop_ends_through_the_end_step | backend：看診號碼 85 還沒發過任何 LINE 通知 | 沒有 Example：停止後發送紀錄對得上，下一次檢查沒有暫停發送。屬於「暫停與恢復發送」 | 留：等「暫停與恢復發送」，停止後發送紀錄已儲存，下一次檢查沒有暫停發送 |
 | test_visit_lifecycle_callers.py | test_a_stop_during_a_send_ends_through_the_end_step_once_it_settles | backend：小美停止時，LINE 還沒回覆一則進度通知、backend：小美停止後，LINE 才收下那則進度通知 | 沒有 Example：停止後發送紀錄對得上，下一次檢查沒有暫停發送。屬於「暫停與恢復發送」 | 留：等「暫停與恢復發送」，傳送中停止後發送紀錄已儲存，下一次檢查沒有暫停發送 (改成不儲存後只有舊測試失敗) |
 | test_visit_lifecycle_callers.py | test_the_legacy_visit_routes_are_gone | 不寫 | 沒有 Example：舊的停止與移除路由回 404。屬於「操作權限與被拒絕時的說明」 | 留：等「操作權限與被拒絕時的說明」，舊的停止與移除路由回 404 |
-| test_visit_lifecycle_callers.py | test_an_ended_visit_is_never_reopened_for_correction | 不寫 | 沒有 Example：已結束的追蹤不能修正。屬於「建立與修正草稿」 | 留：等「建立與修正草稿」，已結束的追蹤不能修正 |
+| test_visit_lifecycle_callers.py | test_an_ended_visit_is_never_reopened_for_correction | 不寫 | 沒有 Example：已結束的追蹤不能修正。屬於「修正草稿」 | 刪：改成已結束可以開啟或儲存修正後，兩個 Example 各自失敗；兩種結束原因走同一個檢查 |
 | test_visit_lifecycle_callers.py | test_removing_a_recipient_from_an_ended_visit_is_refused_with_no_write | 不寫 | 沒有 Example：移除的是一筆追蹤的通知對象，走另一個操作。屬於「移除單筆追蹤的通知對象」 | 留：等「移除單筆追蹤的通知對象」，整個測試 |
 | test_persistence.py | test_stop_waits_for_inflight_send_before_terminal_retention_clock | backend：小美停止時，LINE 還沒回覆一則進度通知、backend：小美停止後，LINE 才收下那則進度通知 | 沒有 Example：剛好滿 48 小時才刪除 (屬於「刪除過期資料」)；停止中的追蹤不能開始 (屬於「開始追蹤」) | 留：等「刪除過期資料」「開始追蹤」，剛好滿 48 小時才刪除，停止中的追蹤不能開始 |
 | test_persistence.py | test_stop_rejects_naive_timestamp_without_changing_visit_state | 不寫 | 沒有 Example：沒有時區的時間會出錯，也不改資料。只驗證內部做法：時間由服務自己產生，使用者送不出來 | 刪：只驗證內部做法，時間由服務自己產生 |
@@ -87,7 +87,7 @@
 | test_attention_reason_journeys.py | test_a_visit_returned_for_a_moved_doctor_names_the_room_until_restarted | 不寫 | 沒有 Example：「停止追蹤」按鈕只用來確認追蹤中。屬於「看診當天核對門診與改診間通知」 | 留：等「看診當天核對門診與改診間通知」，整個測試 |
 | test_visit_view.py | test_a_row_becomes_the_item_the_organizer_page_reads | 不寫 | 沒有 Example：斷言是清單的資料格式。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，整個測試 |
 | test_organizer_error_codes.py | test_the_wrong_method_on_a_live_api_route_answers_405_not_404 | 不寫 | 沒有 Example：用錯方法回 405。屬於「操作權限與被拒絕時的說明」 | 留：等「操作權限與被拒絕時的說明」，用錯方法回 405 |
-| test_organizer_error_codes.py | test_a_domain_refusal_answers_its_catalog_code | backend：看診號碼 85 結束滿 48 小時，已經刪除 | 沒有 Example：其他操作的參數屬於「建立與修正草稿」「移除單筆追蹤的通知對象」「開始追蹤」 | 留：等「建立與修正草稿」「移除單筆追蹤的通知對象」「開始追蹤」，其他操作的說明代碼 |
+| test_organizer_error_codes.py | test_a_domain_refusal_answers_its_catalog_code | backend：看診號碼 85 結束滿 48 小時，已經刪除 | 沒有 Example：其他操作的參數屬於「修正草稿」「移除單筆追蹤的通知對象」「開始追蹤」 | 留：等「開始追蹤」「移除單筆追蹤的通知對象」，開始已經不存在的追蹤、移除它的通知對象時的說明代碼 |
 | test_organizer_page.py | test_one_press_on_stop_sends_nothing_and_cancel_goes_back | frontend：小美按一次停止追蹤、frontend：小美沒有選擇，直接按 Enter、frontend：小美還沒選擇，先更新了叫號追蹤的資料、frontend：小美在詢問時選擇取消 |  | 刪：改成沒有確認的說明、按 Enter 會停止、更新資料後不再詢問、取消後仍在詢問，Example 都失敗 |
 | test_organizer_page.py | test_a_quick_double_press_on_stop_sends_nothing | frontend：小美按得太快，連按了兩下 |  | 刪：改成不用等就算第二次按，Example 失敗 |
 | test_organizer_page.py | test_a_confirmed_stop_sends_once_and_shows_that_it_is_pending | frontend：小美確定停止後，服務還沒回覆、frontend：服務還沒回覆，小美先更新了叫號追蹤的資料、frontend：小美在詢問時選擇確定停止 |  | 刪：改成沒有顯示正在處理、處理中還能再送、停止送出兩次、停止後不讀清單，Example 都失敗 |
@@ -101,7 +101,7 @@
 | test_organizer_page.py | test_a_stop_that_finishes_leaves_the_outcome_of_a_later_action | 不寫 | 沒有 Example：背景更新時保留後來操作的結果。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，背景更新時保留後來操作的結果 |
 | test_organizer_page.py | test_ended_visits_sit_in_their_own_section_and_collapse_to_a_count | 不寫 | 沒有 Example：已結束區塊的收合與刪除時間。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，已結束區塊的收合與刪除時間 |
 | test_organizer_page.py | test_every_card_offers_only_its_own_actions | 不寫 | 沒有 Example：每種卡片有哪些按鈕。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，每種卡片有哪些按鈕 |
-| test_organizer_page.py | test_an_ended_visit_offers_no_correction | 不寫 | 沒有 Example：已結束的追蹤不能修正。屬於「建立與修正草稿」 | 留：等「建立與修正草稿」，已結束的追蹤不能修正 |
+| test_organizer_page.py | test_an_ended_visit_offers_no_correction | 不寫 | 沒有 Example：已結束的追蹤不能修正。屬於「修正草稿」 | 刪：在已結束的卡片加上修正的按鈕後，Example 失敗 |
 | test_organizer_page.py | test_choices_survive_repaints | 不寫 | 沒有 Example：停止中只用來讓畫面持續更新。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，整個測試 |
 | test_organizer_page.py | test_a_pending_start_check_says_so_and_ignores_repeat_presses | 不寫 | 沒有 Example：停止中只用來讓畫面持續更新。屬於「開始追蹤」 | 留：等「開始追蹤」，整個測試 |
 | test_organizer_page.py | test_a_pending_invitation_says_so_and_ignores_repeat_presses | 不寫 | 沒有 Example：停止中只用來讓畫面持續更新。屬於「邀請家人」 | 留：等「邀請家人」，整個測試 |
@@ -122,15 +122,15 @@
 | test_send_interruption_page.py | test_the_open_panel_keeps_focus_and_scroll_through_refreshes_and_polls | 不寫 | 沒有 Example：停止中只用來讓畫面持續更新。屬於「暫停與恢復發送」 | 留：等「暫停與恢復發送」，整個測試 |
 | test_organizer_action_error_journeys.py | test_a_stop_on_a_visit_whose_state_changed_reads_the_state_changed_text | 不寫 | 沒有 Example：狀態已經變了而被拒絕時的說明與樣式。屬於「操作權限與被拒絕時的說明」 | 留：等「操作權限與被拒絕時的說明」，狀態已經變了而被拒絕時的說明與樣式 |
 | test_rehearsal.py | test_rehearsal_stop_shows_stopping_while_fake_line_request_is_in_flight | backend：小美停止時，LINE 還沒回覆一則進度通知、backend：小美停止後，LINE 才收下那則進度通知、frontend：小美確定停止時，一則進度通知正在送出 | 沒有 Example：更新失敗時說會自動重試。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，更新失敗時說會自動重試 |
-| test_rehearsal.py | test_rehearsal_promotes_started_drafts_to_running_reminders_and_stops_them | frontend：小美在詢問時選擇確定停止 | 沒有 Example：建立草稿並開始追蹤。屬於「建立與修正草稿」「開始追蹤」 | 留：等「建立與修正草稿」「開始追蹤」，建立草稿並開始追蹤 |
-| test_rehearsal.py | test_rehearsal_ui_retains_drafts_and_deduplicates_after_process_restart | frontend：小美在詢問時選擇確定停止 | 沒有 Example：重新啟動後草稿還在、不重複發送。屬於「建立與修正草稿」「開始追蹤」「傳送與重試 LINE 通知」 | 留：等「建立與修正草稿」「開始追蹤」「傳送與重試 LINE 通知」，重新啟動後草稿還在、不重複發送 |
-| test_rehearsal.py | test_rehearsal_failed_start_explains_reason_on_the_draft_card_and_aligns_fields | 不寫 | 沒有 Example：開始失敗時的說明與表單版面。屬於「建立與修正草稿」「開始追蹤」 | 留：等「建立與修正草稿」「開始追蹤」，開始失敗時的說明與表單版面 |
-| test_local_acceptance.py | test_local_http_acceptance_journey | 不寫 | 沒有 Example：名單、建立草稿與開始追蹤。屬於「邀請家人」「建立與修正草稿」「開始追蹤」 | 留：等「邀請家人」「建立與修正草稿」「開始追蹤」，整條本機流程 |
-| test_local_acceptance.py | test_local_browser_acceptance_journey | 不寫 | 沒有 Example：名單、建立草稿與開始追蹤。屬於「邀請家人」「建立與修正草稿」「開始追蹤」 | 留：等「邀請家人」「建立與修正草稿」「開始追蹤」，整條本機流程 |
+| test_rehearsal.py | test_rehearsal_promotes_started_drafts_to_running_reminders_and_stops_them | frontend：小美在詢問時選擇確定停止 | 沒有 Example：建立草稿並開始追蹤。屬於「建立草稿」「開始追蹤」 | 留：等「開始追蹤」，開始追蹤後，草稿移到進行中 |
+| test_rehearsal.py | test_rehearsal_ui_retains_drafts_and_deduplicates_after_process_restart | frontend：小美在詢問時選擇確定停止 | 沒有 Example：重新啟動後草稿還在、不重複發送。屬於「修正草稿」「開始追蹤」「傳送與重試 LINE 通知」 | 留：等「開始追蹤」「傳送與重試 LINE 通知」，服務重新啟動後草稿還在，開始後不重複發送 |
+| test_rehearsal.py | test_rehearsal_failed_start_explains_reason_on_the_draft_card_and_aligns_fields | 不寫 | 沒有 Example：開始失敗時的說明與表單版面。屬於「修正草稿」「開始追蹤」 | 留：等「選擇門診」「開始追蹤」，開始失敗時的說明，以及科別與看診日期對齊 |
+| test_local_acceptance.py | test_local_http_acceptance_journey | 不寫 | 沒有 Example：名單、建立草稿與開始追蹤。屬於「邀請家人」「建立草稿」「開始追蹤」 | 留：等「邀請家人」「設定者自己也收通知」「選擇門診」「開始追蹤」，名單、門診清單與開始追蹤，整條本機流程 |
+| test_local_acceptance.py | test_local_browser_acceptance_journey | 不寫 | 沒有 Example：名單、建立草稿與開始追蹤。屬於「邀請家人」「建立草稿」「開始追蹤」 | 留：等「設定者登入與登出」「邀請家人」「選擇門診」「開始追蹤」「查看追蹤清單」，展開與收合草稿、門診名單與開始追蹤，整條瀏覽器流程 |
 | test_refusal_catalog.py | test_the_catalog_holds_the_end_reasons_that_have_a_sentence | 不寫 | 只檢查原始碼的寫法，不執行產品行為 | 留：不轉成 BDD |
 | test_refusal_catalog.py | test_the_lifecycle_ends_visits_only_with_catalog_end_reasons | 不寫 | 只檢查原始碼的寫法，不執行產品行為 | 留：不轉成 BDD |
 | test_visit_ended_migration.py | test_every_stopped_and_expired_row_becomes_ended_with_its_reason | 不寫 | 只檢查資料庫遷移 | 留：不轉成 BDD |
-| organizer-api.test.js | draft create, edit, Start, and Stop use approved routes and CSRF | frontend：小美在詢問時選擇確定停止 | 沒有 Example：建立、修正草稿與開始追蹤。屬於「建立與修正草稿」「開始追蹤」 | 留：等「建立與修正草稿」「開始追蹤」，建立、修正草稿與開始追蹤送到正確的路由 |
+| organizer-api.test.js | draft create, edit, Start, and Stop use approved routes and CSRF | frontend：小美在詢問時選擇確定停止 | 沒有 Example：建立、修正草稿與開始追蹤。屬於「建立草稿」「開始追蹤」 | 留：等「開始追蹤」，開始追蹤送到正確的路由，並帶著畫面看到的版本 |
 | visit-state.test.js | an ended visit says why it ended, in the organizer's words | frontend：小美在詢問時選擇確定停止、frontend：小美還沒選擇，看診日期已過 | 沒有 Example：還在追蹤中時沒有結束原因的文字。屬於「自動結束追蹤」 | 留：等「查看追蹤清單」，每種結束原因的文字 |
 | visit-state.test.js | source availability and lifecycle state remain distinct in the UI | 不寫 | 沒有 Example：每種狀態的名稱。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，每種狀態的名稱 |
 | dashboard-projection.test.js | running and ended visits are listed apart, drafts in neither | 不寫 | 沒有 Example：停止中列在進行中。屬於「查看追蹤清單」 | 留：等「查看追蹤清單」，停止中列在進行中 |

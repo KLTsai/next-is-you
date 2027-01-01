@@ -92,4 +92,3 @@ tests/test_visit_lifecycle.py::sql-in-stored
 tests/test_visit_lifecycle.py::sql-in-test_ending_a_visit_records_when_each_reminder_was_cancelled
 tests/test_visit_lifecycle.py::sql-in-visit
 tests/test_visit_lifecycle_callers.py::sql-in-end_of
-tests/test_visit_lifecycle_callers.py::sql-in-test_an_ended_visit_is_never_reopened_for_correction

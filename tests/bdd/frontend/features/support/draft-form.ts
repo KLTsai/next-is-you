@@ -8,6 +8,7 @@ const SAVE_PATH = /^\/api\/organizer\/visits(\/[^/]+)?$/;
 const CORRECTION_PATH = /^\/api\/organizer\/visits\/[^/]+\/correction$/;
 /** What the local test hospital lists for any day, by doctor. */
 const CLINICS: Record<string, { code: string; session: string }> = {
+  合成醫師甲: { code: "SYN-DRAFT 診/合成醫師甲/門診約診", session: "afternoon" },
   合成醫師乙: { code: "02 診/合成醫師乙/門診約診", session: "morning" },
   合成醫師丙: { code: "11 診/合成醫師丙/門診約診", session: "afternoon" },
 };
@@ -320,7 +321,9 @@ export class DraftForm {
       await expect(card.getByRole("heading", { level: 3 })).toContainText(row.看診日期);
       await expect(card.getByRole("heading", { level: 3 })).toContainText(row.醫師);
       await expect(card.locator(".visit-session")).toHaveText(row.診次);
-      await expect(card.locator(".recipient-summary li span")).toHaveText(row.通知對象.split("、"));
+      const names = card.locator(".recipient-summary li span");
+      await expect(names).toHaveCount(row.通知對象.split("、").length);
+      expect((await names.allInnerTexts()).sort().join("、")).toBe(row.通知對象);
     }
     await expect.poll(() => this.savedDrafts()).toEqual(sorted(rows));
   }

@@ -57,7 +57,7 @@
 | test_ntuh_detail_reading.py | test_three_failed_detail_reads_send_one_unavailable_message | backend：通知過無法取得進度，第 4 次仍讀不到 | 沒有 Example：醫院網站回錯誤時算讀不到。屬於「讀取看診進度」 | 留：等「讀取看診進度」，醫院網站回錯誤時算讀不到 |
 | test_visit_day_matching.py | test_an_unlisted_card_counts_as_unusable_once_the_session_has_started | backend：通知過無法取得進度，名單上仍找不到此診 | 沒有 Example：從院方名單讀出找不到門診。屬於「讀取看診進度」 | 留：等「讀取看診進度」，從院方名單讀出找不到門診 |
 | test_visit_day_matching.py | test_two_cards_that_could_match_warn_from_the_published_start | 不寫 | 沒有 Example：從院方名單讀出兩個符合的門診。屬於「讀取看診進度」 | 留：等「讀取看診進度」，從院方名單讀出兩個符合的門診 |
-| test_local_acceptance.py | test_local_http_acceptance_journey | backend：通知過已報到，前面從 12 人變成 11 人 | 沒有 Example：從登入、建立草稿、開始追蹤的整段流程。屬於「設定者登入與登出」「邀請家人」「建立與修正草稿」「開始追蹤」 | 留：等「設定者登入與登出」「邀請家人」「建立與修正草稿」「開始追蹤」，從登入、建立草稿、開始追蹤的整段流程 |
+| test_local_acceptance.py | test_local_http_acceptance_journey | backend：通知過已報到，前面從 12 人變成 11 人 | 沒有 Example：從登入、建立草稿、開始追蹤的整段流程。屬於「設定者登入與登出」「邀請家人」「建立草稿」「開始追蹤」 | 留：等「邀請家人」「設定者自己也收通知」「選擇門診」「開始追蹤」，名單、門診清單與開始追蹤，整條本機流程 |
 | test_cancel_unsupported_messages.py | test_after_an_interruption_only_the_passed_message_is_sent | backend：快叫到了還沒送出，已叫最大號就從 84 變成 86 |  | 刪：改成不取消和最新進度不符的，Example 失敗 |
 | test_cancel_unsupported_messages.py | test_a_queued_unavailable_message_is_not_sent_once_the_page_is_back | backend：無法取得進度還沒送出，就讀到 85 號未報到 |  | 刪：改成不取消和最新進度不符的，Example 失敗 |
 | test_cancel_unsupported_messages.py | test_an_unavailable_message_cancelled_before_any_request_is_sent_later | backend：無法取得進度還沒送出就取消，之後又連續第 3 次讀不到院方頁面 |  | 刪：改成取消後都不能再發，Example 失敗 |

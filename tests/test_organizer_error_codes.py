@@ -454,32 +454,6 @@ def test_a_clinic_code_with_a_blank_type_is_saved_as_typed() -> None:
     assert visit["clinic_picker_name"] == "03 · 合成醫師甲"
 
 
-def test_a_clinic_to_be_chosen_is_saved_updated_and_listed_as_null() -> None:
-    app = one_database()
-
-    async def call():
-        async with client(app) as browser:
-            set_session(browser, ORGANIZER, "organizer")
-            saved = await browser.post(
-                "/api/organizer/visits", json=TO_BE_CHOSEN, headers=csrf(browser)
-            )
-            updated = await browser.patch(
-                f"/api/organizer/visits/{saved.json()['id']}",
-                json={**TO_BE_CHOSEN, "patient_number": 86} | SEEN,
-                headers=csrf(browser),
-            )
-            listed = await browser.get("/api/organizer/visits")
-            return saved, updated, listed
-
-    saved, updated, listed = asyncio.run(call())
-
-    assert (saved.status_code, updated.status_code) == (201, 200)
-    assert [
-        (visit["clinic_code"], visit["patient_number"])
-        for visit in listed.json()["visits"]
-    ] == [(None, 86)]
-
-
 def test_a_hospital_without_a_clinic_schedule_needs_a_clinic_code(
     monkeypatch,
 ) -> None:

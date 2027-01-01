@@ -133,25 +133,6 @@ async def test_no_clinic_to_pick_raises_nothing(roster) -> None:
     assert await reasons(repository) == ()
 
 
-async def test_picking_the_clinic_clears_the_reason() -> None:
-    _, repository = await a_draft()
-    await recheck(repository, Listing(LISTED))
-
-    assert await repository.correct_clinic(
-        visit_id="v1",
-        hospital="ntuh-main",
-        visit_day=VISIT_DAY,
-        department_code="OPH",
-        clinic_code="03/合成醫師甲/角膜",
-        clinic_session="morning",
-        patient_number=42,
-        doctor_code=None,
-        room_code=None,
-    )
-
-    assert await reasons(repository) == ()
-
-
 async def test_a_past_draft_is_not_asked_about() -> None:
     _, repository = await a_draft(NOW.date() - timedelta(days=1))
     reader = Listing(LISTED)

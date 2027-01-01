@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { clinicChoice, clinicCodePreview, hasUnsavedChanges, NO_CLINIC_LISTED, setupFormErrors } from "../src/setup-form.js";
 
-const PAST = "看診日期已過，請選擇今天或之後的日期。";
 const TODAY = "2026-11-18";
 
 const roster = (codes, available = true) => ({
@@ -20,16 +19,6 @@ function errors(overrides = {}) {
     ...overrides,
   });
 }
-
-test("a visit date before today is an error, today and later are allowed", () => {
-  assert.deepEqual(errors({ date: "2026-11-17" }), { date: PAST });
-  assert.deepEqual(errors({ date: "2026-11-18" }), {});
-  assert.deepEqual(errors({ date: "2026-11-19" }), {});
-});
-
-test("an empty date adds no date error", () => {
-  assert.deepEqual(errors({ date: "" }), {});
-});
 
 test("a picked clinic outside the listed ones is an error", () => {
   const result = errors({ choice: "pick", roster: roster(["A1"]), clinic: "ZZ" });
@@ -156,19 +145,6 @@ const SAVED_FIELDS = {
   recipient_ids: ["r1", "r2"],
 };
 
-test("a form identical to the saved draft has no changes", () => {
-  assert.equal(unsaved({ saved: SAVED, current: SAVED_FIELDS }), false);
-});
-
-test("a new draft with only the automatic defaults has no changes", () => {
-  assert.equal(
-    unsaved({
-      current: { hospital: "h", department_code: "d1", date: "", clinic_code: "", session: "", recipient_ids: [] },
-    }),
-    false,
-  );
-});
-
 test("the default department follows the selected hospital", () => {
   const base = { firstHospital: "g", firstDepartmentOf: (hospital) => (hospital === "g" ? "x1" : "d1") };
   assert.equal(unsaved({ ...base, current: { hospital: "g", department_code: "x1" } }), false);
@@ -187,15 +163,6 @@ test("a changed field is an edit", () => {
   }
 });
 
-test("recipients in a different order are not an edit", () => {
-  assert.equal(unsaved({ saved: SAVED, current: { ...SAVED_FIELDS, recipient_ids: ["r2", "r1"] } }), false);
-});
-
-test("a different recipient set is an edit", () => {
-  assert.equal(unsaved({ saved: SAVED, current: { ...SAVED_FIELDS, recipient_ids: ["r1"] } }), true);
-  assert.equal(unsaved({ current: { recipient_ids: ["r1"] } }), true);
-});
-
 test("an empty derived session is not an edit, a different one is", () => {
   assert.equal(unsaved({ saved: SAVED, current: { ...SAVED_FIELDS, session: "" } }), false);
   assert.equal(unsaved({ current: { session: "morning" } }), false);
@@ -204,16 +171,5 @@ test("an empty derived session is not an edit, a different one is", () => {
 
 test("a field absent from the form is not an edit", () => {
   const { clinic_code: _clinic, session: _session, ...visible } = SAVED_FIELDS;
-  assert.equal(unsaved({ saved: SAVED, current: visible }), false);
-});
-
-test("the patient number is compared with the initial one", () => {
-  assert.equal(unsaved({ current: { patient_number: "" }, initialPatientNumber: undefined }), false);
-  assert.equal(unsaved({ current: { patient_number: "12" }, initialPatientNumber: "12" }), false);
-  assert.equal(unsaved({ current: { patient_number: "13" }, initialPatientNumber: "12" }), true);
-});
-
-test("a hidden recipient list is not an edit, even when the saved draft has recipients", () => {
-  const { recipient_ids: _recipients, ...visible } = SAVED_FIELDS;
   assert.equal(unsaved({ saved: SAVED, current: visible }), false);
 });

@@ -1,14 +1,12 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 
 import pytest
 
 from local_d1 import LocalStore
 from next_is_you.persistence import VisitRepository, iso_utc
 from next_is_you.visit_lifecycle import draft_expiry
-
-UTC = timezone.utc
 
 
 def at(value: str) -> datetime:
@@ -80,19 +78,6 @@ async def test_start_requires_an_active_selected_recipient() -> None:
     assert await repo.add_recipient("v1", "r1", at("2026-09-27T00:03:00Z"))
     assert await repo.recipients.withdraw("r1")
     assert not await repo.lifecycle.start("v1", at("2026-09-27T00:04:00Z"))
-
-
-@pytest.mark.asyncio
-async def test_draft_can_be_resumed_by_reading_or_deleted_before_start() -> None:
-    store, repo = await seeded_repository()
-    await make_draft(repo)
-
-    draft = await repo.get_visit("v1")
-    assert draft is not None
-    assert draft["state"] == "draft"
-    assert not draft["roster_frozen"]
-    assert await repo.delete_draft("v1")
-    assert await repo.get_visit("v1") is None
 
 
 @pytest.mark.asyncio

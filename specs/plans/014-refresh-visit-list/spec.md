@@ -18,6 +18,7 @@
 | 回到頁面時，必須立刻更新一次 | #192 | `test_shown_again_after_a_family_member_was_removed_elsewhere_the_list_drops_them` |
 | 上一次更新還沒有結果時，不能再送出一次 | #192 | `one poll at a time: shown again during a poll adds none` |
 | 自動更新失敗時，必須說明會自動重試，並保留卡片繼續更新 | #192 | `test_a_failed_poll_shows_the_notice_the_waits_go_on_and_the_next_success_clears_it` |
+| 有停止中的追蹤時，按下更新失敗也必須說明會自動重試 | **沒有找到決策** | `test_rehearsal_stop_shows_stopping_while_fake_line_request_is_in_flight` |
 | 自動更新時登入已過期，必須回到登入畫面，不能再更新 | **沒有找到決策** | `test_a_background_poll_answering_401_signs_the_page_out` |
 | 自動更新必須帶來最新的暫停發送狀態 | #192、`GLOSSARY.md` | `test_the_paused_state_arrives_with_the_visits_list_and_costs_no_request` |
 | 自動更新不能改變正在輸入的文字與輸入位置 | #182 | `test_typing_across_repaints_keeps_every_character_and_the_caret` |

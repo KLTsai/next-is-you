@@ -165,19 +165,35 @@ export class VisitList {
     return card.locator(`dt:text-is("${name}") + dd`);
   }
 
-  /** How many lines `text` takes in a card's heading. */
-  async linesOfHeading(patient: number, text: string): Promise<number> {
-    return this.cardItem(patient, "標題").evaluate((heading, words) => {
+  /** How many lines `text` takes as the heading grows from its clinic's width to its own. */
+  async linesByHeadingWidth(patient: number, text: string): Promise<{ wrapped: boolean; lines: number[] }> {
+    return this.cardItem(patient, "標題").evaluate((element, words) => {
+      const heading = element as HTMLElement;
       const walker = document.createTreeWalker(heading, NodeFilter.SHOW_TEXT);
-      for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
-        const at = node.data.indexOf(words);
-        if (at < 0) continue;
-        const range = document.createRange();
-        range.setStart(node, at);
-        range.setEnd(node, at + words.length);
-        return range.getClientRects().length;
+      let node = walker.nextNode() as Text | null;
+      while (node && !node.data.includes(words)) node = walker.nextNode() as Text | null;
+      if (!node?.parentElement) return { wrapped: false, lines: [] };
+      const range = document.createRange();
+      const size = (from: number, to: number) => {
+        range.setStart(node, from);
+        range.setEnd(node, to);
+        return range;
+      };
+      const full = heading.getBoundingClientRect();
+      heading.style.whiteSpace = "nowrap";
+      const oneLine = heading.getBoundingClientRect().height;
+      const narrowest = Math.ceil(size(0, node.data.length).getBoundingClientRect().width) + 1;
+      heading.style.whiteSpace = "";
+      const at = node.data.indexOf(words);
+      const lines: number[] = [];
+      let wrapped = false;
+      for (let width = narrowest; width <= full.width; width += 4) {
+        heading.style.width = `${width}px`;
+        wrapped ||= heading.getBoundingClientRect().height > oneLine;
+        lines.push(size(at, at + words.length).getClientRects().length);
       }
-      return 0;
+      heading.style.width = "";
+      return { wrapped, lines };
     }, text);
   }
 

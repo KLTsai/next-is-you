@@ -122,9 +122,11 @@ Then("看診號碼 {int} 的卡片列出：", async ({ visitList }, patient: num
   }
 });
 
-Then("看診號碼 {int} 的卡片標題把 {string} 寫在同一行", async ({ visitList }, patient: number, text: string) => {
+Then("不論看診號碼 {int} 的卡片標題多寬，都把 {string} 寫在同一行", async ({ visitList }, patient: number, text: string) => {
   await expect(visitList.card(patient)).toBeVisible();
-  expect(await visitList.linesOfHeading(patient, text)).toBe(1);
+  const { wrapped, lines } = await visitList.linesByHeadingWidth(patient, text);
+  expect(wrapped).toBe(true);
+  expect([...new Set(lines)]).toEqual([1]);
 });
 
 Then(

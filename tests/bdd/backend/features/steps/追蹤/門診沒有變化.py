@@ -64,6 +64,7 @@ def step_number_dropped(context: Any, number: int) -> None:
 @given("醫院網站沒有回應")
 def step_site_down(context: Any) -> None:
     site = context.world.eye_clinic
+    context.world.read_the_eye_clinic()
     assert not site.is_down()
     site.go_down()
     assert site.is_down()

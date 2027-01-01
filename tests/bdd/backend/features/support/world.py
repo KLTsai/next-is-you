@@ -23,7 +23,9 @@ from httpx import ASGITransport, AsyncClient, Response
 from line_identity_support import FakeFriendship, FakeOAuth, SECRET, csrf, set_session
 from local_acceptance_support import LocalTestBindingApp
 from local_d1 import LocalStore
-from next_is_you.domain import ClinicScope, ClinicSession
+from next_is_you.attention_reason_writes import still_the_draft_of
+from next_is_you.attention_reasons import AttentionReason
+from next_is_you.domain import ClinicScope, ClinicSession, MatchQuery
 from next_is_you.identity import IdentityRepository
 from next_is_you.organizer_recipient import organizer_key
 from next_is_you.persistence import VisitRepository
@@ -37,6 +39,7 @@ from send_gate_support import (
 )
 from ntuh_reads import accept_reader_values
 from support import storage
+from support.drafts import DEFAULTS, body_of_listed, change
 from support.eye_clinic import VISIT_FIELDS, EyeClinicSite
 from support.hospital_page import HospitalPage
 from worker import create_app
@@ -63,6 +66,12 @@ VISIT_SCOPE = ClinicScope(
     clinic_code=VISIT["clinic_code"],
     session=ClinicSession(VISIT["session"]),
 )
+# 需要處理的原因 as the page shows it -> its code.
+REASONS = {
+    "院方公告此診停診": "clinic_cancelled",
+    "本月 LINE 訊息額度已用完": "line_monthly_limit",
+    "門診表已公布，請選擇醫師": "clinic_to_be_chosen",
+}
 STATES = {"草稿": "draft", "追蹤中": "active", "停止中": "stopping", "已結束": "ended"}
 RESEND_AFTER = timedelta(minutes=5)
 CHECK_EVERY = timedelta(minutes=1)
@@ -130,6 +139,8 @@ class World:
         self.reads_at_end: int | None = None
         # 這次檢查讀取的次數.
         self.reads_in_check: int | None = None
+        # 儲存前的清單.
+        self.visits_before_save: dict[str, dict[str, Any]] = {}
         # 檢查前的清單.
         self.visits_before_check: dict[str, dict[str, Any]] = {}
         # 檢查前的 LINE 請求數.
@@ -202,7 +213,9 @@ class World:
         self, name: str, method: str, path: str, **kwargs: Any
     ) -> Response:
         client = self.client(name)
-        headers = csrf(client) if method != "GET" else {}
+        # Opening a correction is the one GET the page signs as a write.
+        signed = method != "GET" or path.endswith("/correction")
+        headers = csrf(client) if signed else {}
         return await client.request(method, path, headers=headers, **kwargs)
 
     def organizer(self) -> str:
@@ -297,9 +310,13 @@ class World:
         """A running visit whose clinic the product's own reader reads."""
         self._add_visit(number, "追蹤中", [name], clinic=VISIT_FIELDS)
         accept_reader_values(self._patch)
+        self.read_the_eye_clinic()
+        assert self.followed()["state"] == "active"
+
+    def read_the_eye_clinic(self) -> None:
+        """Whatever the service reads from the hospital now comes from this site."""
         self.gate.env["NTUH_READER_ENABLED"] = "1"
         self.gate.ntuh_fetcher = self.eye_clinic
-        assert self.followed()["state"] == "active"
 
     def check_until(self, last: datetime) -> None:
         """A check every minute from now to `last`; the clock ends a minute later."""
@@ -362,6 +379,101 @@ class World:
         elif state == "停止中":
             storage.set_visit_state(self.database, visit_id, "stopping")
             self.run(accept_database_edits(self.gate))
+
+    # --- drafts ---------------------------------------------------------
+
+    def add_more_family(self, count: int) -> None:
+        for _ in range(count):
+            label = f"家人{len(self.ids) + 1}"
+            self.ids[label] = f"family-{len(self.ids) + 1}"
+            storage.insert_family_member(
+                self.database, self.ids[label], line_id(label), label, self.now_text()
+            )
+        self.run(accept_database_edits(self.gate))
+
+    def default_draft(self, written: dict[str, str]) -> dict[str, Any]:
+        """草稿的預設內容 for the first person on the list, with `written` changed."""
+        body = DEFAULTS | {"recipient_ids": self.roster()[:1]}
+        for column, text in written.items():
+            body = change(body, column, text, self.ids)
+        return body
+
+    def _save(self, organizer: str, method: str, path: str, **kwargs: Any) -> None:
+        self.visits_before_save = self.visits()
+        self.eye_clinic.requests.clear()
+        self.answer = self.run(self.request(organizer, method, path, **kwargs))
+
+    def create_draft(self, organizer: str, body: dict[str, Any]) -> None:
+        self._save(organizer, "POST", "/api/organizer/visits", json=body)
+
+    def correct_draft(self, organizer: str, number: int, body: dict[str, Any]) -> None:
+        visit_id = self.visit_ids[number]
+        listed = self.visits().get(visit_id)
+        version = 1 if listed is None else listed["version"]
+        path = f"/api/organizer/visits/{visit_id}"
+        self._save(organizer, "PATCH", path, json=body | {"version": version})
+        if self.answer is not None and self.answer.is_success:
+            self.visit_ids[body["patient_number"]] = visit_id
+
+    def correct_field(
+        self, organizer: str, number: int, column: str, text: str
+    ) -> None:
+        listed = self.visit(number)
+        body = (
+            self.default_draft({"看診號碼": str(number)})
+            if listed is None
+            else body_of_listed(listed)
+        )
+        self.correct_draft(organizer, number, change(body, column, text, self.ids))
+
+    def open_correction(self, organizer: str, number: int) -> None:
+        listed = self.visit(number)
+        version = 1 if listed is None else listed["version"]
+        path = f"/api/organizer/visits/{self.visit_ids[number]}/correction"
+        self._save(organizer, "GET", path, params={"version": version})
+
+    def raise_reason(self, number: int, reason: str) -> None:
+        listed = self.visit(number)
+        assert listed is not None
+        clinic = MatchQuery(
+            hospital=listed["hospital"],
+            department_code=listed["department_code"],
+            visit_date=date.fromisoformat(listed["date"]),
+            session=ClinicSession(listed["session"]),
+            clinic_code=listed["clinic_code"],
+        )
+        visit_id = self.visit_ids[number]
+        self.run(
+            VisitRepository(self.store).raise_attention_reason(
+                visit_id,
+                AttentionReason(REASONS[reason]),
+                guard=still_the_draft_of(visit_id, clinic),
+                now=self.clock.now,
+            )
+        )
+
+    def fail_clinic_changes(self) -> None:
+        statement = "UPDATE visits SET hospital"
+        self.database.fail_batches(statement)
+
+        async def refused() -> bool:
+            change = f"{statement} = hospital WHERE id = ?"
+            try:
+                await self.database.batch(
+                    [self.database.prepare(change).bind("nobody")]
+                )
+            except RuntimeError:
+                return True
+            return False
+
+        assert self.run(refused())
+
+    def reasons(self, number: int) -> list[str]:
+        """需要處理的原因 the list now shows for this visit."""
+        listed = self.visit(number)
+        assert listed is not None
+        names = {code: text for text, code in REASONS.items()}
+        return [names[item["code"]] for item in listed["attention_reasons"]]
 
     def visit(self, number: int) -> dict[str, Any] | None:
         """The visit as the list now shows it, or None once it is deleted."""

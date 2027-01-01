@@ -170,7 +170,8 @@ class VisitRepository:
     async def eligible_recipients(self) -> list[Mapping[str, Any]]:
         return await self._store.fetch_all(
             Statement(
-                f"""SELECT id, display_name, is_organizer FROM recipients
+                f"""SELECT id, display_name, is_organizer, line_subject
+                FROM recipients
                 WHERE {may_receive()}
                 ORDER BY display_name, id"""
             )
@@ -207,6 +208,7 @@ class VisitRepository:
                 v.clinic_session, v.patient_number, v.state, v.version, v.end_reason, v.delete_after, v.near_last_current_number, v.latest_observed_at,
                 v.latest_source_read_status, v.latest_source_read_reason,
                 vr.recipient_id, r.display_name, r.is_organizer,
+                ({may_receive("r")}) AS may_receive,
                 SUM(CASE WHEN e.outcome NOT IN ('superseded', 'skipped')
                     AND NOT (e.outcome = 'cancelled' AND e.attempt_count = 0
                         AND e.cancel_cause IS '{visit_lifecycle.READ_NO_LONGER_SUPPORTS}')

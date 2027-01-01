@@ -206,6 +206,18 @@ def clinic_name(scope: ClinicScope) -> str:
     return f"{place} {room}"
 
 
+def department_name(hospital: HospitalId, department_code: str) -> str:
+    """The department as the organizer reads it, `眼科`."""
+    entry = HOSPITAL_REGISTRY.get(hospital)
+    departments = (
+        () if entry is None else entry.departments + entry.pre_live_departments
+    )
+    return next(
+        (d.display_name for d in departments if d.code == department_code),
+        department_code,
+    )
+
+
 def clinic_name_parts(
     hospital: HospitalId, department_code: str, clinic_code: str | None
 ) -> tuple[str, str | None]:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime
 from httpx import AsyncClient
 from next_is_you.auth import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME, issue_session
@@ -42,6 +43,12 @@ class FakeSendGate:
 
     async def withdraw_recipient(self, recipient_id: str, _now: str) -> bool:
         return await self.visits.recipients.withdraw(recipient_id)
+
+    async def withdraw_recipient_rpc(self, request_json: str) -> str:
+        # No visit runs in these route tests, so nothing needs confirming.
+        recipient_id = json.loads(request_json)["recipient_id"]
+        await self.visits.recipients.withdraw(recipient_id)
+        return json.dumps({"ended_visit_ids": []})
 
     async def organizer_signed_in(
         self, line_subject: str, now: str, check: str

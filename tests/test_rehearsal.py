@@ -121,7 +121,7 @@ def test_rehearsal_started_reminder_keeps_its_last_recipient(tmp_path, screen):
                 )
                 # The sole recipient of a running visit is offered no 移除.
                 expect(remove).to_have_count(0)
-                expect(card).to_contain_text("至少保留一位通知對象")
+                expect(card).to_contain_text("至少保留一位收得到 LINE 通知的通知對象")
                 visits = page.evaluate(
                     "async () => (await fetch('/api/organizer/visits')).json()"
                 )["visits"]

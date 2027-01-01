@@ -48,7 +48,7 @@ async def test_opt_in_landing_right_after_the_withdraw_update_cannot_undo_it() -
             transport=ASGITransport(app=app), base_url="https://family.example"
         ) as opting_in,
     ):
-        set_session(withdrawing, _subject("r1"), "recipient")
+        set_session(withdrawing, "line-organizer", "organizer")
         set_session(opting_in, _subject("r1"), "recipient")
 
         async def opt_in_request() -> None:
@@ -56,10 +56,12 @@ async def test_opt_in_landing_right_after_the_withdraw_update_cannot_undo_it() -
 
         database.run_after("UPDATE recipients SET active = 0", opt_in_request)
         withdrawn = await withdrawing.post(
-            "/api/recipient/withdraw", headers=csrf(withdrawing)
+            "/api/organizer/recipients/r1/withdraw",
+            headers=csrf(withdrawing),
+            json={"confirmed_visit_ids": ["v1"]},
         )
 
-    assert withdrawn.status_code == 204
+    assert withdrawn.status_code == 200
     assert database.pending_interleavings == 1  # one batch: nothing could land inside
     assert await IdentityRepository(store).recipient_id(_subject("r1")) is None
     assert await VisitRepository(store).selected_recipient_ids("v1") == set()

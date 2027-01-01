@@ -151,6 +151,7 @@ def test_organizer_reads_eligible_roster_and_creates_draft_with_auth_and_csrf(
                         "id": "eligible",
                         "display_name": "Family Name",
                         "is_organizer": False,
+                        "actions": ["remove"],
                     }
                 ],
                 "own_record": "never_verified",

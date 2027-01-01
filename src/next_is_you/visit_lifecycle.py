@@ -15,6 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from enum import StrEnum
+from typing import Any, Mapping, Sequence
 
 from next_is_you.recipient_lifecycle import may_receive
 from next_is_you.refusal_catalog import ClearedBy, EndReason, reasons_cleared_by
@@ -32,12 +33,12 @@ STOPPING = "stopping"
 ENDED = "ended"
 STATES = (DRAFT, ACTIVE, STOPPING, ENDED)
 
-# Why a visit ended (ADR 0009). The other one, `recipients_removed`, is in the
-# schema's CHECK so #244 needs no migration.
+# Why a visit ended (ADR 0009).
 ORGANIZER_STOPPED = EndReason.ORGANIZER_STOPPED.value
 DAY_OVER = EndReason.DAY_OVER.value
 NUMBER_LEFT_LIST = EndReason.NUMBER_LEFT_LIST.value
 CLINIC_QUIET = EndReason.CLINIC_QUIET.value
+RECIPIENTS_REMOVED = EndReason.RECIPIENTS_REMOVED.value
 
 # The final messages of an ended visit, (g) and (h): the end does not cancel them,
 # and they are retried until their last try (#137) or the visit day's cutoff (#169).
@@ -62,11 +63,11 @@ START_FROM = (DRAFT,)
 # A Stop on an ended visit changes nothing and is answered with its state.
 STOP_ACCEPTS = (ACTIVE, STOPPING, ENDED)
 # A draft too: saving its correction takes off whoever is no longer chosen.
-RECIPIENT_REMOVAL_FROM = OPEN_STATES
+RECIPIENT_REMOVAL_FROM = (DRAFT, ACTIVE)
 # A card offers less than the backend accepts: a repeated Stop is answered but
 # not offered, and a draft's recipients are chosen by correcting it.
 STOP_OFFERED_IN = (ACTIVE,)
-REMOVAL_OFFERED_IN = RUNNING_STATES
+REMOVAL_OFFERED_IN = (ACTIVE,)
 
 
 class VisitAction(StrEnum):
@@ -90,8 +91,11 @@ class RecipientRemoval(StrEnum):
 
     DONE = "done"
     VISIT_NOT_FOUND = "visit_not_found"
-    # The visit's state does not allow it, or the person is its last recipient.
+    # The visit has ended, or this is a draft's last recipient.
     NOT_ALLOWED = "not_allowed"
+    # A running visit would be left with nobody who may receive.
+    LAST_REACHABLE = "last_reachable_recipient"
+    STOPPING = "visit_stopping"
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +111,7 @@ _FINALIZED_STOP = _Ending(STOPPING, ORGANIZER_STOPPED, waits_for_sends=True)
 _DAY_OVER = _Ending(ACTIVE, DAY_OVER, waits_for_sends=False)
 _NUMBER_LEFT_LIST = _Ending(ACTIVE, NUMBER_LEFT_LIST, waits_for_sends=False)
 _CLINIC_QUIET = _Ending(ACTIVE, CLINIC_QUIET, waits_for_sends=False)
+_RECIPIENTS_REMOVED = _Ending(ACTIVE, RECIPIENTS_REMOVED, waits_for_sends=False)
 
 # What a visit remembers of its clinic's progress, each with the value a new
 # draft holds. A return to draft forgets all of it, so nothing the old clinic
@@ -199,12 +204,13 @@ def offered_actions(state: str) -> list[VisitAction]:
     return [action for action, is_offered in offered if is_offered]
 
 
-def offers_recipient_removal(state: str, recipient_count: int) -> bool:
-    """Whether the card offers 移除 on each recipient: never on the last one."""
+def offers_recipient_removal(state: str, others_may_receive: bool) -> bool:
+    """Whether the card offers 移除 on one recipient of a visit: only while
+    someone else on it may still receive."""
     return (
         state in REMOVAL_OFFERED_IN
         and can_remove_recipient(state)
-        and recipient_count > 1
+        and others_may_receive
     )
 
 
@@ -409,33 +415,88 @@ class VisitLifecycle:
         changes = await self._store.batch([stmt for step in steps for stmt in step])
         return sum(changes[::width])
 
+    async def visits_ending_without(self, recipient_id: str) -> list[Mapping[str, Any]]:
+        """The running visits that nobody could hear from without this person.
+
+        A stopping visit ends on its own and a draft tells nobody yet, so neither
+        counts. `others` is how many other recipients the visit has.
+        """
+        return await self._store.fetch_all(
+            Statement(
+                f"""SELECT v.id, v.hospital, v.visit_date, v.department_code,
+                    v.clinic_code,
+                    (SELECT COUNT(*) FROM visit_recipients
+                        WHERE visit_id = v.id AND recipient_id != ?) AS others
+                FROM visits AS v
+                JOIN visit_recipients AS vr
+                    ON vr.visit_id = v.id AND vr.recipient_id = ?
+                WHERE v.state = '{ACTIVE}' AND NOT EXISTS (
+                    SELECT 1 FROM visit_recipients AS other
+                    JOIN recipients AS r ON r.id = other.recipient_id
+                    WHERE other.visit_id = v.id AND other.recipient_id != ?
+                    AND {may_receive("r")}
+                )
+                ORDER BY v.visit_date, v.id""",
+                (recipient_id, recipient_id, recipient_id),
+            )
+        )
+
+    def end_for_removed_recipients(
+        self, visit_ids: Sequence[str], now: datetime
+    ) -> tuple[Statement, ...]:
+        """The end steps for these running visits, for the removal's own batch."""
+        return tuple(
+            statement
+            for visit_id in visit_ids
+            for statement in self._end(_RECIPIENTS_REMOVED, visit_id, now, now)
+        )
+
     async def remove_recipient(
         self, visit_id: str, recipient_id: str
     ) -> RecipientRemoval:
-        """Take a recipient off a visit; the last one cannot be removed."""
+        """Take a recipient off a visit.
+
+        A running visit keeps at least one who may receive, and a draft keeps at
+        least one recipient.
+        """
         changes = await self._store.execute(
             Statement(
                 f"""DELETE FROM visit_recipients
                 WHERE visit_id = ? AND recipient_id = ?
                 AND EXISTS (
-                    SELECT 1 FROM visits
-                    WHERE id = ? AND state IN {sql_states(RECIPIENT_REMOVAL_FROM)}
-                )
-                AND EXISTS (
-                    SELECT 1 FROM visit_recipients AS remaining
-                    WHERE remaining.visit_id = visit_recipients.visit_id
-                        AND remaining.recipient_id != visit_recipients.recipient_id
+                    SELECT 1 FROM visits AS v
+                    JOIN visit_recipients AS other ON other.visit_id = v.id
+                    JOIN recipients AS r ON r.id = other.recipient_id
+                    WHERE v.id = ? AND v.state IN {sql_states(RECIPIENT_REMOVAL_FROM)}
+                        AND other.recipient_id != ?
+                        AND (v.state = '{DRAFT}' OR ({may_receive("r")}))
                 )""",
-                (visit_id, recipient_id, visit_id),
+                (visit_id, recipient_id, visit_id, recipient_id),
             )
         )
         if changes == 1:
             return RecipientRemoval.DONE
         # Nothing was deleted: the visit or the person is not there, or the
         # visit refuses it.
+        found = await self.recipient_on_visit(visit_id, recipient_id)
+        if found is None:
+            return RecipientRemoval.VISIT_NOT_FOUND
+        state, on_visit = found
+        if not on_visit:
+            return RecipientRemoval.DONE
+        if state == STOPPING:
+            return RecipientRemoval.STOPPING
+        if state == ACTIVE:
+            return RecipientRemoval.LAST_REACHABLE
+        return RecipientRemoval.NOT_ALLOWED
+
+    async def recipient_on_visit(
+        self, visit_id: str, recipient_id: str
+    ) -> tuple[str, bool] | None:
+        """The visit's state and whether the person is on it; None if it is gone."""
         rows = await self._store.fetch_all(
             Statement(
-                """SELECT EXISTS (
+                """SELECT state, EXISTS (
                     SELECT 1 FROM visit_recipients
                     WHERE visit_id = visits.id AND recipient_id = ?
                 ) AS on_visit
@@ -444,10 +505,8 @@ class VisitLifecycle:
             )
         )
         if not rows:
-            return RecipientRemoval.VISIT_NOT_FOUND
-        if not rows[0]["on_visit"]:
-            return RecipientRemoval.DONE
-        return RecipientRemoval.NOT_ALLOWED
+            return None
+        return str(rows[0]["state"]), bool(rows[0]["on_visit"])
 
     async def delete_expired_drafts(self, now: datetime) -> int:
         """Drafts past their expiry, with their messages."""

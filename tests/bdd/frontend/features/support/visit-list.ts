@@ -11,6 +11,7 @@ const END_REASONS: Record<string, string> = {
   看診日期已過: "day_over",
   看診號碼不在候診名單上: "number_left_list",
   門診一小時沒有變化: "clinic_quiet",
+  移除後沒有人收得到通知: "recipients_removed",
 };
 /** What the service stores about a read: its status, then its reason. */
 const READ_FAILURES: Record<string, [string, string]> = {
@@ -51,15 +52,21 @@ export class VisitList {
   // Test setup
 
   async startWith(rows: VisitRow[], endReason = "設定者停止"): Promise<void> {
+    const recipientIds = (row: VisitRow) =>
+      row.通知對象 === "無" ? [] : row.通知對象.split("、").map((name) => this.recipients.id(name));
     const { ids } = await this.world.prepare<{ ids: Record<string, string> }>("visits", {
       visits: rows.map((row) => ({
         number: Number(row.看診號碼),
         state: STATES[row.狀態],
         end_reason: END_REASONS[endReason],
-        recipient_ids: row.通知對象.split("、").map((name) => this.recipients.id(name)),
+        recipient_ids: recipientIds(row),
       })),
     });
-    for (const [number, id] of Object.entries(ids)) this.ids.set(Number(number), id);
+    for (const [number, id] of Object.entries(ids)) {
+      this.ids.set(Number(number), id);
+      this.world.storedVisitIds.set(Number(number), id);
+    }
+    for (const row of rows) this.world.storedRecipientIds.set(ids[row.看診號碼], recipientIds(row));
     await this.refresh();
     for (const row of rows) await expect(this.card(Number(row.看診號碼))).toHaveCount(1);
   }
@@ -106,6 +113,13 @@ export class VisitList {
 
   async setDepartment(patient: number, code: string): Promise<void> {
     await this.world.prepare("visit-department", { id: this.id(patient), code });
+  }
+
+  /** Stopping on the service, while the page still shows it as running. */
+  async stopElsewhereUnseen(patient: number): Promise<void> {
+    await this.world.prepare("stop-elsewhere", { id: this.id(patient) });
+    expect((await this.world.listed(patient)).state).toBe("stopping");
+    await expect(this.card(patient).locator(".state")).toHaveText("追蹤中");
   }
 
   async stopElsewhere(patient: number): Promise<void> {

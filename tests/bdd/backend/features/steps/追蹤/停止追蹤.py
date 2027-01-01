@@ -10,6 +10,7 @@ END_REASONS = {
     "看診日期已過": "day_over",
     "看診號碼已不在候診名單上": "number_left_list",
     "門診一小時沒有變化": "clinic_quiet",
+    "移除後沒有人收得到通知": "recipients_removed",
 }
 REFUSALS = {
     "目前的狀態不能停止": (409, "visit_action_not_allowed"),

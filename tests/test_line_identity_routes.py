@@ -378,13 +378,17 @@ def test_withdrawal_revokes_recipient_session_authority():
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="https://family.example"
         ) as client:
-            set_session(client, "line-recipient", "recipient")
+            set_session(client, "line-organizer", "organizer")
+            roster = await client.get("/api/organizer/recipients")
+            [family] = roster.json()["recipients"]
             withdrawn = await client.post(
-                "/api/recipient/withdraw", headers=csrf(client)
+                f"/api/organizer/recipients/{family['id']}/withdraw",
+                headers=csrf(client),
             )
+            set_session(client, "line-recipient", "recipient")
             denied = await client.post("/api/recipient/opt-in", headers=csrf(client))
 
-        assert withdrawn.status_code == 204
+        assert withdrawn.status_code == 200
         assert denied.status_code == 403
         assert (
             store.connection.execute("SELECT COUNT(*) FROM recipients").fetchone()[0]
@@ -433,13 +437,13 @@ def test_organizer_can_withdraw_recipient_from_roster_and_block_future_sends():
                 f"/api/organizer/recipients/{recipient_id}/withdraw",
                 headers=csrf(client),
             )
-            assert withdrawn.status_code == 204
+            assert withdrawn.status_code == 200
 
             already_withdrawn = await client.post(
                 f"/api/organizer/recipients/{recipient_id}/withdraw",
                 headers=csrf(client),
             )
-            assert already_withdrawn.status_code == 204
+            assert already_withdrawn.status_code == 200
 
             roster = await client.get("/api/organizer/recipients")
             assert roster.json()["recipients"] == []

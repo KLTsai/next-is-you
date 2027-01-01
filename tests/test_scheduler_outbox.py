@@ -213,7 +213,7 @@ async def test_visit_recipient_removal_cannot_remove_the_last_recipient() -> Non
     await gate.release_test_request()
 
     await sending
-    assert await removing is RecipientRemoval.NOT_ALLOWED
+    assert await removing is RecipientRemoval.LAST_REACHABLE
     assert (
         database.connection.execute("SELECT COUNT(*) FROM outbound_events").fetchone()[
             0
@@ -262,7 +262,7 @@ async def test_visit_recipient_removal_cannot_block_the_only_recipient() -> None
     )
     sending = asyncio.create_task(tick(gate, "2026-09-27T13:01:00Z"))
 
-    assert await removing is RecipientRemoval.NOT_ALLOWED
+    assert await removing is RecipientRemoval.LAST_REACHABLE
     await sending
 
     snapshot = await gate.test_snapshot()

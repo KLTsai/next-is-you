@@ -115,6 +115,22 @@ export const REFUSAL_TEXTS = Object.freeze({
     text: "已經有一筆同一天、同診次、同門診、同看診號碼的叫號追蹤。",
     action: "open_existing_visit",
   },
+  organizer_not_removable: {
+    text: "設定者不能從通知名單移除。",
+    action: "reload",
+  },
+  removal_needs_confirmation: {
+    text: "移除後會有追蹤結束，請確認。",
+    action: "reload",
+  },
+  last_reachable_recipient: {
+    text: "至少保留一位收得到 LINE 通知的通知對象，才能繼續追蹤。",
+    action: "reload",
+  },
+  visit_stopping: {
+    text: "停止中的追蹤不能再改通知對象。",
+    action: "reload",
+  },
   visit_action_not_allowed: {
     text: "這筆追蹤的狀態已經變了，請重新載入看最新狀態。",
     action: "reload",
@@ -283,6 +299,7 @@ export const END_REASON_TEXTS = Object.freeze({
   day_over: "看診日期已過",
   number_left_list: "看診號碼已不在候診名單上。",
   clinic_quiet: "門診看起來已結束（一小時沒有變化）。",
+  recipients_removed: "移除後沒有人收得到 LINE 通知了。要通知其他家人，請新增一筆叫號追蹤。",
 });
 
 // Environment state the organizer's page shows while it lasts (#160), one text

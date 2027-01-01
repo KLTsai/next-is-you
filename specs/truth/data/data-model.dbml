@@ -86,7 +86,7 @@ Enum end_reason {
   day_over [note: '看診日結束']
   number_left_list [note: '看診號碼離開院方名單']
   clinic_quiet [note: '診間連續 60 分鐘沒有變化']
-  recipients_removed [note: 'CHECK 允許，目前沒有任何程式寫入']
+  recipients_removed [note: '通知對象被移出通知名單後，沒有人收得到 LINE 通知']
 }
 
 Enum source_read_status {
@@ -160,7 +160,7 @@ Enum cancel_cause {
   day_over [note: '看診日結束']
   number_left_list [note: '看診號碼離開院方名單']
   clinic_quiet [note: '診間停止變化']
-  recipients_removed [note: 'CHECK 允許，目前沒有任何程式寫入']
+  recipients_removed [note: '追蹤因移除後沒有人收得到 LINE 通知而結束']
   clinic_not_scheduled [note: '院方沒有排這一診']
   clinic_cancelled [note: '停診']
   doctor_moved [note: '醫師改診間或時段']
@@ -248,9 +248,11 @@ Table visits {
   允許的狀態轉移：
   - `draft` → `active`：設定者按 Start。
   - `active` → `stopping`：設定者停止；沒有送出中的訊息時，接著就變成 `ended`。
-  - `stopping` → `ended`：送出中的訊息都有結果。
-  - `active` → `ended`：看診日結束、看診號碼離開院方名單、診間停止變化。
+  - `stopping` → `ended`：送出中的訊息都有結果。這時把通知對象移出通知名單，結束原因仍是 `organizer_stopped`。
+  - `active` → `ended`：看診日結束、看診號碼離開院方名單、診間停止變化，或通知對象被移出通知名單後，這筆沒有任何可收訊息的通知對象（`recipients_removed`，和移除同一批次寫入，不經過 `stopping`）。
   - `active` → `draft`：院方確認沒有這一診、停診或醫師改診間。
+
+  沒有通知對象的草稿：通知對象都被移出通知名單時，草稿保留為 `draft`，不能 Start，仍受唯一索引限制；更正草稿時可以重新選擇通知對象。
 
   刪除：
   - 草稿：`draft_expires_at` 到期後的下一次 tick（LINE 通知暫停發送期間也照刪）。
@@ -279,8 +281,9 @@ Table visit_recipients {
   建立：草稿建立或更正時（只限 `draft` 且 `roster_frozen = 0`，對象須可收訊息）。
 
   刪除：
-  - 設定者移除通知對象，或更正草稿時取消勾選（最後一人不可移除）。
-  - `visits` 或 `recipients` 的列被刪除時 CASCADE。通知對象移出通知名單即屬此類，可能讓追蹤沒有任何通知對象。
+  - 設定者從單筆追蹤移除通知對象：`active` 時，移除後要留下至少一位可收訊息的人；`stopping` 與 `ended` 時一律不可移除。
+  - 更正草稿時取消勾選（最後一人不可移除）。
+  - `visits` 或 `recipients` 的列被刪除時 CASCADE。通知對象移出通知名單即屬此類，草稿、`stopping` 與 `ended` 的追蹤可能因此沒有任何通知對象；`active` 的追蹤沒有任何可收訊息的人時，在同一批次結束。
   '''
 }
 
@@ -290,21 +293,26 @@ Table recipients {
   display_name TEXT [not null, note: '存：邀請時設定者填的稱呼（`invitations.member_label`，可為空字串）；設定者自己登入建立的列是空字串。建立：接受邀請或設定者登入建列時；待確認者改用新邀請時覆寫。刪除：隨列刪除。']
   consented_at TEXT [note: '存：同意接收通知的時間；`NULL` 表示待確認。建立：按「確認加入」時，或設定者登入時（已有值則保留）。刪除：隨列刪除。']
   friendship_checked_at TEXT [note: '存：最近一次確認是官方帳號好友的時間；`NULL` 表示不能發送。建立：接受邀請時寫入；設定者登入時，是好友寫現在時間、不是好友清空、查不出來保留原值。刪除：隨列刪除。']
-  active INTEGER [not null, default: 1, note: '0 或 1。存：是否在通知名單上。建立：接受邀請時 0，確認加入後 1；設定者登入為 1；退出時設 0。刪除：隨列刪除。']
+  active INTEGER [not null, default: 1, note: '0 或 1。存：是否在通知名單上。建立：接受邀請時 0，確認加入後 1；設定者登入為 1；移出通知名單時設 0。刪除：隨列刪除。']
   created_at TEXT [not null, note: '存：建立時間。建立：建列時；待確認者改用新邀請時覆寫（重新起算 4 小時）。刪除：隨列刪除。']
-  is_organizer INTEGER [not null, default: 0, note: '0 或 1。存：是否為設定者本人的紀錄。建立：設定者登入時設 1，之後不會改回 0。刪除：隨列刪除。']
+  is_organizer INTEGER [not null, default: 0, note: '0 或 1。存：是否曾用設定者身分登入。現在是不是設定者、能不能移出通知名單，看 secret `ORGANIZER_LINE_SUBJECTS`，不看這一欄。建立：設定者登入時設 1，之後不會改回 0。刪除：隨列刪除。']
   friendship_last_check friendship_check [note: 'TEXT。存：最近一次設定者登入時 LINE 對好友狀態的回答。建立：只有設定者登入時寫入；受邀家人的列是 `NULL`。刪除：隨列刪除。']
 
   Note: '''
   存：通知對象（家人與設定者），含待確認者。
 
-  狀態由 `active` 與 `consented_at` 決定：待確認（0, NULL）、在名單上（1, 有值）、已退出待刪（0, 有值）。
+  狀態由 `active` 與 `consented_at` 決定：待確認（0, NULL）、在名單上（1, 有值）、已移出待刪（0, 有值）。
   可收訊息：`active = 1` 且 `consented_at`、`friendship_checked_at` 都有值。
 
-  建立：受邀者用 LINE 登入且是好友時（待確認）；設定者登入時（直接在名單上，已退出過的設定者不建）。
+  建立：受邀者用 LINE 登入且是好友時（待確認）；設定者登入時（直接在名單上；`withdrawn_organizers` 有紀錄的人不建）。
 
   刪除：
-  - 退出（自己退出或設定者移除出通知名單）：同一批次刪除；若有送給這個人的 `in_flight` 訊息，留到訊息有結果後由 tick 刪除。
+  - 設定者把這個人移出通知名單，這是離開名單的唯一途徑。LINE ID 在 `ORGANIZER_LINE_SUBJECTS` 的人不能移出；不在裡面的人都可以，包含 `is_organizer = 1` 的舊帳號。
+    - 有訊息正在送出時，等它有結果才開始寫入。
+    - 同一批次完成，全部成功或全部不寫入：設 `active = 0`、結束因此沒有任何可收訊息通知對象的 `active` 追蹤並取消其未送出的訊息、刪除這一列。
+    - LINE 通知暫停發送期間照常執行。
+    - 移出後再按「確認加入」不會回到名單。
+  - 已移出待刪的列若還留著，由 tick 在沒有 `in_flight` 訊息後刪除。
   - 待確認超過 4 小時（`created_at`），由 tick 刪除。
 
   刪列時 CASCADE 刪除其 `visit_recipients` 與 `outbound_events`。
@@ -390,14 +398,16 @@ Table visit_attention_reasons {
 }
 
 Table withdrawn_organizers {
-  line_subject TEXT [pk, not null, note: '存：退出通知名單的設定者 LINE 使用者 ID（個資）。建立：建列時。刪除：隨列刪除。']
+  line_subject TEXT [pk, not null, note: '存：已移出通知名單的設定者帳號的 LINE 使用者 ID（個資）。建立：不再建立。刪除：隨列刪除。']
 
   Note: '''
-  存：退出過的設定者，使其下次登入不會被自動加回。
+  存：以前移出通知名單的設定者帳號，使其用設定者身分登入時不會被自動加回。
 
-  建立：設定者的 `recipients` 紀錄退出時。
+  建立：不再建立，只有以前留下的紀錄。移除舊帳號時和家人一樣，不留下 LINE ID。
 
-  刪除：只有負責人按「加回」時。沒有到期刪除。
+  有紀錄的帳號在 `ORGANIZER_LINE_SUBJECTS` 時：用設定者身分登入不會建立或更新 `recipients` 的列；負責人按「加回」後，下次登入才回到通知名單。
+
+  刪除：只有負責人按「加回」時，而且頁面只列出現在能用設定者身分登入的帳號。沒有到期刪除。
   '''
 }
 

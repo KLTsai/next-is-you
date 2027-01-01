@@ -89,3 +89,13 @@ def received_by(database: LocalD1, kind: str) -> list[str]:
             kind,
         )
     ]
+
+
+def remove_organizer_record(database: LocalD1, line_id: str) -> None:
+    """The organizer's row gone, and their LINE ID in `withdrawn_organizers`."""
+    database.connection.execute(
+        "DELETE FROM recipients WHERE line_subject = ?", (line_id,)
+    )
+    database.connection.execute(
+        "INSERT INTO withdrawn_organizers (line_subject) VALUES (?)", (line_id,)
+    )

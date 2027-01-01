@@ -9,8 +9,13 @@ adds `POST /__bdd/<operation>` for the setup that needs an environment of its ow
   the recipient list.
 - `captain` makes an organizer the captain: the local one, or another one by name.
 - `removed-organizer` puts the same organizer on the recipient list and off it again.
+- `former-organizer` leaves another account on the list that signed in as an
+  organizer once and is no longer on the organizer list.
+- `make-organizer` puts a family member's LINE account on the organizer list.
+- `organizer-not-friend` records that the local organizer stopped being a friend.
 - `running-visit` starts one visit for the given recipients.
-- `visits` stores visits in the states asked for, as their cards show them.
+- `visits` stores visits in the states asked for, as their cards show them. A row
+  may name its own department, clinic, session and date.
 - `visit-read`, `visit-messages` and `visit-department` change what one of them shows.
 - `stop-elsewhere` leaves a running visit stopping, as another organizer's Stop does.
 - `finish-stop` ends a visit that is stopping, as the service does once LINE answered.
@@ -64,6 +69,9 @@ class ResettableApp:
             "organizer-record": self.organizer_record,
             "captain": self.captain,
             "removed-organizer": self.removed_organizer,
+            "former-organizer": self.former_organizer,
+            "make-organizer": self.make_organizer,
+            "organizer-not-friend": self.organizer_not_friend,
             "running-visit": self.running_visit,
             "visits": self.visits,
             "visit-read": self.visit_read,
@@ -149,12 +157,47 @@ class ResettableApp:
         return {"configured": state.line_login_settings.captain_subject == subject}
 
     async def removed_organizer(self, wanted: dict[str, Any]) -> dict[str, str]:
-        recipient_id = await self.sign_in_as_friend(
-            self.allow_organizer(wanted["name"])
+        """Off the list with the record an earlier removal left: the service
+        no longer removes an organizer."""
+        subject = self.allow_organizer(wanted["name"])
+        recipient_id = await self.sign_in_as_friend(subject)
+        connection = self.journey.database.connection
+        connection.execute("DELETE FROM recipients WHERE id = ?", (recipient_id,))
+        connection.execute(
+            "INSERT INTO withdrawn_organizers (line_subject) VALUES (?)", (subject,)
         )
-        now = self.journey.now.isoformat()
-        assert await self.journey.gate.withdraw_recipient(recipient_id, now)
+        await accept_database_edits(self.journey.gate)
         return {"id": recipient_id}
+
+    def set_organizers(self, subject: str, *, allowed: bool) -> None:
+        state = self.journey.web.state
+        settings = state.line_login_settings
+        subjects = settings.organizer_subjects
+        state.line_login_settings = replace(
+            settings,
+            organizer_subjects=subjects | {subject}
+            if allowed
+            else subjects - {subject},
+        )
+
+    async def former_organizer(self, wanted: dict[str, Any]) -> dict[str, str]:
+        subject = self.allow_organizer(wanted["name"])
+        recipient_id = await self.sign_in_as_friend(subject)
+        self.set_organizers(subject, allowed=False)
+        return {"id": recipient_id}
+
+    async def make_organizer(self, wanted: dict[str, Any]) -> dict[str, Any]:
+        row = self.journey.database.connection.execute(
+            "SELECT line_subject FROM recipients WHERE id = ?", (wanted["id"],)
+        ).fetchone()
+        self.set_organizers(row["line_subject"], allowed=True)
+        return {}
+
+    async def organizer_not_friend(self, _wanted: dict[str, Any]) -> dict[str, Any]:
+        await self.journey.gate.organizer_signed_in(
+            ORGANIZER, self.journey.now.isoformat(), FriendshipCheck.NOT_FRIEND
+        )
+        return {}
 
     async def running_visit(self, wanted: dict[str, Any]) -> dict[str, str]:
         journey, visit_id = self.journey, "running-visit"
@@ -209,10 +252,10 @@ class ResettableApp:
             await visits.create_draft(
                 visit_id=visit_id,
                 hospital="ntuh-main",
-                visit_day=date(2026, 9, 27),
-                department_code="OPH",
-                clinic_code="03/合成醫師甲/角膜",
-                clinic_session="morning",
+                visit_day=date.fromisoformat(row.get("date", "2026-09-27")),
+                department_code=row.get("department", "OPH"),
+                clinic_code=row.get("clinic", "03/合成醫師甲/角膜"),
+                clinic_session=row.get("session", "morning"),
                 patient_number=row["number"],
                 now=journey.now,
             )

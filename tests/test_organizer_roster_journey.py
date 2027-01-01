@@ -42,18 +42,8 @@ def test_the_roster_shows_the_organizer_by_role_and_a_namesake_as_family(
         expect(members).to_have_count(2)
         expect(members.nth(0).locator("span")).to_have_text("設定者（你）")
         expect(members.nth(1).locator("span")).to_have_text("設定者")
-        # The organizer may remove themselves, as any member can.
-        page.get_by_role("button", name="從通知名單移除 設定者（你）").click()
-        expect(members).to_have_count(1)
-        expect(members.nth(0).locator("span")).to_have_text("設定者")
+        # Nobody who can sign in as an organizer can be removed.
+        expect(members.nth(0).get_by_role("button")).to_have_count(0)
+        expect(members.nth(1).get_by_role("button")).to_have_count(1)
 
     run_in_browser(journey, steps, screen)
-    # Removing themselves leaves them off for good: the next sign-in adds nothing.
-    asyncio.run(
-        IdentityRepository(journey.database).recipients.organizer_signed_in(
-            ORGANIZER, NOW, FriendshipCheck.FRIEND
-        )
-    )
-    assert not asyncio.run(
-        IdentityRepository(journey.database).recipient_is_active(ORGANIZER)
-    )

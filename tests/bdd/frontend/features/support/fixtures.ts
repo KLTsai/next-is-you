@@ -24,6 +24,10 @@ export interface ListedVisit {
 
 export class World {
   private readonly visitIds = new Map<number, string>();
+  /** Visits this Example stored without starting them here, for finding cards. */
+  readonly storedVisitIds = new Map<number, string>();
+  /** Who each of those visits was stored with, by the visit's id. */
+  readonly storedRecipientIds = new Map<string, string[]>();
   /** How many Stops the page has sent. */
   stopsSent = 0;
 
@@ -31,7 +35,7 @@ export class World {
     readonly page: Page,
     private readonly request: APIRequestContext,
     private readonly resettable: boolean,
-    private readonly touch: boolean,
+    readonly touch: boolean,
   ) {
     page.on("request", (sent) => {
       if (sent.method() === "POST" && new URL(sent.url()).pathname.endsWith("/stop")) this.stopsSent += 1;
@@ -89,7 +93,7 @@ export class World {
   }
 
   private id(patient: number): string {
-    const id = this.visitIds.get(patient);
+    const id = this.visitIds.get(patient) ?? this.storedVisitIds.get(patient);
     if (!id) throw new Error(`this Example has no visit ${patient}`);
     return id;
   }

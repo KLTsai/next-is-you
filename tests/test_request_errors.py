@@ -27,7 +27,7 @@ READY = {
 }
 ORGANIZER_READ = ("GET", "/api/organizer/recipients")
 ORGANIZER_WRITE = ("POST", "/api/organizer/invitations")
-RECIPIENT_WRITE = ("POST", "/api/recipient/withdraw")
+RECIPIENT_WRITE = ("POST", "/api/recipient/opt-in")
 
 
 async def answer(

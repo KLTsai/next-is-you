@@ -40,6 +40,15 @@ class RequestError(StrEnum):
     # A binding the route needs is missing, so the service cannot answer.
     SERVICE_UNAVAILABLE = "service_unavailable"
     VISIT_NOT_FOUND = "visit_not_found"
+    # Removal from the recipient list: the person signs in as an organizer now.
+    ORGANIZER_NOT_REMOVABLE = "organizer_not_removable"
+    # Removal would end a running visit the organizer has not confirmed; the
+    # answer lists every such visit.
+    REMOVAL_NEEDS_CONFIRMATION = "removal_needs_confirmation"
+    # Taking someone off a visit: a running one keeps a recipient who may
+    # receive, and a stopping one keeps its recipients.
+    LAST_REACHABLE_RECIPIENT = "last_reachable_recipient"
+    VISIT_STOPPING = "visit_stopping"
     # Another draft or running visit follows the same appointment (#151). The
     # answer names it in `visit_id`. Create, draft edit and Start return it.
     DUPLICATE_VISIT = "duplicate_visit"
@@ -69,6 +78,10 @@ REQUEST_ERROR_STATUSES = MappingProxyType(
         RequestError.CAPTAIN_NOT_CONFIGURED: 403,
         RequestError.SERVICE_UNAVAILABLE: 503,
         RequestError.VISIT_NOT_FOUND: 404,
+        RequestError.ORGANIZER_NOT_REMOVABLE: 409,
+        RequestError.REMOVAL_NEEDS_CONFIRMATION: 409,
+        RequestError.LAST_REACHABLE_RECIPIENT: 409,
+        RequestError.VISIT_STOPPING: 409,
         RequestError.DUPLICATE_VISIT: 409,
         RequestError.VISIT_ACTION_NOT_ALLOWED: 409,
         RequestError.SEND_RESUME_REFUSED: 409,

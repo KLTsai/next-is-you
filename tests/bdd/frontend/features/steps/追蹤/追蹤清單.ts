@@ -117,7 +117,10 @@ Then("看診號碼 {int} 的卡片列出：", async ({ visitList }, patient: num
   for (const row of table.hashes()) {
     const item = visitList.cardItem(patient, row["項目"]);
     await expect(item).toHaveCount(1);
-    if (row["項目"] === "通知對象") await expect(item.locator("li span")).toHaveText(row["內容"].split("、"));
+    // With recipients the item is a list of names; without, it is one sentence.
+    if (row["項目"] === "通知對象" && (await item.locator("li").count()) > 0) {
+      await expect(item.locator("li span")).toHaveText(row["內容"].split("、"));
+    }
     else await expect(item).toHaveText(row["內容"]);
   }
 });
@@ -217,4 +220,28 @@ Then("看診號碼 {int} 的卡片在通知對象上方沒有多出分隔線與�
   const people = visitList.cardItem(patient, "通知對象").locator("> div");
   await expect(people).toHaveCSS("border-top-width", "0px");
   await expect(people).toHaveCSS("padding-top", "0px");
+});
+
+Given("服務還沒回覆頁面要讀的資料", async ({ visitList }) => {
+  await visitList.reads.hold();
+  expect(visitList.reads.sent).toHaveLength(0);
+});
+
+When("{string} 打開頁面，不等資料讀完", async ({ page }, _organizer: string) => {
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page.locator("#service-status")).toBeVisible();
+});
+
+Then("{string} 看到連線檢查中，還沒有任何內容", async ({ page, world }, _organizer: string) => {
+  await expect(page.locator("#service-status")).toHaveText("連線檢查中");
+  await expect(world.recipientList()).toHaveCount(0);
+  await expect(page.getByRole("article")).toHaveCount(0);
+});
+
+Then("看診號碼 {int} 的卡片只有修正草稿可以按，檢查並開始不能按", async ({ visitList }, patient: number) => {
+  const card = visitList.card(patient);
+  await expect(card).toBeVisible();
+  await expect(card.getByRole("button", { name: "修正草稿", exact: true })).toBeEnabled();
+  await expect(card.getByRole("button", { name: "檢查並開始", exact: true })).toBeDisabled();
+  await expect(card.getByRole("button")).toHaveCount(2);
 });

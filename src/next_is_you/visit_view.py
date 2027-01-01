@@ -74,9 +74,19 @@ def organizer_visit_view(
                     "is_organizer": bool(row["is_organizer"]),
                 }
             )
+    reachable = {
+        (str(row["id"]), str(row["recipient_id"])) for row in rows if row["may_receive"]
+    }
     for visit_id, item in grouped.items():
-        removable = offers_recipient_removal(item["state"], len(item["recipients"]))
+        receiving = {
+            recipient["id"]
+            for recipient in item["recipients"]
+            if (visit_id, recipient["id"]) in reachable
+        }
         for recipient in item["recipients"]:
+            removable = offers_recipient_removal(
+                item["state"], bool(receiving - {recipient["id"]})
+            )
             recipient["actions"] = ["remove"] if removable else []
         item["attention_reasons"] = _shown_reasons(
             item["recipients"], attention.get(visit_id, ())

@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import json
 from contextlib import asynccontextmanager, nullcontext
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 
@@ -816,6 +816,13 @@ class SystemSendGate(_DurableObjectBase):
         self, visit_id: str, recipient_id: str, now: str | None = None
     ) -> RecipientRemoval:
         """Take a recipient off a visit; the lifecycle module gives the outcome."""
+        # A stopping visit refuses without the lock, so the answer does not wait
+        # for a send.
+        found = await self._repository().lifecycle.recipient_on_visit(
+            visit_id, recipient_id
+        )
+        if found == (STOPPING, True):
+            return RecipientRemoval.STOPPING
         async with self._send_record_write(_datetime(now)) as repository:
             outcome = await repository.lifecycle.remove_recipient(
                 visit_id, recipient_id
@@ -827,8 +834,47 @@ class SystemSendGate(_DurableObjectBase):
     async def withdraw_recipient(
         self, recipient_id: str, now: str | None = None
     ) -> bool:
-        async with self._send_record_write(_datetime(now)) as repository:
-            return await repository.recipients.withdraw(recipient_id)
+        """Take someone off the list, unless that would end a visit."""
+        outcome = await self._remove_from_list(
+            recipient_id, frozenset(), _datetime(now)
+        )
+        return outcome.removed
+
+    async def withdraw_recipient_rpc(self, request_json: str) -> str:
+        """Remove from the list, ending the confirmed visits nobody else hears.
+
+        Answers `{"ended_visit_ids": [...]}`, or `{"unconfirmed": [...]}` with
+        every visit that would end, when one of them is not confirmed; then
+        nothing has changed.
+        """
+        request = json.loads(request_json)
+        recipient_id = str(request["recipient_id"])
+        confirmed = frozenset(str(item) for item in request["confirmed_visit_ids"])
+        # Asked once without the lock, so the question does not wait for a send.
+        ending = await self._repository().lifecycle.visits_ending_without(recipient_id)
+        if all(str(visit["id"]) in confirmed for visit in ending):
+            outcome = await self._remove_from_list(
+                recipient_id, confirmed, _datetime(str(request["now"]))
+            )
+            if not outcome.unconfirmed:
+                return json.dumps({"ended_visit_ids": list(outcome.ended)})
+            ending = outcome.unconfirmed
+        return json.dumps({"unconfirmed": [dict(visit) for visit in ending]})
+
+    async def _remove_from_list(
+        self, recipient_id: str, confirmed: frozenset[str], timestamp: datetime
+    ) -> _ListRemoval:
+        async with self._send_record_write(timestamp) as repository:
+            # Asked again here, where nothing can change before the write.
+            ending = await repository.lifecycle.visits_ending_without(recipient_id)
+            ids = tuple(str(visit["id"]) for visit in ending)
+            if not confirmed.issuperset(ids):
+                return _ListRemoval(removed=False, unconfirmed=ending)
+            removed = await repository.recipients.withdraw(
+                recipient_id,
+                also=repository.lifecycle.end_for_removed_recipients(ids, timestamp),
+            )
+            return _ListRemoval(removed=removed, ended=ids)
 
     async def organizer_signed_in(
         self,
@@ -1527,6 +1573,15 @@ class _GateStepStore(CloudflareD1Store):
 
 # The visit changed since the organizer saw it: the route adds its reasons.
 _STALE = {"error": str(RequestError.VISIT_ACTION_NOT_ALLOWED), "stale": True}
+
+
+@dataclass(frozen=True, slots=True)
+class _ListRemoval:
+    removed: bool
+    # The visits that ended with it.
+    ended: tuple[str, ...] = ()
+    # Every visit that would end, when one was not confirmed.
+    unconfirmed: Sequence[Mapping[str, Any]] = ()
 
 
 def _duplicate(duplicate: DuplicateVisit) -> dict[str, Any]:

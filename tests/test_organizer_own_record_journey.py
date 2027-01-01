@@ -33,9 +33,14 @@ def _journey(*checks: FriendshipCheck, captain: bool = False, removed: bool = Fa
         for check in checks:
             await identity.recipients.organizer_signed_in(ORGANIZER, NOW, check)
         if removed:
-            own = await identity.recipient_id(ORGANIZER)
-            assert own is not None
-            await identity.recipients.withdraw(own)
+            # Removed by an earlier version, which let an organizer leave.
+            journey.database.connection.execute(
+                "DELETE FROM recipients WHERE line_subject = ?", (ORGANIZER,)
+            )
+            journey.database.connection.execute(
+                "INSERT INTO withdrawn_organizers (line_subject) VALUES (?)",
+                (ORGANIZER,),
+            )
 
     asyncio.run(prepare())
     return journey

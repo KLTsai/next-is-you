@@ -4,7 +4,7 @@ status: accepted
 
 # A visit has one ended state with an end reason
 
-A visit ends for several causes, and the organizer page must say which: the organizer stopped it, the patient number left the hospital's list (#169), the clinic showed no change for an hour (#138), every recipient was removed (#244), or its day is over. The schema had two end states, `stopped` and `expired`, and the tickets assumed groundwork none of them owned: #169 and #138 "shared one end reason", and #160 wrote one sentence for every stopped card.
+A visit ends for several causes, and the organizer page must say which: the organizer stopped it, the patient number left the hospital's list (#169), the clinic showed no change for an hour (#138), removal left nobody who could receive (#244), or its day is over. The schema had two end states, `stopped` and `expired`, and the tickets assumed groundwork none of them owned: #169 and #138 "shared one end reason", and #160 wrote one sentence for every stopped card.
 
 We decided on 2026-11-25, in the captain's grilling, that a visit's states are `draft`, `active`, `stopping` and `ended`. An ended visit records one end reason and an ended-at clock. The end reasons are `organizer_stopped`, `number_left_list`, `clinic_quiet`, `recipients_removed` and `day_over`, each with its own organizer sentence in the catalog and the frontend text map, covered by the drift test. #247 builds this.
 
@@ -17,7 +17,7 @@ We decided on 2026-11-25, in the captain's grilling, that a visit's states are `
 ## Rules that follow
 
 - `ended` only ever refers to the visit. The glossary's judgment that a clinic finished stays **Clinic ended**, and its end reason is `clinic_quiet`, never `clinic_ended`. `stopped` and `expired` are retired as visit states.
-- `stopping` stays only for the organizer's Stop waiting for a message already in flight. An end with nothing in flight, such as removing the last recipient (#244), goes straight to `ended`.
+- `stopping` stays only for the organizer's Stop waiting for a message already in flight. An end with nothing in flight, such as a removal that leaves nobody who may receive (#244), goes straight to `ended`.
 - A visit sent back to draft because the hospital confirmed a mismatch (#148) has not ended and has no end reason; it carries an attention reason. It goes from `active` straight to `draft`, never through `stopping`.
 - An ended visit is final, whatever its end reason: it is never reopened or returned to draft. To follow the clinic again, the organizer sets up a new visit (captain, 2026-11-26, #247).
 - The 48-hour deletion counts from ended-at, the same for every reason.

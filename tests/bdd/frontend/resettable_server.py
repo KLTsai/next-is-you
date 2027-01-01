@@ -7,12 +7,15 @@ adds `POST /__bdd/<operation>` for the setup that needs an environment of its ow
   time, and with `family` the recipient list holds exactly these family members.
 - `organizer-record` signs the local organizer in as a LINE friend, which puts them on
   the recipient list.
+- `captain` makes an organizer the captain: the local one, or another one by name.
+- `removed-organizer` puts the same organizer on the recipient list and off it again.
 - `running-visit` starts one visit for the given recipients.
 """
 
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import date, datetime, timezone
 from typing import Any
 
@@ -53,6 +56,8 @@ class ResettableApp:
         operation = {
             "reset": self.reset,
             "organizer-record": self.organizer_record,
+            "captain": self.captain,
+            "removed-organizer": self.removed_organizer,
             "running-visit": self.running_visit,
         }[scope["path"].removeprefix(PREFIX)]
         body, more = b"", True
@@ -104,11 +109,40 @@ class ResettableApp:
         return {"ids": ids, "stored": stored}
 
     async def organizer_record(self, _wanted: dict[str, Any]) -> dict[str, str]:
+        return {"id": await self.sign_in_as_friend(ORGANIZER)}
+
+    async def sign_in_as_friend(self, subject: str) -> str:
         await self.journey.gate.organizer_signed_in(
-            ORGANIZER, self.journey.now.isoformat(), FriendshipCheck.FRIEND
+            subject, self.journey.now.isoformat(), FriendshipCheck.FRIEND
         )
-        (own,) = [r for r in self.reachable() if r["line_subject"] == ORGANIZER]
-        return {"id": own["id"]}
+        (own,) = [r for r in self.reachable() if r["line_subject"] == subject]
+        return own["id"]
+
+    def allow_organizer(self, name: str | None) -> str:
+        """The local organizer without a name, or another organizer."""
+        subject = f"bdd-organizer-{name}" if name else ORGANIZER
+        state = self.journey.web.state
+        settings = state.line_login_settings
+        state.line_login_settings = replace(
+            settings, organizer_subjects=settings.organizer_subjects | {subject}
+        )
+        return subject
+
+    async def captain(self, wanted: dict[str, Any]) -> dict[str, bool]:
+        subject = self.allow_organizer(wanted["name"])
+        state = self.journey.web.state
+        state.line_login_settings = replace(
+            state.line_login_settings, captain_subject=subject
+        )
+        return {"configured": state.line_login_settings.captain_subject == subject}
+
+    async def removed_organizer(self, wanted: dict[str, Any]) -> dict[str, str]:
+        recipient_id = await self.sign_in_as_friend(
+            self.allow_organizer(wanted["name"])
+        )
+        now = self.journey.now.isoformat()
+        assert await self.journey.gate.withdraw_recipient(recipient_id, now)
+        return {"id": recipient_id}
 
     async def running_visit(self, wanted: dict[str, Any]) -> dict[str, str]:
         journey, visit_id = self.journey, "running-visit"

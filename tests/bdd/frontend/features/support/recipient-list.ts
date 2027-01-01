@@ -1,12 +1,12 @@
-import { expect, type Locator, type Page, type Request, type Route } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 import type { World } from "./fixtures";
+import { PageRequests } from "./page-requests";
 
 /** 現在時間 in `dsl.md`. */
 const NOW = "2026-09-27T21:01:00+08:00";
-const REMOVE_ROUTE = "**/api/organizer/recipients/*/withdraw";
 const REMOVE_PATH = /\/api\/organizer\/recipients\/[^/]+\/withdraw$/;
-const OWN_LABEL = "設定者（你）";
+export const OWN_LABEL = "設定者（你）";
 
 interface Person {
   id: string;
@@ -17,7 +17,7 @@ export class RecipientList {
   /** 通知對象對照: the name on screen to the recipient's ID. */
   readonly ids = new Map<string, string>();
   /** 送出的移除要求 */
-  readonly removals: Request[] = [];
+  readonly removals: PageRequests;
   /** 瀏覽器詢問次數 */
   dialogs = 0;
   /** 按下的通知對象 */
@@ -26,9 +26,7 @@ export class RecipientList {
 
   constructor(private readonly world: World) {
     this.page = world.page;
-    this.page.on("request", (sent) => {
-      if (sent.method() === "POST" && REMOVE_PATH.test(new URL(sent.url()).pathname)) this.removals.push(sent);
-    });
+    this.removals = new PageRequests(this.page, REMOVE_PATH);
     this.page.on("dialog", (dialog) => {
       this.dialogs += 1;
       void dialog.accept();
@@ -111,7 +109,7 @@ export class RecipientList {
     return id;
   }
 
-  private async read<T>(path: string): Promise<T> {
+  async read<T>(path: string): Promise<T> {
     const { status, body } = await this.page.evaluate(async (url) => {
       const response = await fetch(url);
       return { status: response.status, body: await response.text() };
@@ -132,34 +130,19 @@ export class RecipientList {
 
   // The removal request
 
-  /** Sends the request the page would send, without touching the page. */
   async removeFromAnotherTab(name: string): Promise<void> {
+    await this.postFromAnotherTab(`/api/organizer/recipients/${this.id(name)}/withdraw`);
+  }
+
+  /** Sends a request the page would send, without touching the page. */
+  async postFromAnotherTab(path: string): Promise<void> {
     const csrf = (await this.page.context().cookies()).find((cookie) => cookie.name.endsWith("csrf"));
     if (!csrf) throw new Error("the page has no CSRF cookie");
     const status = await this.page.evaluate(
       async ([url, token]) =>
         (await fetch(url, { method: "POST", headers: { "x-csrf-token": token } })).status,
-      [`/api/organizer/recipients/${this.id(name)}/withdraw`, csrf.value] as const,
+      [path, csrf.value] as const,
     );
     expect(status).toBe(204);
-  }
-
-  /** The requests held here are never answered. */
-  async holdRemovals(): Promise<void> {
-    await this.page.route(REMOVE_ROUTE, () => {});
-  }
-
-  async failRemovals(): Promise<void> {
-    await this.page.route(REMOVE_ROUTE, (route: Route) =>
-      route.fulfill({ status: 500, contentType: "text/plain", body: "Internal Server Error" }),
-    );
-  }
-
-  async cutRemovals(): Promise<void> {
-    await this.page.route(REMOVE_ROUTE, (route: Route) => route.abort("connectionfailed"));
-  }
-
-  async restoreRemovals(): Promise<void> {
-    await this.page.unroute(REMOVE_ROUTE);
   }
 }

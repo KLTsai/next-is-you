@@ -25,6 +25,7 @@ from local_acceptance_support import LocalTestBindingApp
 from local_d1 import LocalStore
 from next_is_you.domain import ClinicScope, ClinicSession
 from next_is_you.identity import IdentityRepository
+from next_is_you.organizer_recipient import organizer_key
 from next_is_you.persistence import VisitRepository
 from next_is_you.scheduler import OutboxScheduler
 from send_gate_support import (
@@ -101,6 +102,7 @@ class World:
         )
         self.clients: dict[str, AsyncClient] = {}
         self.organizers: list[str] = []
+        self.captain: str | None = None
         # Everyone who has a LINE id in this Example.
         self.people: set[str] = set()
         # 通知對象對照: name -> recipient id (LINE ids come from `line_id`).
@@ -112,6 +114,8 @@ class World:
         self.opt_in_answer: Response | None = None
         self.before: dict[str, Any] = {}
         self.line_requests_at_removal: int | None = None
+        # 放回前的清單.
+        self.withdrawn_before: list[dict[str, Any]] | None = None
         self.visits_before_stop: dict[str, dict[str, Any]] = {}
         self.stopped: int | None = None
         self.line_requests_at_stop: int | None = None
@@ -171,6 +175,8 @@ class World:
         if name not in self.organizers:
             self.organizers.append(name)
         self.people.add(name)
+        if captain:
+            self.captain = name
         settings = self.web.state.line_login_settings
         self.web.state.line_login_settings = replace(
             settings,
@@ -626,6 +632,64 @@ class World:
         for row in storage.reachable_recipients(self.database):
             if row["line_subject"] == line_id(name):
                 self.ids[name] = row["id"]
+
+    # --- putting organizers back -------------------------------------------
+
+    def remove_from_organizers(self, name: str) -> None:
+        settings = self.web.state.line_login_settings
+        self.web.state.line_login_settings = replace(
+            settings,
+            organizer_subjects=settings.organizer_subjects - {line_id(name)},
+        )
+        self.organizers.remove(name)
+        response = self.read_list(name)
+        assert response.status_code in {401, 403}, response.text
+
+    def read_list(self, name: str) -> Response:
+        return self.run(self.request(name, "GET", "/api/organizer/recipients"))
+
+    def withdrawn(self, viewer: str) -> list[dict[str, Any]]:
+        """可以放回的清單, as this organizer reads it now."""
+        response = self.read_list(viewer)
+        assert response.status_code == 200, response.text
+        return response.json()["withdrawn_organizers"]
+
+    def put_back_key(self, name: str) -> str:
+        return organizer_key(line_id(name), SECRET)
+
+    def offered(self, viewer: str) -> list[tuple[str, str]]:
+        """Who the viewer may put back, as (name, 本人)."""
+        names = {self.put_back_key(name): name for name in self.people}
+        return sorted(
+            (names.get(item["key"], item["key"]), "是" if item["is_self"] else "否")
+            for item in self.withdrawn(viewer)
+        )
+
+    def put_back(self, organizer: str, key: str) -> None:
+        assert self.captain is not None
+        self.withdrawn_before = self.withdrawn(self.captain)
+        with self.collecting_service_log():
+            self.answer = self.run(
+                self.request(
+                    organizer,
+                    "POST",
+                    f"/api/organizer/withdrawn-organizers/{key}/put-back",
+                )
+            )
+
+    def ensure_put_back(self, organizer: str, name: str) -> None:
+        self.put_back(organizer, self.put_back_key(name))
+        assert self.answer is not None
+        assert self.answer.status_code == 204, self.answer.text
+        assert name not in [who for who, _ in self.offered(organizer)]
+
+    def fail_put_back_writes(self) -> None:
+        """Deleting a withdrawal record, one write on its own, fails from now on."""
+        statement = "DELETE FROM withdrawn_organizers"
+        self.database.fail_writes(statement)
+        probe = self.database.prepare(f"{statement} WHERE line_subject = ?")
+        with pytest.raises(RuntimeError):
+            self.run(probe.bind("nobody").run())
 
     # --- the service log ---------------------------------------------------
 

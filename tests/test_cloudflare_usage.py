@@ -60,14 +60,54 @@ ALL_FIELDS = {
 }
 
 
+INVOCATION_DATASETS = (
+    "workersInvocationsAdaptive",
+    "durableObjectsInvocationsAdaptiveGroups",
+)
+ALL_DIMENSIONS = {
+    name: ["date", "scriptName", "status"] for name in INVOCATION_DATASETS
+}
+
+
+def ended(script, status, requests):
+    return {
+        "dimensions": {"scriptName": script, "status": status},
+        "sum": {"requests": requests},
+    }
+
+
+# How the day's invocations ended, per script; none was stopped.
+NONE_STOPPED = {
+    "workersInvocationsAdaptive": [
+        ended("next-is-you", "success", 448),
+        ended("next-is-you-staging", "success", 300),
+        ended("next-is-you-staging", "clientDisconnected", 19),
+    ],
+    "durableObjectsInvocationsAdaptiveGroups": [
+        ended("next-is-you-staging", "success", 1003),
+    ],
+}
+
+
 class FakeGraphQL:
     """Answers the settings query and the usage query from canned data."""
 
-    def __init__(self, settings=None, usage=None, errors=None, fields=None):
+    def __init__(
+        self,
+        settings=None,
+        usage=None,
+        errors=None,
+        fields=None,
+        endings=None,
+        dimensions=None,
+    ):
         self.settings = ALL_ENABLED if settings is None else settings
         self.usage = QUIET_DAY if usage is None else usage
         # The fields each dataset's `sum` offers; by default every field used.
         self.fields = ALL_FIELDS if fields is None else fields
+        self.endings = NONE_STOPPED if endings is None else endings
+        # The dimensions each invocation dataset can be grouped by.
+        self.dimensions = ALL_DIMENSIONS if dimensions is None else dimensions
         self.errors = errors
         self.calls = []
 
@@ -81,11 +121,18 @@ class FakeGraphQL:
                 f"fields_{name}": {"fields": [{"name": field} for field in fields]}
                 for name, fields in self.fields.items()
             }
+            for name, dimensions in self.dimensions.items():
+                types[f"dimensions_{name}"] = {
+                    "fields": [{"name": dimension} for dimension in dimensions]
+                }
             return {"data": {"viewer": {"accounts": [account]}, **types}}
         else:
             account = {
                 name: groups for name, groups in self.usage.items() if name in query
             }
+            for name, groups in self.endings.items():
+                if f"endings_{name}:" in query:
+                    account[f"endings_{name}"] = groups
         return {"data": {"viewer": {"accounts": [account]}}, "errors": None}
 
 
@@ -217,6 +264,109 @@ def test_a_field_missing_from_a_dataset_is_reported_and_not_queried():
     usage_query = fake.calls[-1][0]
     assert "rowsRead" in usage_query
     assert "duration" not in usage_query
+
+
+def test_no_stopped_invocation_passes_and_shows_a_zero_row_for_each_kind():
+    code, report = run(FakeGraphQL())
+
+    assert code == 0
+    assert row(report, "Worker invocations") == ["Worker invocations", "0", "-", "ok"]
+    assert row(report, "Durable Object invocations") == [
+        "Durable Object invocations",
+        "0",
+        "-",
+        "ok",
+    ]
+
+
+def test_one_stopped_worker_invocation_fails_and_names_the_script_and_count():
+    endings = dict(
+        NONE_STOPPED,
+        workersInvocationsAdaptive=[
+            *NONE_STOPPED["workersInvocationsAdaptive"],
+            ended("next-is-you-staging", "exceededResources", 1),
+        ],
+    )
+
+    code, report = run(FakeGraphQL(endings=endings))
+
+    assert code == 1
+    assert row(report, "Worker invocations") == [
+        "Worker invocations",
+        "1",
+        "`next-is-you-staging` 1 (exceededResources)",
+        "**stopped**",
+    ]
+    assert row(report, "Durable Object invocations")[-1] == "ok"
+    assert row(report, "Worker requests")[-1] == "ok"
+
+
+def test_stopped_durable_object_invocations_are_counted_per_script_and_status():
+    endings = dict(
+        NONE_STOPPED,
+        durableObjectsInvocationsAdaptiveGroups=[
+            ended("next-is-you-staging", "exceededMemory", 1),
+            ended("next-is-you", "exceededCpu", 2),
+            ended("next-is-you-staging", "exceededCpu", 3),
+            ended("next-is-you-staging", "scriptThrewException", 9),
+        ],
+    )
+
+    code, report = run(FakeGraphQL(endings=endings))
+
+    assert code == 1
+    assert row(report, "Durable Object invocations")[1:] == [
+        "6",
+        "`next-is-you` 2 (exceededCpu), `next-is-you-staging` 3 (exceededCpu),"
+        " `next-is-you-staging` 1 (exceededMemory)",
+        "**stopped**",
+    ]
+    assert row(report, "Worker invocations")[-1] == "ok"
+
+
+def test_a_dataset_without_the_status_is_not_available_and_the_rest_is_checked():
+    dimensions = dict(
+        ALL_DIMENSIONS, durableObjectsInvocationsAdaptiveGroups=["date", "scriptName"]
+    )
+    endings = dict(
+        NONE_STOPPED,
+        workersInvocationsAdaptive=[
+            ended("next-is-you-staging", "exceededResources", 2)
+        ],
+    )
+    fake = FakeGraphQL(dimensions=dimensions, endings=endings)
+
+    code, report = run(fake)
+
+    assert code == 1
+    cells = row(report, "Durable Object invocations")
+    assert cells[1:3] == ["-", "-"]
+    assert cells[-1] == (
+        "not available: `durableObjectsInvocationsAdaptiveGroups` has no `status` field"
+    )
+    assert row(report, "Worker invocations")[1] == "2"
+    assert row(report, "Durable Object requests")[1] == "1,003"
+    assert "endings_durableObjectsInvocationsAdaptiveGroups:" not in fake.calls[-1][0]
+
+
+def test_a_missing_status_alone_does_not_fail_the_check():
+    code, report = run(FakeGraphQL(dimensions={}))
+
+    assert code == 0
+    assert row(report, "Worker invocations")[-1].startswith("not available")
+
+
+def test_a_disabled_invocation_dataset_is_not_available_for_stops_either():
+    settings = dict(ALL_ENABLED, workersInvocationsAdaptive={"enabled": False})
+    fake = FakeGraphQL(settings=settings)
+
+    code, report = run(fake)
+
+    assert code == 0
+    assert row(report, "Worker invocations")[-1] == (
+        "not available: `workersInvocationsAdaptive` is not enabled on this account"
+    )
+    assert "workersInvocationsAdaptive(" not in fake.calls[-1][0]
 
 
 def test_a_graphql_error_means_the_check_could_not_run():

@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.11.0](https://github.com/KLTsai/next-is-you/compare/v0.10.0...v0.11.0) (2027-01-02)
+
+
+### Features
+
+* end a visit when removal leaves nobody who can hear from it ([#567](https://github.com/KLTsai/next-is-you/issues/567)) ([05e7e34](https://github.com/KLTsai/next-is-you/commit/05e7e34cdb49b58b0f9e5dca4a53678c71eb6a3a))
+* let the captain resume LINE sending from the paused-service panel on every environment ([#535](https://github.com/KLTsai/next-is-you/issues/535)) ([7f816bf](https://github.com/KLTsai/next-is-you/commit/7f816bfd32c0c52aabe2d80e124db17f815e967e))
+* list ended visits separately and let the backend choose card actions ([#537](https://github.com/KLTsai/next-is-you/issues/537)) ([6a814c4](https://github.com/KLTsai/next-is-you/commit/6a814c4e4daca2bc17910577f49817d627b966b8))
+* return a visit to draft and tell the family when its doctor moves rooms on the day ([#549](https://github.com/KLTsai/next-is-you/issues/549)) ([8e99ded](https://github.com/KLTsai/next-is-you/commit/8e99ded917a7ebd22f7633691339369be5daefca))
+* send a cancelled reminder kind again for the corrected clinic ([#523](https://github.com/KLTsai/next-is-you/issues/523)) ([8a3aa96](https://github.com/KLTsai/next-is-you/commit/8a3aa96ab6fc6843b4d5ce29ae604c0597a28f92))
+* stop every read of a hospital that refuses, until the captain clears it ([#538](https://github.com/KLTsai/next-is-you/issues/538)) ([be90f30](https://github.com/KLTsai/next-is-you/commit/be90f30f97009b012051e189421d08c46a73de9e))
+* tell the organizer about a visit problem on LINE, with one final notice ([#532](https://github.com/KLTsai/next-is-you/issues/532)) ([959d723](https://github.com/KLTsai/next-is-you/commit/959d72304f3f32a4d52346b2e127238e8c8557c2))
+* tell the organizer about clinic card problems on the visit day ([#548](https://github.com/KLTsai/next-is-you/issues/548)) ([05237a9](https://github.com/KLTsai/next-is-you/commit/05237a967d0b1ba2dda995bc316d8500bf20dbd5))
+
+
+### Bug Fixes
+
+* keep a clinic picked on the visit day running when the schedule leaves it out ([#533](https://github.com/KLTsai/next-is-you/issues/533)) ([bfa8efb](https://github.com/KLTsai/next-is-you/commit/bfa8efb165f23ca6f7b24191c2f32837bfeb2ff6))
+
 ## [0.10.0](https://github.com/KLTsai/next-is-you/compare/v0.9.0...v0.10.0) (2026-12-25)
 
 

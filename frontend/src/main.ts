@@ -19,6 +19,7 @@ import {
   stopVisit,
   updateVisit,
   putBackOrganizer, withdrawMember,
+  type VisitEndedByRemoval,
 } from "./organizer-api.js";
 import type {
   AttentionReason,
@@ -124,6 +125,11 @@ let actionError = "";
 let actionErrorDuplicate = "";
 let copyFeedback = "";
 const pendingMemberWithdrawals = new Set<string>();
+// The rows asking whether to end the visits the removal would leave unheard, and
+// the ones removing after that was agreed to.
+const removalConfirms = new Map<string, { visits: VisitEndedByRemoval[]; changed: boolean }>();
+const endingRemovals = new Set<string>();
+const removalPresses = createTwoPress();
 // The captain's pre-live read (#426); null for every other organizer.
 let preLive: PreLiveRead | null = null;
 let preLivePending = false;
@@ -266,6 +272,7 @@ function showLoginScreen(reason: string): void {
   actionErrorDuplicate = "";
   confirmingStops.clear();
   stopFailures.clear();
+  removalConfirms.clear();
   recipients = [];
   ownRecord = null;
   withdrawnOrganizers = [];
@@ -692,10 +699,13 @@ function visitHeading(item: OrganizerVisit, badge = ""): string {
 
 // The recipients, each with 移除 where the backend offers it.
 function recipientsSummaryMarkup(item: OrganizerVisit): string {
-  if (!item.recipients.length) return "沒有選取通知對象";
-  // The sole recipient of a running visit is offered no 移除: say why.
-  const lastRecipientNote = item.actions.includes("stop") && item.recipients.length === 1
-    ? `<p class="gate-note">至少保留一位通知對象，才能繼續追蹤。</p>` : "";
+  if (!item.recipients.length) {
+    // Everyone it told was removed from the recipient list.
+    return item.state === "draft" ? "還沒有通知對象，請按修正草稿選擇要通知的家人。" : "沒有通知對象";
+  }
+  // A running visit offers no 移除 on someone it would leave nobody without: say why.
+  const lastRecipientNote = item.state === "active" && item.recipients.some((recipient) => !recipient.actions?.includes("remove"))
+    ? `<p class="gate-note">至少保留一位收得到 LINE 通知的通知對象，才能繼續追蹤。</p>` : "";
   return `<div><ul class="recipient-summary">${item.recipients.map((recipient) => {
     const pendingRemoval = pendingRecipientRemovals.has(`${item.id}\u0000${recipient.id}`);
     const label = recipientLabel(recipient);
@@ -784,18 +794,96 @@ function ownRecordView(): OwnRecordView {
   return { problem: ownRecord, withdrawn: withdrawnOrganizers, isCaptain, pending: pendingPutBacks, escapeHtml };
 }
 
+const REMOVAL_NOT_FINISHED = "移除沒有完成，請再按一次「移除」。";
+const REMOVAL_CHANGED = "會結束的追蹤已經不同了，請再確認一次。";
+const REMOVAL_ENDING = "正在移除並結束追蹤。有 LINE 通知正在送出時，會等它有結果才完成。";
+
+function removalSentence(name: string, visit: VisitEndedByRemoval): string {
+  const [, month, day] = visit.date.split("-").map(Number);
+  const where = `${month}/${day} ${visit.department_name} ${visit.room}`;
+  const ending = "這筆追蹤會結束，不會再發任何 LINE 通知，也不能再加人。";
+  return visit.reason === "only_recipient"
+    ? `${name}是 ${where} 唯一的通知對象。移除後，${ending}`
+    : `${where} 的其他通知對象都收不到 LINE 通知。移除${name}後，${ending}`;
+}
+
+function memberRow(recipient: Recipient): string {
+  const id = escapeHtml(recipient.id);
+  const label = recipientLabel(recipient);
+  const name = `<span>${escapeHtml(label)}</span>`;
+  const confirm = removalConfirms.get(recipient.id);
+  if (confirm) {
+    const changed = confirm.changed ? `<p><strong>${REMOVAL_CHANGED}</strong></p>` : "";
+    const sentences = confirm.visits.map((visit) => `<p>${escapeHtml(removalSentence(label, visit))}</p>`).join("");
+    const button = (kind: string, style: string, text: string) =>
+      `<button class="${style}" type="button" id="withdraw-${kind}-${id}" data-withdraw-${kind}="${id}" data-keep-focus aria-describedby="withdraw-text-${id}">${text}</button>`;
+    return `<li class="is-confirming">${name}<div class="stop-row"><div id="withdraw-text-${id}">${changed}${sentences}</div><div class="stop-action">${button("confirm", "stop-button", "移除並結束")}${button("cancel", "secondary-button", "取消")}</div></div></li>`;
+  }
+  if (!recipient.actions?.includes("remove")) return `<li>${name}</li>`;
+  const pending = pendingMemberWithdrawals.has(recipient.id);
+  const remove = `<button class="recipient-remove-button" type="button" data-withdraw-member="${id}" aria-label="從通知名單移除 ${escapeHtml(label)}" ${pending ? "disabled" : ""}>${pending ? "移除中…" : "移除"}</button>`;
+  return endingRemovals.has(recipient.id)
+    ? `<li class="is-confirming">${name}${remove}<div class="stop-row"><p role="status">${REMOVAL_ENDING}</p></div></li>`
+    : `<li>${name}${remove}</li>`;
+}
+
+// `confirmed` is the visits the organizer agreed to end, none on the first press.
+async function removeFromList(id: string, confirmed?: string[]): Promise<void> {
+  if (pendingMemberWithdrawals.has(id)) return;
+  pendingMemberWithdrawals.add(id);
+  if (confirmed) endingRemovals.add(id);
+  removalConfirms.delete(id);
+  clearActionOutcome();
+  renderDashboard();
+  // Whether the organizer went somewhere else while the answer was on its way.
+  let movedAway = false;
+  const noteMove = () => { movedAway = true; };
+  document.addEventListener("focusin", noteMove);
+  let asked = false;
+  try {
+    const { ended_visit_ids: ended } = await withdrawMember(id, { confirmedVisitIds: confirmed });
+    message = ended.length ? "已從通知名單移除，追蹤也已結束。" : "已從通知名單移除。";
+  } catch (error) {
+    if (error instanceof OrganizerApiError && error.code === "removal_needs_confirmation" && error.visitsEnded) {
+      asked = true;
+      removalConfirms.set(id, { visits: error.visitsEnded, changed: Boolean(confirmed) });
+      removalPresses.arm();
+    } else {
+      reportFailure(error, REMOVAL_NOT_FINISHED);
+    }
+  } finally {
+    pendingMemberWithdrawals.delete(id);
+    endingRemovals.delete(id);
+    if (asked) {
+      document.removeEventListener("focusin", noteMove);
+      renderDashboard();
+      // A held Enter key repeats: it must land on 取消, never on 移除並結束.
+      if (!movedAway) document.getElementById(`withdraw-cancel-${id}`)?.focus({ preventScroll: true });
+      await loadDashboard();
+    } else {
+      await loadDashboard();
+      document.removeEventListener("focusin", noteMove);
+      if (!movedAway) focusAfterRemoval(id);
+    }
+  }
+}
+
+// The button that was pressed is repainted away: the keyboard goes back to it,
+// or to the list's heading once the person is off the list.
+function focusAfterRemoval(id: string): void {
+  const target = document.querySelector<HTMLElement>(`[data-withdraw-member="${CSS.escape(id)}"]`)
+    ?? document.getElementById("members-heading");
+  target?.focus({ preventScroll: true });
+}
+
 function membersPanel(): string {
   return `<section class="panel members-panel" aria-labelledby="members-heading">
-    <div class="panel-heading"><h2 id="members-heading">通知名單</h2><div class="invite-controls"><label class="invite-label" for="member-label">稱呼</label><input id="member-label" type="text" maxlength="40" placeholder="例如：媽媽" value="${escapeHtml(memberLabelDraft)}"><button class="primary-button" id="invite-member" type="button" ${invitationCreating ? "disabled" : ""}>${invitationCreating ? "建立邀請中…" : "邀請家人"}</button></div></div>
+    <div class="panel-heading"><h2 id="members-heading" tabindex="-1">通知名單</h2><div class="invite-controls"><label class="invite-label" for="member-label">稱呼</label><input id="member-label" type="text" maxlength="40" placeholder="例如：媽媽" value="${escapeHtml(memberLabelDraft)}"><button class="primary-button" id="invite-member" type="button" ${invitationCreating ? "disabled" : ""}>${invitationCreating ? "建立邀請中…" : "邀請家人"}</button></div></div>
     ${invitationError ? `<p class="message message-warning" role="alert">${escapeHtml(invitationError)}</p>` : ""}
     ${invitationUrl ? `<div class="invitation-link"><label for="invitation-url-input">邀請連結（限一次使用）</label><div class="invitation-link-row"><input id="invitation-url-input" type="text" readonly value="${escapeHtml(invitationUrl)}"><button class="secondary-button" id="copy-invitation" type="button">${copyFeedback || "複製連結"}</button></div><p class="gate-note">請自行透過你的 LINE 將這個連結傳送給家人；連結限一次使用，使用後即失效。</p></div>` : ""}
     ${recipients.length ? "" : `<p class="empty-inline">通知名單目前沒有人。</p>`}
     ${recipients.length || withdrawnOrganizers.length
-      ? `<ul class="member-list">${recipients.map((recipient) => {
-        const pending = pendingMemberWithdrawals.has(recipient.id);
-        const label = recipientLabel(recipient);
-        return `<li><span>${escapeHtml(label)}</span><button class="recipient-remove-button" type="button" data-withdraw-member="${escapeHtml(recipient.id)}" aria-label="從通知名單移除 ${escapeHtml(label)}" ${pending ? "disabled" : ""}>${pending ? "移除中…" : "移除"}</button></li>`;
-      }).join("")}${withdrawnOrganizerRows(ownRecordView())}</ul>`
+      ? `<ul class="member-list">${recipients.map(memberRow).join("")}${withdrawnOrganizerRows(ownRecordView())}</ul>`
       : ""}
   </section>`;
 }
@@ -1168,6 +1256,10 @@ async function loadDashboard(preserveSaveConfirmation = false): Promise<void> {
     ]);
     if (signOuts !== signOutsBefore) return;
     recipients = recipientRoster.recipients;
+    // Nothing is left to ask about someone who is already off the list.
+    for (const id of removalConfirms.keys()) {
+      if (!recipients.some((recipient) => recipient.id === id)) removalConfirms.delete(id);
+    }
     ownRecord = recipientRoster.own_record ?? null;
     withdrawnOrganizers = recipientRoster.withdrawn_organizers ?? [];
     takeVisits(projection);
@@ -1340,21 +1432,26 @@ function bindActions(): void {
       repaintInBackground();
     }, 2000);
   });
-  document.querySelectorAll<HTMLButtonElement>("[data-withdraw-member]").forEach((button) => button.addEventListener("click", async () => {
+  document.querySelectorAll<HTMLButtonElement>("[data-withdraw-member]").forEach((button) => button.addEventListener("click", () => {
     const id = button.dataset.withdrawMember;
-    if (!id || pendingMemberWithdrawals.has(id)) return;
-    pendingMemberWithdrawals.add(id);
-    clearActionOutcome();
+    if (id) void removeFromList(id);
+  }));
+  document.querySelectorAll<HTMLButtonElement>("[data-withdraw-confirm], [data-withdraw-cancel]").forEach((button) => {
+    // A held Enter key repeats: no repeat counts as a press.
+    button.addEventListener("keydown", (event) => { if (event.repeat) event.preventDefault(); });
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-withdraw-confirm]").forEach((button) => button.addEventListener("click", () => {
+    const id = button.dataset.withdrawConfirm;
+    const confirm = id ? removalConfirms.get(id) : undefined;
+    if (!id || !confirm || removalPresses.tooSoon()) return;
+    void removeFromList(id, confirm.visits.map((visit) => visit.visit_id));
+  }));
+  document.querySelectorAll<HTMLButtonElement>("[data-withdraw-cancel]").forEach((button) => button.addEventListener("click", () => {
+    const id = button.dataset.withdrawCancel;
+    if (!id || removalPresses.tooSoon()) return;
+    removalConfirms.delete(id);
     renderDashboard();
-    try {
-      await withdrawMember(id);
-      message = "已從通知名單移除。";
-    } catch (error) {
-      reportFailure(error);
-    } finally {
-      pendingMemberWithdrawals.delete(id);
-      await loadDashboard();
-    }
+    focusAfterRemoval(id);
   }));
   document.querySelectorAll<HTMLButtonElement>("[data-put-back]").forEach((button) => button.addEventListener("click", async () => {
     const key = button.dataset.putBack;

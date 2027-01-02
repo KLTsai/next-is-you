@@ -49,6 +49,8 @@ from next_is_you.domain import (
 from next_is_you.hospital_registry import (
     HOSPITAL_REGISTRY,
     capability_of,
+    clinic_name_parts,
+    department_name,
     is_readable_clinic_code,
     offers_department,
     pre_live_schedule_target,
@@ -455,6 +457,7 @@ def create_app(
         if repository is None or identity is None:
             return api_error(RequestError.SERVICE_UNAVAILABLE)
         rows = await repository.eligible_recipients()
+        organizers = _login_settings(request).organizer_subjects
         withdrawn: list[dict[str, Any]] = []
         if actor.is_captain:
             access = _access_config(request, _login_settings(request))
@@ -467,7 +470,15 @@ def create_app(
         return JSONResponse(
             {
                 "recipients": [
-                    {**row, "is_organizer": bool(row["is_organizer"])} for row in rows
+                    {
+                        "id": row["id"],
+                        "display_name": row["display_name"],
+                        "is_organizer": bool(row["is_organizer"]),
+                        "actions": []
+                        if row["line_subject"] in organizers
+                        else ["remove"],
+                    }
+                    for row in rows
                 ],
                 # The signed-in organizer's own record (#488); null when fine.
                 "own_record": await identity.recipients.own_record_problem(
@@ -500,12 +511,36 @@ def create_app(
         _, denied = await _authorized(request, Action.ORGANIZE, csrf=True)
         if denied:
             return denied
+        confirmed = await _confirmed_visit_ids(request)
+        if confirmed is None:
+            return api_error(RequestError.INVALID_REQUEST)
+        identity = _identity_repository(request)
         gate = _send_gate(request)
-        if gate is None:
+        if identity is None or gate is None:
             return api_error(RequestError.SERVICE_UNAVAILABLE)
+        subject = await identity.recipients.listed_line_subject(recipient_id)
+        if subject in _login_settings(request).organizer_subjects:
+            return api_error(RequestError.ORGANIZER_NOT_REMOVABLE)
         # Off the list is done, whether removed now, earlier or never on it.
-        await gate.withdraw_recipient(recipient_id, iso_utc(_now(request)))
-        return Response(status_code=204)
+        if subject is None:
+            return JSONResponse({"ended_visit_ids": []})
+        outcome = json.loads(
+            await gate.withdraw_recipient_rpc(
+                json.dumps(
+                    {
+                        "recipient_id": recipient_id,
+                        "confirmed_visit_ids": sorted(confirmed),
+                        "now": iso_utc(_now(request)),
+                    }
+                )
+            )
+        )
+        if "unconfirmed" in outcome:
+            return api_error(
+                RequestError.REMOVAL_NEEDS_CONFIRMATION,
+                visits=[_ended_by_removal(visit) for visit in outcome["unconfirmed"]],
+            )
+        return JSONResponse(outcome)
 
     @app.get("/api/organizer/visits")
     async def organizer_visits(request: Request) -> Response:
@@ -851,29 +886,6 @@ def create_app(
                 {"detail": "Recipient consent is already set or unavailable"},
                 status_code=409,
             )
-        return Response(status_code=204)
-
-    @app.post("/api/recipient/withdraw")
-    async def withdraw_recipient(request: Request) -> Response:
-        actor, denied = await _authorized(request, Action.ACT_AS_RECIPIENT, csrf=True)
-        if denied:
-            return denied
-        assert actor is not None  # `_authorized` refused nothing
-        identity = _identity_repository(request)
-        visits = _visit_repository(request)
-        if identity is None or visits is None:
-            return JSONResponse(
-                {"detail": "Recipient controls are unavailable"}, status_code=503
-            )
-        recipient_id = await identity.recipient_id(actor.subject, active=True)
-        if recipient_id is None:
-            return Response(status_code=204)
-        gate = _send_gate(request)
-        if gate is None:
-            return JSONResponse(
-                {"detail": "Recipient send ordering is unavailable"}, status_code=503
-            )
-        await gate.withdraw_recipient(recipient_id, iso_utc(_now(request)))
         return Response(status_code=204)
 
     @app.delete(
@@ -1273,6 +1285,33 @@ def _login_settings(request: Request) -> LineLoginSettings:
     return settings
 
 
+def _ended_by_removal(visit: Mapping[str, Any]) -> dict[str, str]:
+    """A visit a removal would end, as the organizer is asked about it."""
+    hospital = str(visit["hospital"])
+    department = str(visit["department_code"])
+    clinic = None if visit["clinic_code"] is None else str(visit["clinic_code"])
+    return {
+        "visit_id": str(visit["id"]),
+        "date": str(visit["visit_date"]),
+        "department_name": department_name(hospital, department),
+        "room": clinic_name_parts(hospital, department, clinic)[1] or "",
+        "reason": "others_cannot_receive" if visit["others"] else "only_recipient",
+    }
+
+
+async def _confirmed_visit_ids(request: Request) -> frozenset[str] | None:
+    """The visit ids a removal says were confirmed; None for a malformed body."""
+    if not (await request.body()).strip():
+        return frozenset()
+    body = await _organizer_body(request)
+    if body is None:
+        return None
+    ids = body.get("confirmed_visit_ids", [])
+    if not isinstance(ids, list) or not all(isinstance(item, str) for item in ids):
+        return None
+    return frozenset(ids)
+
+
 async def _organizer_body(request: Request) -> Mapping[str, Any] | None:
     try:
         body = await request.json()
@@ -1411,6 +1450,8 @@ _REMOVAL_REFUSALS = MappingProxyType(
     {
         RecipientRemoval.VISIT_NOT_FOUND: RequestError.VISIT_NOT_FOUND,
         RecipientRemoval.NOT_ALLOWED: RequestError.VISIT_ACTION_NOT_ALLOWED,
+        RecipientRemoval.LAST_REACHABLE: RequestError.LAST_REACHABLE_RECIPIENT,
+        RecipientRemoval.STOPPING: RequestError.VISIT_STOPPING,
     }
 )
 

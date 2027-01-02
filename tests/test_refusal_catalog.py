@@ -288,6 +288,7 @@ def test_the_catalog_holds_the_end_reasons_that_have_a_sentence():
         "day_over",
         "number_left_list",
         "clinic_quiet",
+        "recipients_removed",
     }
 
 

@@ -357,43 +357,6 @@ def test_scheduler_recovery_controls_require_organizer_csrf_and_explicit_resume(
     run(scenario())
 
 
-def test_withdrawal_revokes_recipient_session_authority():
-    async def scenario():
-        store = LocalStore()
-        app = make_app(store, FakeFriendship())
-        identity_repo = IdentityRepository(store)
-        invitation = await identity_repo.create_invitation(
-            "line-organizer", "Family", datetime.fromtimestamp(900, timezone.utc)
-        )
-        await identity_repo.recipients.accept_invitation(
-            token_hash=invite_hash(invitation.token),
-            line_subject="line-recipient",
-            now=datetime.fromtimestamp(900, timezone.utc),
-            friendship_checked_at=datetime.fromtimestamp(900, timezone.utc),
-        )
-        await identity_repo.recipients.opt_in(
-            "line-recipient", datetime.fromtimestamp(1_000, timezone.utc)
-        )
-
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="https://family.example"
-        ) as client:
-            set_session(client, "line-recipient", "recipient")
-            withdrawn = await client.post(
-                "/api/recipient/withdraw", headers=csrf(client)
-            )
-            denied = await client.post("/api/recipient/opt-in", headers=csrf(client))
-
-        assert withdrawn.status_code == 204
-        assert denied.status_code == 403
-        assert (
-            store.connection.execute("SELECT COUNT(*) FROM recipients").fetchone()[0]
-            == 0
-        )
-
-    run(scenario())
-
-
 def test_organizer_can_withdraw_recipient_from_roster_and_block_future_sends():
     async def scenario():
         store = LocalStore()
@@ -433,13 +396,13 @@ def test_organizer_can_withdraw_recipient_from_roster_and_block_future_sends():
                 f"/api/organizer/recipients/{recipient_id}/withdraw",
                 headers=csrf(client),
             )
-            assert withdrawn.status_code == 204
+            assert withdrawn.status_code == 200
 
             already_withdrawn = await client.post(
                 f"/api/organizer/recipients/{recipient_id}/withdraw",
                 headers=csrf(client),
             )
-            assert already_withdrawn.status_code == 204
+            assert already_withdrawn.status_code == 200
 
             roster = await client.get("/api/organizer/recipients")
             assert roster.json()["recipients"] == []

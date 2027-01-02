@@ -14,9 +14,10 @@ and names no column combination of its own.
 - organizer recipient: an organizer who signed in. Active and consented without an
   invitation or a confirm step, marked `is_organizer`. A sign-in that LINE
   answers updates the friendship time; one with no answer keeps it (#488). A
-  missing time means the record cannot be sent to. An organizer who withdraws
-  stays off: their LINE ID is kept in `withdrawn_organizers` and later sign-ins
-  add nothing (#257) until the captain puts them back (#488).
+  missing time means the record cannot be sent to. Someone who can sign in as an
+  organizer is never removed. One removed by an earlier version stays off:
+  their LINE ID is in `withdrawn_organizers` and later sign-ins add nothing
+  until the captain puts them back (#488).
 - erased: the row is gone, for a withdrawn recipient once nothing is in flight
   and for a pending invitee once the sign-in from their invitation has lapsed.
 
@@ -33,6 +34,7 @@ from __future__ import annotations
 import secrets
 from datetime import datetime, timedelta, timezone
 from enum import StrEnum
+from typing import Sequence
 
 from next_is_you.auth import SESSION_TTL_SECONDS
 from next_is_you.storage import SqlStore, Statement, iso_utc
@@ -178,8 +180,8 @@ class RecipientLifecycle:
 
         Signing in counts as agreeing. A friend gets `now` as their friendship
         time, "not a friend" clears it, and a check with no answer keeps what
-        was there. An organizer who withdrew stays off until the captain puts
-        them back. A withdrawn row still waiting to be erased is left alone, so
+        was there. An organizer in `withdrawn_organizers` stays off until the
+        captain puts them back. A withdrawn row still waiting to be erased is left alone, so
         it is never revived with its old visits: a later sign-in adds a new one.
         Someone still pending from an invitation becomes the organizer's record.
         """
@@ -259,11 +261,22 @@ class RecipientLifecycle:
             )
         )
 
-    async def withdraw(self, recipient_id: str) -> bool:
-        """A recipient leaves, and is erased in the same batch unless a send is in flight.
+    async def listed_line_subject(self, recipient_id: str) -> str | None:
+        """The LINE ID of the person on the list under this id, if anyone."""
+        rows = await self._store.fetch_all(
+            Statement(
+                "SELECT line_subject FROM recipients WHERE id = ? AND active = 1",
+                (recipient_id,),
+            )
+        )
+        return str(rows[0]["line_subject"]) if rows else None
 
-        An organizer who leaves is remembered by LINE ID, so signing in again
-        does not add them back.
+    async def withdraw(self, recipient_id: str, also: Sequence[Statement] = ()) -> bool:
+        """A recipient leaves, and is erased in the same batch unless a send is
+        in flight. Nothing of them is kept.
+
+        `also` is what has to happen together with it, such as ending the visits
+        that nobody could hear from any more.
         """
         changes = await self._store.batch(
             (
@@ -271,12 +284,7 @@ class RecipientLifecycle:
                     "UPDATE recipients SET active = 0 WHERE id = ? AND active = 1",
                     (recipient_id,),
                 ),
-                Statement(
-                    f"""INSERT OR IGNORE INTO withdrawn_organizers (line_subject)
-                    SELECT line_subject FROM recipients
-                    WHERE id = ? AND is_organizer = 1 AND {_WITHDRAWN}""",
-                    (recipient_id,),
-                ),
+                *also,
                 self._erase_settled_withdrawals(),
             )
         )

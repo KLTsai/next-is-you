@@ -249,7 +249,7 @@ class FakeBackend:
         ended, the time it will be deleted."""
         state = visit["state"]
         recipients = visit["recipients"]
-        removable = offers_recipient_removal(state, len(recipients))
+        removable = offers_recipient_removal(state, len(recipients) > 1)
         return visit | {
             "actions": [str(action) for action in offered_actions(state)],
             "delete_after": "2026-11-28T06:30:00Z" if state == "ended" else None,

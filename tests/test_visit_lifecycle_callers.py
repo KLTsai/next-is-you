@@ -93,13 +93,13 @@ async def test_the_gate_and_the_removal_route_follow_the_removal_rule(
     answer = await http.delete(REMOVAL, headers=headers)
 
     assert from_gate is (
-        RecipientRemoval.NOT_ALLOWED if changed else RecipientRemoval.DONE
+        RecipientRemoval.LAST_REACHABLE if changed else RecipientRemoval.DONE
     )
     assert (answer.status_code, answer.content) == (
         (409, answer.content) if changed else (204, b"")
     )
     if changed:
-        assert answer.json() == {"error": {"code": "visit_action_not_allowed"}}
+        assert answer.json() == {"error": {"code": "last_reachable_recipient"}}
 
 
 @pytest.mark.asyncio
@@ -116,7 +116,7 @@ async def test_removing_a_recipient_at_the_organizer_path_takes_them_off_the_vis
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("state", visit_lifecycle.OPEN_STATES)
+@pytest.mark.parametrize("state", visit_lifecycle.RECIPIENT_REMOVAL_FROM)
 async def test_removing_a_recipient_twice_answers_done_both_times(state: str) -> None:
     database, gate, repository = await visit_in(state)
     http, headers = await organizer(database, gate)
@@ -142,9 +142,12 @@ async def test_removing_someone_who_was_never_on_the_visit_answers_done() -> Non
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("state", visit_lifecycle.OPEN_STATES)
-async def test_removing_the_last_recipient_answers_visit_action_not_allowed(
-    state: str,
+@pytest.mark.parametrize(
+    ("state", "code"),
+    [("draft", "visit_action_not_allowed"), ("active", "last_reachable_recipient")],
+)
+async def test_removing_the_last_recipient_answers_its_refusal(
+    state: str, code: str
 ) -> None:
     database, gate, repository = await visit_in(state)
     http, headers = await organizer(database, gate)
@@ -156,9 +159,23 @@ async def test_removing_the_last_recipient_answers_visit_action_not_allowed(
 
     assert (answer.status_code, answer.json()) == (
         409,
-        {"error": {"code": "visit_action_not_allowed"}},
+        {"error": {"code": code}},
     )
     assert await repository.selected_recipient_ids("v1") == {"r1"}
+
+
+@pytest.mark.asyncio
+async def test_removing_from_a_stopping_visit_answers_visit_stopping() -> None:
+    database, gate, repository = await visit_in("stopping")
+    http, headers = await organizer(database, gate)
+
+    answer = await http.delete(REMOVAL, headers=headers)
+
+    assert (answer.status_code, answer.json()) == (
+        409,
+        {"error": {"code": "visit_stopping"}},
+    )
+    assert await repository.selected_recipient_ids("v1") == {"r1", "r2"}
 
 
 @pytest.mark.asyncio
@@ -184,7 +201,7 @@ async def test_removing_from_an_unknown_visit_answers_visit_not_found() -> None:
         (
             "/api/organizer/visits/v1/recipients/r1",
             409,
-            b'{"error":{"code":"visit_action_not_allowed"}}',
+            b'{"error":{"code":"last_reachable_recipient"}}',
         ),
         (
             "/api/organizer/visits/unknown/recipients/r1",

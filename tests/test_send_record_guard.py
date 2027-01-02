@@ -11,6 +11,7 @@ the send record no longer matches.
 from __future__ import annotations
 
 import asyncio
+import json
 import inspect
 import re
 from contextvars import ContextVar
@@ -51,6 +52,9 @@ ACTIONS = {
     "stop_visit": lambda gate: gate.stop_visit("v1", NOW),
     "remove_visit_recipient": lambda gate: gate.remove_visit_recipient("v1", "r2", NOW),
     "withdraw_recipient": lambda gate: gate.withdraw_recipient("r2", NOW),
+    "withdraw_recipient_rpc": lambda gate: gate.withdraw_recipient_rpc(
+        json.dumps({"recipient_id": "r2", "confirmed_visit_ids": [], "now": NOW})
+    ),
     "organizer_signed_in": lambda gate: gate.organizer_signed_in("organizer", NOW),
     "hold_for_reconciliation": lambda gate: gate.hold_for_reconciliation(),
 }
@@ -61,6 +65,13 @@ OUTCOMES = {
     "stop_visit": ("ended", "ended", {"r1", "r2"}, {"r1", "r2"}, False),
     "remove_visit_recipient": ("done", "active", {"r1"}, {"r1", "r2"}, False),
     "withdraw_recipient": (True, "active", {"r1"}, {"r1"}, False),
+    "withdraw_recipient_rpc": (
+        '{"ended_visit_ids": []}',
+        "active",
+        {"r1"},
+        {"r1"},
+        False,
+    ),
     "organizer_signed_in": (None, "active", {"r1", "r2"}, {"r1", "r2"}, True),
     "hold_for_reconciliation": (True, "active", {"r1", "r2"}, {"r1", "r2"}, False),
 }

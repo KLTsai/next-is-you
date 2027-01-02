@@ -29,6 +29,19 @@ export class PageRequests {
     await this.answer(() => {});
   }
 
+  /** The requests wait here until the returned function lets them through. */
+  async holdUntilReleased(): Promise<() => void> {
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await this.answer(async (route) => {
+      await released;
+      await route.continue();
+    });
+    return release;
+  }
+
   async fail(): Promise<void> {
     await this.answer((route) =>
       route.fulfill({ status: 500, contentType: "text/plain", body: "Internal Server Error" }),

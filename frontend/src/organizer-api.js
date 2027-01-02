@@ -14,6 +14,8 @@ export class OrganizerApiError extends Error {
     this.session = details.session ?? null;
     // The visit a duplicate refusal names.
     this.visitId = details.visitId ?? null;
+    // The visits a removal would end, on the refusal that asks to confirm it.
+    this.visitsEnded = details.visitsEnded ?? null;
     // Why the visit needs attention now, on the refusal of an out-of-date one.
     this.attentionReasons = details.attentionReasons ?? null;
   }
@@ -49,6 +51,7 @@ async function request(path, { method = "GET", body, fetcher = fetch, csrfToken 
       room: payload?.error?.room ?? null,
       session: payload?.error?.session ?? null,
       visitId: payload?.error?.visit_id ?? null,
+      visitsEnded: payload?.error?.visits ?? null,
       attentionReasons: payload?.error?.attention_reasons ?? null,
     });
   }
@@ -140,8 +143,13 @@ export function createInvitation(memberLabel, options = {}) {
   return request("/api/organizer/invitations", { ...options, method: "POST", body: { member_label: memberLabel } });
 }
 
-export function withdrawMember(recipientId, options = {}) {
-  return request(`/api/organizer/recipients/${encodeURIComponent(recipientId)}/withdraw`, { ...options, method: "POST" });
+// `confirmedVisitIds` are the visits the organizer agreed this removal may end.
+export function withdrawMember(recipientId, { confirmedVisitIds, ...options } = {}) {
+  return request(`/api/organizer/recipients/${encodeURIComponent(recipientId)}/withdraw`, {
+    ...options,
+    method: "POST",
+    ...(confirmedVisitIds ? { body: { confirmed_visit_ids: confirmedVisitIds } } : {}),
+  });
 }
 
 // The captain lets an organizer's next sign-in add them to the list again (#488).

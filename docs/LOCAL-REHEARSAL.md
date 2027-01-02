@@ -214,9 +214,10 @@ whatever its [end reason](END-REASONS.md): its card offers no correction and no 
 means setting up a new reminder. Confirmed
 **停止追蹤** then **確定停止** ends monitoring and all later notifications; a
 notice already in flight may settle before Stop is confirmed. While a visit is
-active or stopping, existing recipients can be removed from its card, but the
-frozen roster cannot accept new recipients. At least one recipient must remain:
-the last one has no **移除** button. An ended visit offers no removal.
+active, existing recipients can be removed from its card, but the frozen roster
+cannot accept new recipients. At least one recipient who may receive LINE
+messages must remain, so removing the only such person is not offered. A
+stopping or ended visit offers no removal.
 
 Ended visits are cleaned up 48 hours after they ended; drafts, 48 hours after
 the appointment cutoff at 23:59 Taipei time. A

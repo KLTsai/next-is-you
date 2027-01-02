@@ -125,6 +125,11 @@ class World:
         self.opt_in_answer: Response | None = None
         self.before: dict[str, Any] = {}
         self.line_requests_at_removal: int | None = None
+        # 先移除的答覆, when two removals were sent.
+        self.first_answer: Response | None = None
+        # 要移除的人 and 放行前的資料.
+        self.removing: str | None = None
+        self.before_release: dict[str, Any] = {}
         # 放回前的清單.
         self.withdrawn_before: list[dict[str, Any]] | None = None
         self.visits_before_stop: dict[str, dict[str, Any]] = {}
@@ -141,6 +146,8 @@ class World:
         self.reads_in_check: int | None = None
         # 看到的清單, in the order the service listed it.
         self.viewed: list[dict[str, Any]] = []
+        # 開始前的清單: each visit's state and recipients.
+        self.visits_before_start: dict[str, tuple[str, list[str]]] = {}
         # 儲存前的清單.
         self.visits_before_save: dict[str, dict[str, Any]] = {}
         # 檢查前的清單.
@@ -294,6 +301,26 @@ class World:
     def data_now(self) -> dict[str, Any]:
         return {"roster": self.roster(), "visits": self.visit_recipients()}
 
+    async def data_now_async(self) -> dict[str, Any]:
+        """`data_now` from inside a running scenario, with the requests so far."""
+        organizer = self.organizer()
+        roster = await self.request(organizer, "GET", "/api/organizer/recipients")
+        assert roster.status_code == 200, roster.text
+        visits = await self.request(organizer, "GET", "/api/organizer/visits")
+        assert visits.status_code == 200, visits.text
+        snapshot = await self.gate.test_snapshot()
+        return {
+            "roster": sorted(item["id"] for item in roster.json()["recipients"]),
+            "visits": {
+                visit["id"]: (
+                    visit["state"],
+                    sorted(person["id"] for person in visit["recipients"]),
+                )
+                for visit in visits.json()["visits"]
+            },
+            "line_requests": len(snapshot["line_requests"]),
+        }
+
     def line_requests(self) -> list[dict[str, Any]]:
         return self.run(self.gate.test_snapshot())["line_requests"]
 
@@ -390,6 +417,87 @@ class World:
         elif state == "停止中":
             storage.set_visit_state(self.database, visit_id, "stopping")
             self.run(accept_database_edits(self.gate))
+
+    def send_visit_removal(self, organizer: str, number: int, name: str) -> Any:
+        return self.request(
+            organizer,
+            "DELETE",
+            f"/api/organizer/visits/{self.visit_ids[number]}"
+            f"/recipients/{self.ids[name]}",
+        )
+
+    def remove_from_visit(self, organizer: str, number: int, name: str) -> None:
+        self.remember_before_removal()
+        self.answer = self.run(self.send_visit_removal(organizer, number, name))
+
+    def remove_from_visit_during_send(
+        self, organizer: str, number: int, name: str
+    ) -> None:
+        self.remember_before_removal()
+
+        async def scenario() -> None:
+            removal = asyncio.create_task(
+                self.send_visit_removal(organizer, number, name)
+            )
+            await asyncio.sleep(0.5)
+            self.answered_before_release = removal.done()
+            self.before_release = await self.data_now_async()
+            await self.gate.release_test_request()
+            assert self.background_tick is not None
+            await self.background_tick
+            self.answer = await removal
+
+        self.run(scenario())
+
+    def remove_two_from_visit_during_send(
+        self, organizer: str, first: str, second: str
+    ) -> None:
+        """Two tabs take one person each off the one running visit."""
+        (number,) = [
+            number
+            for number, visit_id in self.visit_ids.items()
+            if self.visit_recipients()[visit_id][0] == "active"
+        ]
+        self.remember_before_removal()
+
+        async def scenario() -> None:
+            removals = []
+            for name in (first, second):
+                removals.append(
+                    asyncio.create_task(
+                        self.send_visit_removal(organizer, number, name)
+                    )
+                )
+                await asyncio.sleep(0.5)
+            await self.gate.release_test_request()
+            assert self.background_tick is not None
+            await self.background_tick
+            self.first_answer = await removals[0]
+            self.answer = await removals[1]
+
+        self.run(scenario())
+
+    def removable(self, number: int) -> list[str]:
+        """The recipients the viewed card offers 移除 on."""
+        return [
+            person["id"]
+            for person in self.viewed_visit(number)["recipients"]
+            if "remove" in person["actions"]
+        ]
+
+    def start(self, organizer: str, number: int) -> None:
+        """Start with 開始時的目前燈號 1, whatever the answer."""
+        assert self.run(self.gate.set_test_observation(1))
+        self.visits_before_start = self.visit_recipients()
+        visit_id = self.visit_ids[number]
+        self.answer = self.run(
+            self.request(
+                organizer,
+                "POST",
+                f"/api/organizer/visits/{visit_id}/start",
+                json={"version": self.visits()[visit_id]["version"]},
+            )
+        )
 
     # --- drafts ---------------------------------------------------------
 
@@ -725,11 +833,14 @@ class World:
 
     # --- removal ---------------------------------------------------------
 
-    async def send_removal(self, organizer: str, recipient_id: str) -> Response:
+    async def send_removal(
+        self, organizer: str, recipient_id: str, body: dict[str, Any] | None = None
+    ) -> Response:
         return await self.request(
             organizer,
             "POST",
             f"/api/organizer/recipients/{recipient_id}/withdraw",
+            json=body,
         )
 
     def remember_before_removal(self) -> None:
@@ -739,24 +850,52 @@ class World:
         }
         self.line_requests_at_removal = len(self.line_requests())
 
-    def remove(self, organizer: str, recipient_id: str) -> None:
+    def remove(
+        self, organizer: str, recipient_id: str, body: dict[str, Any] | None = None
+    ) -> None:
+        self.removing = recipient_id
         self.remember_before_removal()
         with self.collecting_service_log():
-            self.answer = self.run(self.send_removal(organizer, recipient_id))
+            self.answer = self.run(self.send_removal(organizer, recipient_id, body))
+
+    def ask_to_leave(self, name: str) -> None:
+        """退出的路徑, which the contract no longer has."""
+        self.remember_before_removal()
+        self.answer = self.run(self.request(name, "POST", "/api/recipient/withdraw"))
+
+    def ensure_removed_in_the_past(self, name: str) -> None:
+        """What an earlier removal of an organizer left behind."""
+        storage.remove_organizer_record(self.database, line_id(name))
+        self.run(accept_database_edits(self.gate))
+        assert name in self.organizers
+        assert self.ids[name] not in self.roster()
+
+    def make_unreachable(self, name: str) -> None:
+        """The organizer's next sign-in check says they are no longer a friend."""
+        self.run(
+            self.gate.organizer_signed_in(line_id(name), self.now_text(), "not_friend")
+        )
+        assert self.ids[name] not in self.roster()
 
     def ensure_removed(self, name: str) -> None:
         response = self.run(self.send_removal(self.organizer(), self.ids[name]))
-        assert response.status_code == 204, response.text
+        assert response.status_code == 200, response.text
         assert self.ids[name] not in self.roster()
         self.line_requests_at_removal = len(self.line_requests())
 
-    def remove_during_send(self, organizer: str, name: str) -> None:
+    def remove_during_send(
+        self, organizer: str, name: str, body: dict[str, Any] | None = None
+    ) -> None:
+        self.removing = self.ids[name]
         self.remember_before_removal()
 
         async def scenario() -> None:
-            removal = asyncio.create_task(self.send_removal(organizer, self.ids[name]))
+            removal = asyncio.create_task(
+                self.send_removal(organizer, self.ids[name], body)
+            )
             await asyncio.sleep(0.5)
             self.answered_before_release = removal.done()
+            self.before_release = await self.data_now_async()
             await self.gate.release_test_request()
             assert self.background_tick is not None
             await self.background_tick
@@ -764,7 +903,30 @@ class World:
 
         self.run(scenario())
 
-    def remove_while_opting_in(self, organizer: str, name: str) -> None:
+    def remove_two_during_send(self, organizer: str, first: str, second: str) -> None:
+        """Two tabs remove one person each while a send is still out."""
+        self.removing = self.ids[second]
+        self.remember_before_removal()
+
+        async def scenario() -> None:
+            removals = []
+            for name in (first, second):
+                removals.append(
+                    asyncio.create_task(self.send_removal(organizer, self.ids[name]))
+                )
+                await asyncio.sleep(0.5)
+            await self.gate.release_test_request()
+            assert self.background_tick is not None
+            await self.background_tick
+            self.first_answer = await removals[0]
+            self.answer = await removals[1]
+
+        self.run(scenario())
+
+    def remove_while_opting_in(
+        self, organizer: str, name: str, body: dict[str, Any] | None = None
+    ) -> None:
+        self.removing = self.ids[name]
         self.remember_before_removal()
         sent = False
 
@@ -778,7 +940,7 @@ class World:
             # Lands between the removal's statements when it sends them one by
             # one; a removal written as one batch leaves no such gap.
             self.database.run_after("UPDATE recipients SET active = 0", opt_in)
-            self.answer = await self.send_removal(organizer, self.ids[name])
+            self.answer = await self.send_removal(organizer, self.ids[name], body)
             await opt_in()
 
         self.run(scenario())

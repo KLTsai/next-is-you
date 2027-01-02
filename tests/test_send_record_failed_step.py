@@ -12,6 +12,7 @@ gate, an unrecorded send result and a send record changed during a request.
 from __future__ import annotations
 
 import asyncio
+import json
 import contextlib
 from datetime import datetime, timezone
 from typing import Any, Callable
@@ -55,6 +56,9 @@ PAST_CUTOFF = "2026-09-27T16:00:00Z"
 FIND_STOPPING = "SELECT id FROM visits WHERE state = 'stopping'"
 FINISH_STOP = "UPDATE visits SET state = 'ended'"
 FIND_DAY_OVER = "SELECT id, visit_date FROM visits WHERE state = 'active'"
+CONFIRMED_WITHDRAWAL = json.dumps(
+    {"recipient_id": "r1", "confirmed_visit_ids": ["v1"], "now": "2026-09-27T13:00:00Z"}
+)
 ERASE_WITHDRAWN = "DELETE FROM recipients WHERE active = 0 AND consented_at IS NOT NULL"
 ERASE_PENDING = "DELETE FROM recipients WHERE active = 0 AND consented_at IS NULL"
 DELETE_ENDED = "DELETE FROM visits WHERE state = 'ended'"
@@ -258,7 +262,8 @@ async def test_tick_fails_after_ending_a_visit_whose_day_is_over() -> None:
 @pytest.mark.asyncio
 async def test_tick_fails_after_erasing_settled_withdrawals() -> None:
     database, gate = await running()
-    assert await gate.withdraw_recipient("r1", NOW)
+    answer = await gate.withdraw_recipient_rpc(CONFIRMED_WITHDRAWAL)
+    assert json.loads(answer) == {"ended_visit_ids": ["v1"]}
 
     await failing_tick(database, gate, ERASE_PENDING, LATER)
 
@@ -540,6 +545,7 @@ async def test_withdrawal_that_fails_at_the_erase_leaves_the_recipient_untouched
         gate,
         ERASE_WITHDRAWN,
         "/api/organizer/recipients/r1/withdraw",
+        json={"confirmed_visit_ids": ["v1"]},
     )
 
     eligible = await VisitRepository(CloudflareD1Store(database)).eligible_recipients()
@@ -554,7 +560,11 @@ async def test_withdrawal_fails_after_recovering_an_interrupted_send() -> None:
     await interrupt_a_send(gate)
 
     await failing_request(
-        database, gate, WITHDRAW, "/api/organizer/recipients/r1/withdraw"
+        database,
+        gate,
+        WITHDRAW,
+        "/api/organizer/recipients/r1/withdraw",
+        json={"confirmed_visit_ids": ["v1"]},
     )
 
     await assert_not_interrupted(gate)

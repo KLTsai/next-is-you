@@ -39,6 +39,7 @@ def a_row(**changes: Any) -> dict[str, Any]:
         "recipient_id": "r1",
         "display_name": "Family A",
         "is_organizer": 0,
+        "may_receive": 1,
         "notification_count": None,
         "accepted_count": None,
         "issue_count": None,
@@ -101,7 +102,7 @@ def acknowledge_reason() -> dict[str, list[AttentionReason]]:
 CARD_ACTIONS = [
     ("draft", None, ["edit", "start"], []),
     ("active", None, ["stop"], ["remove"]),
-    ("stopping", None, [], ["remove"]),
+    ("stopping", None, [], []),
     *(("ended", reason.value, [], []) for reason in EndReason),
 ]
 

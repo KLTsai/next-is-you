@@ -97,11 +97,13 @@ def test_local_http_acceptance_journey() -> None:
                         "id": "selected-family",
                         "display_name": "Selected family",
                         "is_organizer": False,
+                        "actions": ["remove"],
                     },
                     {
                         "id": "unselected-family",
                         "display_name": "Unselected family",
                         "is_organizer": False,
+                        "actions": ["remove"],
                     },
                 ],
                 "own_record": "never_verified",

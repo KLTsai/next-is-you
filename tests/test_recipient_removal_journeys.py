@@ -12,7 +12,6 @@ server. It is not evidence about LINE.
 from __future__ import annotations
 
 import asyncio
-import re
 from datetime import date
 
 import pytest
@@ -21,8 +20,6 @@ from playwright.sync_api import Page, expect
 from browser_journey_support import Journey, run_in_browser
 from local_acceptance_support import NOW, NOW_TEXT
 from next_is_you.auth import CSRF_COOKIE_NAME
-from next_is_you.identity import IdentityRepository
-from next_is_you.recipient_lifecycle import FriendshipCheck
 from next_is_you.persistence import VisitRepository
 
 pytestmark = pytest.mark.usefixtures("built_ui")
@@ -31,7 +28,7 @@ VISIT_ID = "tracked-visit"
 ORGANIZER = "niy006-synthetic-organizer"
 FIRST = "selected-family"
 SECOND = "tagalong-family"
-VISIT_ACTION_NOT_ALLOWED = "這筆追蹤的狀態已經變了，請重新載入看最新狀態。"
+LAST_REACHABLE = "至少保留一位收得到 LINE 通知的通知對象，才能繼續追蹤。"
 GENERIC_FAILURE = "操作未完成，請重新載入後再試。"
 REMOVING = "正在移除通知對象…"
 
@@ -121,33 +118,6 @@ def test_removing_a_recipient_from_a_visit_takes_the_name_off_the_card(
     assert journey.stored_visit(VISIT_ID)["recipients"] == [FIRST]
 
 
-def test_a_stopping_visit_offers_removal_for_every_recipient_but_the_last(
-    screen: dict,
-) -> None:
-    journey = Journey()
-    seed_two_recipients(journey)
-    seed_started_visit(journey)
-    # As a Stop leaves it while a LINE request has no recorded result.
-    journey.database.connection.execute(
-        "UPDATE visits SET state = 'stopping' WHERE id = ?", (VISIT_ID,)
-    )
-
-    def steps(page: Page) -> None:
-        card = visit_card(page)
-        expect(card.locator(".state")).to_have_text("停止中")
-        removes = card.get_by_role("button", name=re.compile("^移除通知對象 "))
-        expect(removes).to_have_count(2)
-        press(
-            page, screen, card.get_by_role("button", name="移除通知對象 Second family")
-        )
-        expect(card.locator(".recipient-summary li span")).to_have_text(
-            ["Selected family"]
-        )
-        expect(removes).to_have_count(0)
-
-    run_in_browser(journey, steps, screen)
-
-
 def test_removing_a_recipient_who_is_already_gone_from_a_visit_is_done(
     screen: dict,
 ) -> None:
@@ -177,7 +147,7 @@ def test_removing_a_recipient_who_is_already_gone_from_a_visit_is_done(
     run_in_browser(journey, steps, screen)
 
 
-def test_removing_what_became_the_last_recipient_reads_the_state_changed_text(
+def test_removing_what_became_the_last_recipient_says_one_must_remain(
     screen: dict,
 ) -> None:
     journey = Journey()
@@ -199,8 +169,9 @@ def test_removing_what_became_the_last_recipient_reads_the_state_changed_text(
                 card.get_by_role("button", name="移除通知對象 Selected family"),
             )
         assert sent.value.status == 409
-        assert sent.value.json() == {"error": {"code": "visit_action_not_allowed"}}
-        expect(page.get_by_text(VISIT_ACTION_NOT_ALLOWED)).to_be_in_viewport(ratio=1)
+        assert sent.value.json() == {"error": {"code": "last_reachable_recipient"}}
+        alert = page.get_by_role("alert").filter(has_text=LAST_REACHABLE)
+        expect(alert).to_be_in_viewport(ratio=1)
         expect(page.get_by_text(GENERIC_FAILURE)).to_have_count(0)
         # The reloaded card keeps the one recipient it has left.
         expect(names).to_have_text(["Selected family"])
@@ -250,39 +221,8 @@ def test_removing_someone_from_the_recipient_list_takes_them_off_the_list(
                 screen,
                 page.get_by_role("button", name="從通知名單移除 Second family"),
             )
-        assert sent.value.status == 204
+        assert sent.value.status == 200
         expect(page.get_by_text("已從通知名單移除。")).to_be_visible()
         expect(members).to_have_text(["Selected family"])
-
-    run_in_browser(journey, steps, screen)
-
-
-def test_the_organizers_own_entry_leaves_the_list_also_when_it_is_already_gone(
-    screen: dict,
-) -> None:
-    journey = Journey()
-    asyncio.run(
-        IdentityRepository(journey.database).recipients.organizer_signed_in(
-            ORGANIZER, NOW, FriendshipCheck.FRIEND
-        )
-    )
-    own = journey.database.connection.execute(
-        "SELECT id FROM recipients WHERE line_subject = ?", (ORGANIZER,)
-    ).fetchone()[0]
-
-    def steps(page: Page) -> None:
-        members = page.locator(".members-panel .member-list li span")
-        expect(members).to_have_text(["設定者（你）", "Selected family"])
-        path = f"/api/organizer/recipients/{own}/withdraw"
-        with removal_of(page, "POST", path) as sent:
-            press(
-                page,
-                screen,
-                page.get_by_role("button", name="從通知名單移除 設定者（你）"),
-            )
-        assert sent.value.status == 204
-        expect(members).to_have_text(["Selected family"])
-        # A second removal of the same entry, as from another tab, is done too.
-        assert another_tab_calls(page, "POST", path) == 204
 
     run_in_browser(journey, steps, screen)

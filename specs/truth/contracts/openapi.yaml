@@ -3,7 +3,7 @@ info:
   title: Next is you API
   version: 0.10.0
   description: |
-    後端（主 Worker，`src/worker.py`）HTTP API 的現況，以程式實際行為為準，基準是 commit `845473a`。行為怪的地方照實寫，不代表應該如此。
+    後端（主 Worker，`src/worker.py`）HTTP API 的現況，以程式實際行為為準。行為怪的地方照實寫，不代表應該如此。
 
     **範圍**
     - 主 Worker 的所有路由。`src/local_runtime.py`、`src/rehearsal_worker.py` 用的是同一個 app。
@@ -17,7 +17,7 @@ info:
 
     **錯誤格式**
     - 一般是 `{"error": {"code": ..., 額外欄位}}`。
-    - 例外：兩個通知對象路由的部分錯誤是 `{"detail": ...}`；登入相關回 HTML；未處理例外是純文字 500；框架的 405 是 `{"detail": "Method Not Allowed"}`。
+    - 例外：`POST /api/recipient/opt-in` 的部分錯誤是 `{"detail": ...}`；登入相關回 HTML；未處理例外是純文字 500；框架的 405 是 `{"detail": "Method Not Allowed"}`。
 
     **方法不對時**
     - `/api/` 下用 POST、PUT、PATCH、DELETE 打錯方法：405，空 body，帶 `Allow`。
@@ -133,7 +133,7 @@ paths:
       description: |-
         失敗一律回 HTML（沒有錯誤代碼），並清掉 `__Host-ny_oauth`。交易 cookie 驗得過且是設定者流程時回設定者版頁面，否則回邀請版頁面。
 
-        通知對象流程成功條件：是官方帳號好友，且邀請仍可用、該 LINE 帳號不是現有通知對象（或尚待刪除的已退出者）。成功後成為「待確認」通知對象。
+        通知對象流程成功條件：是官方帳號好友，且邀請仍可用、該 LINE 帳號不是現有通知對象（或已移出通知名單、尚待刪除的人）。成功後成為「待確認」通知對象。
 
         設定者流程成功條件：LINE 帳號在 `ORGANIZER_LINE_SUBJECTS`。登入時會寫入該設定者的通知對象紀錄；寫入或好友查詢失敗不擋登入。
       security: []
@@ -349,24 +349,59 @@ paths:
       operationId: withdrawRecipientFromList
       tags:
       - recipients
-      summary: 把通知對象移出名單
+      summary: 把通知對象移出名單，並結束因此沒有人收得到 LINE 通知的追蹤
       security:
       - sessionCookie: []
         csrfHeader: []
       parameters:
       - $ref: '#/components/parameters/RecipientId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WithdrawRecipientRequest'
       responses:
-        '204':
-          description: 完成（含本來就不在名單上）。
+        '200':
+          description: 完成（含本來就不在名單上）。移除與結束追蹤都完成後才回覆。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecipientWithdrawn'
+        '400':
+          description: 有 body，但不是 JSON 物件，或 `confirmed_visit_ids` 不是字串陣列。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvalidRequestError'
         '401':
           $ref: '#/components/responses/SessionExpired'
         '403':
           $ref: '#/components/responses/OrganizerActionDenied'
+        '409':
+          description: '沒有移除，名單與所有追蹤都不變。`organizer_not_removable`：這個人現在能用設定者身分登入。`removal_needs_confirmation`：有會結束的追蹤不在 `confirmed_visit_ids` 裡，`visits` 列出目前會結束的每一筆。'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WithdrawRecipientRefusedError'
         '500':
           $ref: '#/components/responses/InternalErrorOrBadCsrfHeader'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
-      description: 任何設定者都能移除名單上的任何人，包括自己。已經移除過或從來不在名單上也回 204，可以重送。
+      description: |-
+        任何設定者都能移除名單上的人，但現在能用設定者身分登入的人（LINE 帳號在 `ORGANIZER_LINE_SUBJECTS`）一律不能移除，包括自己，也不論他收不收得到 LINE 通知。以前能登入、現在不能的帳號可以移除。
+
+        判斷順序：權限 → body → 不在名單上（回 200）→ 是設定者 → 會結束的追蹤。
+
+        會結束的追蹤：狀態是 `active`、通知對象包含這個人，而且移除後沒有任何收得到 LINE 通知的通知對象。草稿與 `stopping` 的追蹤不算。收不收得到依已經保存的資料判斷，不向 LINE 查詢。
+
+        會結束的追蹤都在 `confirmed_visit_ids` 裡才移除；裡面不會因此結束的編號直接忽略，那筆追蹤不變。移除這個人、結束追蹤（`end_reason` 是 `recipients_removed`，不經過 `stopping`）與取消還沒送出的訊息是同一次寫入，不會只完成一部分；寫入失敗時回 500，名單與追蹤都不變。
+
+        有 LINE 通知正在送出時，409 馬上回覆；要移除時，等那次送出有結果才寫入並回覆。寫入前會再比對一次會結束的追蹤，以這一次為準，所以等待後也可能回 409。LINE 通知暫停發送時照常執行。
+
+        可以用同一份 body 重送：已經移除過或從來不在名單上時回 200，`ended_visit_ids` 是空陣列。
+
+        回應與服務紀錄都不帶 LINE ID。
   /api/organizer/visits:
     get:
       operationId: listVisits
@@ -658,16 +693,21 @@ paths:
               schema:
                 $ref: '#/components/schemas/VisitNotFoundError'
         '409':
-          description: 追蹤已結束，或這是最後一位通知對象。
+          description: '沒有移除，通知對象不變。`last_reachable_recipient`：追蹤是 `active`，移除後沒有任何收得到 LINE 通知的通知對象。`visit_stopping`：追蹤是 `stopping`。`visit_action_not_allowed`：追蹤已結束，或這是草稿的最後一位通知對象。'
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/VisitActionNotAllowedError'
+                $ref: '#/components/schemas/RemoveVisitRecipientRefusedError'
         '500':
           $ref: '#/components/responses/InternalErrorOrBadCsrfHeader'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
-      description: 任何設定者都能操作。只從這一筆追蹤移除，不影響通知名單。這個人本來就不在這筆追蹤上時也回 204，可以重送。
+      description: |-
+        任何設定者都能操作，也可以移除設定者自己。只從這一筆追蹤移除，不影響通知名單。這個人本來就不在這筆追蹤上時也回 204，可以重送。
+
+        收不收得到 LINE 通知依已經保存的資料判斷，不向 LINE 查詢。
+
+        有 LINE 通知正在送出時，`visit_stopping` 馬上回覆；其他情況等那次送出有結果，再判斷一次能不能移除才回覆。
   /api/organizer/visits/{visit_id}/attention-reasons/{code}/acknowledge:
     post:
       operationId: acknowledgeAttentionReason
@@ -913,33 +953,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ServiceUnavailableError'
-  /api/recipient/withdraw:
-    post:
-      operationId: withdrawAsRecipient
-      tags:
-      - recipient-self
-      summary: 通知對象退出
-      description: 需要**已啟用**的通知對象 session（待確認的會 403）。不需要 body。不會清 cookie。
-      security:
-      - sessionCookie: []
-        csrfHeader: []
-      responses:
-        '204':
-          description: 已退出。
-        '401':
-          $ref: '#/components/responses/SessionExpired'
-        '403':
-          $ref: '#/components/responses/RecipientActionDenied'
-        '500':
-          $ref: '#/components/responses/InternalErrorOrBadCsrfHeader'
-        '503':
-          description: '`login_not_configured`：LINE Login 設定不完整（本機測試模式除外）。`service_unavailable`：沒有 D1。這兩個是一般錯誤格式。'
-          content:
-            application/json:
-              schema:
-                oneOf:
-                - $ref: '#/components/schemas/ServiceUnavailableError'
-                - $ref: '#/components/schemas/SendOrderingUnavailable'
   /api/organizer/scheduler/status:
     get:
       operationId: getSchedulerStatus
@@ -1274,7 +1287,7 @@ components:
       name: recipient_id
       in: path
       required: true
-      description: 通知對象 id。不存在也回 204。
+      description: 通知對象 id。不存在也算完成。
       schema:
         type: string
     VisitId:
@@ -1526,8 +1539,9 @@ components:
           - day_over
           - number_left_list
           - clinic_quiet
+          - recipients_removed
           - null
-          description: 只有 `ended` 有值。
+          description: 只有 `ended` 有值。`recipients_removed`：移出通知名單後，沒有人收得到 LINE 通知。
         delete_after:
           type:
           - string
@@ -1637,14 +1651,14 @@ components:
                 description: 設定者紀錄是空字串。
               is_organizer:
                 type: boolean
-                description: 是不是設定者。
+                description: 是不是設定者帳號，包含以前能用設定者身分登入、現在不能的帳號。
               actions:
                 type: array
                 items:
                   type: string
                   enum:
                   - remove
-                description: '`active`／`stopping` 且通知對象超過一位時 `[remove]`。'
+                description: '能不能從這筆追蹤移除。`active`，而且移除這一位後仍有收得到 LINE 通知的通知對象時是 `[remove]`，其他是空陣列。'
             additionalProperties: false
           description: 這筆追蹤的通知對象。
         attention_reasons:
@@ -2145,7 +2159,7 @@ components:
           withdrawals_erased:
             type: integer
             minimum: 0
-            description: 這次刪除的已退出通知對象數。
+            description: 這次刪除的已移出通知名單的人數。
           pending_invitees_erased:
             type: integer
             minimum: 0
@@ -2232,7 +2246,7 @@ components:
           withdrawals_erased:
             type: integer
             minimum: 0
-            description: 這次刪除的已退出通知對象數。
+            description: 這次刪除的已移出通知名單的人數。
           pending_invitees_erased:
             type: integer
             minimum: 0
@@ -2684,6 +2698,7 @@ components:
             - id
             - display_name
             - is_organizer
+            - actions
             properties:
               id:
                 type: string
@@ -2693,7 +2708,14 @@ components:
                 description: 設定者紀錄是空字串。
               is_organizer:
                 type: boolean
-                description: 是不是設定者。
+                description: 是不是設定者帳號，包含以前能用設定者身分登入、現在不能的帳號。
+              actions:
+                type: array
+                items:
+                  type: string
+                  enum:
+                  - remove
+                description: 能不能移出通知名單。現在能用設定者身分登入的人是空陣列，其他每一位都是 `[remove]`。
             additionalProperties: false
           description: 這筆追蹤的通知對象。
         own_record:
@@ -2724,6 +2746,94 @@ components:
                 description: 是不是目前登入的服務負責人自己。
             additionalProperties: false
           description: 只有服務負責人拿得到內容，其他人一律空陣列。
+      additionalProperties: false
+    WithdrawRecipientRequest:
+      type: object
+      properties:
+        confirmed_visit_ids:
+          type: array
+          items:
+            type: string
+          default: []
+          description: 設定者已經確認會因此結束的追蹤代號。第一次按「移除」時不帶，等於空陣列；沒有 body 也一樣。
+      additionalProperties: true
+      required: []
+    RecipientWithdrawn:
+      type: object
+      required:
+      - ended_visit_ids
+      properties:
+        ended_visit_ids:
+          type: array
+          items:
+            type: string
+          description: 這次因為移除而結束的追蹤代號，沒有時是空陣列。
+      additionalProperties: false
+    WithdrawRecipientRefusedError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          oneOf:
+          - type: object
+            required:
+            - code
+            properties:
+              code:
+                type: string
+                enum:
+                - organizer_not_removable
+                description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+            additionalProperties: false
+          - type: object
+            required:
+            - code
+            - visits
+            properties:
+              code:
+                type: string
+                enum:
+                - removal_needs_confirmation
+                description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+              visits:
+                type: array
+                items:
+                  $ref: '#/components/schemas/VisitEndedByRemoval'
+                minItems: 1
+                description: 目前會因為移除而結束的每一筆追蹤，包含已經確認過的。
+            additionalProperties: false
+          description: 錯誤內容。
+      additionalProperties: false
+    VisitEndedByRemoval:
+      type: object
+      description: 一筆會因為移除而結束的追蹤，供設定者確認。
+      required:
+      - visit_id
+      - date
+      - department_name
+      - room
+      - reason
+      properties:
+        visit_id:
+          type: string
+          description: 追蹤代號，確認後放進 `confirmed_visit_ids`。
+        date:
+          type: string
+          format: date
+          description: 看診日期（台北時間）。
+        department_name:
+          type: string
+          description: 科別名稱，例如 `眼科`。
+        room:
+          type: string
+          description: 診間，例如 `09診`，不帶醫師姓名。
+        reason:
+          type: string
+          enum:
+          - only_recipient
+          - others_cannot_receive
+          description: '`only_recipient`：這個人是唯一的通知對象。`others_cannot_receive`：還有其他通知對象，但都收不到 LINE 通知。'
       additionalProperties: false
     NotAnOrganizerError:
       type: object
@@ -3175,6 +3285,26 @@ components:
           additionalProperties: false
           description: 錯誤內容。
       additionalProperties: false
+    RemoveVisitRecipientRefusedError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          properties:
+            code:
+              type: string
+              enum:
+              - last_reachable_recipient
+              - visit_stopping
+              - visit_action_not_allowed
+              description: 錯誤代碼，各代碼的意思寫在用到它的回應。
+          additionalProperties: false
+          description: 錯誤內容。
+      additionalProperties: false
     AcknowledgeRequest:
       type: object
       properties:
@@ -3385,18 +3515,6 @@ components:
           - Recipient consent is already set or unavailable
           description: 錯誤說明（英文，不顯示給使用者）。
       additionalProperties: false
-    SendOrderingUnavailable:
-      type: object
-      description: 沒有 `SystemSendGate`。
-      required:
-      - detail
-      properties:
-        detail:
-          type: string
-          enum:
-          - Recipient send ordering is unavailable
-          description: 錯誤說明（英文，不顯示給使用者）。
-      additionalProperties: false
     ResumeSendingRequest:
       type: object
       required:
@@ -3544,6 +3662,8 @@ components:
           enum:
           - done
           - visit_not_found
+          - last_reachable_recipient
+          - visit_stopping
           - not_allowed
           description: 移除的結果。
       additionalProperties: false
@@ -3554,7 +3674,7 @@ components:
       properties:
         withdrawn:
           type: boolean
-          description: 是否已退出。
+          description: 這次有沒有把人移出通知名單。沒有移除時是 `false`，例如有追蹤會因此結束而需要確認。
       additionalProperties: false
     TestHeldDone:
       type: object

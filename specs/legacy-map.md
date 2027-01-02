@@ -17,9 +17,8 @@
 | 邀請家人 | backend、frontend | `POST /api/organizer/invitations`、`create_invitation`、`membersPanel`、`createInvitation` | 保留 |  | `GLOSSARY.md`、`src/next_is_you/identity.py`、#257、`frontend/src/main.ts` | `test_organizer_api.py`、`test_line_identity_routes.py`、`test_member_label_typing.py`、`test_organizer_roster_journey.py`、`test_organizer_page.py` | 未反推 |
 | 同意接收通知 | backend、frontend | `GET /auth/line?invite=`、`POST /api/recipient/opt-in`、`accept_invitation`、`confirm_friendship`、`opt_in`、`erase_lapsed_pending_invitees`、`GET /recipient/consent`、`render`、`submit`、`errorTextFor` | 保留 |  | #134、#239、`src/next_is_you/recipient_lifecycle.py`、#459、`frontend/src/recipient-consent.ts` | `test_pending_invitee.py`、`test_line_identity_routes.py`、`test_line_friendship.py`、`test_recipient_lifecycle.py`、`test_recipient_consent_journeys.py`、`footer.test.js` | 未反推 |
 | 設定者自己也收通知 | backend、frontend | `GET /auth/line/callback`、`record_organizer_sign_in`、`organizer_signed_in`、`own_record_problem`、`ownRecordNotice`、`OWN_RECORD_TEXTS` | 保留 |  | #257、#434、#488、`src/next_is_you/organizer_recipient.py`、`frontend/src/own-record.ts` | `test_organizer_recipient.py`、`test_organizer_own_record.py`、`test_organizer_sign_in_send_gate.py`、`test_organizer_own_record_journey.py`、`refusal-texts.test.js` | 未反推 |
-| 從通知名單移除 | backend、frontend | `GET /api/organizer/recipients`、`POST /api/organizer/recipients/{recipient_id}/withdraw`、`withdraw_recipient`、`withdraw`、`erase_settled_withdrawals`、`membersPanel`、`withdrawMember` | 保留 |  | #19、#134、#239、#257、#430、#488、#244、`GLOSSARY.md`、`src/next_is_you/recipient_lifecycle.py`、`frontend/src/main.ts` | `test_recipient_removal_journeys.py`、`test_organizer_recipient.py`、`test_organizer_roster_journey.py`、`test_line_identity_routes.py`、`test_recipient_withdrawal_race.py`、`test_recipient_lifecycle.py`、`test_pending_invitee.py`、`test_persistence.py`、`test_scheduler_outbox.py`、`test_send_record_failed_step.py`、`test_send_record_guard.py`、`test_organizer_error_codes.py`、`test_request_errors.py`、`test_organizer_own_record.py`、`test_organizer_own_record_journey.py`、`test_organizer_notice.py`、`test_visit_lifecycle.py`、`test_visit_lifecycle_callers.py`、`test_worker_draft_rpc.py`、`test_line_delivery_problems.py`、`test_rehearsal.py`、`test_reminder_kinds.py`、`test_schema.py`、`test_d1_store.py`、`test_held_cleanup.py`、`test_start_match_outcomes.py`、`test_recipient_consent_journeys.py`、`test_organizer_api.py`、`test_local_acceptance.py`、`test_organizer_page.py`、`organizer-api.test.js`、`visit-state.test.js`；逐一對照見 `specs/plans/001-remove-from-recipient-list/test-mapping.md` | 已接手 |
+| 從通知名單移除 | backend、frontend | `GET /api/organizer/recipients`、`POST /api/organizer/recipients/{recipient_id}/withdraw`、`withdraw_recipient_rpc`、`withdraw`、`visits_ending_without`、`erase_settled_withdrawals`、`membersPanel`、`withdrawMember` | 保留 |  | #19、#134、#239、#257、#430、#488、#244、`GLOSSARY.md`、`src/next_is_you/recipient_lifecycle.py`、`frontend/src/main.ts` | `test_recipient_removal_journeys.py`、`test_organizer_recipient.py`、`test_organizer_roster_journey.py`、`test_line_identity_routes.py`、`test_recipient_lifecycle.py`、`test_pending_invitee.py`、`test_persistence.py`、`test_scheduler_outbox.py`、`test_send_record_failed_step.py`、`test_send_record_guard.py`、`test_organizer_error_codes.py`、`test_request_errors.py`、`test_organizer_own_record.py`、`test_organizer_own_record_journey.py`、`test_organizer_notice.py`、`test_visit_lifecycle.py`、`test_visit_lifecycle_callers.py`、`test_worker_draft_rpc.py`、`test_line_delivery_problems.py`、`test_rehearsal.py`、`test_reminder_kinds.py`、`test_schema.py`、`test_d1_store.py`、`test_held_cleanup.py`、`test_start_match_outcomes.py`、`test_recipient_consent_journeys.py`、`test_organizer_api.py`、`test_local_acceptance.py`、`test_organizer_page.py`、`organizer-api.test.js`、`visit-state.test.js`；逐一對照見 `specs/plans/001-remove-from-recipient-list/test-mapping.md` | 已接手 |
 | 放回被移除的設定者 | backend、frontend | `GET /api/organizer/recipients` 的 `withdrawn_organizers`、`POST /api/organizer/withdrawn-organizers/{key}/put-back`、`withdrawn_organizer_list`、`put_back`、`put_back_organizer`、`withdrawnOrganizerRows`、`putBackButton`、`ownRecordNotice` 的加回按鈕、`putBackOrganizer` | 保留 |  | #488、#257、#244、`GLOSSARY.md`、`src/next_is_you/organizer_recipient.py`、`frontend/src/own-record.ts` | `test_organizer_own_record.py`、`test_organizer_own_record_journey.py`、`test_recipient_lifecycle.py`、`test_organizer_recipient.py`、`test_organizer_api.py`、`test_local_acceptance.py`、`test_schema.py`、`test_refusal_catalog.py`；逐一對照見 `specs/plans/002-put-back-organizer/test-mapping.md` | 已接手 |
-| 家人自行退出 | backend | `POST /api/recipient/withdraw` | 刪除 | 沒有畫面會呼叫，#19 與 #244 決定不做這個功能。不反推，重構階段才移除程式 | #239、`src/worker.py`、`frontend/src/recipient-consent.ts` 只呼叫 `POST /api/recipient/opt-in` | `test_recipient_withdrawal_race.py`、`test_line_identity_routes.py`、`test_request_errors.py` | 不反推 |
 | 移除單筆追蹤的通知對象 | backend、frontend | `DELETE /api/organizer/visits/{visit_id}/recipients/{recipient_id}`、`remove_visit_recipient`、`remove_recipient`、`erase_removed_recipient_events`、`recipientsSummaryMarkup`、`removeVisitRecipient` | 保留 |  | `GLOSSARY.md`、#430、`src/next_is_you/visit_lifecycle.py` | `test_visit_lifecycle.py`、`test_visit_lifecycle_callers.py`、`test_worker_draft_rpc.py`、`test_recipient_removal_journeys.py` | 未反推 |
 
 ### 叫號追蹤
@@ -108,13 +107,12 @@
 
 | 問題 | 怎麼發現的 | 追蹤 |
 |---|---|---|
-| 從通知名單移除唯一的通知對象後，追蹤仍是追蹤中，沒有人會收到通知，還佔住唯一的執行名額 | 用測試替身重現過 | #244 |
 | LINE 回 400 時只送一次就失敗，恢復後不補送，卡片也沒有警示。429 流量限制走同一條程式路徑 | 在 repo 外的腳本重現過 | 還沒有 Issue |
 | 未報到但已列在「預計叫號」的人，在已叫最大號無法確認時收不到任何進度通知 | 在 repo 外的腳本重現過 | 還沒有 Issue |
 | 停止時只儲存到一半，畫面說「操作未完成」，但追蹤會在下一分鐘結束 | 反推「停止追蹤」時讀程式 | 還沒有 Issue |
 | 停止失敗時，畫面叫人重新載入，其實可以直接再按一次 | 反推「停止追蹤」 | 還沒有 Issue |
 | 上線前試讀被醫院拒絕時，畫面說「今天不再讀同一科別與診次」，實際上整家醫院都暫停讀取，直到服務負責人清除 | 只讀過程式 | 還沒有 Issue |
-| 有多位設定者時，每一位都顯示成「設定者（你）」 | 只讀過程式 | #244 |
+| 有多位設定者時，每一位都顯示成「設定者（你）」(有第二位設定者之前要修) | 只讀過程式 | 還沒有 Issue |
 | 讀不到看診進度的 LINE 通知沒有說原因 | 對照 `GLOSSARY.md` 與程式 | #400 |
 | 暫停讀取醫院時，「暫停中的服務」不會顯示，也沒有清除按鈕 | 對照 `GLOSSARY.md` 與程式 | #530 |
 | `GLOSSARY.md` 寫了問題解除時的通知 (`recovery_notice`)，程式沒有任何地方會送出 | 搜尋程式 | 還沒有 Issue |
@@ -122,7 +120,6 @@
 | 建立草稿時，任何資料庫錯誤都會顯示成「通知對象已無法接收 LINE 通知」，讓人以為是選錯人 | 只讀過程式 | 還沒有 Issue |
 | 畫面有幾處直接寫死「臺大」，增加第二家醫院時會顯示錯的院名 | 只讀過程式 | 還沒有 Issue |
 | 被移出通知名單的設定者用邀請連結確認加入後，以家人身分回到名單並實際收到進度通知，畫面仍說「不會收到 LINE 通知」(使用者判定是 bug) | 反推「從通知名單移除」時在本機執行確認 | 還沒有 Issue |
-| 從通知名單移除失敗時，畫面叫人重新載入，其實可以直接再按一次 (使用者判定是 bug) | 反推「從通知名單移除」時在本機執行確認 | 還沒有 Issue |
 | 追蹤卡片的訊息傳送結果只算第一位通知對象，兩位各收到一則時顯示 1 則 | 反推「從通知名單移除」時在本機執行確認 | #489 |
 | 修正草稿時選到已經移出通知名單的人，畫面說「這筆追蹤的狀態已經變了」，其實是這個人不能收通知；建立草稿時說的是正確原因 | 用測試替身重現過 | 還沒有 Issue |
 | 把移出的設定者加回失敗時，畫面叫人重新載入，其實可以直接再按一次 (使用者判定是 bug) | 反推「放回被移除的設定者」時在本機執行確認 | 還沒有 Issue |

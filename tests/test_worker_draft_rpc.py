@@ -306,5 +306,5 @@ def test_wrangler_recipient_removal_crosses_real_worker_durable_object_binding(
         status, body = remove("r1")
         assert (status, json.loads(body)) == (
             409,
-            {"error": {"code": "visit_action_not_allowed"}},
+            {"error": {"code": "last_reachable_recipient"}},
         )

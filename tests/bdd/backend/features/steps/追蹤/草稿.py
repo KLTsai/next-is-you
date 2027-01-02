@@ -160,3 +160,21 @@ def step_reason_stays(context: Any, number: int, reason: str) -> None:
     world = context.world
     assert world.answer.is_success, world.answer.text
     assert world.reasons(number) == [reason]
+
+
+def _refused_as_duplicate(world: Any, number: int) -> None:
+    assert world.answer.status_code == 409, world.answer.text
+    assert world.answer.json() == {
+        "error": {"code": "duplicate_visit", "visit_id": world.visit_ids[number]}
+    }, world.answer.text
+    assert world.visits() == world.visits_before_save
+
+
+@then('"{name}" 的建立被拒絕，因為和看診號碼 {number:d} 重複')
+def step_create_duplicate(context: Any, name: str, number: int) -> None:
+    _refused_as_duplicate(context.world, number)
+
+
+@then('"{name}" 的修正被拒絕，因為和看診號碼 {number:d} 重複')
+def step_correction_duplicate(context: Any, name: str, number: int) -> None:
+    _refused_as_duplicate(context.world, number)

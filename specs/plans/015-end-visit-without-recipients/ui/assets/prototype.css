@@ -1,0 +1,177 @@
+/* 家人候診提醒 移除確認雛形：樣式取自現有的 frontend/src/style.css */
+:root {
+  /* 主色與文字 */
+  --green: #28634f;
+  --green-dark: #1c4f3e;
+  --ink: #26362f;
+  --ink-soft: #42544a;
+  --muted: #66766e;
+  --focus: #87b9a2;
+  /* 背景與框線 */
+  --bg: #f4f7f6;
+  --paper: #fff;
+  --soft: #f8faf8;
+  --chip: #edf2ee;
+  --disabled: #e7ece8;
+  --line: #dce5df;
+  --control-line: #cbd8cf;
+  /* 成功與追蹤中 */
+  --ok-ink: #205c43;
+  --ok-bg: #e0f2e6;
+  /* 警示、草稿與停止中 */
+  --warn-ink: #6b4b18;
+  --warn-bg: #fff3d8;
+  --warn-line: #c18a36;
+  /* 確認、停止、移除與錯誤 */
+  --danger-ink: #8a2f22;
+  --danger-soft: #754232;
+  --danger-line: #bf5440;
+  --danger-line-soft: #d7aea7;
+  --danger-bg: #fff5f2;
+  --font: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+
+  font-family: var(--font);
+  color: var(--ink);
+  background: var(--bg);
+  text-rendering: optimizeLegibility;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { min-width: 320px; min-height: 100vh; margin: 0; }
+button, input, select { font: inherit; }
+button, a, input { accent-color: var(--green); }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, input[type="date"]:focus-within { outline: 3px solid var(--focus); outline-offset: 3px; }
+.shell { width: min(100% - 36px, 900px); margin: 0 auto; padding: 27px 0 30px; }
+.masthead, .brand, .panel-heading, .section-heading, .visit-heading, .source-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.masthead { margin-bottom: 27px; }
+.dashboard-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.dashboard-actions { display: flex; flex: 0 0 auto; gap: 10px; }
+.dashboard-top h1 { margin: 0; font-size: clamp(1.5rem, 4vw, 2rem); }
+.brand { justify-content: flex-start; color: inherit; text-decoration: none; }
+.brand-mark { display: grid; width: 44px; height: 44px; place-items: center; border-radius: 14px; color: var(--paper); background: var(--green); font-size: 1.15rem; font-weight: 800; }
+.brand strong { display: block; font-size: 1.04rem; letter-spacing: .01em; }
+.eyebrow { margin: 0 0 6px; color: var(--muted); font-size: .7rem; font-weight: 750; letter-spacing: .11em; }
+h1, h2, h3, p { margin-top: 0; }
+h1, h2, h3 { color: var(--ink); }
+h2 { margin-bottom: 0; font-size: clamp(1.2rem, 3vw, 1.45rem); letter-spacing: -.025em; }
+h3 { margin-bottom: 0; font-size: 1.05rem; }
+.status, .state, .step-count { flex: 0 0 auto; border-radius: 999px; padding: 7px 11px; font-size: .78rem; font-weight: 700; }
+.status-pending { color: var(--warn-ink); background: var(--warn-bg); }
+.status-ok { color: var(--ok-ink); background: var(--ok-bg); }
+.step-count { color: var(--ink-soft); background: var(--chip); }
+.app-content { display: grid; gap: 25px; }
+.panel, .visit-card { border: 1px solid var(--line); border-radius: 18px; padding: clamp(20px, 5vw, 34px); background: var(--paper); box-shadow: 0 12px 36px color-mix(in srgb, var(--ink) 5%, transparent); }
+.intro { max-width: 65ch; margin: 18px 0 24px; color: var(--muted); line-height: 1.7; }
+.edit-notice { margin: 18px 0 24px; border-left: 4px solid var(--warn-line); border-radius: 8px; padding: 12px 15px; color: var(--warn-ink); background: var(--warn-bg); font-size: .9rem; line-height: 1.6; }
+.hospital-options, .recipient-panel { min-width: 0; margin: 0 0 22px; padding: 0; border: 0; }
+.hospital-options legend, .recipient-panel legend, .field > span, .field > label { margin-bottom: 10px; color: var(--ink-soft); font-size: .88rem; font-weight: 750; }
+.hospital-options { display: grid; gap: 10px; }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; }
+.choice { display: flex; align-items: center; gap: 12px; min-height: 50px; border: 1px solid var(--line); border-radius: 11px; padding: 10px 14px; cursor: pointer; }
+.choice:has(input:checked) { border-color: var(--focus); background: var(--ok-bg); }
+.choice input { width: 18px; height: 18px; }
+.field { display: grid; align-content: start; gap: 8px; margin-bottom: 22px; }
+.field input, .field select { height: 48px; min-height: 48px; border: 1px solid var(--control-line); border-radius: 10px; padding: 0 12px; color: inherit; background: var(--paper); }
+.field small { color: var(--muted); font-size: .78rem; line-height: 1.45; }
+.recipient-panel { border: 1px solid var(--line); border-radius: 13px; padding: 17px; background: var(--soft); }
+.recipient-panel p { margin: 12px 0 0; color: var(--muted); font-size: .9rem; line-height: 1.6; }
+.login-panel { max-width: 640px; margin: 8vh auto 0; }
+.login-actions { display: grid; gap: 11px; }
+.recipient-list { display: grid; gap: 8px; }
+.recipient-choice { display: flex; align-items: center; gap: 10px; min-height: 44px; border: 1px solid var(--line); border-radius: 9px; padding: 8px 11px; cursor: pointer; }
+.recipient-choice input { width: 18px; height: 18px; }
+.empty-inline { margin: 0; color: var(--muted); font-size: .9rem; }
+.member-list { display: grid; gap: 8px; margin: 18px 0 0; padding: 0; list-style: none; }
+.member-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; border: 1px solid var(--line); border-radius: 9px; padding: 10px 13px; }
+.invite-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 10px; min-width: 0; }
+.invite-label { grid-column: 1 / -1; color: var(--ink-soft); font-size: .82rem; font-weight: 750; }
+.invite-controls input { min-width: 0; height: 48px; border: 1px solid var(--control-line); border-radius: 10px; padding: 0 12px; color: inherit; background: var(--paper); }
+.visit-heading > div { min-width: 0; }
+.visit-heading h3 { word-break: keep-all; overflow-wrap: anywhere; }
+.heading-clinic { display: inline-block; }
+.visit-session { margin: 5px 0 0; color: var(--muted); font-size: .85rem; }
+.visit-actions { display: flex; gap: 10px; margin-top: 15px; }
+.visit-actions button { flex: 1; }
+.message { border-radius: 9px; padding: 11px 13px; color: var(--ok-ink); background: var(--ok-bg); font-size: .88rem; line-height: 1.5; }
+.message-warning { color: var(--warn-ink); background: var(--warn-bg); }
+.outcomes { position: sticky; top: 8px; z-index: 1; display: grid; gap: 8px; }
+.outcomes > .message { margin: 0; box-shadow: 0 4px 14px color-mix(in srgb, var(--ink) 16%, transparent); }
+.panel-heading + .message { margin: 12px 0 0; }
+.action-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.primary-button, .secondary-button, .stop-button { min-height: 48px; border-radius: 10px; padding: 0 16px; font-weight: 750; cursor: pointer; }
+.primary-button { border: 0; color: var(--paper); background: var(--green); }
+.primary-button:disabled { color: var(--muted); background: var(--disabled); cursor: not-allowed; }
+.secondary-button { border: 1px solid var(--control-line); color: var(--green-dark); background: var(--paper); }
+.gate-note { margin: 14px 0 0; color: var(--muted); font-size: .84rem; line-height: 1.55; }
+.deletion-time { margin: 14px 0 0; color: var(--muted); font-size: .84rem; line-height: 1.55; }
+#visit-form > .gate-note { margin: 0 0 22px; }
+.visits { display: grid; gap: 15px; }
+.section-heading { padding: 0 3px; }
+.saved-drafts .section-heading, .ended-visits .section-heading { min-height: 48px; }
+.draft-count { display: inline-grid; min-width: 1.65em; height: 1.65em; place-items: center; margin-left: 4px; border-radius: 999px; color: var(--ink-soft); background: var(--chip); font-size: .68em; vertical-align: .12em; }
+.drafts-toggle { flex: 0 0 auto; min-height: 44px; }
+.draft-list { display: grid; gap: 15px; }
+.draft-list[hidden] { display: none; }
+.empty-state { display: grid; justify-items: center; border: 1px dashed var(--control-line); border-radius: 16px; padding: 30px 20px; color: var(--muted); background: var(--soft); text-align: center; }
+.empty-icon { display: grid; width: 43px; height: 43px; place-items: center; margin-bottom: 12px; border-radius: 50%; color: var(--green); background: var(--chip); font-size: 1.4rem; }
+.empty-state h3 { margin-bottom: 7px; }
+.empty-state p { max-width: 55ch; margin-bottom: 0; line-height: 1.6; }
+.visit-card { padding: clamp(18px, 4vw, 28px); }
+.visit-heading { align-items: flex-start; }
+.state-draft { color: var(--warn-ink); background: var(--warn-bg); }
+.state-active { color: var(--ok-ink); background: var(--ok-bg); }
+.state-stopping { color: var(--warn-ink); background: var(--warn-bg); }
+.details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 25px; margin: 22px 0 0; }
+.details > div { min-width: 0; border-top: 1px solid var(--line); padding: 13px 0; }
+.details dt { margin-bottom: 5px; color: var(--muted); font-size: .78rem; font-weight: 700; }
+.details dd { overflow-wrap: anywhere; margin: 0; color: var(--ink); font-size: .9rem; line-height: 1.55; }
+.recipient-summary { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.recipient-summary li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.recipient-remove-button { flex: 0 0 auto; min-height: 36px; border: 1px solid var(--danger-line-soft); border-radius: 8px; padding: 0 10px; color: var(--danger-ink); background: var(--paper); font: inherit; font-size: .82rem; font-weight: 700; cursor: pointer; }
+.recipient-remove-button:disabled { color: var(--muted); border-color: var(--line); background: var(--soft); cursor: not-allowed; }
+.stop-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 12px; border-radius: 12px; padding: 15px; background: var(--danger-bg); }
+.stop-row p, .inline-state { margin: 0; color: var(--danger-soft); font-size: .88rem; line-height: 1.5; }
+.stop-row small { display: block; margin-top: 5px; color: var(--danger-soft); font-size: .77rem; line-height: 1.45; }
+.stop-action { display: grid; justify-items: end; max-width: 15rem; text-align: right; }
+.stop-button { border: 1px solid var(--danger-line); color: var(--danger-ink); background: var(--paper); }
+.stop-action small { text-wrap: balance; }
+.stop-action small + .stop-button, .stop-action .stop-button + .secondary-button { margin-top: 8px; }
+.inline-state { margin-top: 16px; }
+.visit-card .gate-note, .visit-card .inline-state { text-wrap: balance; }
+.inline-error { border-left: 4px solid var(--danger-line); border-radius: 8px; padding: 10px 13px; color: var(--danger-ink); background: var(--danger-bg); font-weight: 650; }
+footer { padding: 17px 3px 0; color: var(--muted); font-size: .8rem; line-height: 1.55; }
+footer p { margin: 0; }
+@media (max-width: 580px) {
+  .shell { width: min(100% - 28px, 900px); padding-top: 20px; }
+  .masthead { align-items: flex-start; }
+  .brand-mark { width: 40px; height: 40px; }
+  .panel-heading, .visit-heading { align-items: flex-start; }
+  .members-panel .panel-heading { align-items: stretch; flex-direction: column; }
+  .details, .form-grid { grid-template-columns: 1fr; }
+  .action-row, .visit-actions { flex-direction: column; grid-template-columns: 1fr; }
+  .stop-row { align-items: stretch; flex-direction: column; }
+  .stop-action { justify-items: stretch; max-width: none; text-align: center; }
+}
+.own-record { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.own-record p { flex: 1 1 240px; margin: 0; word-break: keep-all; overflow-wrap: anywhere; }
+.own-record > :not(p) { flex: 0 0 auto; }
+.withdrawn-organizer span { color: var(--muted); word-break: keep-all; }
+.withdrawn-organizer b { display: inline-block; border-radius: 999px; padding: 1px 8px; background: var(--chip); font-size: .76rem; white-space: nowrap; }
+.put-back-button { flex: 0 0 auto; font-size: .86rem; }
+.running-visit-link, .existing-visit-link { color: inherit; font-weight: 700; text-decoration: underline; white-space: nowrap; }
+.visit-heading h3 { scroll-margin-top: 96px; }
+
+/* 移除確認：在通知名單那一列原地展開，外觀沿用停止追蹤 */
+/* 沒有「移除」的那一列和其他列一樣高 */
+.member-list li { min-height: 58px; }
+.member-list li.is-confirming { flex-wrap: wrap; }
+.member-list .stop-row { flex: 1 1 100%; margin-top: 2px; }
+.member-list .stop-row p + p { margin-top: 8px; }
+.member-list .stop-row p { text-wrap: pretty; }
+.member-list .stop-action { flex: 0 0 auto; }
+#members-heading:focus { outline: none; }
+/* 替身頁 */
+.stand-in { max-width: 640px; margin: 8vh auto 0; }
+.stand-in .primary-button, .stand-in .secondary-button { display: block; width: 100%; margin-top: 12px; padding-block: 10px; }
+.sign-in-link { display: flex; align-items: center; text-decoration: none; }

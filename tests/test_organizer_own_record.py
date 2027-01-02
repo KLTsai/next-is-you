@@ -23,6 +23,7 @@ class Deployment:
 
     def __init__(self) -> None:
         database = LocalD1()
+        self.database = database
         self.gate = make_gate(database)
         self.store = CloudflareD1Store(database)
         self.identity = IdentityRepository(self.store)
@@ -66,12 +67,14 @@ async def roster(http: AsyncClient) -> dict:
     return response.json()
 
 
-async def remove_own(http: AsyncClient) -> None:
-    (own,) = (await roster(http))["recipients"]
-    response = await http.post(
-        f"/api/organizer/recipients/{own['id']}/withdraw", headers=csrf(http)
+def removed_earlier(database: LocalD1, line_subject: str) -> None:
+    """An organizer whom an earlier version let leave the list."""
+    database.connection.execute(
+        "DELETE FROM recipients WHERE line_subject = ?", (line_subject,)
     )
-    assert response.status_code == 204
+    database.connection.execute(
+        "INSERT INTO withdrawn_organizers (line_subject) VALUES (?)", (line_subject,)
+    )
 
 
 @pytest.mark.asyncio
@@ -129,9 +132,9 @@ async def test_the_captain_puts_back_themselves_and_another_organizer(capsys):
         deployment.client(OTHER, friendship) as other,
     ):
         await sign_in(captain)
-        await remove_own(captain)
+        removed_earlier(deployment.database, CAPTAIN)
         await sign_in(other)
-        await remove_own(other)
+        removed_earlier(deployment.database, OTHER)
 
         answer = await roster(captain)
         assert answer["own_record"] == "withdrawn"

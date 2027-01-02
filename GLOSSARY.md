@@ -15,7 +15,7 @@ A family member who accepted an invitation and agreed to receive reminders on LI
 _Avoid_: Member, subscriber, audience, 成員
 
 **Recipient list**:
-Every recipient, whether they accepted an organizer's invitation or are an organizer: the people the organizer chooses a visit's recipients from. Removing someone from it removes them from every visit, while removing a recipient from one visit leaves them on the list. An organizer taken off it has withdrawn and stays off it after later sign-ins; only the captain can put an organizer back. Shown to users as 通知名單.
+Every recipient, whether they accepted an organizer's invitation or are an organizer: the people the organizer chooses a visit's recipients from. Removing someone from it removes them from every visit, while removing a recipient from one visit leaves them on the list. A removal that would leave a running visit with nobody who may receive LINE messages is confirmed first, and then ends that visit. Nobody who can currently sign in as an organizer can be removed; an account that no longer can is removed like anyone else. An organizer removed before that rule has withdrawn and stays off it after later sign-ins; only the captain can put an organizer back. Shown to users as 通知名單.
 _Avoid_: Member list, family list, 家庭成員, 成員管理
 
 **Pending invitee**:
@@ -47,7 +47,7 @@ A job an organizer sets up and sends off: follow one clinic's progress on one da
 _Avoid_: Watch, reminder setting, appointment, 提醒, 看診提醒, 監聽工作, 監控, stopped or expired as a visit's state (a visit that has stopped running is ended; why is its end reason)
 
 **End reason**:
-Why a visit ended, one of: the organizer stopped it, the patient number left the hospital's list, the clinic ended, every recipient was removed, or its day is over. Each reason has its own sentence on the organizer's page, so the organizer can tell a normal end from a mistake. No end reason lets the visit be reopened. A visit sent back to draft because the hospital confirmed a mismatch has not ended and has no end reason; it carries a reason under needs attention instead.
+Why a visit ended, one of: the organizer stopped it, the patient number left the hospital's list, the clinic ended, removal from the recipient list left nobody on it who may receive LINE messages, or its day is over. Each reason has its own sentence on the organizer's page, so the organizer can tell a normal end from a mistake. No end reason lets the visit be reopened. A visit sent back to draft because the hospital confirmed a mismatch has not ended and has no end reason; it carries a reason under needs attention instead.
 _Avoid_: Stop reason, status, closing code
 
 **Taipei day**:

@@ -742,7 +742,7 @@ def test_a_stored_read_and_its_time_stay_shown_after_a_new_read_fails(organizer)
     _choose_a_department_and_day(organizer)
 
     expect(organizer.field("clinic_code").locator("option")).to_have_count(3)
-    label = f"門診表更新於 {earlier.month}/{earlier.day} 16:00"
+    label = f"門診表更新於 {earlier:%m/%d} 16:00"
     expect(organizer.page.get_by_text(label, exact=True)).to_be_visible()
     assert organizer.count_sent("POST", "/schedule-read") == 1
 
@@ -784,7 +784,7 @@ def test_only_a_running_visit_says_its_last_recipient_keeps_it_going(organizer):
     # ADR 0009: an ended visit is never restarted, so only a running card
     # explains why its last recipient stays.
     # The day-over case is in test_rehearsal_expired_reminder_offers_no_correction.
-    hint = "至少保留一位通知對象，才能繼續追蹤。"
+    hint = "至少保留一位收得到 LINE 通知的通知對象，才能繼續追蹤。"
     stopped, running = organizer.open("ended", "active")
 
     expect(organizer.card(running)).to_contain_text(hint)

@@ -128,7 +128,7 @@ def test_only_a_draft_can_be_corrected(state: str) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("state", visit_lifecycle.OPEN_STATES)
+@pytest.mark.parametrize("state", visit_lifecycle.RECIPIENT_REMOVAL_FROM)
 async def test_a_recipient_can_be_removed_while_another_remains(state: str) -> None:
     _, repository = await visit_in(state, recipient_ids=("r1", "r2"))
 
@@ -141,17 +141,22 @@ async def test_a_recipient_can_be_removed_while_another_remains(state: str) -> N
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("state", STATES)
-async def test_removing_the_last_recipient_is_not_allowed_and_writes_nothing(
-    state: str,
+@pytest.mark.parametrize(
+    ("state", "outcome"),
+    [
+        ("draft", RecipientRemoval.NOT_ALLOWED),
+        ("active", RecipientRemoval.LAST_REACHABLE),
+        ("stopping", RecipientRemoval.STOPPING),
+        ("ended", RecipientRemoval.NOT_ALLOWED),
+    ],
+)
+async def test_removing_the_last_recipient_is_refused_and_writes_nothing(
+    state: str, outcome: RecipientRemoval
 ) -> None:
     store, repository = await visit_in(state)
     before = stored(store)
 
-    assert (
-        await repository.lifecycle.remove_recipient("v1", "r1")
-        is RecipientRemoval.NOT_ALLOWED
-    )
+    assert await repository.lifecycle.remove_recipient("v1", "r1") is outcome
 
     assert stored(store) == before
 
@@ -189,7 +194,7 @@ async def test_a_refused_removal_state_is_not_allowed_and_writes_nothing(
 
     assert (
         await repository.lifecycle.remove_recipient("v1", "r2")
-        is RecipientRemoval.NOT_ALLOWED
+        is RecipientRemoval.LAST_REACHABLE
     )
 
     assert stored(store) == before

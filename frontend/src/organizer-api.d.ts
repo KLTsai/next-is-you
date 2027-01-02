@@ -67,8 +67,8 @@ export interface Recipient {
   // The recipient record of a signed-in organizer (#257). It has no name; the
   // entry is found by this role, so a family member called 設定者 is never it.
   is_organizer?: boolean;
-  // What a visit's card offers for them, decided by the backend (#252). The
-  // recipient list has none.
+  // What a visit's card (#252) or the recipient list offers for them, decided
+  // by the backend.
   actions?: "remove"[];
 }
 
@@ -133,6 +133,7 @@ export class OrganizerApiError extends Error {
   room: string | null;
   session: string | null;
   visitId: string | null;
+  visitsEnded: VisitEndedByRemoval[] | null;
   // Null unless the visit was out of date.
   attentionReasons: AttentionReason[] | null;
   // Set when Start refuses a day the hospital has not published yet.
@@ -165,7 +166,14 @@ export function stopVisit(id: string, options?: object): Promise<{ state: "stopp
 export function removeVisitRecipient(visitId: string, recipientId: string, options?: object): Promise<null>;
 export function createInvitation(memberLabel: string, options?: object): Promise<{ invitation_url: string; expires_at: string }>;
 export function putBackOrganizer(key: string, options?: object): Promise<null>;
-export function withdrawMember(recipientId: string, options?: object): Promise<null>;
+export interface VisitEndedByRemoval {
+  visit_id: string;
+  date: string;
+  department_name: string;
+  room: string;
+  reason: "only_recipient" | "others_cannot_receive";
+}
+export function withdrawMember(recipientId: string, options?: { confirmedVisitIds?: string[] }): Promise<{ ended_visit_ids: string[] }>;
 export function signOut(options?: object): Promise<null>;
 
 export interface PreLiveReadChoice { department_code: string; session: "morning" | "afternoon" | "evening" }

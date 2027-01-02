@@ -608,12 +608,16 @@ The **Cloudflare usage** workflow (`.github/workflows/usage.yml`) runs at minute
 GraphQL Analytics API: Worker requests, Durable Object requests, duration
 (GB-s) and SQLite rows read and written, and D1 rows read and written. It
 projects each to the full day at the rate so far and writes a table with the
-Free limit and the projected percentage to the run summary.
+Free limit and the projected percentage to the run summary. A second table
+counts today's Worker and Durable Object invocations that Cloudflare stopped for
+exceeding a resource limit, per script
+([what it means](HTTPS-SERVICE.md#when-cloudflare-stops-an-invocation)).
 
 | Outcome | What the captain sees | What to do |
 | --- | --- | --- |
-| Every projection is at or below 50% | A green run. | Nothing. |
+| Every projection is at or below 50% and no invocation was stopped | A green run. | Nothing. |
 | A projection is above 50% | A red run and an email from GitHub. The row is marked **over 50%** in the run summary. | Find the source before the limit: an organizer page left open in a background tab, a stuck visit, a rehearsal. Pausing staging (`STAGING_DEPLOY_PAUSED`) stops deploys, not traffic. |
+| Cloudflare stopped an invocation | A red run and an email from GitHub. The row is marked **stopped** and names the script and the count. Later runs stay red until 00:00 UTC. | Follow [When Cloudflare stops an invocation](HTTPS-SERVICE.md#when-cloudflare-stops-an-invocation). |
 | A dataset is not enabled on the account, or lacks a field | Those rows say `not available` and why; the other rows are still checked. | Nothing to fix here; Cloudflare decides which datasets and fields an account has. |
 | The check could not run | A red run whose summary starts with `Cloudflare usage check could not run:` and the reason (a missing secret, an expired token, an API error). | Fix the secret or token in [docs/SECRETS.md](SECRETS.md#create-the-usage-checks-token) and run it again. |
 
@@ -622,6 +626,8 @@ What it does not tell you:
 - Early in the UTC day a projection rests on little data, so a short burst can
   fail a run that later runs pass.
 - The CPU of any single invocation. Read that from Workers Logs.
+- An invocation stopped after the last run of a UTC day: the next run reads only
+  the new day.
 - Which page or user caused the load.
 - GitHub may delay or drop a scheduled run, and disables schedules in a public
   repository after 60 days without activity. The email goes to whoever last

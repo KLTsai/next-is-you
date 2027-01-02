@@ -495,6 +495,29 @@ observation and offers manual entry.
 | A deploy of one Worker looks wrong | The Worker that deployed. A reader deploy resets only the reader's object, a main deploy only the main Worker's. |
 | The captain's usage page | Both Workers count against the same account (`usage.yml`). |
 
+### When Cloudflare stops an invocation
+
+The hourly usage check ([CI-CD.md](CI-CD.md#daily-usage-on-the-free-plan)) counts
+today's (UTC) invocations that Cloudflare stopped for exceeding a resource limit: CPU,
+memory, or another runtime limit. There is one row for Worker invocations and one for
+Durable Object invocations, each naming the script, the count and Cloudflare's status
+(`exceededResources`, `exceededCpu`, `exceededMemory`). Any stop marks the row
+**stopped** and fails the run (#543).
+
+Running over 10 ms of CPU is an accepted risk as long as nothing is stopped (the CPU rule
+in [PRE-LIVE-CHECKLIST.md](PRE-LIVE-CHECKLIST.md)). A stop means that no longer holds, and
+whatever the invocation was doing, such as a tick, a hospital read or a page request, did
+not finish. When the row says **stopped**:
+
+1. Open Workers Logs of the named script before they expire, and find the day's
+   invocations whose outcome is `exceededCpu` or `exceededMemory`. Record the time, the
+   trigger and the CPU time.
+2. Bring them to the captain. One stopped for CPU reopens the choice of splitting the
+   reads and ticks.
+
+`not available` means the dataset does not say how its invocations ended, so the check
+cannot see a stop of that kind. Look for it in Workers Logs instead.
+
 ### The stored page read
 
 The object `ntuh-main:<department>` fetches the department's schedule page, stores it

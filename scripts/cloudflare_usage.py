@@ -3,11 +3,12 @@
 Free limits are per account and reset at 00:00 UTC, so Staging and Production
 add up. The script reads today's UTC totals from the GraphQL Analytics API,
 projects each to the full day at the rate so far, and prints a Markdown table
-with the Free limit and the projected percentage.
+with the Free limit and the projected percentage. A second table counts today's
+invocations that Cloudflare stopped for exceeding a resource limit, per script.
 
 Exit status:
-    0  every projection is at or below 50% of its Free limit
-    1  at least one projection is above 50%
+    0  every projection is at or below 50% of its Free limit, none was stopped
+    1  at least one projection is above 50%, or an invocation was stopped
     2  the check could not run (missing settings, HTTP or GraphQL error)
 
 A dataset the account does not have enabled, or a field a dataset does not
@@ -85,6 +86,19 @@ MEASURES = (
     Measure("D1 rows written", "d1AnalyticsAdaptiveGroups", "rowsWritten", 100_000),
 )
 
+# The datasets that say how each invocation ended, by the label of their row.
+INVOCATIONS = {
+    "Worker invocations": "workersInvocationsAdaptive",
+    "Durable Object invocations": "durableObjectsInvocationsAdaptiveGroups",
+}
+ENDING_DIMENSIONS = ("scriptName", "status")
+
+# Cloudflare documents `exceededResources` for Workers and names the outcomes
+# `exceededCpu` and `exceededMemory` elsewhere. It does not document the values
+# of the Durable Object dataset, so every `exceeded...` status counts.
+# https://developers.cloudflare.com/workers/observability/metrics-and-analytics/#invocation-statuses
+STOPPED_PREFIX = "exceeded"
+
 DATASETS = tuple(dict.fromkeys(measure.dataset for measure in MEASURES))
 
 
@@ -97,17 +111,22 @@ class CheckFailed(Exception):
 GROUP_LIMIT = 10_000
 
 
-def sum_type(dataset: str) -> str:
-    """The GraphQL type of a dataset's `sum`, e.g. AccountD1AnalyticsAdaptiveGroupsSum."""
-    return f"Account{dataset[0].upper()}{dataset[1:]}Sum"
+def graphql_type(dataset: str, part: str) -> str:
+    """The type of a dataset's part, e.g. AccountD1AnalyticsAdaptiveGroupsSum."""
+    return f"Account{dataset[0].upper()}{dataset[1:]}{part}"
 
 
 def availability_query() -> str:
-    """Which datasets are enabled, and which fields each dataset's sum offers."""
+    """Which datasets are enabled, and which fields and dimensions they offer."""
     enabled = " ".join(f"{name} {{ enabled }}" for name in DATASETS)
     fields = " ".join(
-        f'fields_{name}: __type(name: "{sum_type(name)}") {{ fields {{ name }} }}'
-        for name in DATASETS
+        f'{alias}_{name}: __type(name: "{graphql_type(name, part)}")'
+        " { fields { name } }"
+        for alias, part, names in (
+            ("fields", "Sum", DATASETS),
+            ("dimensions", "Dimensions", INVOCATIONS.values()),
+        )
+        for name in names
     )
     return (
         "query ($account: string!) { viewer { accounts(filter: {accountTag: $account})"
@@ -115,11 +134,15 @@ def availability_query() -> str:
     )
 
 
-def usage_query(fields: dict[str, list[str]]) -> str:
+def usage_query(fields: dict[str, list[str]], endings: list[str]) -> str:
     parts = [
         f"{name}(limit: {GROUP_LIMIT}, filter: {{date: $date}})"
         f" {{ sum {{ {' '.join(names)} }} }}"
         for name, names in fields.items()
+    ] + [
+        f"endings_{name}: {name}(limit: {GROUP_LIMIT}, filter: {{date: $date}})"
+        f" {{ sum {{ requests }} dimensions {{ {' '.join(ENDING_DIMENSIONS)} }} }}"
+        for name in endings
     ]
     return (
         "query ($account: string!, $date: Date!) { viewer {"
@@ -128,23 +151,29 @@ def usage_query(fields: dict[str, list[str]]) -> str:
 
 
 def availability(response: dict) -> dict[str, str]:
-    """Maps each measure that cannot be read to the reason, by label."""
+    """Maps each row that cannot be read to the reason, by label."""
     settings = account_data(response)["settings"]
     data = response.get("data") or {}
-    gaps = {}
-    for measure in MEASURES:
-        if not (settings.get(measure.dataset) or {}).get("enabled"):
-            gaps[measure.label] = f"`{measure.dataset}` is not enabled on this account"
-            continue
-        offered = {
-            field["name"]
-            for field in (
-                (data.get(f"fields_{measure.dataset}") or {}).get("fields") or []
-            )
-        }
-        if measure.field not in offered:
-            gaps[measure.label] = f"`{measure.dataset}` has no `{measure.field}` field"
-    return gaps
+
+    def gap(dataset: str, needed: dict[str, tuple[str, ...]]) -> str | None:
+        if not (settings.get(dataset) or {}).get("enabled"):
+            return f"`{dataset}` is not enabled on this account"
+        for alias, names in needed.items():
+            described = data.get(f"{alias}_{dataset}") or {}
+            offered = {field["name"] for field in described.get("fields") or []}
+            for name in names:
+                if name not in offered:
+                    return f"`{dataset}` has no `{name}` field"
+        return None
+
+    gaps = {
+        measure.label: gap(measure.dataset, {"fields": (measure.field,)})
+        for measure in MEASURES
+    } | {
+        label: gap(dataset, {"fields": ("requests",), "dimensions": ENDING_DIMENSIONS})
+        for label, dataset in INVOCATIONS.items()
+    }
+    return {label: reason for label, reason in gaps.items() if reason}
 
 
 def account_data(response: dict) -> dict:
@@ -184,8 +213,43 @@ def number(value: float, decimals: int) -> str:
     return f"{value:,.{decimals}f}"
 
 
+def stopped_lines(data: dict, gaps: dict[str, str]) -> tuple[list[str], bool]:
+    """Returns the stopped-invocations table and whether there was any."""
+    lines = [
+        "",
+        "Invocations Cloudflare stopped today for exceeding a resource limit."
+        " The check fails when there is any.",
+        "",
+        "| Kind | Stopped today | Script | Status |",
+        "| --- | ---: | --- | --- |",
+    ]
+    any_stopped = False
+    for label, dataset in INVOCATIONS.items():
+        if label in gaps:
+            lines.append(f"| {label} | - | - | not available: {gaps[label]} |")
+            continue
+        counts: dict[tuple[str, str], int] = {}
+        for group in data.get(f"endings_{dataset}") or []:
+            script, status = (
+                group["dimensions"][key] or "" for key in ENDING_DIMENSIONS
+            )
+            if status.startswith(STOPPED_PREFIX):
+                key = (script, status)
+                counts[key] = counts.get(key, 0) + group["sum"]["requests"]
+        scripts = ", ".join(
+            f"`{script}` {count:,} ({status})"
+            for (script, status), count in sorted(counts.items())
+        )
+        any_stopped = any_stopped or bool(counts)
+        lines.append(
+            f"| {label} | {sum(counts.values()):,} | {scripts or '-'}"
+            f" | {'**stopped**' if counts else 'ok'} |"
+        )
+    return lines, any_stopped
+
+
 def check(account: str, now: datetime, post: Post) -> tuple[list[str], bool]:
-    """Returns the report lines and whether any projection is over the line."""
+    """Returns the report lines and whether anything in it fails the check."""
     now_utc = now.astimezone(timezone.utc)
     midnight = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
     elapsed = max((now_utc - midnight).total_seconds(), 1.0)
@@ -196,10 +260,12 @@ def check(account: str, now: datetime, post: Post) -> tuple[list[str], bool]:
     for measure in MEASURES:
         if measure.label not in gaps:
             fields.setdefault(measure.dataset, []).append(measure.field)
+    endings = [name for label, name in INVOCATIONS.items() if label not in gaps]
     totals: dict[str, dict] = {}
+    data: dict = {}
     if fields:
         data = account_data(
-            post(usage_query(fields), {"account": account, "date": date})
+            post(usage_query(fields, endings), {"account": account, "date": date})
         )
         for name in fields:
             sums: dict[str, float] = {}
@@ -240,7 +306,8 @@ def check(account: str, now: datetime, post: Post) -> tuple[list[str], bool]:
             f" | {number(projected, measure.decimals)} | {measure.limit:,}"
             f" | {percent:.1f}% | {status} |"
         )
-    return lines, over
+    stopped, any_stopped = stopped_lines(data, gaps)
+    return lines + stopped, over or any_stopped
 
 
 def main(
@@ -257,7 +324,7 @@ def main(
         if missing:
             raise CheckFailed(f"Not set: {', '.join(missing)}.")
         token, account = (env[name] for name in SETTINGS)
-        lines, over = check(account, now, post or http_post(token))
+        lines, failed = check(account, now, post or http_post(token))
     except CheckFailed as error:
         # Error text can echo the request back, and the report is published in
         # a public run summary, so neither setting's value may appear in it.
@@ -268,7 +335,7 @@ def main(
         print(f"Cloudflare usage check could not run: {reason}", file=out)
         return 2
     print("\n".join(lines), file=out)
-    return 1 if over else 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
